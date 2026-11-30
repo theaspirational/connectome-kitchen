@@ -11,6 +11,7 @@
  */
 import { createHash } from 'node:crypto';
 import { SafeError } from './errors.js';
+import type { CookStep } from './errors.js';
 import { credential_shaped, digest, text, version } from './lock.js';
 import { b64decodeStrict, b64encode } from './pylike/codec.js';
 import * as pathlib from './pylike/pathlib.js';
@@ -30,8 +31,8 @@ export const REGISTRY_COMPARISON = 'bytes were not compared against the registry
 
 /** archive.py:22-24 */
 export class ArchiveError extends SafeError {
-  constructor(message: string, code: PyValue = 'E_ADAPTER_INPUT', cook_error_code: PyValue = null) {
-    super(message, code, cook_error_code);
+  constructor(message: string, code: PyValue = 'E_ADAPTER_INPUT', cook_error_code: PyValue = null, cook_step?: CookStep) {
+    super(message, code, cook_error_code, cook_step);
   }
   override get pyName(): string { return 'ArchiveError'; }
 }

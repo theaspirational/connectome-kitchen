@@ -5,6 +5,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import * as cook from '../../dist/cook.js';
 import * as deploy from '../../dist/deploy.js';
+import {adapter_diagnostic,diagnostic} from '../../dist/errors.js';
 import {ContractError,dispatch} from '../../dist/engine.js';
 import {realHost} from '../../dist/io/host.js';
 import {dict,dumps,canonical,indented} from '../../dist/pylike/pydump.js';
@@ -17,6 +18,20 @@ const scratch=path.join(ROOT,'.cache','unit-engine-'+process.pid);
 test.before(()=>fs.mkdirSync(scratch,{recursive:true}));
 test.after(()=>fs.rmSync(scratch,{recursive:true,force:true}));
 const python=(source,...args)=>spawnSync('python3',['-c','import sys\nsys.dont_write_bytecode=True\nsys.path.insert(0,'+JSON.stringify(path.join(ROOT,'oracle/module_utils'))+')\n'+source,...args],{encoding:'utf8'});
+
+test('only an explicit framework artifact in a recipe deployment may omit the runtime commit', () => {
+  const commit = 'd'.repeat(40);
+  const runtime = { 'connectome-host': commit, cook: commit };
+  const archive = { name: '@animalabs/agent-framework', archive: '/fixture/framework.tgz',
+    sha256: 'a'.repeat(64), kind: 'artifact', version: '0.30.0' };
+  const resolve = (config, pins = runtime) => deploy.resolve_pins(loads(JSON.stringify(config)), loads(JSON.stringify({ runtime: pins })));
+  const recipe = { recipe_file: {}, cook: { host_dependencies: [archive] } };
+  assert.deepEqual(JSON.parse(canonical(resolve(recipe))).runtime, runtime);
+  assert.throws(() => resolve(recipe, { ...runtime, 'agent-framework': null }), /invalid full commit pin/u);
+  assert.throws(() => resolve({ cook: recipe.cook }));
+  assert.throws(() => resolve({ ...recipe, cook: { host_dependencies: [{ ...archive, kind: 'git_commit', commit }] } }));
+  assert.throws(() => resolve({ ...recipe, cook: { framework_archive: {}, ...recipe.cook } }));
+});
 
 test('the adapter entry refuses as the oracle\'s does: status and the one line on stderr',()=>{
  const missing=path.join(scratch,'nowhere');
@@ -43,8 +58,40 @@ test('verify_cook asks git as the oracle does: a checkout at another commit, and
   let port=null;
   try{cook.verify_cook(entrypoint,pin,env);}catch(error){if(!(error instanceof cook.AdapterError))throw error;port=[error.message,error.public()];}
   assert.notEqual(port,null);
-  assert.deepEqual(port,JSON.parse(oracle.stdout),pin);
+  const expected=JSON.parse(oracle.stdout);
+  if(expected[1].error_code==='E_COOK_FAILED')expected[1].cook_step='verify-checkout';
+  assert.deepEqual(port,expected,pin);
  }
+});
+
+test('an uncoded Cook child failure carries only the adapter-owned step across the process boundary',()=>{
+ const sentinel='fixture-private-argv-and-output';
+ const adapter=path.join(scratch,'failing-adapter.mjs');
+ const cookUrl=new URL('../../dist/cook.js',import.meta.url).href;
+ fs.writeFileSync(adapter,`import {command} from ${JSON.stringify(cookUrl)};
+try {
+  const coded = process.argv[2] === 'coded';
+  command(['/bin/sh', '-c', 'printf "%s\\\\n" "$1" >&2; exit 1', 'sh',
+    ${JSON.stringify(sentinel)} + (coded ? ' E_HOST_LAYOUT' : '')], {flag_indices: [1], step: 'install'});
+} catch (error) {
+  process.stderr.write(JSON.stringify(error.public()));
+  process.exitCode = 1;
+}`);
+ for(const [mode,expected] of [['uncoded',diagnostic('E_COOK_FAILED',null,'install')],['coded',diagnostic('E_COOK_FAILED','E_HOST_LAYOUT')]]){
+  assert.throws(()=>deploy.run([process.execPath,adapter,mode],{adapter:true}),error=>{
+   assert.deepEqual(error.public(),expected);
+   assert.ok(!error.message.includes(sentinel));
+   return true;
+  });
+ }
+ const fallback=diagnostic('E_COOK_FAILED');
+ assert.equal(adapter_diagnostic(JSON.stringify({...fallback,cook_step:'install'})).cook_step,'install');
+ for(const forged of [
+  {...fallback,cook_step:sentinel}, {...fallback,cook_step:'install',argv:[sentinel]},
+  {...fallback,cook_step:'install',msg:sentinel},
+  {...diagnostic('E_COOK_FAILED','E_HOST_LAYOUT'),cook_step:'install'},
+  {...diagnostic('E_DEPLOY_FAILED'),cook_step:'install'},
+ ])assert.deepEqual(adapter_diagnostic(JSON.stringify(forged)),fallback);
 });
 
 test('the host lock is the lock another process meets, and it ends when the descriptor is closed',()=>{

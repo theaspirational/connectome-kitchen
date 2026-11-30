@@ -3,12 +3,18 @@
 import argparse, concurrent.futures, hashlib, json, os, shutil, subprocess, sys, threading
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/'oracle'))
+from frozen_source import COOK_MODULE, frozen_bytes
+cook_source=ROOT/'oracle'/COOK_MODULE
 
 def main():
  p=argparse.ArgumentParser();p.add_argument('--anchors',type=Path,required=True);p.add_argument('--vectors',type=Path,required=True);p.add_argument('--out',type=Path,required=True);a=p.parse_args()
  out=a.out.resolve();out.mkdir(exist_ok=True,parents=True);anchors=json.loads(a.anchors.read_text());local=getattr(threading,'local')();lock=threading.Lock();counter=0
- # A killing mismatch is meaningful only after this corpus passes unchanged.
- baseline=subprocess.run([sys.executable,'-B',str(ROOT/'test/differential/guard_vectors.py'),'replay','--vectors',str(a.vectors.resolve())],capture_output=True,timeout=120)
+ # A killing mismatch is meaningful only after this corpus passes on the same frozen source.
+ baseline_modules=out/'baseline-modules'
+ shutil.copytree(ROOT/'oracle/module_utils',baseline_modules,ignore=shutil.ignore_patterns('__pycache__','.cache'),dirs_exist_ok=True)
+ (baseline_modules/cook_source.name).write_bytes(frozen_bytes(cook_source))
+ baseline=subprocess.run([sys.executable,'-B',str(ROOT/'test/differential/guard_vectors.py'),'--modules',str(baseline_modules),'replay','--vectors',str(a.vectors.resolve())],capture_output=True,timeout=120)
  if baseline.returncode!=0:raise ValueError('negative-vector baseline failed')
  modules={}
  for line in a.vectors.read_text().splitlines():
@@ -22,6 +28,7 @@ def main():
   if not hasattr(local,'tree'):
    with lock:index=counter;counter+=1
    local.tree=out/('modules-'+str(index));shutil.copytree(ROOT/'oracle/module_utils',local.tree,ignore=shutil.ignore_patterns('__pycache__'),dirs_exist_ok=True)
+   (local.tree/cook_source.name).write_bytes(frozen_bytes(cook_source))
   target=local.tree/m['file'].removeprefix('module_utils/');original=target.read_text()
   if hashlib.sha256(original.encode()).hexdigest()!=m['source_sha256']:return {'id':m['id'],'status':'anchor-mismatch'}
   try:

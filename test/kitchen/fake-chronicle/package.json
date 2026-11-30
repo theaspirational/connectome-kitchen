@@ -1,0 +1,1 @@
+{"name": "@animalabs/chronicle", "version": "0.0.0", "main": "index.js", "description": "Test fixture: a JSON-file stand-in for the Chronicle JsStore surface used by the mock host."}

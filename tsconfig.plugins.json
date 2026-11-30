@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "./plugins",
+    "outDir": "./dist/plugins",
+    "declaration": false
+  },
+  "include": ["plugins/bundle-memory.ts"]
+}

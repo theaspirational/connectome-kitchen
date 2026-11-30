@@ -1,0 +1,1668 @@
+# Kitchen CLI contract — 0.1.0
+
+`kitchen` prepares and starts an agent on Linux x64 using the engine's `dispatch` (`src/engine.ts`).
+It accepts either a standalone declaration or an instance of a pinned template, with optional state resources,
+external servers and a pinned plugin. Bundle-memory uses the shipped out-of-process plugin. Fetch populates the
+input store; operations that need a template resolve it offline. `new` writes an instance of a template;
+`install` interviews the operator and runs the existing deployment lifecycle.
+`start` can activate a prepared upgrade. `remove` retires the unit without discarding the release or its state.
+This contract describes the implementation, not a release qualification. See
+[Known limits in 0.1.0](#known-limits-in-010). The JSON deployment engine is documented separately in
+[CONTRACT.md](../CONTRACT.md).
+
+## Building and installing the CLI
+
+`npm run build` compiles the development ESM tree and produces
+`dist/kitchen-0.1.0.mjs`. The latter is the runnable CLI: copy just that file
+and run it with the pinned Node v24.14.0 on Linux x64. It does not load
+`node_modules` or a neighboring guard or adapter script. The bundle is built
+with Node's module parser and a restricted linker, with no extra npm dependency.
+Plugins are separately pinned inputs, not part of the CLI bundle.
+
+For a qualified release, maintainers seal `kitchen-bootstrap.sh` with the
+SHA-256 digests of the Linux x64 Node tarball and the bundle. The release
+artifacts are the bundle, sealed bootstrap and `SHA256SUMS`; the annotated
+tag carries those same checksums. **Before executing** the bootstrap, verify its
+digest against the trusted repository's tag (trust on first use of the
+repository). The source-tree bootstrap is deliberately unsealed and refuses to
+install. This implementation does not publish a tag or release.
+
+Put the verified bootstrap, `kitchen-0.1.0.mjs` and
+`node-v24.14.0-linux-x64.tar.xz` in one directory. As the agent account, run:
+
+```sh
+sh kitchen-bootstrap.sh "$HOME/.local/share/connectome"
+```
+
+There is no download. The script verifies both inputs with `sha256sum -c`
+and installs only the Node executable from the archive plus the 0444 bundle.
+Each is in its own digest-named directory under `<base>/.kitchen/`. It refuses
+different bytes, symlink destinations and a launcher it cannot prove it wrote.
+It records the launcher path and byte digest in `<base>/.kitchen/launcher.json`
+and prints the installed executable's digest for `pins.node.sha256`.
+A new installation path changes the drop-in: keep the old installation until
+you follow **Updating the local check** below.
+
+**Recovering an interrupted bootstrap.** Do this as the installation account,
+with no bootstrap running. If an interrupted process left
+`<base>/.kitchen/.bootstrap-lock`, confirm the process is gone before removing
+the empty lock directory with `rmdir`. Keep the digest-named installations.
+
+- If `~/.local/bin/kitchen` was published but `launcher.json` was not moved,
+  the record is missing or still describes the previous launcher. Bootstrap
+  will not adopt the unrecorded file. Inspect it without running it. If you can
+  identify it as the interrupted install's launcher, move it and any stale
+  `launcher.json` to a private backup directory, then rerun the verified
+  bootstrap with the same base. If the launcher is unknown, leave it alone
+  until you know who owns it; do not manufacture a record from its digest.
+- If `launcher.json` is present but the launcher was deleted, rerun the verified
+  bootstrap for the **same release and base**, with the same `HOME`. If the
+  recorded path and digest match the launcher it would write, it recreates the
+  absent launcher without replacing the record or any file at the launcher
+  path. Otherwise it refuses. To install a different release when the original
+  is unavailable, inspect the record and confirm the launcher path is still
+  absent, move the stale record to a private backup directory, and run the
+  verified bootstrap for the desired release.
+
+## Invocation
+
+```
+kitchen new <name> --from <source> [--commit <commit>] [--out <absolute path>] [--model <id>] [--human]
+kitchen install --from <source> [--commit <commit>] [--dir <directory>] [--answers <file>] [--secrets-fd <n>] [--yes]
+kitchen install --decl <absolute agent.yaml> [--answers <file>] [--secrets-fd <n>] [--yes]
+kitchen fetch|plan|prepare|verify|readback|remove --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
+kitchen verify --local --locator <absolute unit-locator> [--receipt <absolute path>] [--human]
+kitchen verify --local --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
+kitchen start --decl <absolute agent.yaml> [--secrets-fd <n>] [--receipt <absolute path>] [--human]
+kitchen login --decl <absolute agent.yaml> [--human]
+kitchen update --decl <absolute agent.yaml> [--to <commit-or-build-id>] [--model <id>] [--binding <id>] [--plan-only] [--interactive] [--secrets-fd <n>] [--receipt <absolute path>] [--human]
+kitchen version
+```
+
+- **stdout** carries exactly one JSON line, the receipt `{"contract": "connectome.kitchen-cli/v1", "op", "core", "meta"}`.
+  `meta` contains `kitchen`, `node`, `decl_sha256` (or null), and `exit`; `op` is null when invocation parsing
+  fails. The withholding rules below can replace the normal envelope.
+  **stderr** carries nothing a caller may parse. `--human` adds a short rendering to stderr on the operations
+  that accept it. Install and login always use stderr for questions, progress and resume hints.
+- `verify --local --locator` is the unit's pre-start check. The manual `--local --decl` form uses the validated
+  declaration to find the root and locator, not as the source of the deployed policy.
+- **Exit status:** 0 done (for `verify` and `readback`: every check is green); 1 refused or failed (a kitchen code, or
+  `E_ENGINE` with the engine's own receipt inside); 2 unusable invocation or declaration (`E_CONTRACT`, `E_DECL`), or
+  an unusable secrets source (`E_SECRETS`) or failed non-interactive linger enablement (`E_SUDO`); a missing `git.name` or `git.email` is `E_DECL`;
+  3 a check is not green (`E_CHECK`); inspect `changed` for any effects. In `plan`, a missing pinned **plugin**
+  is red `template.plugin: digest` (exit 3; its input row still says `E_INPUT_MISSING`), whereas a missing
+  **non-plugin** input refuses with `E_INPUT_MISSING` (exit 1).
+- **Exit precedence** (`EXIT_PRECEDENCE` in `src/kitchen/errors.ts`): The op's own exit status comes first; a failure after the op (the --receipt copy, the numbered receipt, a withheld receipt) turns 0 into 1 and never changes a non-zero status.
+  The op's code stays `error_code`; the late failure adds `receipt_error_code: E_RECEIPT` (or, after a successful op,
+  is `error_code: E_RECEIPT` itself), with `receipt_file` or `kept_receipt: "not written"`. So a red check whose
+  receipt could not be kept exits 3 (`E_CHECK`, `receipt_error_code: E_RECEIPT`), and a green `verify` whose
+  `--receipt` copy could not be written exits 1 (`E_RECEIPT`).
+- `fetch`, `prepare`, `start` and `remove` also keep their receipt as `<root>/kitchen/receipts/NNN-<op>.json` (mode 0600).
+  Receipt numbers are never reused and completed receipts are never replaced. One exception to appending only:
+  to give a new Git observation a receipt number, `fetch` first reserves that number with a failure checkpoint.
+  The same invocation atomically replaces its own checkpoint with the final receipt. After a crash the checkpoint
+  stays as evidence; a retry never rewrites it. A pure refusal keeps a numbered receipt only if that directory already exists.
+  `prepare`, `start` and `remove` also keep a receipt when they publish something and then fail.
+  An absent `remove` does not create a new deployment root. Except for cutover
+  refusals, `--receipt` writes the same bytes atomically with mode 0600. Where a numbered receipt is due,
+  if it cannot be kept, the receipt says `kept_receipt: "not written"` with `E_RECEIPT` as above (exit precedence), and
+  the `--receipt` copy is written again to say so. A mutating `update` keeps an aggregate numbered receipt;
+  a preview, no-op or refusal before any change does not.
+  Install emits an aggregate stdout receipt and keeps the ordinary numbered fetch, prepare and start receipts.
+- **`changes`** lists completed effects in order, even on failures. A successful publication of one state resource
+  is not rolled back if a later target collides, or if a later cook/build step fails. A restart requested from the
+  manager is not reported as `unit started` unless the manager reported success.
+- **No receipt quotes a refused value.** Parser errors name the line and the rule. Schema errors name the
+  layer, and a known key in the wrong layer is named; unrecognized keys are not echoed. Pack checks forward closed words, never Git's or the Host's
+  messages, file names from the pack, or a Git identity that is not the declared one. As a last guard, a receipt in
+  which any field is credential-shaped or contains a bound value (raw or JSON-escaped) is replaced whole:
+  only the operation, a closed diagnostic code, boolean `changed`, a fixed message and `withheld: true` remain
+  (exit at least 1). The replacement contains no original `changes` or provenance.
+- Deployment commands refuse to run as root (`version` is just a query). Kitchen refuses a declaration whose
+  `user` is not the effective account, or whose
+  `home` is outside the account home from passwd. A private subtree may serve as the deployment home;
+  inherited `HOME` cannot select it.
+- **No secret** comes through argv, the declaration or Git. Bind declared names using the secrets file or a descriptor.
+
+### Exit and error codes
+
+| Exit | Codes |
+| --- | --- |
+| 0 | Success (no error code); a successful replay may be unchanged. |
+| 1 | `E_INPUT_MISSING`, `E_INPUT_DIGEST`, `E_RECIPE`, `E_HOST_PREREQ`, `E_NOT_PREPARED`, `E_OFFLINE`, `E_ENGINE`, `E_UNIT`, `E_UNIT_CONFLICT`, `E_RECEIPT`, `E_FAILED` |
+| 1 | `E_DECL_EXISTS`, `E_ABORTED`, `E_TEMPLATE`, `E_FETCH`, `E_INPUT_STORE`, `E_PLUGIN` |
+| 1 | `E_STATE_EXISTS`, `E_STATE_SEED`, `E_STATE_CHECK`, `E_DATA_DIR` |
+| 2 | `E_CONTRACT`, `E_DECL`, `E_SUDO`, `E_SECRETS` |
+| 3 | `E_CHECK` |
+
+The table lists the kitchen codes in [slice-2 §2.18](plans/slice-2.md#218-codes-after-slice-2).
+`E_PLUGIN` is specified there but is **not emitted** in 0.1.0: see `template.plugin` and
+`E_CHECK`/`E_STATE_CHECK` for hook failures. The shipped CLI additionally reports
+`E_ENVIRONMENT_FILE` (exit 1) for an unsafe installed unit environment during activation;
+it is also an engine diagnostic. Use the exit status and code, not the message text, for automation.
+`E_STATE_EXISTS`, `E_STATE_SEED`, `E_STATE_CHECK` and `E_DATA_DIR` replace the slice-1 memory
+ownership, source, check and store errors respectively.
+
+## Install and update a friend's template
+
+After installing the verified Kitchen launcher and meeting the template's host prerequisites,
+run this as the account that will own the agent:
+
+```sh
+kitchen install --from example.org/team/my-template --dir "$HOME/my-agent"
+# Later, review and apply changes from the same template source:
+kitchen update --decl "$HOME/my-agent/agent.yaml" --plan-only --human
+kitchen update --decl "$HOME/my-agent/agent.yaml" --human
+```
+
+Install resolves the source like [new](#starting-from-a-template). Compare the
+displayed commit and SHA-256 of `template.yaml` with the author's published
+values before answering `y`. Even with an explicit commit, use only a source
+you trust: `plan` can run its pinned plugin. The installer writes a pinned
+starter `agent.yaml` before asking, but does not fetch pinned inputs, run
+template code or write a secrets file if you decline. `--dir` places this
+declaration (default: the working directory); it does not relocate the
+deployment home or root. Kitchen will not replace an existing `agent.yaml`
+on the `--from` form.
+
+Answer the ordinary questions in the terminal. For choices, use the up/down
+arrows and Return, or enter the option number; Return alone accepts a
+displayed default. Enter credentials **only** at
+the prompts marked `(hidden)`. The names come from `agent.secrets` and the
+terminal will not echo the value. Install needs both stdin and stderr to
+be terminals for questions; stdout can be redirected to a receipt file.
+Terminal sessions show framed steps, a busy marker during work and an
+outcome for each deployment step. Non-terminal output and `NO_COLOR`
+use plain text; a `NO_COLOR` terminal can still answer the questions.
+It publishes the answers and the private secrets file, then runs
+`fetch → plan → prepare → verify → start`. It stops at the first refusal;
+the receipt names `failed_step` and includes completed operation results
+under `steps`.
+
+**Resume.** Ctrl+C, EOF at a question or declining trust leaves the pinned
+starter and no partially entered secrets file. Answers still in the
+interview have not been committed. A later refusal normally leaves the
+completed declaration and private file. Fix the reason in the receipt
+and run its `kitchen install --decl /absolute/path/to/agent.yaml` hint.
+Resume uses the same commit and checks its digest again, not the source's
+current HEAD. If resume changes a YAML declaration, Kitchen warns on stderr
+before rewriting it as JSON; comments are not kept. Skipping an optional
+question keeps an existing value even if it fails that prompt's validation;
+Kitchen reports the prompt key and still checks the declaration itself.
+A valid existing secrets file is reused without asking for
+or replacing its contents; if it is an empty descriptor placeholder,
+supply the descriptor again. If a process was killed during publication,
+a private `.kitchen-secrets-*` staging directory may remain **inside** the
+secrets directory. Once you know no install is still using it, remove the
+exact stale directory privately; it may contain values.
+
+**Without a terminal.** Use an answers file containing a flat YAML or JSON
+mapping from prompt keys to non-secret **strings**, and take responsibility
+for the trust decision with `--yes`. Prefer an explicitly reviewed commit
+when skipping confirmation. Without `--commit`, Kitchen prints a trust-on-first-use
+warning and includes it in the receipt. If the terminal cannot be opened for
+input (for example, after `su`), log in as the agent account or use the
+unattended options. For the example block below, a YAML file might be:
+
+```yaml
+name: my-agent
+agent.model: small
+```
+
+```sh
+kitchen install --from example.org/team/my-template --commit "$reviewed_commit" \
+  --dir "$HOME/my-agent" --answers ./answers.yaml --yes \
+  --secrets-fd 5 5<"$HOME/private/provider-values.json"
+```
+
+Every required answer must be supplied explicitly in this mode, even if
+the template offers a default. An omitted optional question uses its
+default (or keeps the current accepted value on resume); unknown keys
+refuse. Supply the same required answers again when resuming with
+`--answers`. If a terminal cannot be reopened, `--yes` can also resume
+without an answers file when the edited declaration already satisfies the
+required questions and no hidden entry is needed. The descriptor uses the
+[existing secret JSON format](#secrets-and-live-mode)
+and is passed only to start; install writes `{}` as the operator file in
+this mode. Omit the descriptor when no secrets are declared or when
+reusing a valid populated operator file. A descriptor must not be a
+terminal and must be supplied again on retry.
+
+### Writing an install block
+
+Add this optional block to the **template**'s `template.yaml`, not to an
+instance or standalone declaration. Questions run in mapping order:
+
+```yaml
+install:
+  prompts:
+    name:
+      label: Agent name
+      help: Use a short lowercase name for the user unit.
+      default: my-agent
+      required: true
+      validation: {pattern: '^[a-z][a-z0-9-]{0,30}$'}
+    agent.model:
+      label: Model
+      default: small
+      choices: [small, large]
+      validation: {minLength: 3, maxLength: 12}
+      required: true
+```
+
+- Each key targets one existing instance slot: `name`, `agent.model`,
+  `git.name`, `git.email`, `home`, `inputs.dir`, `paths.base`,
+  `paths.unit_dir`, `paths.secrets_file`, `paths.data_dir`, `paths.state`,
+  a `settings.<parameter>` declared in the template, or a known `tools.<key>`.
+  Tool paths are explicitly entered by the operator, never author defaults,
+  choices or enums. `user` stays the effective account; `paths.root` derives
+  from the base and name. Pins, plugins, secrets, frozen agreements and
+  arbitrary declaration keys are not prompt targets.
+- `label` is required; `help` is optional. Both are single-line terminal
+  text. `required` defaults to false. `default` and `choices` values are
+  literal strings, not substitutions, commands or templates. If there is
+  no declared question, install still asks for a missing model (if there
+  is no template model) and missing Git identity for Git-backed state.
+- `validation` can add `enum` (an allowed list of strings), `minLength`
+  and/or `maxLength` (1–4096 UTF-16 code units), and `pattern`. The pattern
+  matches the whole string and supports simple ASCII atoms (including
+  `.` and character classes), optional `^`/`$` anchors, and at most one
+  variable repetition (`?`, `*`, `+`, `{n,m}`, `{n,}`); fixed repeats such
+  as `{2}` are also allowed. Groups, alternation, lookarounds and backreferences
+  are not supported. Defaults and choices must satisfy the target type
+  and added constraints. The block is closed; at most 64 prompts and 32
+  strings in each choices/enum list are allowed.
+- Paths must still pass the [closed schema and path layout](#closed-standalone-schema)
+  against the chosen home, and filesystem ancestors must be safe. Changing
+  name or home recomputes unchanged generated starter paths; explicitly
+  chosen paths are not automatically moved. For portable templates, prefer
+  Kitchen's layout defaults unless the operator needs to choose a path.
+- Declare credential **names** in the existing `agent.secrets` list.
+  Never include credential values in the template, prompt metadata or
+  answers file. There is no install-specific secret schema. The prompt
+  block is interview metadata, not a new engine field or a requirement
+  for manually running the individual operations.
+
+## Starting from a template
+
+`kitchen new my-agent --from example.org/team/my-template` fetches the chosen commit into a private bare Git
+scratch and reads and validates only its `template.yaml`. The source is a lowercase DNS host and path with
+no scheme, user or port, or a canonical absolute path to a trusted local repository owned by this account.
+With no `--commit`, Kitchen resolves `HEAD`: this is **trust on first use**. Compare the commit and
+`template.yaml` SHA-256 in the receipt (also shown with `--human`) with the author's published values
+**before** running `fetch` or `plan`; `plan` runs the pinned template plugin. An explicit commit avoids
+following `HEAD`, but does not by itself tell you who authored it.
+
+Run `new` in a real directory owned by your account. It writes only `agent.yaml` there (or the file named by
+`--out`, whose parent must already exist). Existing entries, including links, are left alone (`E_DECL_EXISTS`).
+It makes no store, deployment root or numbered receipt and runs no template plugin. The starter inherits all
+template pins without copying them, except that it freezes tracking CLI pins of the chosen binding. Edit the name, account/home paths as needed, `agent.model` if overriding
+the default, and `paths.secrets_file`. Git-backed state adds a Git identity block with an invalid email
+placeholder; replace it before `fetch` or `plan`. Then fetch and plan using the edited declaration.
+
+## Declarations and offline templates
+
+Use `schema: connectome.kitchen-agent/v1` in UTF-8 JSON or the strict YAML subset in **each** file.
+A leading byte order mark (BOM) is refused in both the caller declaration and the template. No anchors,
+aliases, tags, block scalars, duplicate keys, ambiguous scalars or credential-shaped strings.
+The standalone form combines the instance and template fields below, without `extends`.
+An instance has `extends: {source, commit, sha256}`: a host/path (no scheme) or canonical absolute local path,
+an exact Git object ID (40 or 64 lowercase hex digits), and the lowercase SHA-256 of the **bytes** of `template.yaml`.
+
+- Run `fetch` to populate the store. You can also stage verified objects manually for offline use: the manifest
+  belongs at `<inputs.dir>/objects/<extends.sha256>/template.yaml` (0400 or 0500, at most 1 MiB). Place the
+  template's recipe, optional seed, plugin and other pinned inputs in the same store by their own digests.
+  For an offline operation, a missing manifest is `E_INPUT_MISSING` at `extends`; a wrong digest or unsafe
+  object is `E_INPUT_DIGEST`. `new`, `install`, `fetch` and `update` are the operations that contact a template source.
+- Kitchen validates both documents before merging: strict syntax, credential scan and a closed schema for
+  each layer. Templates declare the available routes and own the recipe, stack pins and state
+  seeds. Instances own identity, paths, tools, input-store location, Git identity, settings,
+  frozen agreements and frozen CLI pins. `agent.model` selects a declared route;
+  `agent.binding` records the chosen route and can disambiguate an overlapping match.
+  Neither field lets an instance inject a provider or plugin. Settings select declared
+  parameters without changing their defaults. Templates cannot extend other templates.
+  The result goes through the same closed validator as a standalone declaration.
+- Receipts report `template: {source, commit, sha256, bytes_verified, commit_observed}` when a template
+  reference is checked. The digest verifies the bytes; `commit_observed: "fetch receipt <n>"` names an
+  observation of the exact source, commit and digest. `"not observed"` means there is no usable local observation
+  for that reference. It is not a refusal. Offline operations report the record; they do not recheck Git.
+  A standalone release reports `template: null`.
+
+### Declared model bindings
+
+A template can offer several provider routes. For example, replace the `agent` section of
+a template with this fragment (keep the shared `pins` and other template resources):
+
+```yaml
+agent:
+  model: example-sonnet
+  recipe: {input: recipe.json, sha256: "<64-hex digest>"}
+  model_bindings:
+    messages:
+      provider: anthropic
+      models: [example-sonnet, "example-opus-*"]
+      secrets: [ANTHROPIC_API_KEY]
+      params: {thinking: {type: enabled, budgetTokens: 1024}}
+    subscription:
+      provider: openai-codex
+      models: [example-codex]
+      secrets: []
+      agent_clis: {codex: {source: system}}
+    responses:
+      provider: openai-responses
+      models: [example-responses]
+      secrets: [OPENAI_API_KEY]
+      params: {reasoning: {effort: medium}}
+      switch_from: [messages]
+```
+
+The model IDs and recipe parameters here are illustrative; use exact IDs and fields
+your pinned Host supports.
+
+- Binding IDs are lowercase words matching `^[a-z][a-z0-9-]{0,31}$`. Each entry
+  declares a provider, a nonempty list of models and an explicit list of credential
+  slot names (possibly empty). Each matcher is either a **case-sensitive literal ID** or
+  a **literal nonempty prefix followed by one final `*`**. The star matches zero or
+  more characters within a valid model ID. There is no regex, substring or provider
+  inference; exact and prefix matches have equal priority. Multiple matching entries
+  require a choice in a TUI or `E_DECL` with the options. No match is `E_DECL` listing
+  the providers and matchers.
+- `install` first offers exact model IDs and, when there is a prefix, an option to
+  enter a model ID. It then uses only the selected route's credential slots and login
+  method. With `--answers`, use keys `agent.model` and (only if needed) `agent.binding`.
+  `new` offers the same choices on a TTY or takes `--model <id>`; without input it can
+  use a uniquely matched template default. It writes the model and binding to the
+  instance but does not collect credentials. An author-supplied `install.prompts.agent.model`
+  is for legacy templates only; the table supplies the explicit template's prompt.
+- A binding can set `params` (shallow replacements of fields on the recipe's `agent`
+  object, never its provider or model), optionally use a different `recipe` pin, and
+  append recipe pointer `bindings`. Keep provider-specific options out of a common
+  recipe unless all routes need them. Each binding may declare its own
+  `profile: {id, version}`, pinned `plugin` (including check and readback capabilities),
+  and `agent_clis.codex` (only for a local `openai-codex` subscription). In an explicit
+  table these last three fields belong to the entries, not the template top level.
+  An entry with no plugin does not fall back to another route's plugin.
+- A single-provider template without the table still works: the old route is the implicit
+  `legacy` binding, with the historical unrestricted model slot and unchanged file paths.
+  The explicit legacy `agent.auth: api-key` choice maps to `legacy-api-key` and
+  adds `OPENAI_API_KEY` to the template's own credential slots while skipping Codex
+  login and CLI provisioning. Without a table even `openai-codex` accepts any valid
+  model ID: Kitchen does not infer the provider or validate provider support from
+  the model string. New tables declare an `openai-responses` binding instead of using `agent.auth`.
+- The selected binding is stored in the resolved declaration, release policy, build
+  lock (`agent_binding`) and receipts. Other bindings' inputs, plugins and credential
+  slots are not activated. For an explicit binding `id`, the effective secrets file
+  is `<paths.secrets_file>.binding-<id>`; a local Codex login has a separate
+  `<paths.state>/codex-home-<id>`. A [binding adopted from a legacy deployment](#updating-a-running-agent)
+  keeps its legacy paths. State and DATA_DIR are not scoped by binding.
+  Existing standalone and legacy releases without a binding record can still be read.
+
+### Closed standalone schema
+
+A key marked `?` is optional. Map keys in angle brackets are user-defined, not literal keys. No additional
+keys are accepted. The resolved form after merging an instance and template must satisfy this same schema.
+
+| Key | Value |
+| --- | --- |
+| `schema` | Literal `connectome.kitchen-agent/v1` |
+| `name`, `user`, `home` | Agent name `^[a-z][a-z0-9-]{0,30}$`; account name `^[a-z_][a-z0-9_-]{0,31}$`; the effective account's home or a private subtree of it |
+| `paths` | `{base, root, unit_dir, secrets_file, data_dir?, state?}`; `root` must be exactly `base/<name>`. Defaults: `data_dir = <home>/.local/state/connectome/<name>`, `state = <home>/.local/share/connectome-state/<name>` |
+| `tools?` | `{systemctl?, loginctl?, git?, sudo?, python3?, env?, codex?}`; the last is an explicit Codex override, and the others default to `/usr/bin/<key>`. Use maintained system executables, not shell command strings |
+| `inputs` | `{dir}`: absolute store directory |
+| `git?` | `{name, email}`: plain Git identity, required if any resource is `git`. Otherwise it is unused |
+| `settings?`, `agreed?` | Map from declared parameter to value, and from declared state key to a SHA-256 digest, respectively |
+| `build?` | `{network?}`: `public` (default) or `none` (isolation policy, not a guarantee of an offline install) |
+| `profile?` | `{id, version}`: one profile, ID is a word and version a positive safe integer |
+| `parameters?` | `{<name>: {kind, default?}}`; name matches `^[a-z][a-z0-9_]{0,31}$`, kind is `word`, `text`, or `sha256`; default, when supplied, follows that kind |
+| `pins.node` | `{version, sha256}`: `24.14.0` and digest of the Node **executable** |
+| `pins.bun` | `{version, input, sha256, url?}` |
+| `pins.cook`, `pins.host` | `{commit, input, sha256, url?}` |
+| `pins.packages` | `{<key>: {name, version, input, sha256, commit?, url?}}`; distinct npm package names; required entry `agent-framework` names @animalabs/agent-framework; omitting `commit` pins the archive as an artifact, not as verified source provenance |
+| `agent_clis?` | An optional `codex` policy for a local Codex subscription; see [Agent CLIs](#agent-clis-and-codex-login). A standalone declaration uses exact pins. |
+| `agent` | `{provider, model, recipe, secrets?, bindings?, params?, binding?, auth?, legacy_storage?}`; resolved `auth: api-key` records the explicit Codex-template alternative; provider/model are words, recipe is `{input, sha256, url?}`, secrets is a list of distinct logical names, bindings is a list of `{at, value}` |
+| `state?` | `{<key>: {kind: git, seed, frozen?}}` or `{<key>: {kind: empty, frozen?}}`, mixed kinds allowed. Seed is `{input, sha256, commit, url?}`. A resource lives at `<paths.state>/<key>` |
+| `externals?` | `{<server>: {command, script?, sha256, commit, data?}}`; absolute command/script paths, digest of the script (or command if no script). `data` names a declared state resource and is required without `script`. |
+| `plugin?` | `{input, sha256, url?, config?, capabilities, readback?, milestone?}`; see [Pinned plugins](#pinned-plugins) |
+
+- All declaration paths are canonical absolute paths (characters `[A-Za-z0-9_./@+-]`, no trailing slash,
+  dot components or redundant separators). `base`, `unit_dir`, `data_dir`, `state`, `inputs.dir` and
+  the secrets-file directory must be strictly inside `home` and pairwise disjoint. The root and state
+  resources are direct children of their respective parents.
+- A word matches `^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$`. Runtime/package versions are exact
+  `x.y.z` versions (no leading zeroes, tags or ranges); commits are 40 lowercase hex, not all zero;
+  SHA-256 digests are 64 lowercase hex, not prefixed.
+- An `input` is a relative path of 1–8 slash-separated components matching
+  `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$` each, at most 512 bytes. No empty, dot, dot-dot or `.git`
+  components. A pin's optional `url` is an HTTPS URL with lowercase DNS host and nonempty path,
+  no port, user, query, fragment or IP literal. An HTTPS template `source` has no scheme and a
+  stricter path of 1–8 components of 1–100 characters, using the same component character set.
+- State keys match `^[a-z][a-z0-9-]{0,31}$`. Reserved: `data_dir`, `kitchen`, `builds`, `state`,
+  `current`, `inputs`, `tmp`, `codex-home` and the prefix `codex-home-`. A frozen entry is a relative path or a prefix ending in `/`.
+  At most 64; no duplicates or overlaps. Origin markers and Git internals are not frozen state.
+- An instance must supply `extends`, `name`, `user`, `home`, `paths` and `inputs`. A template must
+  supply `pins`, `agent.recipe` and either `agent.model_bindings` or legacy `agent.provider`; either layer can omit `agent.model`
+  but the combined declaration must supply one. `pins.host_packages`, `pins.okfy`, `agent.mode`,
+  `memory` and `plugin.builtin` are not accepted.
+
+### Hand-written standalone declaration
+
+This example is complete for a plain mock agent with no state seed, dependencies beyond its framework pin,
+or secrets. The paths, commits and digests are illustrative, **not** downloadable artifacts: replace them with
+your account and the exact pins for your own runtime stack before using it. Supply the pinned files through
+the [store](#read-only-input-store) or stage them and run `fetch`.
+
+```yaml
+# Standalone declaration (hand-written)
+schema: connectome.kitchen-agent/v1
+name: desk-agent
+user: alex
+home: /var/lib/desk-agent
+paths:
+  base: /var/lib/desk-agent/.local/share/connectome
+  root: /var/lib/desk-agent/.local/share/connectome/desk-agent
+  unit_dir: /var/lib/desk-agent/.config/systemd/user
+  secrets_file: /var/lib/desk-agent/.config/connectome-secrets/desk-agent.json
+inputs:
+  dir: /var/lib/desk-agent/kitchen-inputs
+build:
+  network: public
+pins:
+  node: {version: 24.14.0, sha256: "1111111111111111111111111111111111111111111111111111111111111111"}
+  bun: {version: 1.4.4, input: bun, sha256: "2222222222222222222222222222222222222222222222222222222222222222"}
+  cook:
+    commit: "3333333333333333333333333333333333333333"
+    input: cook.bundle
+    sha256: "3333333333333333333333333333333333333333333333333333333333333333"
+  host:
+    commit: "4444444444444444444444444444444444444444"
+    input: host.bundle
+    sha256: "4444444444444444444444444444444444444444444444444444444444444444"
+  packages:
+    agent-framework:
+      name: "@animalabs/agent-framework"
+      version: 0.34.0
+      commit: "5555555555555555555555555555555555555555"
+      input: agent-framework.tgz
+      sha256: "5555555555555555555555555555555555555555555555555555555555555555"
+agent:
+  provider: mock
+  model: mock
+  recipe: {input: recipe.json, sha256: "6666666666666666666666666666666666666666666666666666666666666666"}
+```
+
+For this route, use a plain Host recipe with `agent.provider` and `agent.model` absent or null;
+`mock` declares no secrets and makes no model call. When you add Git-backed state, an external,
+and the shipped plugin, also supply their respective bytes and recipe bindings.
+
+Here is the state/plugin part of a standalone bundle-memory declaration (replace the illustrative values):
+
+```yaml
+state:
+  pack:
+    kind: git
+    seed: {input: bundles/seed.bundle, commit: <40-hex>, sha256: <64-hex>}
+    frozen: [protocols/]
+  spare: {kind: empty}
+git: {name: Example Agent, email: agent@example.invalid}
+externals:
+  memory: {data: pack, command: /opt/okfy/venv/bin/okfy-mcp, sha256: <64-hex>, commit: <40-hex>}
+plugin:
+  input: bundle-memory.mjs
+  sha256: <64-hex>
+  capabilities: [check, state]
+  readback: [pack, data_dir]
+```
+
+Use `dist/plugins/bundle-memory.mjs` from `npm run build`. Place its bytes at
+`${inputs.dir}/objects/<sha256>/bundle-memory.mjs` and pin that digest. The plugin selects the Git pack
+from `externals.memory.data` (`config.pack` names the matching copied resource if its key is not `pack`).
+It checks the recipe's `extensions["bundle-memory"].config.dnaSha256` and requires
+`bundlePath` to match the positional pack argument in `["serve", <pack path>]`.
+Keep `mcpServers.memory.source: {external: true}` and use a root-maintained executable that implements
+legacy stdio. Host's bundle-memory tool isolation requires this exact invocation, not an interpreter with a script arg.
+The generic launcher check reports **launcher verified, external server commit expected but not verified**
+when the launcher hash matches; the template author must supply a pinned OKFy runtime (see [Known limits](#known-limits-in-010)).
+`plugin: {builtin: ...}` is no longer accepted; deploy with a pinned plugin.
+A plain agent may omit `state`, `git`, `externals`, and `plugin`; it does not use a bundle-memory recipe.
+
+### Effective recipe and externals
+
+The pinned recipe is strict JSON. Leave `agent.provider` and `agent.model` absent or `null`: kitchen fills both
+from the declaration. In `agent.bindings`, each other `{at, value}` sets one existing JSON `null` slot at the
+JSON pointer `at` (including array indices). A missing, non-null, or duplicate slot is `E_RECIPE`. Sources are
+`name`, `agent.provider`, `agent.model`, `paths.data_dir`, a declared `state.<key>` (its path),
+`externals.<name>.command`, `externals.<name>.script`, or `parameters.<name>`.
+For example, `{at: /extensions/bundle-memory/config/bundlePath, value: state.pack}` can bind the pack.
+Each declared parameter needs a setting in `settings` or a default, of kind `word`, `text` (up to 1024 printable
+ASCII characters), or `sha256` (64 lowercase hex). Settings take precedence. Neither parameters nor the effective
+recipe may hold credentials; interpolation placeholders and credential-named environment bindings are refused.
+
+Each named external server has an exact `source: {external: true}` block in the recipe, its pinned `command`,
+and no `url`. Both forms require root ownership and no group/other write permission on the launcher and
+its resolved ancestry:
+
+- With `script`, the pinned non-executable script must be `args[0]`, and `sha256` pins that file.
+  An optional `data` resource must appear once, as a plain positional argument to a supported interpreter.
+- Without `script`, `sha256` pins the regular executable itself. The only supported argv is
+  `["serve", <absolute path to declared data>]` over legacy stdio, with no recipe environment overrides.
+  The engine binds that invocation and executable digest to the private 0700 state directory.
+  The standalone Cook adapter identity (`/4`) removes Cook's build-only `sourceMeta` from that
+  server's installed recipe entry after checking the recorded output and invocation. The input
+  recipe is not changed. The engine and local start guard recheck the installed invocation;
+  requests without a standalone launcher retain their existing adapter identity (`/3`).
+
+Checks are `host.external.<name>`, `external.<name>.launcher` for the digest, and
+`external.<name>.engine` for the engine path rules. A receipt's `externals.<name>` reports
+`command`, `script` (only for interpreter/script declarations), `commit`, `launcher_verified`,
+`commit_verified: false` and the corresponding wording:
+**launcher verified, external server commit expected but not verified**.
+
+## Read-only input store
+
+Populate `<inputs.dir>/objects/<sha256>/<basename of input>` out of band. Files must be regular, owned by the
+account, single-linked and mode 0400 or 0500 (Bun must be 0500); object directories must be real directories of
+the account; their ancestors cannot be group- or other-writable. Readers open files with `O_NOFOLLOW` and hash the descriptor before treating them as inputs.
+`E_INPUT_MISSING` means an object is missing; `E_INPUT_DIGEST` means it has the wrong form or bytes.
+Offline readers take no store lock and do not read `SHA256SUMS`, `staged/`, or name-addressed slice-1 files.
+The engine still receives archive paths and rechecks the digests its request carries.
+
+### Fetch
+
+`kitchen fetch --decl /absolute/agent.yaml` verifies and imports the pinned inputs. It does not prepare or run
+a build, install host packages, or activate a unit. Create the parent of `inputs.dir` first; the store itself can
+be absent. Store ancestors must be real directories of the account or root, not group/other-writable.
+
+- For an instance, Git fetches the exact commit into a private bare repository, with no checkout or caller Git
+  configuration. A local source is trusted operator configuration: use a real Git directory owned by the account,
+  not group/other-writable. Otherwise Git uses HTTPS, without redirects or interactive credentials. If a shallow
+  fetch of the commit fails, Kitchen tries the advertised branches and tags and still requires the exact commit.
+  It checks the manifest's digest before parsing it. Every pin with no `url` names a regular blob at its
+  `input` path in that commit. Even with a complete cache, Git must supply the manifest and resolve those entries.
+- An absent pin with a `url` uses HTTPS with the system trust store. Downloads follow at most five HTTPS
+  redirects, without URL credentials; redirects may have a query. Fetch refuses inherited `NODE_OPTIONS`,
+  `NODE_EXTRA_CA_CERTS`, or `NODE_USE_ENV_PROXY` at entry: these can affect Node before its environment is
+  scrubbed. It does not use caller CA-file, proxy or Git configuration overrides.
+- Downloads allow 15 seconds for DNS, TCP and TLS setup, then 120 seconds without socket activity while waiting
+  for headers or body bytes. Git fetch, HEAD lookup and blob reads allow 120 seconds without stdout or stderr
+  progress (including the initial wait). Neither has a total transfer deadline. During a streaming Git
+  call, kitchen forwards SIGINT or SIGTERM to the whole Git process group, force-stops lingering helpers,
+  removes its private Git scratch, and exits 130 or 143 without retrying Git.
+- A standalone pin with no `url` can be copied from `<inputs.dir>/staged/<input>`. Hand-stage a regular file of
+  the same account; Kitchen never changes it. Move old name-addressed inputs here, keeping their declared
+  relative paths. Missing pins with no source are reported together (`E_INPUT_MISSING`).
+- Inputs are limited to 1 GiB, the template to 1 MiB, and the parsed recipe to 8 MiB. Kitchen verifies the
+  pinned digest on the opened descriptor and checks content for the declared role, even on cache hits.
+  In particular, a pinned recipe must be strict JSON without credential-shaped content, credential bindings
+  or interpolation. The effective-recipe checks run separately at `plan`. Git failures are `E_TEMPLATE`;
+  download failures are `E_FETCH`; wrong bytes are `E_INPUT_DIGEST`; unsafe store layout, changed inodes and
+  conflicting observation records are `E_INPUT_STORE`.
+- The store is locked across checking, staging, publishing and final confirmation. A failed digest or role
+  check publishes no object, index or observation—even on the last input. With an existing store, a failure
+  or crash during publication can leave complete, verified objects and an old index; rerun `fetch` to
+  regenerate it. The first use of a manually staged store creates any missing lock or staging metadata.
+  With an absent store, one no-replace rename publishes the full store. Concurrent creators
+  leave each other alone; the loser discards only its own files and retries on the published store.
+- `SHA256SUMS` lists all stored objects, including pins of earlier releases. It is a derived index, not authority.
+  Run `(cd /absolute/inputs && sha256sum -c SHA256SUMS)` for an independent check. Fetch never replaces
+  existing objects; two versions of the same basename can coexist at different digests.
+- The first successful observation writes an immutable 0400 record under `<root>/kitchen/observed/` with the
+  source, commit, manifest digest, resolved blob IDs and numbered fetch receipt. If interrupted between recording
+  the observation and finishing its receipt, the numbered receipt is an observation checkpoint, not a completed
+  fetch. Re-fetching equal pins leaves the index and observation unchanged, reports `reobserved: true` for the
+  template, and keeps only a new numbered receipt if there are no other changes.
+- Fetch cleans stale scratch inside a published store's `.tmp/` under its lock. It never enters or removes a
+  sibling named `.<store-basename>.kitchen-new-*`. Such paths are listed under `scratch_not_owned` and might
+  belong to another writer, a crashed run, or the operator. After confirming no fetch is running and that a
+  sibling is an abandoned fetch directory, the operator may remove it. Do not edit or replace the store and
+  its ancestors while fetching; the inode checks detect accidental replacements, not a hostile writer of the
+  same account.
+
+## State ownership and prepare
+
+`prepare` preflights **every** declared resource (`<paths.state>/<key>`) and the implicit `data_dir`, checks
+all of the inputs, the effective recipe, host prerequisites, the engine's path preflight, and the secrets file
+before writing. A missing secrets file is allowed and made later as `{}`, 0600 in an account-owned 0700 directory.
+A state target is either absent or already kitchen's. An empty directory or dangling link is occupied, too:
+`E_STATE_EXISTS`. Even a safe empty `data_dir` is not adopted. An existing target must match the marker's path,
+device and inode and its nonce file. Markers live at `<root>/kitchen/state/<key>.json` (0400), including
+`data_dir.json`. A new `empty` or `data_dir` is 0700 and empty apart from its 0400 `.kitchen-origin` file.
+For a Git resource the nonce is in `.git/kitchen-origin`. Kitchen initializes a private Git work tree from its
+verified seed bundle, checks out the pinned commit on `main`, removes the temporary seed refs, compacts it,
+sets only its local identity and checks its HEAD, repository root, modes and Git configuration. Seed failures
+are `E_STATE_SEED`; failed generic or template checks are `E_STATE_CHECK`. Kitchen never reseeds or repairs an
+existing target.
+
+1. A per-target pending journal precedes each private 0700 scratch beside the target. The scratch's private
+   wrapper has a nonce; the initialized payload inside it is what gets published.
+2. Kitchen takes a value-free inventory as soon as it initializes and checks each scratch. The prepare-phase template check
+   runs once with a single view: fresh targets use scratch paths, existing targets use live paths. A red check
+   removes the scratches and publishes no resource.
+3. Kitchen compares each inventory immediately after the check returns and again before writing the marker.
+   The marker is written exclusively; then the payload is published using kernel `RENAME_NOREPLACE` via
+   `tools.python3` (no replace fallback). The target's inventory, including its device/inode, must still match
+   the initial inventory. Changing bytes **or mode** fails the check. A change detected after rename is reported
+   as a publication with a red `state.<key>.content`. Do not race prepare: these checks detect, not prevent,
+   interference by another process of the same account.
+4. If the kernel reports a collision, kitchen leaves the other entry untouched, removes only its own scratch
+   and marker, and reports what it already published. After moving the collision out of the way, rerun `prepare`.
+   Crash recovery removes only a scratch that the journal **and** the wrapper's nonce prove; it clears a matching
+   marker for an absent target only when the journal also proves the marker. Unproved scratch is left alone.
+   A journal over a published target is cleared only when the initial inventory still matches; otherwise
+   `verify` and `prepare` remain red. Inspect and recover the resource rather than deleting marker files to
+   bypass the check.
+
+**Frozen files.** On publication the marker binds the sorted list and a digest of the seed under that list.
+A trailing slash selects a directory prefix; a name without it selects a regular file. The manifest hashes
+relative paths, permission bits, sizes and contents under the `connectome.kitchen-frozen/v1` domain. Missing
+entries, links (also in ancestor components), special files and hard-linked files are red. Each frozen regular
+file must be owned by the account and on the resource's device.
+
+If the operator edits frozen bytes before first start, `verify` prints the disk and agreed digests; set
+`agreed.<key>` to the intended digest. Without `agreed`, the marker's seed digest applies only to its original
+list. A changed list without an explicit agreement reports both lists and the current digest. Mutable paths
+are not bound by the frozen manifest. Run `prepare` again to make a build for the changed agreement.
+Even after first start, `prepare` can make that candidate, but the unit still checks the agreement of its
+deployed release. Follow [Start, rotation and upgrades](#start-rotation-and-upgrades) to activate a different agreement.
+
+## Release records
+
+`plan` names the build without writing. The engine hashes canonical JSON containing its normalized spec, the cook
+identity words, and a digest of the release policy. The canonical policy includes the resolved declaration, effective
+recipe and pinned plugin digests, selected model binding, profile, frozen choices and template provenance (`source`, `commit`, `sha256`).
+Provenance gives a templated release a different policy and build ID even if its effective configuration is
+identical to a standalone declaration. Standalone template provenance is null; so is the
+plugin digest when the plugin is absent. Receipts include `profile: {id, version, sha256}` (id and version are null when not declared);
+the profile digest covers the stack pins and external commands, scripts and digests, not mirror URLs, input
+filenames or the network choice.
+
+`prepare` publishes the effective recipe as `<root>/kitchen/recipes/<sha256>.json` (0400) and the release as
+`<root>/kitchen/releases/<request_id>/` (0700), containing `policy.json`, `binding.json`, `plugin.mjs` if pinned,
+and the verified original `template.yaml` for instances (all 0400). The binding
+records the request id, the policy digest and the exact cook identity words. The effective recipe, release record
+and unit locator are written in private scratch and published without replacement; identical records are reused.
+A conflicting recipe or release record is `E_STATE_EXISTS` and is checked before state publication. The engine's
+`deployment.json` is still exactly `{config,pins}`: policy is an internal engine option on both naming routes,
+not a key passed to cook. No release files are written into the build. The unit's `current` link is the only
+selector for the deployed policy; preparing a candidate does not change it. Request identity and effective recipe
+bytes match at the same logical input paths; this is not a claim of byte-reproducible build trees.
+
+## Pinned plugins
+
+A standalone declaration or template can pin one ESM source file in the object store. For example:
+
+```yaml
+plugin:
+  input: hooks/example.mjs
+  sha256: <64-hex>
+  capabilities: [check, state, milestone]
+  readback: [data_dir]
+  milestone: reviewed
+```
+
+`capabilities` is a nonempty subset of `check`, `state`, `milestone` and
+`switch_preflight`; omit `plugin` if none apply. The last is used only for
+[stopped binding switches](#switching-a-running-agents-binding). A state or milestone
+hook needs a nonempty list of declared resource keys or `data_dir` in `readback`. A milestone hook also
+needs a name. Optional `config` is a data mapping, not a place for credentials or live state paths.
+
+- **A plugin is trusted code.** It runs as the agent's account, with that account's rights to read and write files,
+  open sockets and start processes. Pinning makes sure kitchen runs the bytes the template's author published. It
+  says nothing about what those bytes do.
+- **The out-of-process runner** isolates crashes and the protocol: a plugin's failure, hang or garbage output
+  becomes a red check and cannot corrupt kitchen's state or receipt. **It is not a security sandbox.**
+- **Dependencies are trusted too.** A plugin may load modules of the prepared build (`build_app`). Those modules are
+  trusted code of the same rank: pinned by cook's lock, installed by the pinned cook when the build was prepared,
+  and protected by account-only permissions. Before a readback hook runs, kitchen checks that `build_app` and its
+  ancestors up to the build are directories of this account, not group/other-writable, and that `current` names a
+  prepared build. Kitchen does **not** re-hash `node_modules` before readback, and the docs say so.
+- **Writes.** All hooks are specified to write nothing. `switch_preflight` uses the read-only
+  Node permission mode described below. The other hooks run with the account's ordinary rights.
+  The conformance suite (§4, 2e) checks that for the shipped plugin, with value-free inventories of every path a
+  hook is given, before and after. That is evidence about this plugin, not isolation.
+
+Kitchen reads at most 8 MiB of source and verifies the opened bytes. `plan`, `prepare` and `verify` use the
+pinned object; `verify --local` and stopped readback use `kitchen/releases/<request-id>/plugin.mjs`, published
+with the release policy and checked against it. A different plugin pin changes the request ID. A candidate
+release never selects the local check or readback plugin.
+
+Kitchen checks the running executable against `pins.node`, then starts it via `process.execPath`
+with a fixed loader under `/` and exactly `PATH=/usr/bin:/bin`
+and `LC_ALL=C` plus `HOME=<private scratch>` for readback hooks. The loader reads a length-prefixed request
+and the module bytes from its own stdin pipe; it does not inherit the caller's fd 0 or create a request file.
+The module is imported from a `data:` URL, so relative imports and bare imports are not supported. The hook
+must return one result. Do not log to stdout; stderr is discarded. The process is limited to 120 seconds and
+1 MiB of stdout.
+
+See [the v1 request and result schema](plans/slice-2.md#29-plugin-protocol-connectomekitchen-pluginv1). Results
+are closed, strict JSON with bounded checks and scalar fields. Check names are prefixed with `template.` and
+details with `template:`. A failed protocol reports only a fixed reason on `template.plugin` (for example
+`digest`, `timeout`, or `schema`), never the plugin's output. `node_pin` means the running executable's version or digest does not
+match `pins.node`; the hook was not started. Verify exits 0 if green and 3 for any red check.
+A red prepare hook gives `E_STATE_CHECK` before publishing any of the staged state. Its request maps new
+resources to private scratches and names them in `fresh`. On a stack digest change, `start` also calls the
+target plugin with `phase: upgrade` and the deployed and target profiles in `transition`. It requires an
+affirmative `compatibility` result naming both requested digests and a basis, with no red checks.
+
+## Retiring a deployed unit
+
+Run `kitchen remove --decl /absolute/path/to/agent.yaml` as the deploying account. This does not need the
+template object, cook, a secret value, or network access. The declaration selects the user unit and
+deployment paths; the deployed release and the engine's ownership manifest establish which files are
+managed. A normally retired deployment reports `classification: deployed`, `confirmed: true`.
+Running `remove` on a unit already absent is a no-op (`classification: absent`, `changed: false`, exit 0).
+
+Kitchen holds both the kitchen and deployment locks. Before its first stop it checks all unit artifacts and
+the manager's loaded fragment and drop-ins, then fsyncs a private `<root>/kitchen/retire.json`. It only
+stops an owned, active or activating invocation. After confirming inactivity, it removes the unit link,
+enablement links, engine drop-in and `current`; it reloads and confirms that the manager shows
+no fragment **of this deployment** and a positively stopped unit. This includes an inactive,
+lower-priority same-name fragment that was uncovered by the reload. Only then does it remove its local-check drop-in, ownership record and locator. The unit's `.d` directory is
+removed only if empty. Unrelated unit files are never retired.
+
+After an interruption, rerun the same `remove` (`classification: partial`). It uses the journal even if
+`current` and the unit link are gone. Before the stopped checkpoint, any new stop still needs the exact
+proved fragment and drop-in set, no pending reload, and the same `InvocationID` and `MainPID`. After that
+checkpoint, if someone started the unit, kitchen refuses instead of sending another stop. Kitchen never
+reloads to authorize a stop. Foreign bytes, targets or file kinds cause `E_UNIT_CONFLICT`; there is no
+automatic adoption or replacement. On a late refusal, inspect `changes` and `remaining` along with the
+manager and `retire.json` / `retire-step`. An incomplete initial journal is never
+overwritten or replayed: the receipt names it and the checkpoint. Only after verifying
+that it is a torn initial write and that no retirement effects occurred, move it aside
+and retry `kitchen remove`; otherwise restore the verified journal before retrying. If the manager
+cannot confirm retirement (`E_UNIT`), the journal, local check and locator stay for inspection and retry. Do not edit the unit or start it during retirement;
+kitchen's locks do not serialize external service-manager operations. If you manually deleted the deployment
+without reconciling the engine manifest, `remove` can report it absent without repairing those stale records.
+
+The receipt lists the retained locations: builds, engine state (only unit ownership rows change), runtime
+data and state resources, the operator's secrets file, input store and cook checkout. For an instance whose
+template is not read, the state and cook locations are their parent directories. **The retired build's private
+`secrets.env` is kept** with the build. To discard it after confirmed retirement, run
+`rm -- /absolute/path/to/the/retired/build/secrets.env` as its owner. A subsequent `start` of the same prepared
+release uses that retained build as a first start; there is no need to rebuild it.
+
+## Readback sections
+
+- `readback.config`: `ok` or `red`, deployed request ID, policy, profile, effective recipe digest, template
+  provenance, pins and lock facts, and the caller's independently computed release ID and match. An edited
+  caller that names another release reports `matches_deployed: false`. If the caller cannot be resolved (for
+  example, the template is gone from the input store), both caller fields are null and a reason is reported.
+  The deployed checks still use the archived template and policy.
+- `readback.running`: `running`, `stopped` or `other`, with manager properties and local-check uptake.
+- `readback.state`: `ok` or `red` on the checks, `failed` on invalid copy/result, `not_read` when the
+  manager has not positively confirmed a stop, or `unsupported` when undeclared. Kitchen reports ownership
+  metadata even when it cannot open any live resource files. For requested copies it also checks the origin
+  and frozen digest; plugin values go under `state.template`.
+- `readback.milestone`: `observed` means a verified stopped snapshot holds the record, not that live state
+  changed or that notes or recall worked. A readable snapshot without a record is `not_observed`. Unreadable
+  or unverifiable evidence is `unknown` (including stale, malformed, wrong-release and wrong-resource records).
+  Like state, it is `unsupported` if undeclared and otherwise `not_read` when there is no positive stop.
+  The evidence names the first declared readback resource, its copy inventory digest, the deployed release
+  and the record, if any. Both readback hooks receive all declared copies and their digests;
+  the milestone request's `resource` explicitly selects the entry the hook must use for the record.
+
+A stopped unit is inactive or failed, with a dead or failed substate and MainPID 0, before and after copying.
+A running unit's live resource files are not opened. Missing or ambiguous manager status is red. Copies
+preserve modes, are verified against the live inventory, and are rechecked after every hook. A bad copy,
+changed copy, or invalid protocol is red; a valid `unknown` answer is not. Readback exits 0 when every
+performed check is green, regardless of `unsupported`, `not_read`, `not_observed` or a valid `unknown`.
+Bundle-memory's `state` checks use verified copies of the pack and `data_dir`. Its diagnostic reads
+the pack's DNA and policy, and parses framed session logs without opening the Chronicle store. Boundary fields
+describe logged updates, not a reconstructed current branch or a verified Review milestone. The diagnostic
+reads the known v1 framing with bounded readahead and no total log size cutoff. A state frame over 16 MiB or
+a session with more than 65,536 logged Review slots yields a green `inspection_budget` diagnostic with no
+template values. An oversized frame leaves uncertain only the semantic validity of Review heads in that
+session at or before the last oversized frame; that frame could have superseded them. Later damaged heads
+are still red. At the slot limit, new slots are not retained or checked for head validity; existing slots
+still are. Framing, state-encoding tags and checksums are checked throughout, even for skipped frames.
+Unreadable logs, detected damage, and unsupported formats are red rather than repaired. The existing
+version-3 boundary record does not bind to a kitchen release, so the shipped plugin does **not** declare
+`milestone`: it reports `unsupported`, never `observed` from those diagnostics.
+
+## Operations
+
+| Op | Effect |
+| --- | --- |
+| `new` | Pin a template in an instance; writes only the declaration. |
+| `fetch` | Verify and publish inputs and provenance, not a build. |
+| `plan` | Read-only: hashes every declared object, checks recipe, host and state ownership, runs declared template checks, and names the build. The engine's plan is deferred until a secrets file exists. |
+| `prepare` | Transaction above, then cook checkout, private secrets file and engine `apply` with `phase: prepare`. No unit start. |
+| `verify` | Read-only: input and recipe checks, host prerequisites and linger, engine build and current pointer, generic state and frozen checks, secrets-file names and permissions, declared template checks, local-check uptake once deployed, and network provenance. |
+| `verify --local` | Read-only and no input store or engine call. Proves the release binding from the current build's spec and checks the archived template digest, then checks its effective recipe digest, local state, frozen digests, externals, the operator secrets file and the installed `secrets.env` (names only), and declared checks from the deployed plugin copy. Runs before the Host on every service start. |
+| `start` | Binds one opened secrets source before the lock, runs verification under the lock, activates the prepared build (first start, same release or upgrade), never cooking. Gates every start on the blocking local check. |
+| `readback` | Reports the deployed release, unit state, and declared readback hooks, which see verified copies only while the unit is positively stopped. Caller input failures explain why its release ID is unavailable; they do not stand in for facts about the deployment. |
+| `login` | Bind or renew a stopped agent's private Codex subscription login. |
+| `remove` | Retire managed unit artifacts; keep builds, secrets and state. |
+| `version` | Print the CLI version and contract, with no declaration or writes. |
+
+**Policy and Memory type** are read twice, and both must pass: the Host preflight's own text rules, unchanged, and the
+same fields as structured data with exact membership. Each top-level frontmatter line must be a plain `key:`, a field
+read may appear once, and its block must be in the strict YAML subset of the declaration reader (no anchors, aliases,
+tags, block scalars, ambiguous scalars or duplicate keys); else the check is red as ambiguous. Then `write_policy` is
+the string `proposals`, `direct.prefixes` is a list of strings with the members `core/` and `notes/` (`archive-core/`
+is not one), there is no `direct.types`, and `types` in `meta/extraction-plan.md` is a list of strings with the member
+`Memory` (`NotMemory` is not one). Extra members and other keys are allowed.
+
+**DNA.** A pack with no `dna/` entry fails on the Host's own `lstat` (`ENOENT`), as the Host does; the other refusals
+carry the Host's codes (`link`, `layout`, `empty`). The receipt words are kitchen's closed ones: the Host's messages
+quote file names from the pack.
+
+**Git identity.** `git.name` and `git.email` are required fields of the declaration, with no
+default for Git state; a missing one is `E_DECL` (exit 2) before anything is read beyond the declaration. `prepare` writes them into
+the NEW work tree's own `.git/config` only. The account's `~/.gitconfig`, the system configuration and the environment are
+never touched, and an existing pack's configuration is never written. The check mirrors the Host's `checkEffectiveOkfyGitIdentity`. The environment is the unit's
+(HOME, USER, LOGNAME, the manager's PATH, XDG_RUNTIME_DIR), filtered as `composeMcplChildEnv`, then agent-framework's
+child allowlist, then OKFy's `git_env()`. Git is the one OKFy would run: `git` resolved in that environment's `PATH`
+(absolute entries only; the Host's `runGitIdentVar` spawns plain `git`), not `tools.git`; none there is red. The check
+is then `git -c user.useConfigOnly=true var GIT_COMMITTER_IDENT`, and the same for `GIT_AUTHOR_IDENT`, and both must be
+exactly the declared `git.name <git.email>`. Another identity is red (it is not reported, and not repaired).
+
+**The local check of every start.** `start` installs kitchen's own drop-in beside the engine's,
+`<unit_dir>/<unit>.d/50-kitchen-local-check.conf`:
+
+```
+[Service]
+ExecStartPre=<env> -i HOME=<home> USER=<user> LOGNAME=<user> PATH=/usr/bin:/bin LC_ALL=C <node> <installed-kitchen.mjs> verify --local --locator <root>/kitchen/unit-locator
+```
+
+`unit-locator` is a private 0400 record of the root, account id, agent and unit, published from private scratch with no replacement by
+`start`. It is constant across releases. The local check reads it, follows `current` to a prepared build and
+recomputes the request id from that build's strict `deployment.json` and the adjacent release binding. Any
+binding, policy or spec mismatch is red (`unit.release`) before any other check.
+The deployed declaration's home must be the effective account home or below it.
+Changing the caller's inherited `HOME` does not select a different account home. A recipe mismatch is red
+(`recipe`). The unit reads neither the caller's declaration nor the input store. On **every** start (including
+boot, restart on failure or an operator's restart), a red check stops the unit before the Host. There is no build,
+engine plan or Review in the local check. The drop-in is not an engine-managed artifact.
+
+Kitchen's engine runner only admits its own guard invocation, its exact adapter
+argv during prepare, or the health argv declared by the validated lock of the
+build used as the child's working directory. If a running release is restored,
+its own lock supplies the expected health command. The guard has five modes:
+read-only; restart-only (`start`); first start and stopped upgrade (also allow
+start and stop of this unit); and remove (reload and stop of this unit, but no
+start or restart). Its argv does not enter the release identity. The bundle's
+reserved first arguments `--spec` and `__guard` select internal subprocess
+protocols, not receipt-producing kitchen operations.
+
+*Taken up, not just written.* Bytes on disk do not change what systemd runs: the manager keeps the definition it loaded
+until a `daemon-reload`. So the local check counts as installed only when the manager confirms it, read through the
+guard's read-only `show`: the drop-in is among the unit's `DropInPaths`; the unit's effective `ExecStartPre` holds
+kitchen's command as a **blocking** command, that is a record with `path=<env>`, the full command above in `argv[]=`, and `ignore_errors=no` (the same argv with `ignore_errors=yes`, an
+`ExecStartPre=-...` line of a later drop-in, does not count: its failure would not stop the start; nor does anything
+an empty `ExecStartPre=` of a later drop-in has reset); and `NeedDaemonReload=no`. Kitchen reads the property as
+such records, whitespace around braces and `;` not significant; a value it cannot read so (a brace or `;` inside a
+command line, a field without `=`, no `path`, `argv[]` or `ignore_errors`) is not counted as taken up: fail closed. `verify` and `readback` report `unit.local_check` red until then; `start` asks for the reload
+whenever the check is not taken up (so a reload that failed, or one interrupted after the files were written, is asked
+for again) and never lets the unit start, by kitchen or by the engine, before the manager shows it.
+The blocking check is exercised against a stand-in manager; real-manager restart and reboot evidence is pending.
+
+*Kitchen's, and nobody else's.* The drop-in path is claimed with an ownership record,
+`<root>/kitchen/local-check.json`: the digests of the bodies kitchen published there, the next one written before it is
+published. Writing the record is an effect of `start` and is listed in its `changes` (`ownership record <path>`) the
+moment it is written, even if publication fails. A first claim (nothing at the path) is published with a
+no-replace rename. A file with exactly the body kitchen would write is recorded as kitchen's, including on
+a running unit. **Kitchen never replaces a
+file at that path**: not an operator's drop-in, a directory or another account's file, and not a body kitchen itself
+published earlier for another kitchen install, Node or root either. Kitchen cannot replace a file conditionally and
+atomically (an operator saving it between kitchen's look and the rename would lose the edit), so each of these refuses
+`start` with `E_UNIT_CONFLICT` before anything is written; the update of kitchen's own earlier body is the operator's
+(below). A first start whose retirement kitchen confirms (next paragraph) removes the drop-in again: kitchen first renames it aside, to a name
+the manager does not load, reads the renamed file, and deletes it only if its bytes are in the record; a file that is
+not kitchen's is put back with a no-replace rename, or left aside and named in `changes` if something is at the path
+again by then. The node, CLI and root paths must be plain (`E_HOST_PREREQ` otherwise).
+
+*A first start that failed.* When the activation of a first start fails (the gate refused the engine's restart, or
+the engine failed), the engine **attempts** a rollback: it removes `current`, then stops the unit and removes its
+links. That attempt can itself fail (the manager refuses the stop, say), and the engine then reports "rollback
+recovery also failed". So a missing `current` is no evidence that the unit is gone. Kitchen **confirms** the
+retirement itself: no `current`, no unit link `<unit_dir>/<unit>`, no `<unit_dir>/default.target.wants/<unit>` (a
+dangling link counts as there), and the manager confirms positive inactivity (`inactive` or `failed`, dead or failed
+substate, and PID 0). Only a confirmed retirement removes kitchen's drop-in and the failed candidate's `secrets.env` (in either delivery mode,
+and only with proof that the engine owns the build and the leaf is safe). The receipt gives `rollback.confirmed`,
+`rollback.detail`, `local_check.kept`, and `rollback.secrets_env`: `removed` or `absent`, or a reason cleanup did
+not complete (`not_owned`, `unsafe_environment`, `cleanup_failed`). The prepared build remains available for retry.
+If retirement is **not confirmed** (incomplete or uncertain: a link left, the manager not answering, the unit active),
+the candidate's environment is not removed (`kept_unconfirmed`), and the local check is **kept** so a later start of
+the surviving enabled unit (a boot, an operator's start) still runs it before the Host. The operator must then
+**inspect the remaining unit** (`systemctl --user status <unit>`, and the two links, as `rollback.inspect` names
+them) and either run `start` again once the cause is gone, or retire the unit by hand (stop it, remove the two links,
+`daemon-reload`). A dangling drop-in of a unit that is gone does nothing. Hand retirement leaves the
+candidate's `secrets.env` behind. After the next confirmed successful `start` for this root, kitchen's
+proven-build sweep removes that file if the build is no longer current. If you will not deploy this root again,
+review and remove that private file yourself only once you have confirmed retirement.
+
+The start gate also checks the loaded release. A manager can report the installed symlink itself as
+`FragmentPath`, not its build target. Kitchen checks the symlink on disk and requires the loaded
+`90-connectome-env.conf` and the single non-optional `EnvironmentFiles` entry for this build's
+`secrets.env`. Do not add or reset `EnvironmentFile=` in operator drop-ins; the symlink alone
+cannot distinguish a previous definition still cached by the manager.
+
+*Concurrency (residual).* The uptake and fragment checks and the manager's start are not a transaction, and the
+removal of the drop-in renames it aside and reads it, but does not freeze it against a writer that already holds it
+open: **do not edit the deployment root, the unit or its drop-ins, or `daemon-reload` the manager, while `start` or
+its rollback runs**.
+
+*Updating the local check* (the kitchen install, Node or the root moved, so the body kitchen would write changed;
+`verify` says so in `unit.local_check`). The operator does it, under their own control:
+
+1. `systemctl --user stop <unit>`, so no start runs with a half-updated definition.
+2. Check that the file is kitchen's: `sha256sum <unit_dir>/<unit>.d/50-kitchen-local-check.conf` is one of the
+   `sha256s` in `<root>/kitchen/local-check.json`. If it is not, it is someone's edit: keep it, under another drop-in
+   name, and decide about it first.
+3. Move it out of the drop-in directory (for instance into a 0700 backup directory); do not edit it in place.
+4. `kitchen start --decl <decl>`: a first claim, published with a no-replace rename, then the reload, the
+   uptake check, and the start of the stopped unit.
+
+### Start, rotation and upgrades
+
+1. Use [`kitchen update`](#updating-a-running-agent) to update an existing template deployment in one command.
+   To do it by hand, edit `extends.commit` and `extends.sha256` to the published values;
+   run `fetch`, `plan`, `prepare`, `verify`, then `start`, with the same `--decl`.
+   Preparing a candidate does not change the deployed policy. Going back uses the same sequence with the earlier
+   commit and digest; prepare reuses the earlier build, and its plugin judges any stack change in that direction.
+2. An ordinary upgrade must keep the profile ID. A qualified [stopped binding switch](#switching-a-running-agents-binding)
+   can select a different profile. If an explicit profile retains the same ID and version but has
+   a different stack digest, the declaration is refused. Any digest change needs the target template's check
+   to approve that exact transition; unsupported, absent, irrelevant and negative results are not approval.
+   Changing `agreed` after launch is a separate explicit policy change, allowed only while positively stopped.
+   If the frozen list changes, an agreement under the new list is required. Kitchen never reseeds or migrates state.
+3. The deployed unit must be active or positively stopped, and the manager must show the deployed fragment.
+   The drop-in and locator stay byte-identical through upgrades. Kitchen reloads a stale manager view and refuses
+   if the existing check still is not taken up. The engine installs the candidate, reloads and only then starts
+   its unit. It never starts the old release on the way to the new one. Same-release starts also go through the
+   engine: stopped units start after a reload even if nothing else differs; an unchanged running unit does not
+   restart. Rotate credentials separately from a release upgrade, with a same-release `start`.
+4. If activation fails after writing the candidate environment, kitchen confirms rollback against the previous
+   pointer, fragment, expected active or stopped state, and local-check uptake. If the previous unit was stopped
+   and the manager shows the candidate fragment, rollback stops only that unit and confirms inactivity and that
+   its sampled main PID is gone. If the candidate reload did not complete and the manager still shows the previous
+   fragment positively stopped (`MainPID=0`), rollback needs no stop. In either case kitchen restores and reloads
+   the previous definition **without** starting it. For a foreign fragment, or a previous fragment that cannot
+   be proved stopped, kitchen sends no stop and leaves rollback unconfirmed. The failed candidate's proven
+   private environment is removed only after confirmation; you can then retry `start`. A failed same-build
+   rotation retains its restored old bytes. If rollback cannot be confirmed, kitchen exits 1, keeps the
+   environments and reports what to inspect; do not blindly retry.
+5. After confirmed success (target pointer, loaded fragment, active unit and blocking local check), kitchen
+   sweeps `secrets.env` from noncurrent builds proven by the engine ownership manifest, their prepared markers
+   and their kitchen release bindings. It pins the build directory, verifies the leaf without following links,
+   unlinks only a proven file and fsyncs the directory. Foreign builds and directory links are listed as
+   `not_owned`; unsafe leaves and cleanup errors are reported, never repaired. This sweep also heals an
+   interruption between rollback and cleanup.
+
+**Linger.** After the no-write preflight is green, `prepare` runs
+`<tools.sudo> -n <tools.loginctl> enable-linger <user>` if needed, even for `mock`. It checks
+that Linger is now `yes`; otherwise it refuses with `E_SUDO`. `plan` only describes the step;
+`verify` and `start` require Linger=yes.
+
+
+## Updating a running agent
+
+```sh
+kitchen update --decl /path/to/agent.yaml --plan-only --human
+kitchen update --decl /path/to/agent.yaml --human
+kitchen update --decl /path/to/agent.yaml --to <previous-commit>
+```
+
+Use the same instance declaration and template source as the deployed release.
+By default, `update` follows the source's current `HEAD` like `new`.
+`--to` takes a full lowercase Git commit ID (40 digits for SHA-1 or 64 for
+SHA-256), or a retained 64-hex build ID, not a branch, tag or abbreviation. Kitchen fetches the exact commit
+in isolated Git scratch, validates `template.yaml` and computes its SHA-256.
+If that reference and CLI pins/selection match both the deployed release and the declaration,
+the receipt says `changed: false`; nothing is written or started. If only
+the deployed release matches, apply realigns the declaration to it with the
+same atomic compare-and-replace. The receipt says `changed: true` and
+`declaration: "target"`, and `--human` reports "declaration realigned to the
+deployed release". Kitchen checks the target template bytes but skips the
+deployment lifecycle, including `verify` and `start`; the running agent is
+not restarted. If Git cannot supply the target, the receipt names the
+fetch failure with `E_FETCH`.
+
+**Use only a template source you trust.** Following `HEAD` trusts its latest
+contents, not just the commit you last installed. An explicit commit avoids
+following `HEAD` but does not authenticate its author. Even `--plan-only` can
+run the target's pinned plugin. This is trusted code, not a sandbox.
+
+The receipt compares the deployed policy with the target: changed Host, Bun,
+Node and Cook pins, Host package pins, MCP connector names and external
+launcher pins, plugin, profile ID/version/stack digest, and template and
+effective models, binding IDs, providers and logical credential slots. It does not
+quote secret values. An ordinary update keeps the deployed binding and effective
+model on an explicit-table template. `--human` also renders the summary and any
+refusal reason on stderr.
+
+When a legacy template adds a model table, an entry can adopt the deployed
+`legacy` or `legacy-api-key` route. The entry must allow the deployed model
+and have the same provider, credential slots, declared CLI policy, and
+plugin/profile policy. Run `update` without `--model` or pass the same model.
+Kitchen reports mismatches if no entry qualifies. If several qualify, use
+`--binding <id>` to select one without a prompt, or use `--interactive`.
+Adoption is a plain update, not a switch: it can run while the agent is active,
+keeps existing credentials, frozen CLI pins and Codex home, and records the new
+binding ID in the release and lock and the ID change in the diff. Kitchen records
+`agent.legacy_storage: true` in the agent declaration to keep its existing
+credential and Codex paths on future runs. Do not edit that field to move storage.
+To undo adoption, use `update --to <pre-adoption build ID or commit>`. The
+implicit route must still match the deployed provider, model, credential slots,
+CLI policy and plugin/profile; Kitchen reports any mismatch and leaves the
+deployment unchanged. This is also a plain update: it keeps the same secrets
+file and Codex home with no credential collection or switch preflight. The diff
+shows the return to the implicit binding ID, and Kitchen clears
+`agent.legacy_storage`. A binding that did not retain legacy storage cannot
+roll back to an implicit route this way.
+
+#### Switching a running agent's binding
+
+Preview the exact selection, stop the old unit cleanly after Review and all writers
+have quiesced, and then apply the same selection:
+
+```sh
+kitchen update --decl /path/to/agent.yaml --model example-responses --plan-only --human
+systemctl --user stop connectome-my-agent.service
+kitchen update --decl /path/to/agent.yaml --model example-responses --interactive
+```
+
+`--plan-only` for a binding switch shows the diff without opening state under the
+new route. If more than one entry matches, pass `--binding <id>` to select
+non-interactively. A switch still needs a different explicit `--model`.
+Apply checks that the old unit is inactive, with the deployed fragment and
+current pointer, a successful result, control-group shutdown, and no
+main/control PID or pending systemd job. It rechecks the same monotonic stop
+timestamp through the activation gate and refuses if the stop interval changed.
+Keep the unit enabled; it must have stopped at least once since the user manager
+started so that the manager can report a stop timestamp.
+Kitchen never stops the unit for you or checks for writers outside its cgroup:
+the operator must keep those writers and Review quiescent through activation.
+Do not edit the binding in place to switch a deployed agent. The target's optional
+`switch_from` list names allowed predecessor binding IDs; an empty list denies every
+switch. Plugin-free templates have no plugin-held state. If neither route has a
+plugin, `switch_from` is the template author's authority to permit the pair;
+if the list is omitted, the profile must be unchanged. A disallowed pair is `E_DECL` before any stop or credential
+prompt. If either route has a plugin, every distinct deployed/target plugin
+policy must also declare and approve `switch_preflight`; a missing hook
+does not support switching. There is no force option. The shipped
+bundle-memory plugin does not yet provide this hook, so its binding switches
+are refused until it can prove Review has settled.
+
+The switch preserves state paths, resources and frozen agreements. Before
+changing anything or collecting credentials, Kitchen calls `switch_preflight`
+on the stopped release. The plugin receives
+`{protocol, hook: "switch_preflight", from, to, config, paths: {data_dir, state}}`:
+binding IDs, the pinned plugin config and the authoritative state paths.
+It returns `{protocol, hook: "switch_preflight", status, reason?}`: only
+`ok` permits a switch. `refused` and `unknown` require a short printable
+reason and are reported without changing the deployment. This hook uses
+Node permission limits: file reads are allowed at the state paths and can
+follow symlinks there, including links to targets outside state. Network
+access (including loopback and `fetch`) and signals remain available. File
+writes, subprocesses, workers and native add-ons are blocked. This is trusted
+code with Node permission limits, not a sandbox.
+
+Kitchen does not reseed, re-agree DNA, reset frontiers or project history;
+a preflight-approved pair still has to pass the target's ordinary checks. When the target
+declares a check hook, its verify request includes
+`binding_switch: {from, to}` and the new agent's binding, provider and model.
+The check runs before start and is repeated at the activation gate. Readback
+uses the deployed binding's pinned plugin and capabilities, not the old route.
+The update receipt records `previous_binding` and `target_binding`.
+
+Apply asks again for the new slots, even if the target has been used before.
+Use `--interactive` for hidden entry or `--secrets-fd` for an exact map of the
+new slots; entering a local Codex binding requires interactive login.
+New credentials remain in a separate target source if activation fails; the
+old source and the old release's state identity are not replaced.
+
+Rolling back a **successful** switch is a reverse switch, not an ordinary
+template rollback. Preview and stop as above; use `update --to <old-build-id>
+--model <old-model> --binding <old-binding>` and supply fresh credentials.
+Allow that reverse pair in the old route's `switch_from` (it must name the
+current binding), and satisfy the same preflight and local checks. If the
+retained template has no model table or its declared route does not allow
+the reverse switch, that build cannot be restored this way; use a template
+revision that declares and authorizes the old route.
+
+When moving to a different pinned template, update refuses with
+`E_DECL` and `required_prompts` if required fields on the target template
+are missing or invalid in the instance. An inherited model or parameter
+default does not count as an instance answer. Edit the instance to supply
+the listed values, or run `update --interactive` on a TTY to answer missing
+model, Git identity or settings questions. Update does not interactively
+change placement, identity of the unit or tool paths. No new secret names
+or values are prompted by update; use the ordinary secrets source. A
+preview can ask the same questions but discards the answers.
+
+- **Preview:** Kitchen stages candidate inputs in disposable private scratch
+  and runs `plan`, not `prepare` or `start`. It writes no declaration, live
+  store object, deployment metadata or numbered receipt; only an optional
+  `--receipt` output is kept. The plan's top-level request ID names the real
+  candidate; `preview_inputs: true` means its nested engine plan read from
+  scratch paths because the live inputs were not yet staged. If the target
+  is already deployed, preview only checks the target bytes and leaves the
+  declaration alone, even if its pin differs.
+- **Apply:** Under the deployment's kitchen lock, the CLI checks the same
+  profile/stack transition required by `start` before writing the declaration.
+  It replaces just the `extends.commit` and `extends.sha256` scalars, preserving
+  the rest of the bytes, file mode and ownership. An interactive apply that
+  collected answers also writes those fields and re-encodes the instance as
+  JSON, with other values unchanged. Kitchen warns on stderr before this
+  removes YAML comments. Use a real, single-linked
+  file of this account, not writable by group or others. The atomic replace
+  requires Linux `renameat2` exchange. Kitchen refuses if the file changed
+  since it was read. Do not edit the declaration or replace its parents
+  during the update; the lock coordinates kitchen, not arbitrary editors.
+- **Activate:** The CLI runs `fetch → plan → prepare → verify → start`, and
+  `start` rechecks the transition. Use `--secrets-fd <n>` as for `start` when
+  the secrets file is empty and a descriptor supplies the values. Every
+  declared state resource and `DATA_DIR` must already exist; update does
+  not initialize, migrate, or reseed state. Earlier builds are retained.
+- **Failure:** A failed step before activation or a confirmed activation
+  rollback restores the original declaration bytes, provided the file still
+  matches the candidate. Verified inputs, build records and other completed
+  effects are not undone. If activation or rollback is unconfirmed, Kitchen
+  keeps the candidate and reports what to inspect. If an unrelated edit
+  races the restore, it is not overwritten; inspect the receipt and compare
+  the declaration with the deployed `current` before retrying.
+
+**After an interruption:** The declaration may already name the target
+while `current` still points to the previous release; the file is not
+partially written. Check `current` and the service manager if activation
+is uncertain. Re-run `kitchen update --decl /path/to/agent.yaml` to finish
+toward the source's current HEAD (add `--to <target-commit>` to retry the
+same commit if HEAD moved and the template does not track CLI latest; for a tracking template, use a retained build ID), or use `kitchen update` with the same
+`--decl` and `--to <previous-commit>` to go back. An interrupted run does
+not have a numbered `update` receipt if it stopped before writing the
+aggregate receipt; a numbered `fetch` receipt may already exist.
+
+An interruption or an unconfirmed exchange can leave a private
+`.kitchen-declaration-*` directory beside the declaration. Its
+`declaration` file holds the displaced bytes after an exchange (the
+original bytes when publishing the update), or the staged bytes if the
+exchange had not taken place. A `~/.kitchen-update-*` directory in the
+declared account's home may hold disposable preview or transition inputs.
+Once no update or helper is still using them, inspect the exact
+directories from the interrupted run and save any declaration backup you
+need in a private location. Then remove those scratch directories, not the live
+declaration or deployment; do not use a wildcard to remove them. Kitchen
+does not automatically remove scratch left by prior runs.
+
+The aggregate receipt records `previous_extends`, `target_extends`, each
+attempted step (`steps`), `failed_step`, and `declaration` (`original`, `target`,
+or `other` for a concurrent change or an unrecognized file). It keeps a
+numbered `update` receipt when there were changes. A new Git observation
+still has its normal numbered fetch receipt. Don't point `--receipt` at
+the declaration. To deliberately go back, give `--to` the earlier commit:
+`prepare` reuses the earlier build and the earlier plugin judges any stack
+change in that direction. A deliberate `--to` round trip restores the two
+pin values, but may retain added quotes. Byte-exact restoration applies
+to failure before activation or confirmed rollback, as described above.
+
+## Agent CLIs and Codex login
+
+Only the local `openai-codex` subscription route needs a CLI. Its template
+must declare a Codex policy. For example:
+
+```yaml
+agent_clis:
+  codex:
+    source: auto
+    min_version: '0.172.0'
+    pin: {track: latest}
+```
+
+The Host calls Anthropic and OpenAI Responses directly with the declared
+credentials. These routes do not fetch, provision, record, or log into a CLI.
+Remove `agent_clis.claude`, `tools.claude` and `cli_pins.claude` from old declarations: they are
+rejected with `E_DECL` because the Anthropic route does not use Claude Code.
+A Codex policy on a non-subscription route also fails with `E_DECL`. To use
+Anthropic, select a model allowed by the template's Anthropic binding (or use
+a legacy Anthropic template).
+
+- **`system`:** use an existing CLI; optionally require `min_version`. No pin.
+  **`pinned`:** always use the pinned CLI. **`auto`:** use the system CLI if
+  its reported stable version meets the required `min_version`; otherwise use
+  the pin. `pinned` and `auto` require a pin. Version comparisons are numeric,
+  not lexical. System discovery uses the normal fixed systemd executable search
+  directories, not your inherited shell PATH. To choose a trusted executable
+  elsewhere, set the instance's `tools.codex` to its absolute
+  path. Kitchen records and invokes the resolved file; supported Codex npm
+  launchers are resolved to their native payloads rather than hashing the JS wrapper.
+  If `auto` rejects a system candidate or finds none, the plan and prepare receipts
+  give the first relevant system rejection in `agent_cli_system_skips`, keyed by CLI:
+  `size`, `permissions`, `ancestors`, `unparseable-version`, `below-minimum`,
+  `not-found`, `changed` or `unusable`. The reason is not part of the build identity.
+- **Exact pin:** `version` and the archive SHA-256, with an optional HTTPS
+  `url` or template-relative `input` for a mirror/staged archive. With
+  neither, Kitchen uses the exact public npm tarball. The supported packages
+  are the Linux x64 native variants of the [OpenAI Codex npm package](https://www.npmjs.com/package/@openai/codex)
+  (the `<version>-linux-x64` npm version). Fetch verifies the archive
+  like the other inputs. Kitchen extracts only the native executable at the
+  expected member path in a gzip-compressed USTAR or GNU tar without extended
+  headers. It streams the archive and native member, with separate 1 GiB
+  limits for the compressed archive and executable, and a 2 GiB ceiling for
+  the expanded tar. It does not run npm lifecycle scripts, install the
+  JS launcher, or provision auxiliary Codex resources. Prepare checks the
+  executable's reported version. This is not an installation of the full
+  interactive coding environment.
+- **`track: latest`:** `new`, first `install` or an unqualified `update`
+  may read the npm dist-tag, verify the versioned native archive against npm's
+  SHA-512 integrity, and freeze the version and archive SHA-256 in the instance's
+  `cli_pins`. This is trust on first use of the registry; review the result.
+  Subsequent fetches use the frozen digest, not the tag. Prepare never
+  resolves a tag or downloads CLI inputs. Cook can still reach registries when
+  `build.network: public` (O6); this is not a guarantee of offline builds.
+- `update --plan-only --human` shows frozen pin changes (for example,
+  `codex 0.172.0 → 0.173.0`) and the CLI selection without changing the
+  instance or the live store. Apply resolves the tag again, so recheck its
+  receipt if the tag moved between preview and apply. A new CLI pin can make a
+  new build even when the Git commit did not change. Edits to `cli_pins` can
+  re-encode the declaration as JSON (YAML comments are not kept).
+- `update --to` uses a retained release's exact frozen pins and selection, not
+  today's tag. If several CLI versions or selections were built from one
+  commit, use the retained build ID shown in the ambiguous-commit receipt.
+  A system CLI is **outside Kitchen's control**. The prepare receipt and
+  `connectome.lock` record its resolved path, version and executable SHA-256
+  with `reproducible: false`. They do not capture its libraries or mutable
+  dependencies. Verify flags changed or missing executable bytes, and rollback
+  cannot restore a changed system CLI; it refuses rather than calling the
+  replacement the old build's binary.
+
+### Friend flow: one subscription login per agent
+
+For a local Codex subscription, select an `openai-codex` binding that sets
+`agent_clis.codex` (or use a legacy Codex template). Install as the agent account
+in a terminal:
+
+```sh
+kitchen install --from <template-source> --dir "$HOME/my-agent"
+```
+
+After reviewing the pins and answering the setup questions, choose a method in
+**Bind credentials**:
+
+1. **Device-code (default).** Kitchen runs `codex login --device-auth` once the
+   selected executable is prepared. Open the verification URL and enter the
+   short code shown in the terminal. Continue only if you initiated the login;
+   do not share the code. Kitchen checks `codex login status` before starting.
+2. **Import `auth.json`.** Only for transfer of a dedicated ChatGPT login.
+   Codex refresh tokens are single-use and rotate: two clients using copies
+   can revoke the entire token family. Kitchen asks you to acknowledge this
+   explicitly before it copies a private 0600 file. Stop using the source
+   profile and all other copies. Do not copy the login into multiple agents.
+3. **API key (legacy templates only).** Explicit tables offer OpenAI Responses
+   through the model choice. For legacy templates this selects the Host's `openai-responses` provider and collects
+   `OPENAI_API_KEY` together with the template's own slots at the hidden prompts
+   (or from an explicit `--secrets-fd`). This explicit switch opts out of the template's inherited
+   Codex policy, bypassing CLI pin lookup, provisioning, and login.
+   For unattended setup of this route, set `agent.auth: api-key` in the instance
+   or `agent.auth: api-key` as a dotted field in the install answers mapping.
+   Use a model supported by the OpenAI Responses API. Rotate this key via the
+   ordinary private secrets source and restart, not via the Codex login command.
+
+Kitchen sets `CODEX_BINARY` and `CODEX_HOME` in the managed service
+environment. Host 760d382d passes the binary to its subscription adapter; the
+adapter obtains the home from the environment, spawns `codex app-server`,
+and reads that home's `auth.json`. The install login uses the CLI's device
+flow so an operator can authorize before the Host starts. An inference-gate
+configuration using `CODEX_GATE_TOKEN` does not use this local login.
+
+The home is `<paths.state>/codex-home`, a distinct, deployment-owned 0700
+directory. Kitchen does not read or reuse `~/.codex` by default. The login
+file is secret state, not a build artifact: no contents in receipts, unit env
+files, logs or readback copies. The one-time device code is only displayed
+in the terminal. `remove` keeps the home, including `auth.json`. A rollback
+changes the executable and release configuration, not the current login.
+A reinstall with the same deployment root and `paths.state` reuses that login
+if Codex still confirms it. To discard it after a confirmed removal, run
+`CODEX_HOME="/absolute/agent/state/codex-home" /absolute/path/to/codex logout -c 'cli_auth_credentials_store="file"'`,
+using the Codex executable from the prepare receipt. Or delete just that
+agent's `codex-home` directory (and any private copies you no longer need).
+These are local cleanup steps; for server-side revocation use the account's
+session controls. Do not log out of or delete your personal Codex home by mistake.
+
+To re-authenticate, stop the agent (`systemctl --user stop <agent-unit>`),
+run `kitchen login --decl "$HOME/my-agent/agent.yaml" --human` in a terminal,
+and restart the agent after status is confirmed. Do not start the unit
+out of band during login. At a first unattended install, if there is no
+private login yet, install stops before start with a prepared build; use
+this same login command, then resume `install --decl`. If a newer CLI
+changes the device-output format, Kitchen refuses rather than relaying raw
+child output; use a supported pin or explicitly import a dedicated login.
+
+`kitchen login` reports that there is nothing to log into for deployments
+without a local Codex subscription. Rotate their credentials using the
+ordinary secrets source.
+
+## Secrets and live mode
+
+Declare logical environment names on each model binding (or in `agent.secrets`
+for standalone and legacy templates).
+Names are uppercase environment identifiers, excluding the process, loader, systemd and Kitchen namespaces
+and the names forwarded in the unit environment (for example `PATH`, `HOME`, `NODE_OPTIONS`,
+`LD_PRELOAD`, `XDG_RUNTIME_DIR` and `DATA_DIR`). Reserved names are `E_DECL`; `agent.mode` and
+`--mock` are not accepted.
+
+The effective secrets path (`paths.secrets_file`, with `.binding-<id>` appended
+for an explicit model binding) must be a real, single-link 0600 file in a real 0700 directory, both of this account.
+Its strict UTF-8 JSON object has exactly the declared names. Each string value is 8–8192 UTF-8 bytes,
+with no NUL, CR or LF. Input is capped at 64 KiB. `prepare` creates `{}` if the file is absent.
+Receipts report `secrets_file.values` (never the values themselves):
+
+| File | Status | At start |
+| --- | --- | --- |
+| Exact declared names and usable values | `file` | Use the file; a descriptor is refused |
+| `{}`, names declared | `descriptor_required` | Supply `--secrets-fd <n>` |
+| `{}`, no names declared | `none` | Do not supply a descriptor |
+| Unusable file | `invalid` | Refuse with `E_SECRETS` |
+
+`verify` and `prepare` accept the descriptor placeholder before any descriptor is supplied.
+For descriptor mode, feed the JSON object through a pipe or socket, or open a regular file as the
+descriptor; the filesystem mode rules above apply to path-based inputs. A terminal, directory, closed
+descriptor, stdout or stderr is refused. Use a blocking descriptor: a nonblocking read that returns
+`EAGAIN` is refused as `E_SECRETS` (`descriptor`). Close the writing end to signal EOF. Do not pass both
+ends of a socket to Kitchen: if the peer's write side stays open, Kitchen can hang waiting for EOF.
+`--secrets-fd` is accepted by `start`, `update` and `install`; other ops refuse it as `E_CONTRACT`. In particular,
+`start --secrets-fd 0` is for piped input, not interactive terminal input. Do not put values in the
+command or shell history.
+
+Kitchen replaces its inherited environment with the effective account's `HOME`, `USER`, `LOGNAME`,
+fixed `PATH=/usr/bin:/bin` and `LC_ALL=C`, and the user-manager runtime directory and bus under
+`/run/user/<uid>`. It closes the supplied descriptor and replaces fd 0 with `/dev/null` before any child
+runs. The install and interactive update interviews use a separate terminal
+handle, not the inherited fd 0, and close it before the lifecycle. A plugin gets
+a fresh protocol pipe carrying only its request, never the input descriptor. Engine
+and plugin requests contain names only. This is not a sandbox or protection from shell or loader configuration
+that runs *before* the CLI enters. Node has no supported atomic replacement for fd 0 from JavaScript,
+and Node's startup system-CA loader can open descriptors on a background thread. All kitchen ops refuse
+`--use-system-ca` (in `NODE_OPTIONS` or on Node's command line) and `NODE_USE_SYSTEM_CA=1` with
+`E_CONTRACT` before touching fd 0. Unset the flag to run kitchen. This does not disable `fetch`'s own
+system-trust setup after startup or change Git's normal TLS verification.
+
+For every unit start, systemd passes its `EnvironmentFile=` to both the Host and the root-maintained
+`env` wrapper; `env -i` clears it before executing `verify --local`. The checker reads the installed
+file separately to verify exact names and private modes. On activation, a bad installed `secrets.env`
+refuses with `E_ENVIRONMENT_FILE` instead of being followed or overwritten. File mode and descriptor mode
+both leave the current build's `secrets.env` at 0600 so the unit can restart. Descriptor mode avoids
+keeping an operator file with values, not writing them to disk altogether. See the confirmation and
+cleanup rules above for failed starts and superseded builds.
+
+**Recovering from `E_ENVIRONMENT_FILE` on a deployed build.** Neither `prepare` nor `start` repairs a missing
+or invalid installed file. Stop the unit (`systemctl --user stop <unit>`) and confirm it is stopped before
+repairing the build that `<root>/current` points to. Restore a known-good `secrets.env` for that build, or
+recreate it as the service account. In the private build directory, stage a new 0600 regular file with
+one `NAME="value"` line per declared name, each terminated by a newline. Inside a value, escape a
+literal backslash as `\\` and a literal double quote as `\"`. For no declared names, use an empty file.
+Do not put values on a command line or follow an unexpected link. Rename the staged single-link file
+into place as `secrets.env`, run `kitchen verify --local --decl <decl>`, then retry `kitchen start` with the
+usual file or descriptor input once verification is green.
+
+**Where values exist on disk** (O10, with the approval recorded in §7):
+
+- the operator's `paths.secrets_file`, in file mode;
+- `<build>/secrets.env` (0600) of the **current** build, written by the engine, because systemd needs it for every
+  restart. A descriptor keeps values out of a long-lived operator file and out of argv. It does not keep them off the
+  disk.
+- after a **confirmed successful** activation, kitchen deletes `secrets.env` from every other **proven engine-owned
+  build**. A file's name, uid and leaf `lstat` are not ownership of its parent. A build `<root>/builds/<id>` is
+  proven only when all of these hold: the engine's ownership manifest records `<id>` as `{kind: directory}`;
+  `lstat` shows a real directory of this account (not a link) whose name is 64 hex; `.prepared` holds `<id>`; and
+  kitchen's release record `releases/<id>/binding.json` names it. Then the leaf is opened `O_NOFOLLOW` under that
+  directory and must be a regular single-link file of this account. Anything under `builds/` that is not proven (a
+  foreign directory, a link to a directory elsewhere) is left alone and listed in the receipt as `not_owned`.
+  This sweep also covers a candidate retained after an unconfirmed first-start rollback and later hand-retirement,
+  or an interruption after rollback but before cleanup. After each anchored unlink, fsync that build directory.
+- after a **confirmed** rollback it deletes the failed candidate's, by the same rule, and **never the file of the
+  build `current` names after the rollback**: on a failed same-build rotation the candidate and the restored release
+  are one build, and its restored `secrets.env` stays. So an upgrade or a rotation leaves no older copy.
+- after `remove`, the retired build keeps its `secrets.env`, because `remove` keeps builds (README line 68). The docs
+  say so and give the one command that deletes it.
+
+What this prevents is **accidental** disclosure through kitchen's outputs. A trusted program of the same account (a
+plugin, the Host, the operator's own tools) can read the operator's files, and the docs say exactly that. "Secrets out
+of logs" covers kitchen's own outputs: receipts, `kitchen.log`, `--human` text, and the output of `verify --local`
+in the journal. The Host's own logging is the Host's.
+
+### Pinned Host provider-key measurement
+
+A read-only inspection of the pinned Host commit
+`cef933981dc0699fc00e5189b129d854ff8d43f6` (2026-11-28 UTC) found that
+`src/index.ts:133–146` reads the provider keys from `process.env`, not from
+the recipe's `requirements`. For example, `anthropic` reads
+`ANTHROPIC_API_KEY` (the Host also supports alternate OAuth inputs), and
+`openai-responses` reads `OPENAI_API_KEY`. The startup checks at lines
+871–887 use those environment-derived values. Declare the selected provider's
+environment names in `agent.secrets`; no credential goes into the recipe.
+This was source inspection only; no Host or provider was invoked. The cook adapter also requires the
+prepared lock to advertise the declared names. The pinned Cook derives the Anthropic names from the
+provider; a different provider must use a recipe and pin whose lock declares its names too.
+
+## Network
+
+`build.network: public` (the default) means that cook's install may fetch public dependencies from their registries
+(backlog B26). Every receipt then says `"offline": false`, and such a build is never called offline. `build.network` is
+in the release policy, not the profile. The policy requests isolation; kitchen records how each build was actually made:
+`<root>/kitchen/builds/<request_id>.json`, with the policy requested then (`requested`) apart from what was observed
+(`isolated`: every adapter call of that run was wrapped in a network namespace; `adapter_calls`). The record is written
+only by a `prepare` in which the engine ran cook for that build; an engine cache hit writes nothing, so no build is
+labelled by a declaration it was not made with. Receipts (`plan` included) label the build by its record: `declared`
+is the policy requested now, `made_with` and `isolated` the record's, and `offline` is true only for an isolated build.
+`built` says whether the build is there (its `.prepared` marker), and `record` whether kitchen knows how it was made:
+`present`, `missing` (a build made without a kitchen record)
+or `not built`. A build without a record is never called offline. `verify` is red (`build.network`) when the
+declaration says `none` for a build that is not recorded isolated, and `plan` (exit 1) and `prepare` refuse it with
+`E_OFFLINE`. `prepare` checks this before anything is written, **again once it holds the kitchen lock** (a prepare that
+finished while it waited may have made the build), and **again after the engine** when the engine found the build
+already made (a cache hit: no cook ran in this prepare), so an offline declaration is never satisfied by a build it did
+not make.
+`build.network: none` runs cook in a network namespace of its own (`unshare --map-current-user --net`). Where the host
+cannot make one, `prepare` refuses with `E_OFFLINE` before it writes anything.
+
+## Paths the engine refuses
+
+The engine refuses any group- or other-writable ancestor, with no sticky-bit exemption (`check_ancestors`,
+`E_ANCESTOR_WRITABLE`). A home under `/tmp` is therefore refused before anything is written, and kitchen applies the same
+rule to all state resource paths, which must also have real, non-linked ancestors of this account or root.
+
+## Tests and the synthetic run
+
+After `npm run build`, run the synthetic chain with a local cook checkout containing the current adapter pin.
+Choose a new scratch path under your home, with no group- or other-writable ancestors:
+
+```sh
+node scripts/kitchen-e2e.mjs --scratch "$HOME/kitchen-smoke" \
+  --evidence "$PWD/.cache/kitchen-smoke-evidence" --cook-repo /path/to/local/connectome-cook
+```
+
+- `test/unit/kitchen-*.test.js` (in `npm test`) cover the declaration reader and schema, and DNA vectors computed by the
+  Host's own `readDnaManifest`. They also cover the policy, Memory-type, identity and credential checks, and the whole
+  chain against the packaged file on a clean world through `test/kitchen/driver.mjs` (the corpus adapter seam and host model), with a non-credential-shaped canary.
+- `test/unit/kitchen-packaging.test.js` invokes a copy of the one file for both
+  start-gate controls: with no local-check uptake the manager sees no start or
+  restart; with uptake it starts the unit and runs the lock-declared health
+  command once in that build. Separate tests cover the linker refusals,
+  shell/JS guard parity and the offline bootstrap's ownership and digest checks.
+- `scripts/kitchen-e2e.mjs` runs `dist/kitchen-0.1.0.mjs` itself, with no seam, on a fresh home. With `--cook-repo` it uses a real
+  cook bundle at `COOK_COMMIT`, which the same-file adapter (`<cli> --spec`) verifies. With `--chronicle` it uses a real Chronicle.
+  The stand-ins are listed in `test/kitchen/world.mjs`: Bun as cook's runtime (it builds nothing, but models pinned
+  cook's strict source detection, refusing an MCP server without a `source` block under `--strict`, and writes the
+  lock's closed external rows `{name, command}`), the Host (one mock turn), OKFy (the host's `/usr/bin/python3` with a
+  root-owned standard-library file as its script: the external-server shape, never run by a mock start), and the user
+  service manager (it keeps the definition it loaded until `daemon-reload`, loads a unit on its first `show` or start,
+  answers `DropInPaths`, `ExecStartPre` and `NeedDaemonReload` from it, and on a start runs every loaded
+  `ExecStartPre=`, then `ExecStart`, as systemd does; an empty `ExecStartPre=` resets the list and a `-` prefix ignores
+  a failure, for execution and `show` alike). Bundle-memory runs as a template and instance with a hand-staged
+  store. It prepares an agreement-only candidate, removes the staged template, and restarts the deployed unit.
+  The live scenario starts through a real fd-0 pipe, then fd 5, then the README's file setup. The stand-in
+  Host confirms the canary without logging it or making a model call. The summary records the selected policy
+  at each local check (`unit_local_checks`). No real provider or systemd session is used.
+  The lifecycle, fetch, new and upgrade e2es all drive the bundle and check that their drop-ins invoke it.
+  The local-source new e2e also needs `--cook-repo` to start the edited instance.
+- `test/unit/kitchen-real-systemd.test.js` is skipped by default. On Linux with a live user manager,
+  build under Node v24.14.0, then run (without the no-IP wrapper; it uses local inputs only):
+
+  ```sh
+  KITCHEN_TEST_REAL_SYSTEMD=1 KITCHEN_TEST_COOK_REPO="$HOME/src/connectome-cook" \
+    node --test test/unit/kitchen-real-systemd.test.js
+  ```
+
+  The test uses a disposable `kitchen-repro-…` unit in `~/.local/share/systemd/user` and a mock Host.
+  It checks first start, a manager restart, stop, second start, and updates over both stopped and
+  running units. It records and removes only its own files, reloads the manager after cleanup,
+  and does not invoke the real `loginctl` or change linger. Use a test account's user manager.
+- `scripts/kitchen-install-e2e.mjs` uses a util-linux `script` PTY with the
+  packaged CLI and a local template repo. It checks confirmation, defaults,
+  arrow selection and numbered fallback, rich and `NO_COLOR` output,
+  terminal restoration and hidden entry, a descriptor and
+  answers-file install, cancellation and resume, and an update that needs a
+  new answer. Its canary scan covers the PTY transcript, stdout receipts and
+  the stand-in world except the allowed private value files. Run it with
+  `--scratch`, `--evidence` and `--cook-repo` like the new e2e.
+- `scripts/kitchen-agent-cli-e2e.mjs` exercises Codex login in a real PTY, CLI selection and rollback
+  with fake native executables and a fake npm registry, and scans receipts, transcripts and logs for
+  secret canaries. Run it with the same fixture options under the no-IP wrapper.
+- `scripts/kitchen-real-codex-e2e.mjs` is an opt-in Linux x64 gate (allow about
+  1 GiB of scratch space). It repacks the locally installed Codex 0.172.0 native
+  npm package with `npm pack --offline --ignore-scripts`, serves it from a fake
+  registry, and runs plan, prepare and verify for pinned, system and auto.
+  The pinned plan and prepare must each stay below 256 MiB peak RSS.
+  It probes real device login only behind seccomp with an empty Codex home;
+  without a server response the prompt cannot render, so it checks the embedded
+  strings and leaves the rendered prompt to the fake PTY test.
+
+  With Node v24.14.0 and its npm on PATH, the local reviewed Cook checkout,
+  and GNU `time` installed, build Kitchen using `npm run build`, then run:
+
+  ```sh
+  scratch=$(mktemp -d "$HOME/.kitchen-real-codex.XXXXXX")
+  python3 -I -S test/kitchen/no-ip.py "$(command -v node)" scripts/kitchen-real-codex-e2e.mjs \
+    --scratch "$scratch/world" --evidence "$PWD/.cache/real-codex-evidence" \
+    --cook-repo "$HOME/src/connectome-cook" \
+    --codex-package /opt/node-v22.23.3-linux-x64/lib/node_modules/@openai/codex \
+    --system-codex /opt/node/bin/codex
+  ```
+
+  The script expects the native package in the wrapper package's `node_modules`.
+  The scratch ancestors must not be group- or other-writable; remove that
+  scratch directory once you have reviewed the evidence.
+- `test/unit/kitchen-fetch.test.js` covers the README examples from an absent store, digest/role refusal and
+  replay, store races and crash boundaries, Git isolation and tree-entry checks, and the streaming/download
+  limits. Unit downloads use the injected test transport; nothing in the shipping CLI selects it.
+- `scripts/kitchen-fetch-e2e.mjs` takes the same scratch/evidence and local cook/Chronicle options. It runs a
+  loopback HTTPS Git and input mirror with an OpenSSL-generated test CA, injects the CA only in the fixture
+  transports, and verifies that the production CLI rejects that CA on both transports. It closes the mirror
+  and runs the lifecycle under `unshare --net` (with a user namespace if needed). If namespaces are forbidden,
+  the test uses an inherited Linux seccomp filter that denies all new non-UNIX sockets and `io_uring_setup`,
+  and verifies the filter denies IPv4 and IPv6 before each operation.
+- `test/unit/kitchen-review*.test.js` cover regressions in pack validation, local checks and reloads, provenance
+  reporting, receipt handling and rollback. They exercise the fresh-deployment procedure below as written.
+  Their sandboxes are fresh 0700 directories under the account's home because the unit's own `verify --local`
+  runs without a host model and the engine refuses group- or other-writable ancestors.
+
+## Cutover and fresh deployment
+
+The old declaration keys `memory` and `agent.mode` and the transitional `plugin.builtin` form produce
+`E_DECL`. A persisted release with the transitional builtin cannot pass the new local-check binding; qualify a
+fresh deployment with the pinned plugin rather than replacing its release policy in place. A slice-1 root is refused without a
+write or a numbered/explicit receipt copy. Keep that deployment running until you can retire it using the
+[slice-1 procedure](plans/kitchen-cli.md). Use new paths, or stop the unit and move the old root and **all** its
+state targets aside with a backup. Removing the root alone leaves foreign targets. Kitchen provides no import,
+migration or adoption. Move staged files as described above. Slice 2b's development builds do not have release or locator records;
+use a fresh deployment for them too. Slice 2 uses
+`<root>/kitchen/.state-lock`, not slice 1's lock; do not try to add it to a slice-1 root.
+
+The following POSIX shell procedure is for switching a one-pack mock deployment to a fresh one after retirement.
+Set the variables from the retired declaration. For more resources, move every target out of the way too.
+Use a new backup directory on the home filesystem, so moves rename rather than copy. Operator drop-ins
+other than the two listed stay in place. Confirm the unit, its links and these two drop-ins belong to the
+old deployment before moving them. Do not start the unit or run another deployment command during cutover.
+
+```sh
+# kitchen: fresh-deployment procedure (test/unit/kitchen-review3.test.js runs this block as it is written here)
+# UNIT=connectome-<name>.service UNIT_DIR=<paths.unit_dir> ROOT=<paths.root>
+# PACK=<paths.state>/<pack-key> STORE=<paths.data_dir> BACKUP=<a new directory>
+set -eu
+# 0. The unit is stopped, and stays stopped until the fresh start.
+systemctl --user stop "$UNIT"
+active=$(systemctl --user show -p ActiveState --value "$UNIT")
+sub=$(systemctl --user show -p SubState --value "$UNIT")
+pid=$(systemctl --user show -p MainPID --value "$UNIT")
+case "$active:$sub:$pid" in
+  inactive:dead:0|failed:failed:0|failed:dead:0|inactive:failed:0) ;;
+  *) echo "the manager did not confirm that the unit is stopped" >&2; exit 1 ;;
+esac
+mkdir -m 0700 "$BACKUP"
+mkdir -m 0700 "$BACKUP/unit" "$BACKUP/unit/wants" "$BACKUP/unit/dropins"
+keep() { if [ -e "$1" ] || [ -L "$1" ]; then mv "$1" "$2"; fi; }
+# 1. The engine's and kitchen's unit files only; the operator's other drop-ins in "$UNIT_DIR/$UNIT.d" stay.
+keep "$UNIT_DIR/$UNIT" "$BACKUP/unit/"
+keep "$UNIT_DIR/default.target.wants/$UNIT" "$BACKUP/unit/wants/"
+keep "$UNIT_DIR/$UNIT.d/90-connectome-env.conf" "$BACKUP/unit/dropins/"
+keep "$UNIT_DIR/$UNIT.d/50-kitchen-local-check.conf" "$BACKUP/unit/dropins/"
+rmdir "$UNIT_DIR/$UNIT.d" 2>/dev/null || true   # only where nothing of the operator's is left in it
+systemctl --user daemon-reload
+# 2. The pack (outside the root; its ownership marker is in the root), then the store, then the root.
+keep "$PACK" "$BACKUP/pack"
+keep "$STORE" "$BACKUP/store"
+keep "$ROOT" "$BACKUP/root"
+```
+
+Stage the verified inputs for the new declaration, or fetch them. Run `plan`, `prepare`, `verify`, then
+`start` using its absolute path. Do not copy old markers, release bindings or runtime data into the
+new targets. Keep the backup private (it can include `secrets.env`). A drop-in left in place
+that resets the blocking local check still prevents activation.
+
+## Known limits in 0.1.0
+
+- **Bundle-memory milestone readback is `unsupported`.** The shipped plugin can parse
+  `records.log` read-only from a verified stopped copy. That does not prove the latest logged
+  Set is authoritative or that its boundary came from a completed Review. Revisit only with a
+  read-only way to identify authoritative state and positive evidence tying a completed Review
+  to the release that ran it.
+- **Node system-CA startup is refused for every operation.** Remove `--use-system-ca` from
+  `NODE_OPTIONS` and Node's command line, and unset `NODE_USE_SYSTEM_CA`. The startup loader can
+  race the replacement of fd 0 with `/dev/null`; scrubbing the environment after Node starts is
+  not enough.
+- **Offline `prepare` is not supported in 0.1.0** (owner decision O6). `build.network: public`
+  can reach package registries. Pinning and fetching Kitchen's inputs do not provide Cook's whole
+  package closure, and `build.network: none` only enforces isolation. Offline CLI installation
+  and store-only checks are separate from building the Host.
+- **The external OKFy check pins launcher bytes only.** Kitchen verifies the declared launcher
+  digest and checks the installed paths; it neither fetches nor verifies the OKFy runtime
+  or its source commit. Kitchen has no OKFy pin slot. A fresh installation needs a pinned
+  distribution obtained separately, with instructions from the template author for verifying the
+  exact distribution (including the console script's shebang interpreter) and installing it at
+  root-maintained paths. A
+  pinned launcher alone is not a runtime installation.
+- **No real-systemd qualification yet.** In-tree checks exercise the packaged CLI and a stand-in
+  manager, not a boot or a restart by real systemd. The [maintainer checklist](qualification/README.md)
+  tracks the pending disposable-VM qualification.
+
+## Acceptance tests
+
+- `test/kitchen/claims.test.js` exercises cross-command receipts, validation refusals and
+  locking on the packaged CLI and checks the contract documents. This is not VM qualification.
+
+- `test/unit/kitchen-*.test.js` (in `npm test`) preserve the mock bundle-memory chain, DNA vectors, policy,
+  effective Git identity, receipt, reload, rollback, and readback regressions on the standalone shape.
+- `test/unit/kitchen-state.test.js` covers the plain chain, all-target preflight, a single check over all scratches,
+  content locks (including immediately after the check returns, and chmod-only races), no-replace collision and
+  continuation, crash recovery, frozen manifests and agreement checks, O11 ordering, bad object forms and cutover.
+- `test/unit/kitchen-release.test.js` covers the adapter's own main, policy-free spec compatibility, release identity,
+  binding and recipe tampering, no-replace reuse, recipe slots and sources, profile digest, multiple named externals,
+  a manager restart after preparing a different policy, and refusal of a bound 2d builtin record by `verify --local`.
+- `test/unit/kitchen-template.test.js` covers executable README-shaped layers, their equivalence to the same
+  standalone configuration, distinct release identity, strict ownership and digest checks before writes,
+  initial state from a template seed, and deployed checks after editing the caller or removing its cached template.
+- `test/unit/kitchen-bundle-plugin.test.js` pins the vendored YAML subset and checks a healthy real Chronicle
+  log above 64 MiB, over-budget individual frames, damage and Host-sized Git commit fields.
+- The no-seam e2e runs both the pinned bundle-memory chain and a fresh plain agent through `dist/kitchen-0.1.0.mjs`, offline with stand-ins,
+  in fresh 0700 homes. A local cook repository supplying the adapter's pinned commit is required for the adapter
+  itself to verify the checkout. The summary for each scenario records the manager's local checks and the canary
+  scan, including successful plugin checks at restart and stopped copy readback. The test fixtures can stand in
+  for Chronicle; `--chronicle` takes a local package at an exact version. Set `KITCHEN_TEST_CHRONICLE` to that same
+  package directory to exercise real-format inventory conformance in `npm test`.
+
+```sh
+npm run build
+node scripts/kitchen-e2e.mjs --scratch "$HOME/kitchen-smoke" \
+  --evidence "$PWD/.cache/kitchen-smoke-evidence" --cook-repo /path/to/local/connectome-cook
+```

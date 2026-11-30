@@ -5,7 +5,7 @@ Every recorded C entry is one `connectome_cook.main` call that the frozen test
 made under a patched `adapt`. Here nothing in the engine or the adapter is
 patched. One `apply` request (phase `prepare`) goes through the shim; the shim
 starts the real `scripts/cook-adapter.py`; the adapter verifies a checkout of
-the reviewed cook commit and runs the cook command line. The only fake is the
+the historical cook commit and runs the cook command line. The only fake is the
 named `runtime` executable (the program the adapter runs cook with), which
 fails or writes a lock the way the scenario says. It is `bin/runtime.py` under
 the scenario root, started by the `/bin/sh` launcher `bin/runtime` (see
@@ -22,8 +22,8 @@ and exit status. An entry counts as replayed only if
 Entries whose injected failure the unpatched adapter can never produce are
 listed as unreachable; they are not replayed and not relabelled.
 
-Prerequisites outside this repository: a local clone that holds the reviewed
-cook commit (`--cook-source`), and a checkout path the engine accepts as a
+Prerequisites outside this repository: a local clone that holds the historical
+cook commit `1b874d9d` (`--cook-source`), and a checkout path the engine accepts as a
 deployment root (no whitespace or special characters; `root_refusal`). Without
 either the command exits 3 and counts nothing. Nothing is fetched. The scenario root is
 `.cache/scenario-root` of whatever checkout this file is in; the directories
@@ -47,6 +47,8 @@ space among them (`RELOCATIONS`).
 import argparse, gzip, hashlib, importlib.util, io, json, os, shlex, shutil, subprocess, sys, tarfile, tempfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/'oracle'))
+from frozen_source import HISTORICAL_COOK, restore_cook
 SCENARIO=ROOT/'.cache/scenario-root'
 SENTINEL='synthetic-private-argument'
 ARGV=[item for flag in ('spec','out','state','runtime','entrypoint','bun-path','node-path') for item in ('--'+flag,SENTINEL)]
@@ -124,7 +126,6 @@ def tool_log(text,names):
 
 def root_refusal(path):
  """Why the engine cannot deploy under `path`, or None. Asked of the engine's own path rule, not restated here."""
- sys.path.insert(0,str(ROOT/'oracle/module_utils'))
  import connectome_deploy, connectome_errors
  try:connectome_deploy.Deployment._systemd_path(str(path))
  except connectome_errors.SafeError as error:return 'a checkout path the engine accepts as a deployment root (it refuses this one with '+str(error.code)+': '+connectome_errors.MESSAGES[error.code]+')'
@@ -178,7 +179,6 @@ def write_runtime(directory,python=None):
 
 def prepare_inputs(cook_source,commit):
  """Scenario inputs that no request changes: the reviewed cook checkout and the fake runtime."""
- shutil.rmtree(SCENARIO,ignore_errors=True);SCENARIO.mkdir(mode=0o700,parents=True)
  quiet={'stdout':subprocess.DEVNULL,'stderr':subprocess.DEVNULL,'check':True}
  subprocess.run(['git','clone','--quiet','--no-hardlinks','--no-checkout',str(cook_source),str(SCENARIO/'cook')],**quiet)
  subprocess.run(['git','-C',str(SCENARIO/'cook'),'checkout','--detach','-q',commit],**quiet)
@@ -243,16 +243,25 @@ def classify(oracle,paths):
 
 def child(args):
  """One process per oracle tree: runs every scenario and prints one JSON line each."""
- oracle=args.oracle.resolve();sys.path[:0]=[str(oracle/'module_utils'),str(oracle/'tests')];os.umask(0o022)
- spec=importlib.util.spec_from_file_location('kitchen_shim',oracle/'shim/kitchen_v1.py');shim=importlib.util.module_from_spec(spec);spec.loader.exec_module(shim)
- import connectome_cook, connectome_errors
- from deploy_fixtures import safe_ancestors
- commit=connectome_cook.COOK_COMMIT;refused=root_refusal(SCENARIO)
- # Every scenario path lies under the checkout. A root the engine refuses would turn all 49 into one early refusal.
+ os.umask(0o022);commit=HISTORICAL_COOK
+ shutil.rmtree(SCENARIO,ignore_errors=True);SCENARIO.mkdir(mode=0o700,parents=True)
+ # Both the shim's subprocess and classify() must use the historical verifier.
+ # Restore only the authorized pin on a private copy. Keep the working adapter current.
+ oracle=SCENARIO/'oracle'
+ shutil.copytree(args.oracle,oracle,ignore=shutil.ignore_patterns('__pycache__','.cache'))
+ restore_cook(oracle)
+ sys.path[:0]=[str(oracle/'module_utils'),str(oracle/'tests')]
+ # The probe imports engine modules. Use the staged tree for it as well as
+ # the shim, so both see the same modules in this child's sys.modules.
+ refused=root_refusal(SCENARIO)
  if refused:print(json.dumps({'prerequisite':refused}));return 3
  if subprocess.run(['git','-C',str(args.cook_source),'cat-file','-e',commit+'^{commit}'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
-  print(json.dumps({'prerequisite':'reviewed cook commit unavailable locally'}));return 3
+  print(json.dumps({'prerequisite':'historical cook commit unavailable locally'}));return 3
  prepare_inputs(args.cook_source,commit)
+ spec=importlib.util.spec_from_file_location('kitchen_shim',oracle/'shim/kitchen_v1.py');shim=importlib.util.module_from_spec(spec);spec.loader.exec_module(shim)
+ import connectome_errors
+ from deploy_fixtures import safe_ancestors
+ adapter_name=(str(oracle/'scripts/cook-adapter.py'),'${REPO}/oracle/scripts/cook-adapter.py',True)
  with safe_ancestors(SCENARIO):
   for name,(mode,config_edit,archive_edit,expected) in scenarios(connectome_errors.COOK_CODES).items():
    artifact=reset(mode,archive_edit);data=request(artifact,config_edit,commit);names=host_names(data)
@@ -263,8 +272,10 @@ def child(args):
    row={'scenario':name,'request_sha256':request_digest(data),'fake_runtime_mode':mode,'status':status,'expected_adapter_failure':expected,
     'host':{'build_id':build and build.name,'tool_log_sha256':hashlib.sha256(raw.encode()).hexdigest()}}
    if build:
+    # The historical adapter is staged elsewhere; name its relocated path only
+    # after checking the real build preimage, exactly as for the rest of the checkout.
     # Only an id that matches its preimage gets a name; an unbound one stays literal and fails the golden.
-    try:row['build_identity_sha256']=digest(named(build_identity(oracle,data,build),names));names=names+[(build.name,'${BUILD_ID}',False)]
+    try:row['build_identity_sha256']=digest(named(build_identity(oracle,data,build),[adapter_name,*names]));names=names+[(build.name,'${BUILD_ID}',False)]
     except ValueError as error:row['build_identity_error']=str(error)
    row['fake_runtime_calls'],row['fake_tool_log_sha256']=tool_log(raw,names)
    try:row['projected']=project(receipt,status)
@@ -386,6 +397,15 @@ SHIM_MUTANTS=[
  ('shim.core.extra'," core['phase']=stage"," core['phase']=stage;core['changed']=False"),
 ]
 
+# A broken constructor in the selected tree must never build, even though the
+# default tree would replay successfully and the path probe still succeeds.
+DEPLOY_INIT='check=False, base=None, operator_files=None, analyze_command=None):\n'
+ORACLE_MUTANTS=[
+ *((name,'shim/kitchen_v1.py',before,after) for name,before,after in SHIM_MUTANTS),
+ ('oracle.engine.constructor','module_utils/connectome_deploy.py',DEPLOY_INIT,
+  DEPLOY_INIT+"        raise RuntimeError('selected oracle sentinel')\n"),
+]
+
 def main():
  p=argparse.ArgumentParser();sub=p.add_subparsers(dest='command',required=True)
  for name in ('run','relocated','shim-mutants','child'):
@@ -411,13 +431,18 @@ def main():
   elif not target.exists() or target.read_text()!=data:print('STALE test/vectors/cli-replay.golden');return 1
   counts={s:sum(r['status']==s for r in result) for s in sorted({r['status'] for r in result})}
   print(json.dumps({'recorded':len(result),**counts},sort_keys=True));return int(any(r['status']=='not-reproduced' for r in result))
- base=evaluate(run_child(ROOT/'oracle',a.cook_source),entries,errors);replayed={r['id'] for r in base if r['status']=='replayed'};report=[];scratch=ROOT/'.cache/shim-mutants'
- for name,before,after in SHIM_MUTANTS:
+ baseline=run_child(ROOT/'oracle',a.cook_source)
+ base=evaluate(baseline,entries,errors);replayed={r['id'] for r in base if r['status']=='replayed'};report=[];scratch=ROOT/'.cache/shim-mutants'
+ for name,file,before,after in ORACLE_MUTANTS:
   shutil.rmtree(scratch,ignore_errors=True);shutil.copytree(ROOT/'oracle',scratch/'oracle',ignore=shutil.ignore_patterns('__pycache__','.cache'))
-  target=scratch/'oracle/shim/kitchen_v1.py';source=target.read_text()
-  if source.count(before)!=1:raise ValueError('ambiguous shim anchor: '+name)
+  target=scratch/'oracle'/file;source=target.read_text()
+  if source.count(before)!=1:raise ValueError('ambiguous oracle anchor: '+name)
   target.write_text(source.replace(before,after))
-  mutated=evaluate(run_child(scratch/'oracle',a.cook_source),entries,errors);still={r['id'] for r in mutated if r['status']=='replayed'}
-  report.append({'id':name,'replays_failing':len(replayed-still),'replays_still_passing':len(replayed&still),'status':'killed' if replayed-still else 'survived'})
+  rows=run_child(scratch/'oracle',a.cook_source)
+  mutated=evaluate(rows,entries,errors);still={r['id'] for r in mutated if r['status']=='replayed'}
+  killed=bool(replayed-still)
+  if name=='oracle.engine.constructor':
+   killed=killed and rows.keys()==baseline.keys() and not still and all(row['host']['build_id'] is None for row in rows.values())
+  report.append({'id':name,'replays_failing':len(replayed-still),'replays_still_passing':len(replayed&still),'status':'killed' if killed else 'survived'})
  print(json.dumps({'baseline_replayed':len(replayed),'mutants':report},indent=1));return int(any(r['status']!='killed' for r in report))
 if __name__=='__main__':sys.exit(main())

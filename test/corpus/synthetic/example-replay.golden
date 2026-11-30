@@ -3199,7 +3199,7 @@
    "{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}/deployment.json": {
     "mode": "0600",
     "sha256": "{sha256:path-derived:8}",
-    "text": "{\"config\":{\"connectors\":{},\"cook\":{\"connector_state\":{},\"host_dependencies\":[{\"archive\":\"{ROOT:srv}/example-inputs/context-manager-1.2.3.tgz\",\"kind\":\"artifact\",\"name\":\"@animalabs/context-manager\",\"sha256\":\"d1511ddbb25b358a2dfac83352485098a34b30fd85eb68303bf61bfe27e06f52\",\"version\":\"1.2.3\"},{\"archive\":\"{ROOT:srv}/example-inputs/agent-framework-4.5.6.tgz\",\"kind\":\"artifact\",\"name\":\"@animalabs/agent-framework\",\"sha256\":\"0ea3ba812fdff4e74062f50ef98513cd4f4c863d5cb299b798dcaf4b47a2e1ee\",\"version\":\"4.5.6\"}],\"host_repo\":\"{ROOT:srv}/example-inputs/host-00000001.bundle\"},\"external_data_args\":[{\"args\":[\"{ROOT:opt}/example-connectors/example/relay.py\",\"--node\",\"{ROOT:opt}/example-runtime/r1/bin/node\",\"--connector\",\"{ROOT:opt}/example-connectors/relay-4e5f6a7b/dist/src/index.js\",\"--state\",\"{ROOT:home}/example/.local/state/connectome/example/relay-channel\",\"--config\",\"{ROOT:opt}/example-connectors/example/relay-config.json\"],\"command\":\"{ROOT:usr}/bin/python3\",\"flag\":\"--state\",\"kind\":\"dir\",\"path\":\"{ROOT:home}/example/.local/state/connectome/example/relay-channel\",\"server\":\"relay\"}],\"modules\":{},\"name\":\"example\",\"recipe_file\":{\"path\":\"{ROOT:root}/example-deploy/recipe.json\",\"sha256\":\"{sha256:path-derived:1}\"},\"required_secrets\":[\"EXAMPLE_API_KEY\",\"EXAMPLE_BASE_URL\"],\"secret_files\":[{\"env\":\"CHAT_RC_PATH\",\"secret\":\"CHAT_RC\"}],\"secrets_file\":\"{ROOT:home}/example/.config/connectome-secrets/example.json\",\"state_dir\":\"{ROOT:home}/example/.local/state/connectome/example\"},\"pins\":{\"connectors\":{},\"runtime\":{\"agent-framework\":\"aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91\",\"connectome-host\":\"cef933981dc0699fc00e5189b129d854ff8d43f6\",\"cook\":\"1b874d9dd55b529486b8029dd9814a6c0e2147e0\"}}}"
+    "text": "{\"config\":{\"connectors\":{},\"cook\":{\"connector_state\":{},\"host_dependencies\":[{\"archive\":\"{ROOT:srv}/example-inputs/context-manager-1.2.3.tgz\",\"kind\":\"artifact\",\"name\":\"@animalabs/context-manager\",\"sha256\":\"d1511ddbb25b358a2dfac83352485098a34b30fd85eb68303bf61bfe27e06f52\",\"version\":\"1.2.3\"},{\"archive\":\"{ROOT:srv}/example-inputs/agent-framework-4.5.6.tgz\",\"kind\":\"artifact\",\"name\":\"@animalabs/agent-framework\",\"sha256\":\"0ea3ba812fdff4e74062f50ef98513cd4f4c863d5cb299b798dcaf4b47a2e1ee\",\"version\":\"4.5.6\"}],\"host_repo\":\"{ROOT:srv}/example-inputs/host-00000001.bundle\"},\"external_data_args\":[{\"args\":[\"{ROOT:opt}/example-connectors/example/relay.py\",\"--node\",\"{ROOT:opt}/example-runtime/r1/bin/node\",\"--connector\",\"{ROOT:opt}/example-connectors/relay-4e5f6a7b/dist/src/index.js\",\"--state\",\"{ROOT:home}/example/.local/state/connectome/example/relay-channel\",\"--config\",\"{ROOT:opt}/example-connectors/example/relay-config.json\"],\"command\":\"{ROOT:usr}/bin/python3\",\"flag\":\"--state\",\"kind\":\"dir\",\"path\":\"{ROOT:home}/example/.local/state/connectome/example/relay-channel\",\"server\":\"relay\"}],\"modules\":{},\"name\":\"example\",\"recipe_file\":{\"path\":\"{ROOT:root}/example-deploy/recipe.json\",\"sha256\":\"{sha256:path-derived:1}\"},\"required_secrets\":[\"EXAMPLE_API_KEY\",\"EXAMPLE_BASE_URL\"],\"secret_files\":[{\"env\":\"CHAT_RC_PATH\",\"secret\":\"CHAT_RC\"}],\"secrets_file\":\"{ROOT:home}/example/.config/connectome-secrets/example.json\",\"state_dir\":\"{ROOT:home}/example/.local/state/connectome/example\"},\"pins\":{\"connectors\":{},\"runtime\":{\"agent-framework\":\"aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91\",\"connectome-host\":\"cef933981dc0699fc00e5189b129d854ff8d43f6\",\"cook\":\"33ca46392867c7ca0841786cadb522b561f87ab6\"}}}"
    },
    "{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}/host-inputs": {
     "kind": "directory",
@@ -3266,7 +3266,7 @@
    "{ROOT:home}/example/.local/share/connectome/example/verify-cook-calls.jsonl": {
     "mode": "0644",
     "sha256": "{sha256:path-derived:17}",
-    "text": "{\"entrypoint\": \"{ROOT:srv}/example-inputs/connectome-cook/bin/cook\", \"environment_names\": [\"HOME\", \"LANG\", \"PATH\"], \"pin\": \"1b874d9dd55b529486b8029dd9814a6c0e2147e0\"}\n"
+    "text": "{\"entrypoint\": \"{ROOT:srv}/example-inputs/connectome-cook/bin/cook\", \"environment_names\": [\"HOME\", \"LANG\", \"PATH\"], \"pin\": \"33ca46392867c7ca0841786cadb522b561f87ab6\"}\n"
    },
    "{ROOT:home}/example/.local/share/connectome/preflight-systemctl-calls": {
     "mode": "0644",
@@ -3287,7 +3287,7 @@
      "LANG",
      "PATH"
     ],
-    "pin": "1b874d9dd55b529486b8029dd9814a6c0e2147e0"
+    "pin": "33ca46392867c7ca0841786cadb522b561f87ab6"
    }
   ]
  },
@@ -6814,7 +6814,7 @@
    "{ROOT:home}/example/.local/share/connectome/example/builds/{sha256:path-derived:19}/deployment.json": {
     "mode": "0600",
     "sha256": "{sha256:path-derived:26}",
-    "text": "{\"config\":{\"connectors\":{},\"cook\":{\"connector_state\":{},\"host_dependencies\":[{\"archive\":\"{ROOT:srv}/example-inputs/context-manager-1.2.3.tgz\",\"kind\":\"artifact\",\"name\":\"@animalabs/context-manager\",\"sha256\":\"d1511ddbb25b358a2dfac83352485098a34b30fd85eb68303bf61bfe27e06f52\",\"version\":\"1.2.3\"},{\"archive\":\"{ROOT:srv}/example-inputs/agent-framework-4.5.6.tgz\",\"kind\":\"artifact\",\"name\":\"@animalabs/agent-framework\",\"sha256\":\"0ea3ba812fdff4e74062f50ef98513cd4f4c863d5cb299b798dcaf4b47a2e1ee\",\"version\":\"4.5.6\"}],\"host_repo\":\"{ROOT:srv}/example-inputs/host-00000001.bundle\"},\"external_data_args\":[{\"args\":[\"{ROOT:opt}/example-connectors/example/relay.py\",\"--node\",\"{ROOT:opt}/example-runtime/r1/bin/node\",\"--connector\",\"{ROOT:opt}/example-connectors/relay-4e5f6a7b/dist/src/index.js\",\"--state\",\"{ROOT:home}/example/.local/state/connectome/example/relay-channel\",\"--config\",\"{ROOT:opt}/example-connectors/example/relay-config.json\"],\"command\":\"{ROOT:usr}/bin/python3\",\"flag\":\"--state\",\"kind\":\"dir\",\"path\":\"{ROOT:home}/example/.local/state/connectome/example/relay-channel\",\"server\":\"relay\"}],\"modules\":{},\"name\":\"example\",\"recipe_file\":{\"path\":\"{ROOT:root}/example-deploy/recipe.json\",\"sha256\":\"{sha256:path-derived:1}\"},\"required_secrets\":[\"EXAMPLE_API_KEY\",\"EXAMPLE_BASE_URL\"],\"secret_files\":[{\"env\":\"CHAT_RC_PATH\",\"secret\":\"CHAT_RC\"}],\"secrets_file\":\"{ROOT:home}/example/.config/connectome-secrets/example.json\",\"state_dir\":\"{ROOT:home}/example/.local/state/connectome/example\"},\"pins\":{\"connectors\":{},\"runtime\":{\"agent-framework\":\"aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91\",\"connectome-host\":\"cef933981dc0699fc00e5189b129d854ff8d43f6\",\"cook\":\"1b874d9dd55b529486b8029dd9814a6c0e2147e1\"}}}"
+    "text": "{\"config\":{\"connectors\":{},\"cook\":{\"connector_state\":{},\"host_dependencies\":[{\"archive\":\"{ROOT:srv}/example-inputs/context-manager-1.2.3.tgz\",\"kind\":\"artifact\",\"name\":\"@animalabs/context-manager\",\"sha256\":\"d1511ddbb25b358a2dfac83352485098a34b30fd85eb68303bf61bfe27e06f52\",\"version\":\"1.2.3\"},{\"archive\":\"{ROOT:srv}/example-inputs/agent-framework-4.5.6.tgz\",\"kind\":\"artifact\",\"name\":\"@animalabs/agent-framework\",\"sha256\":\"0ea3ba812fdff4e74062f50ef98513cd4f4c863d5cb299b798dcaf4b47a2e1ee\",\"version\":\"4.5.6\"}],\"host_repo\":\"{ROOT:srv}/example-inputs/host-00000001.bundle\"},\"external_data_args\":[{\"args\":[\"{ROOT:opt}/example-connectors/example/relay.py\",\"--node\",\"{ROOT:opt}/example-runtime/r1/bin/node\",\"--connector\",\"{ROOT:opt}/example-connectors/relay-4e5f6a7b/dist/src/index.js\",\"--state\",\"{ROOT:home}/example/.local/state/connectome/example/relay-channel\",\"--config\",\"{ROOT:opt}/example-connectors/example/relay-config.json\"],\"command\":\"{ROOT:usr}/bin/python3\",\"flag\":\"--state\",\"kind\":\"dir\",\"path\":\"{ROOT:home}/example/.local/state/connectome/example/relay-channel\",\"server\":\"relay\"}],\"modules\":{},\"name\":\"example\",\"recipe_file\":{\"path\":\"{ROOT:root}/example-deploy/recipe.json\",\"sha256\":\"{sha256:path-derived:1}\"},\"required_secrets\":[\"EXAMPLE_API_KEY\",\"EXAMPLE_BASE_URL\"],\"secret_files\":[{\"env\":\"CHAT_RC_PATH\",\"secret\":\"CHAT_RC\"}],\"secrets_file\":\"{ROOT:home}/example/.config/connectome-secrets/example.json\",\"state_dir\":\"{ROOT:home}/example/.local/state/connectome/example\"},\"pins\":{\"connectors\":{},\"runtime\":{\"agent-framework\":\"aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91\",\"connectome-host\":\"cef933981dc0699fc00e5189b129d854ff8d43f6\",\"cook\":\"33ca46392867c7ca0841786cadb522b561f87ab0\"}}}"
    },
    "{ROOT:home}/example/.local/share/connectome/example/builds/{sha256:path-derived:19}/host-inputs": {
     "kind": "directory",
@@ -6903,7 +6903,7 @@
      "LANG",
      "PATH"
     ],
-    "pin": "1b874d9dd55b529486b8029dd9814a6c0e2147e1"
+    "pin": "33ca46392867c7ca0841786cadb522b561f87ab0"
    }
   ]
  },
@@ -7170,9 +7170,9 @@
    "run.sh": "the bytes of the replayed build, carried to this root"
   },
   "identity": {
-   "deployment_json_sha256": "977c1148e998ba39983213fca90a74447c442d50e004939533d3f90a377beb5c",
+   "deployment_json_sha256": "58bd45506d8fd7ddde97bc18ac8b464cd859e54ee13cfcd42e0562c706414aed",
    "is_the_replayed_build": true,
-   "request_id": "de7b7453ba853b7fc7d2efa7e8d2f875f4b7ce586ed323bd576e6f2991c0c336"
+   "request_id": "fa0492bf449d2e390c72286eca304f0f28abe89f4c34c4791659873b476313d2"
   },
   "only_in_the_build_the_engine_left": [
    "host-inputs",
@@ -7208,7 +7208,7 @@
    "runtime": {
     "agent-framework": "aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91",
     "connectome-host": "cef933981dc0699fc00e5189b129d854ff8d43f6",
-    "cook": "1b874d9dd55b529486b8029dd9814a6c0e2147e0"
+    "cook": "33ca46392867c7ca0841786cadb522b561f87ab6"
    }
   },
   "prepare": {

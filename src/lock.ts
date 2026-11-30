@@ -7,6 +7,7 @@
  * reads them. A guard is always `require(<condition>, <message>)`, so that its
  * mutant is "replace the condition by true".
  */
+import { validCliRecords } from './agent-cli-record.js';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { compare } from './pylike/json.js';
@@ -14,7 +15,7 @@ import { fromisoformat } from './pylike/datetime.js';
 import * as pathlib from './pylike/pathlib.js';
 import {
   Int, PyAttributeError, PyKeyError, PyOSError, PyRecursionError, PyTypeError, PyValueError,
-  eq, get, hasControl, inStrSet, isDict, isInt, isList, isStr, item, keysEqual, keysInclude, keysWithin, strIn, subscript, truthy, typeName,
+  dictGet, eq, get, hasControl, inStrSet, isDict, isInt, isList, isStr, item, keysEqual, keysInclude, keysWithin, strIn, subscript, truthy, typeName,
 } from './pylike/py.js';
 import type { PyDict, PyValue } from './pylike/py.js';
 import { loads } from './pylike/pyjson.js';
@@ -32,7 +33,16 @@ import type * as Inputs from './inputs.js';
  * places. Node loads an ES module synchronously through `require`, and hands
  * back the same module instance an `import` gets, so error classes compare.
  */
-const lazy = createRequire(import.meta.url);
+type LockModules = { './inputs.js': typeof Inputs; './archive.js': typeof Archive };
+let linked: LockModules | undefined;
+
+/** The kitchen CLI already links both modules. Standalone engine imports retain the oracle's lazy edges. */
+export function linkLockModules(inputs: typeof Inputs, archive: typeof Archive): void {
+  linked = { './inputs.js': inputs, './archive.js': archive };
+}
+
+const lazy = <K extends keyof LockModules>(file: K): LockModules[K] =>
+  linked ? linked[file] : createRequire(import.meta.url)(file) as LockModules[K];
 
 export class LockError extends PyValueError { override get pyName(): string { return 'LockError'; } }
 
@@ -239,7 +249,7 @@ export interface LockOptions {
 
 const TWO = new Int(2n);
 const REQUIRED = new Set(['version', 'backend', 'cook', 'recipe', 'recipePath', 'createdAt', 'connectomeHost', 'components', 'localExtensions', 'requirements', 'build', 'credentials', 'outputs', 'launch']);
-const OPTIONAL = new Set(['state', 'layout', 'engines', 'hostDependencies', 'incomplete', 'units', 'health', 'external']);
+const OPTIONAL = new Set(['state', 'layout', 'engines', 'hostDependencies', 'incomplete', 'units', 'health', 'external', 'agent_clis', 'agent_binding']);
 const SUPPORTED = new Set([...REQUIRED, ...OPTIONAL]);
 const ID_DIR = new Set(['id', 'dir']);
 const COOK_FIELDS = new Set(['version', 'commit']);
@@ -342,6 +352,15 @@ function mapLock(data: PyValue, build: string, options: LockOptions, frame: numb
       // row 59 lock.schema.operator-recipe: every input refusal is a lock refusal. lock.py:157-158
       throw new LockError('invalid operator recipe provenance');
     }
+  }
+  const agentBinding = get(lock, 'agent_binding'), requestedBinding = config === null ? null : dictGet(config, 'agent_binding', null);
+  if (lock.has('agent_binding') || requestedBinding !== null) {
+    require(typeof agentBinding === 'string' && /^[a-z][a-z0-9-]{0,31}$/u.test(agentBinding) &&
+      (config === null || eq(agentBinding, requestedBinding)), 'agent binding id in the lock is stale or unknown');
+  }
+  const cliRecords = get(lock, 'agent_clis'), requestedClis = config === null ? null : dictGet(config, 'agent_clis', null);
+  if (lock.has('agent_clis') || requestedClis !== null) {
+    require(validCliRecords(cliRecords) && (config === null || eq(cliRecords, requestedClis)), 'agent CLI lock does not match the deployment');
   }
   const created = item(lock, 'createdAt') as string;
   try {

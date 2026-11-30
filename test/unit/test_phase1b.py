@@ -7,6 +7,7 @@ sys.path[:0]=[str(ROOT/'test/mutants'),str(ROOT/'test/differential')]
 import assemble, crash_only, named_checks, named_sites, portable, purpose, sweep
 spec=importlib.util.spec_from_file_location('replay_c',ROOT/'test/differential/replay_c.py');replay_c=importlib.util.module_from_spec(spec);spec.loader.exec_module(replay_c)
 summary=importlib.machinery.SourceFileLoader('phase1b_summary',str(ROOT/'scripts/summarize-phase1')).load_module()
+from frozen_source import frozen_text
 
 class SiteTests(unittest.TestCase):
  def test_site_mutants_are_exact_unique_and_compile(self):
@@ -15,7 +16,7 @@ class SiteTests(unittest.TestCase):
   owners={}
   for s in sites:
    self.assertIn(s['name'],names);self.assertNotIn(s['name'],missing)
-   source=(ROOT/'oracle'/s['file']).read_text();self.assertEqual(source[s['start']:s['end']],s['before'])
+   source=frozen_text(ROOT/'oracle'/s['file']);self.assertEqual(source[s['start']:s['end']],s['before'])
    self.assertEqual(hashlib.sha256(source.encode()).hexdigest(),s['source_sha256'])
    compile(source[:s['start']]+s['after']+source[s['end']:],s['file'],'exec')
    key=(s['file'],s['start'],s['end'],s['after']);self.assertEqual(owners.setdefault(key,s['name']),s['name'])

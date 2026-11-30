@@ -1,8 +1,48 @@
 #!/usr/bin/env node
-import { CONTRACT, VERSION } from './contract.js';
-import type { ErrorCore, Receipt } from './contract.js';
-// Operational CLI is deliberately deferred to phase 7. Never consume inputs here.
-process.stdout.write(JSON.stringify({contract: CONTRACT, command: null,
-  core: {error_code: 'E_CONTRACT', msg: 'incubation scaffold; engine unavailable'},
-  meta: {kitchen: VERSION, artifact_sha256: null}} satisfies Receipt<ErrorCore, null>) + '\n');
-process.exitCode = 2;
+/**
+ * The kitchen CLI, slice 2p (docs/kitchen-cli.md):
+ *
+ *   kitchen new <name> --from <source> [--commit <commit>] [--out <absolute path>] [--human]
+ *   kitchen install --from <source> [--commit <commit>] [--dir <directory>] [--answers <file>] [--secrets-fd <n>] [--yes]
+ *   kitchen install --decl <absolute agent.yaml> [--answers <file>] [--secrets-fd <n>] [--yes]
+ *   kitchen fetch|plan|prepare|verify|readback|remove --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
+ *   kitchen verify --local --locator <absolute unit-locator>   (the unit's ExecStartPre=: no store, no engine)
+ *   kitchen start [--secrets-fd <n>] --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
+ *   kitchen update --decl <absolute agent.yaml> [--to <commit>] [--plan-only] [--interactive] [--secrets-fd <n>] [--receipt <absolute path>] [--human]
+ *   kitchen version
+ *
+ * stdout carries exactly one JSON line, the `connectome.kitchen-cli/v1` receipt; stderr carries nothing a caller may parse
+ * (with --human, a short rendering). Exit status: 0 done, 1 refused or failed, 2 unusable invocation or declaration,
+ * 3 a check ran and is not green. No environment defaults. Secrets never come through argv or the
+ * declaration: use a private file or descriptor.
+ */
+import { main } from './kitchen/main.js';
+import * as archive from './archive.js';
+import * as inputs from './inputs.js';
+import { linkLockModules } from './lock.js';
+import { main as cook } from './cook.js';
+import { GUARD_MODE, systemctlGuard } from './kitchen/guard.js';
+
+// The bundle is also imported by the test drivers to exercise the existing library seams.
+export { main };
+export { canonical } from './pylike/pydump.js';
+export { Deployment } from './deploy.js';
+export { realHost } from './io/host.js';
+export { parents } from './pylike/pathio.js';
+export { httpsTransport } from './kitchen/download.js';
+
+async function entry(argv: string[]): Promise<number> {
+  if (argv[0] === GUARD_MODE) return systemctlGuard(argv.slice(1));
+  // What the engine and adapter write without a mode must not depend on the caller's umask.
+  process.umask(0o022);
+  if (argv[0] === '--spec') {
+    const [status, stderr] = cook(argv);
+    if (stderr) process.stderr.write(stderr);
+    return status;
+  }
+  return main(argv);
+}
+
+linkLockModules(inputs, archive);
+
+if (import.meta.main) process.exitCode = await entry(process.argv.slice(2));

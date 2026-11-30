@@ -1,0 +1,843 @@
+/** Closed declaration layers for connectome.kitchen-agent/v1. */
+import { exactCliVersion } from '../agent-cli-record.js';
+import path from 'node:path';
+import { credential_shaped, external_name, repository } from '../lock.js';
+import { DeclSyntaxError, parseDeclaration, type Json } from './yaml.js';
+
+export const DECL_SCHEMA = 'connectome.kitchen-agent/v1';
+
+/** A declaration that does not satisfy the schema. `at` is a dotted pointer into the declaration. */
+export class DeclError extends Error {
+  readonly code = 'E_DECL';
+  constructor(readonly at: string, readonly detail: string, readonly layer?: 'instance' | 'template' | 'resolved') {
+    super((layer ? layer + ': ' : '') + (at ? at + ': ' : '') + detail);
+  }
+}
+
+export interface InputPin { input: string; sha256: string; }
+const ACCOUNT = /^[a-z_][a-z0-9_-]{0,31}$/u;
+const COMMIT = /^[0-9a-f]{40}$/u;
+const SHA256 = /^[0-9a-f]{64}$/u;
+const NPM_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u;
+const PACKAGE_KEY = /^[a-z][a-z0-9-]{0,62}$/u;
+const SAFE_PATH = /^\/[A-Za-z0-9_./@+-]*$/u;
+const IDENTITY_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,99}$/u;
+const EMAIL = /^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*$/u;
+/** The Node the archive reader is qualified on (src/pylike/tarfile.ts, backlog B10). */
+export const NODE_VERSION = '24.14.0';
+
+type Obj = { [key: string]: Json };
+
+const join = (at: string, key: string): string => (at ? at + '.' + key : key);
+
+function string(value: Json | undefined, at: string, pattern?: RegExp, what = 'a string'): string {
+  if (typeof value !== 'string') throw new DeclError(at, 'must be ' + what);
+  if (pattern && !pattern.test(value)) throw new DeclError(at, 'must be ' + what);
+  return value;
+}
+const commit = (value: Json | undefined, at: string): string => {
+  const text = string(value, at, COMMIT, 'a full 40-hex commit (no ranges, tags or "latest")');
+  if (text === '0'.repeat(40)) throw new DeclError(at, 'must not be the all-zero commit');
+  return text;
+};
+const sha256 = (value: Json | undefined, at: string): string => string(value, at, SHA256, 'a 64-hex sha256 (lowercase)');
+
+/** An absolute, canonical path without whitespace or shell specials (the engine's own rule for unit paths). */
+function absolute(value: Json | undefined, at: string): string {
+  const text = string(value, at, SAFE_PATH, 'an absolute path of [A-Za-z0-9_./@+-]');
+  if (text === '/' || path.posix.normalize(text) !== text || text.endsWith('/') || text.split('/').includes('..'))
+    throw new DeclError(at, 'must be a canonical absolute path (no trailing slash, "." or "..")');
+  return text;
+}
+const within = (child: string, parent: string): boolean => child === parent || child.startsWith(parent + '/');
+const overlap = (a: string, b: string): boolean => within(a, b) || within(b, a);
+
+/** Every string anywhere in the declaration, with its pointer: none may be credential-shaped. */
+function credentialFree(value: Json, at: string, keyAt: (at: string, key: string) => string): void {
+  if (typeof value === 'string') {
+    if (credential_shaped(value)) throw new DeclError(at, 'a credential-shaped value: tokens never belong in a declaration');
+  } else if (Array.isArray(value)) value.forEach((entry, index) => credentialFree(entry, at + '[' + index + ']', keyAt));
+  else if (value !== null && typeof value === 'object') for (const [key, entry] of Object.entries(value)) {
+    if (credential_shaped(key)) throw new DeclError(at, 'a credential-shaped key');
+    credentialFree(entry, keyAt(at, key), keyAt);
+  }
+}
+type Layer = NonNullable<DeclError['layer']>;
+const INSTANCE_REQUIRED = ['name', 'user', 'home', 'paths', 'inputs'] as const;
+const INSTANCE_OPTIONAL = ['tools', 'git', 'settings', 'agreed', 'cli_pins'] as const;
+const TEMPLATE_REQUIRED = ['pins'] as const;
+const TEMPLATE_OPTIONAL = ['profile', 'build', 'externals', 'parameters', 'state', 'plugin', 'agent_clis'] as const;
+const TEMPLATE_AGENT_FIXED = ['provider', 'recipe', 'secrets', 'bindings', 'model_bindings', 'params'] as const;
+const INSTANCE_NAME = /^[a-z][a-z0-9-]{0,30}$/u;
+export const validateAgentName = (value: Json | undefined) => string(value, 'name', INSTANCE_NAME, 'an agent name matching ' + INSTANCE_NAME.source);
+const WORD = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/u;
+const STATE_KEY = /^[a-z][a-z0-9-]{0,31}$/u;
+const PARAMETER_NAME = /^[a-z][a-z0-9_]{0,31}$/u;
+const SECRET_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/u;
+const RESERVED_STATE = new Set(['data_dir', 'kitchen', 'builds', 'state', 'current', 'inputs', 'tmp', 'codex-home']);
+const RESERVED_SECRET = new Set([
+  'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'PWD', 'OLDPWD', 'SHLVL', 'TERM', 'TZ', 'TMPDIR', 'LANG', 'IFS', 'ENV',
+  'BASH_ENV', 'PS4', 'DATA_DIR', 'WORKSPACE_DIR', 'CODEX_HOME', 'CODEX_BINARY', 'MAINPID', 'MANAGERPID', 'INVOCATION_ID', 'JOURNAL_STREAM',
+  'NOTIFY_SOCKET', 'CREDENTIALS_DIRECTORY', 'RUNTIME_DIRECTORY', 'STATE_DIRECTORY', 'CACHE_DIRECTORY',
+  'LOGS_DIRECTORY', 'CONFIGURATION_DIRECTORY',
+]);
+const RESERVED_SECRET_PREFIX = /^(?:LC|XDG|DBUS|SYSTEMD|LISTEN|WATCHDOG|NODE|BUN|NPM|LD|GIT|SSH|CONNECTOME|KITCHEN)_/u;
+const PROTOTYPE_KEY = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** Only scanned, plain key names are shown, never values or arbitrary text. */
+function member(at: string, key: string): string {
+  return join(at, /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/u.test(key) ? key : '?');
+}
+
+function mapping(value: Json | undefined, at: string): Obj {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new DeclError(at, 'must be a mapping');
+  return Object.fromEntries(Object.entries(value)); // Never read inherited properties.
+}
+
+/** Report the first wrong own key, even if the same mapping is also missing a required field. */
+function closed(value: Json | undefined, at: string, required: readonly string[], optional: readonly string[] = [],
+  foreign?: { layer: 'instance' | 'template'; keys: readonly string[] }): Obj {
+  const record = mapping(value, at);
+  for (const key of Object.keys(record)) {
+    if (!required.includes(key) && !optional.includes(key)) throw new DeclError(member(at, key),
+      foreign?.keys.includes(key) ? 'key belongs to the ' + foreign.layer + ' layer' : 'key is not allowed');
+  }
+  for (const key of required) if (!Object.hasOwn(record, key)) throw new DeclError(join(at, key), 'missing key');
+  return record;
+}
+
+function inLayer<T>(layer: Layer, decode: () => T): T {
+  try { return decode(); } catch (error) {
+    if (error instanceof DeclError) throw new DeclError(error.at, error.detail, layer);
+    if (error instanceof DeclSyntaxError) throw new DeclError('', error.message, layer);
+    throw error;
+  }
+}
+
+function document(data: Json): Obj {
+  credentialFree(data, '', (at, key) => {
+    if (PROTOTYPE_KEY.has(key)) throw new DeclError(member(at, key), 'prototype key is not allowed');
+    return member(at, key);
+  });
+  const top = mapping(data, '');
+  if (top.schema !== DECL_SCHEMA) throw new DeclError('schema', 'must be ' + DECL_SCHEMA);
+  // Identify the first removed key in document order, rather than burying the migration hint in a missing-key error.
+  for (const [key, value] of Object.entries(top)) {
+    const legacy = key === 'memory' ? 'memory' : key === 'agent' && value !== null && typeof value === 'object'
+      && !Array.isArray(value) && Object.hasOwn(value, 'mode') ? 'agent.mode' : null;
+    if (['agent_clis', 'tools', 'cli_pins'].includes(key) && value !== null && typeof value === 'object' &&
+        !Array.isArray(value) && Object.hasOwn(value, 'claude'))
+      throw new DeclError(key + '.claude', "Claude Code isn't used; the Anthropic route needs only a credential");
+    if (legacy !== null) throw new DeclError(legacy,
+      'slice-1 cutover: use the slice-1 procedure to retire the old deployment when ready and deploy afresh; move staged inputs to staged/');
+  }
+  return top;
+}
+
+function optional<T>(value: Json | undefined, at: string, decode: (value: Json, at: string) => T): T | undefined {
+  return value === undefined ? undefined : decode(value, at);
+}
+function choices<const T extends readonly string[]>(value: Json | undefined, at: string, allowed: T): T[number] {
+  if (typeof value !== 'string' || !allowed.includes(value)) throw new DeclError(at, 'must be ' + allowed.join(' or '));
+  return value;
+}
+function list<T>(value: Json | undefined, at: string, decode: (value: Json, at: string) => T): T[] {
+  if (!Array.isArray(value)) throw new DeclError(at, 'must be a list');
+  return value.map((entry, i) => decode(entry, join(at, String(i))));
+}
+function unique<T>(entries: T[], at: string): T[] {
+  const seen = new Set<T>();
+  entries.forEach((entry, i) => {
+    if (seen.has(entry)) throw new DeclError(join(at, String(i)), 'declared twice');
+    seen.add(entry);
+  });
+  return entries;
+}
+function map<T>(value: Json, at: string, decode: (value: Json, at: string, key: string) => T): Record<string, T> {
+  return Object.fromEntries(Object.entries(mapping(value, at)).map(([key, entry]) => [key, decode(entry, member(at, key), key)]));
+}
+
+const INPUT_COMPONENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
+const SOURCE_COMPONENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u;
+function relative(value: Json | undefined, at: string, component = INPUT_COMPONENT): string {
+  const text = string(value, at);
+  const parts = text.split('/');
+  if (parts.length > 8 || (component === INPUT_COMPONENT && Buffer.byteLength(text) > 512)
+    || parts.some(part => !component.test(part))) throw new DeclError(at, 'must be a canonical relative path within the component and length limits');
+  return text;
+}
+
+const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
+function webPath(value: string, at: string): string {
+  const slash = value.indexOf('/');
+  const host = value.slice(0, slash);
+  const labels = host.split('.');
+  if (slash < 0 || labels.length < 2 || labels.some(label => !DNS_LABEL.test(label))) {
+    throw new DeclError(at, 'must use a lowercase DNS host with no user or port, followed by a path');
+  }
+  // WHATWG URL also recognizes abbreviated, octal and hex IPv4. Do not let those pass as DNS names.
+  if (URL.parse('https://' + host)?.hostname !== host || /^[0-9.]+$/u.test(host)) throw new DeclError(at, 'IP literals are not allowed');
+  return value.slice(slash);
+}
+function templateSource(value: Json | undefined, at: string): string {
+  const source = string(value, at);
+  if (source.startsWith('/')) return absolute(source, at); // Realpath, owner and repository checks belong to the caller.
+  relative(webPath(source, at).slice(1), at, SOURCE_COMPONENT);
+  return source;
+}
+export function validateTemplateSource(value: string): string {
+  credentialFree(value, 'extends.source', member);
+  return templateSource(value, 'extends.source');
+}
+const TEMPLATE_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
+export function validateTemplateCommit(value: Json | undefined): string {
+  const text = string(value, 'extends.commit', TEMPLATE_COMMIT, 'an exact Git object id (40 or 64 lowercase hex digits)');
+  if (/^0+$/u.test(text)) throw new DeclError('extends.commit', 'must not be the all-zero commit');
+  return text;
+}
+function httpsUrl(value: Json, at: string): string {
+  const text = string(value, at);
+  if (!text.startsWith('https://')) throw new DeclError(at, 'must be an https URL');
+  const pathname = webPath(text.slice('https://'.length), at);
+  if (!/^\/(?:[A-Za-z0-9._~!$&'()*+,;=:@/-]|%[0-9a-fA-F]{2})+$/u.test(pathname)) {
+    throw new DeclError(at, 'must have an https path with no query or fragment');
+  }
+  let decoded: string;
+  try { decoded = decodeURIComponent(pathname); } catch { throw new DeclError(at, 'invalid URL path escape'); }
+  if (credential_shaped(decoded)) throw new DeclError(at, 'a credential-shaped URL path');
+  return text;
+}
+function pinnedInput(record: Obj, at: string) {
+  const url = optional(record.url, join(at, 'url'), httpsUrl);
+  return { input: relative(record.input, join(at, 'input')), sha256: sha256(record.sha256, join(at, 'sha256')),
+    ...(url === undefined ? {} : { url }) };
+}
+const PIN_FIELDS = ['input', 'sha256'] as const;
+function inputRecord(value: Json | undefined, at: string) {
+  return pinnedInput(closed(value, at, PIN_FIELDS, ['url']), at);
+}
+function commitPin(value: Json | undefined, at: string) {
+  const record = closed(value, at, [...PIN_FIELDS, 'commit'], ['url']);
+  return { ...pinnedInput(record, at), commit: commit(record.commit, join(at, 'commit')) };
+}
+function pinsOf(value: Json | undefined) {
+  const top = closed(value, 'pins', ['node', 'bun', 'cook', 'host', 'packages']);
+  const node = closed(top.node, 'pins.node', ['version', 'sha256']);
+  const bun = closed(top.bun, 'pins.bun', [...PIN_FIELDS, 'version'], ['url']);
+  const npmNames = new Set<string>();
+  const packages = map(top.packages!, 'pins.packages', (entry, at, key) => {
+    string(key, at, PACKAGE_KEY, 'a package key');
+    const framework = key === 'agent-framework';
+    const fields = [...PIN_FIELDS, 'name', 'version'];
+    const record = closed(entry, at, fields, ['url', 'commit']);
+    const name = string(record.name, join(at, 'name'), NPM_NAME, 'an npm package name');
+    if (framework && name !== '@animalabs/agent-framework') throw new DeclError(join(at, 'name'), 'must name the required framework');
+    if (npmNames.has(name)) throw new DeclError(join(at, 'name'), 'declared twice');
+    npmNames.add(name);
+    const revision = optional(record.commit, join(at, 'commit'), commit);
+    return { ...pinnedInput(record, at), name, version: exactVersion(record.version, join(at, 'version')),
+      ...(revision === undefined ? {} : { commit: revision }) };
+  });
+  if (!Object.hasOwn(packages, 'agent-framework')) throw new DeclError('pins.packages.agent-framework', 'missing key');
+  if (node.version !== NODE_VERSION) throw new DeclError('pins.node.version', 'must be the qualified Node ' + NODE_VERSION);
+  return {
+    node: { version: NODE_VERSION, sha256: sha256(node.sha256, 'pins.node.sha256') },
+    bun: { ...pinnedInput(bun, 'pins.bun'), version: exactVersion(bun.version, 'pins.bun.version') },
+    cook: commitPin(top.cook, 'pins.cook'), host: commitPin(top.host, 'pins.host'), packages,
+  };
+}
+
+function exactVersion(value: Json | undefined, at: string): string {
+  return string(value, at, /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/u, 'an exact x.y.z version');
+}
+
+export const CLI_NAMES = ['codex'] as const;
+export type CliName = typeof CLI_NAMES[number];
+export type CliPin = { version: string; sha256: string };
+export type CliPolicy = {
+  source: 'auto' | 'system' | 'pinned';
+  min_version?: string;
+  pin?: (CliPin & { input?: string; url?: string }) | { track: 'latest' };
+};
+export type CliPins = Partial<Record<CliName, CliPin>>;
+type CliPolicies = Partial<Record<CliName, CliPolicy>>;
+
+function cliPin(value: Json, at: string, allowTransport = false) {
+  const record = closed(value, at, ['version', 'sha256'], allowTransport ? ['input', 'url'] : []);
+  const input = optional(record.input, join(at, 'input'), relative);
+  const url = optional(record.url, join(at, 'url'), httpsUrl);
+  return { version: string(record.version, join(at, 'version'), exactCliVersion, 'an exact x.y.z CLI version'), sha256: sha256(record.sha256, join(at, 'sha256')),
+    ...(input === undefined ? {} : { input }), ...(url === undefined ? {} : { url }) };
+}
+function cliTable<T>(value: Json, at: string, read: (v: Json, pointer: string) => T): Partial<Record<CliName, T>> {
+  const record = closed(value, at, [], CLI_NAMES);
+  return Object.fromEntries(CLI_NAMES.flatMap(name => record[name] === undefined ? [] : [[name, read(record[name], join(at, name))]]));
+}
+function cliPolicy(value: Json, at: string): CliPolicy {
+  const record = closed(value, at, ['source'], ['min_version', 'pin']);
+  const source = choices(record.source, join(at, 'source'), ['auto', 'system', 'pinned']);
+  const min_version = optional(record.min_version, join(at, 'min_version'), (v, at) => string(v, at, exactCliVersion, 'an exact x.y.z CLI version'));
+  const pin = optional(record.pin, join(at, 'pin'), (value, at) => Object.hasOwn(mapping(value, at), 'track')
+    ? { track: choices(closed(value, at, ['track']).track, join(at, 'track'), ['latest']) }
+    : cliPin(value, at, true));
+  if (source === 'auto' && !min_version) throw new DeclError(join(at, 'min_version'), 'required for auto');
+  if (source !== 'system' && !pin) throw new DeclError(join(at, 'pin'), 'required for pinned and auto');
+  if (source === 'system' && pin) throw new DeclError(join(at, 'pin'), 'not allowed for system');
+  return { source, ...(min_version && { min_version }), ...(pin && { pin }) };
+}
+
+function stateKey(value: Json | undefined, at: string): string {
+  if (typeof value === 'string' && (RESERVED_STATE.has(value) || value.startsWith('codex-home-'))) throw new DeclError(at, 'reserved state key');
+  return string(value, at, STATE_KEY, 'a state key matching ' + STATE_KEY.source);
+}
+function frozenPaths(value: Json, at: string): string[] {
+  if (Array.isArray(value) && value.length > 64) throw new DeclError(at, 'at most 64 entries are allowed');
+  const seen: string[] = [];
+  return list(value, at, (entry, pointer) => {
+    const text = string(entry, pointer);
+    const bare = relative(text.endsWith('/') ? text.slice(0, -1) : text, pointer);
+    if (seen.some(other => overlap(bare, other))) throw new DeclError(pointer, 'a frozen path duplicates or overlaps another');
+    seen.push(bare);
+    return text;
+  });
+}
+
+function resource(value: Json, at: string, key: string) {
+  stateKey(key, at);
+  const kind = choices(mapping(value, at).kind, join(at, 'kind'), ['git', 'empty']);
+  const record = closed(value, at, kind === 'git' ? ['kind', 'seed'] : ['kind'], ['frozen']);
+  const frozen = optional(record.frozen, join(at, 'frozen'), frozenPaths);
+  const fields = frozen === undefined ? {} : { frozen };
+  return kind === 'git' ? { ...fields, kind, seed: commitPin(record.seed, join(at, 'seed')) } : { ...fields, kind };
+}
+
+const word = (value: Json | undefined, at: string) => string(value, at, WORD, 'a word matching ' + WORD.source);
+const parameterName = (value: string, at: string) => string(value, at, PARAMETER_NAME, 'a parameter name matching ' + PARAMETER_NAME.source);
+const PARAMETER_KINDS = ['word', 'text', 'sha256'] as const;
+function parameterValue(value: Json, at: string, kind: (typeof PARAMETER_KINDS)[number]): string {
+  switch (kind) {
+    case 'word': return word(value, at);
+    case 'text': return string(value, at, /^[ -~]{0,1024}$/u, 'at most 1024 printable ASCII characters');
+    case 'sha256': return sha256(value, at);
+  }
+}
+function parameter(value: Json, at: string, key: string) {
+  parameterName(key, at);
+  const record = closed(value, at, ['kind'], ['default']);
+  const kind = choices(record.kind, join(at, 'kind'), PARAMETER_KINDS);
+  return record.default === undefined ? { kind } : { kind, default: parameterValue(record.default, join(at, 'default'), kind) };
+}
+
+function binding(value: Json, at: string) {
+  const record = closed(value, at, ['at', 'value']);
+  const pointer = string(record.at, join(at, 'at'), /^(?:\/(?:[^~/]|~[01])*)*$/u, 'a JSON pointer');
+  const source = string(record.value, join(at, 'value'));
+  const external = /^externals\.(.+)\.(?:command|script)$/u.exec(source);
+  if (!['name', 'agent.provider', 'agent.model', 'paths.data_dir'].includes(source)) {
+    if (source.startsWith('state.')) stateKey(source.slice('state.'.length), join(at, 'value'));
+    else if (source.startsWith('parameters.')) parameterName(source.slice('parameters.'.length), join(at, 'value'));
+    else if (!external || !external_name(external[1]!)) throw new DeclError(join(at, 'value'), 'not a declaration binding source');
+  }
+  return { at: pointer, value: source };
+}
+function secretName(value: Json, at: string) {
+  const name = string(value, at, SECRET_NAME, 'a logical secret name matching ' + SECRET_NAME.source);
+  if (RESERVED_SECRET.has(name) || RESERVED_SECRET_PREFIX.test(name)) throw new DeclError(at, 'reserved secret name');
+  return name;
+}
+function pluginRecord(value: Json, resources: Record<string, unknown>, at = 'plugin') {
+  const record = closed(value, at, [...PIN_FIELDS, 'capabilities'], ['url', 'config', 'readback', 'milestone']);
+  const capabilities = unique(list(record.capabilities, join(at, 'capabilities'),
+    (entry, pointer) => choices(entry, pointer, ['check', 'state', 'milestone', 'switch_preflight'])), join(at, 'capabilities'));
+  if (capabilities.length === 0) throw new DeclError(join(at, 'capabilities'), 'must not be empty');
+  const readsState = capabilities.includes('state') || capabilities.includes('milestone');
+  if (!readsState && record.readback !== undefined) throw new DeclError(join(at, 'readback'), 'requires state or milestone capability');
+  if (!readsState && record.milestone !== undefined) throw new DeclError(join(at, 'milestone'), 'requires state or milestone capability');
+  const readback = optional(record.readback, join(at, 'readback'), (entries, pointer) => unique(list(entries, pointer, (entry, item) => {
+    if (entry === 'data_dir') return entry;
+    const key = stateKey(entry, item);
+    if (!Object.hasOwn(resources, key)) throw new DeclError(item, 'must name a declared state resource or data_dir');
+    return key;
+  }), pointer));
+  if (readsState && !readback?.length) throw new DeclError(join(at, 'readback'), 'a non-empty list is required for state or milestone');
+  const milestone = optional(record.milestone, join(at, 'milestone'), word);
+  if (capabilities.includes('milestone') && milestone === undefined) throw new DeclError(join(at, 'milestone'), 'required for milestone capability');
+  const config = optional(record.config, join(at, 'config'), mapping);
+  return { ...pinnedInput(record, at), capabilities, ...(config === undefined ? {} : { config }),
+    ...(readback === undefined ? {} : { readback }), ...(milestone === undefined ? {} : { milestone }) };
+}
+
+function checkPathLayout(home: string, paths: ReturnType<typeof pathsOf>, inputsDir: string) {
+  const separate: [string, string][] = [
+    ['paths.base', paths.base], ['paths.unit_dir', paths.unit_dir], ['paths.secrets_file', path.posix.dirname(paths.secrets_file)],
+    ['paths.data_dir', paths.data_dir], ['paths.state', paths.state], ['inputs.dir', inputsDir],
+  ];
+  // Root and resource paths are direct children of base and state respectively. Disjoint parents then prove
+  // all cross-group pairs disjoint as well; valid, distinct state keys also give disjoint siblings.
+  for (const [at, dir] of separate) if (dir === home || !within(dir, home)) throw new DeclError(at, 'must lie strictly inside home');
+  for (const [i, [at, dir]] of separate.entries()) {
+    const conflict = separate.slice(0, i).find(([, other]) => overlap(dir, other));
+    if (conflict) throw new DeclError(at, 'must be separate from ' + conflict[0]);
+  }
+}
+function pathsOf(value: Json | undefined, home: string, name: string) {
+  const record = closed(value, 'paths', ['base', 'root', 'unit_dir', 'secrets_file'], ['data_dir', 'state']);
+  const base = absolute(record.base, 'paths.base');
+  const root = absolute(record.root, 'paths.root');
+  if (root !== base + '/' + name) throw new DeclError('paths.root', 'must be paths.base + "/" + name');
+  return { base, root, unit_dir: absolute(record.unit_dir, 'paths.unit_dir'), secrets_file: absolute(record.secrets_file, 'paths.secrets_file'),
+    data_dir: optional(record.data_dir, 'paths.data_dir', absolute) ?? home + '/.local/state/connectome/' + name,
+    state: optional(record.state, 'paths.state', absolute) ?? home + '/.local/share/connectome-state/' + name };
+}
+
+export const TOOL_DEFAULTS = {
+  systemctl: '/usr/bin/systemctl', loginctl: '/usr/bin/loginctl', git: '/usr/bin/git', sudo: '/usr/bin/sudo',
+  python3: '/usr/bin/python3', env: '/usr/bin/env',
+};
+function identity(value: Json, at: string) {
+  const record = closed(value, at, ['name', 'email']);
+  return { name: string(record.name, 'git.name', IDENTITY_NAME, 'a plain display name'),
+    email: string(record.email, 'git.email', EMAIL, 'an email address') };
+}
+function instanceFields(top: Obj) {
+  const name = validateAgentName(top.name);
+  const user = string(top.user, 'user', ACCOUNT, 'an account name');
+  const home = absolute(top.home, 'home');
+  const paths = pathsOf(top.paths, home, name);
+  const inputs = { dir: absolute(closed(top.inputs, 'inputs', ['dir']).dir, 'inputs.dir') };
+  checkPathLayout(home, paths, inputs.dir);
+  const tools = { ...TOOL_DEFAULTS };
+  const declared = closed(top.tools === undefined ? {} : top.tools, 'tools', [], [...Object.keys(tools), ...CLI_NAMES]);
+  const cliTools = cliTable(Object.fromEntries(CLI_NAMES.flatMap(name => declared[name] === undefined ? [] : [[name, declared[name]]])), 'tools', absolute);
+  for (const key of Object.keys(tools) as (keyof typeof tools)[]) {
+    tools[key] = optional(declared[key], join('tools', key), absolute) ?? tools[key];
+  }
+  const git = optional(top.git, 'git', identity);
+  const settings = optional(top.settings, 'settings', (value, at) => map(value, at, (entry, pointer, key) => {
+    parameterName(key, pointer);
+    return string(entry, pointer);
+  }));
+  const agreed = optional(top.agreed, 'agreed', (value, at) => map(value, at, (entry, pointer, key) => {
+    stateKey(key, pointer);
+    return sha256(entry, pointer);
+  }));
+  return { name, user, home, paths, tools: { ...tools, ...cliTools }, inputs, ...(git === undefined ? {} : { git }),
+    ...(settings === undefined ? {} : { settings }), ...(agreed === undefined ? {} : { agreed }) };
+}
+
+function profileRecord(value: Json, at: string) {
+  const record = closed(value, at, ['id', 'version']);
+  if (typeof record.version !== 'number' || !Number.isSafeInteger(record.version) || record.version <= 0)
+    throw new DeclError(join(at, 'version'), 'must be a positive safe integer');
+  return { id: word(record.id, join(at, 'id')), version: record.version };
+}
+function templateFields(top: Obj) {
+  const pins = pinsOf(top.pins);
+  const spec = closed(top.build === undefined ? {} : top.build, 'build', [], ['network']);
+  const build = { network: spec.network === undefined ? 'public' as const : choices(spec.network, 'build.network', ['public', 'none']) };
+  const profile = optional(top.profile, 'profile', profileRecord);
+  const parameters = optional(top.parameters, 'parameters', (value, at) => map(value, at, parameter));
+  const state = optional(top.state, 'state', (value, at) => map(value, at, resource));
+  const externals = optional(top.externals, 'externals', (value, at) => map(value, at, (entry, pointer, key) => {
+    if (!external_name(key)) throw new DeclError(pointer, 'must be an external server name');
+    const record = closed(entry, pointer, ['command', 'sha256', 'commit'], ['script', 'data']);
+    const script = optional(record.script, join(pointer, 'script'), absolute);
+    const data = optional(record.data, join(pointer, 'data'), stateKey);
+    if (script === undefined && data === undefined) throw new DeclError(join(pointer, 'data'), 'a standalone launcher requires a state resource');
+    if (data !== undefined && !Object.hasOwn(state ?? {}, data)) throw new DeclError(join(pointer, 'data'), 'must name a declared state resource');
+    return { command: absolute(record.command, join(pointer, 'command')), ...(script === undefined ? {} : { script }),
+      sha256: sha256(record.sha256, join(pointer, 'sha256')), commit: commit(record.commit, join(pointer, 'commit')),
+      ...(data === undefined ? {} : { data }) };
+  }));
+  const agent_clis: CliPolicies | undefined = optional(top.agent_clis, 'agent_clis', (v, at) => cliTable(v, at, cliPolicy));
+  const plugin = optional(top.plugin, 'plugin', value => pluginRecord(value, state ?? {}));
+  return { pins, build, ...(agent_clis === undefined ? {} : { agent_clis }), ...(profile === undefined ? {} : { profile }),
+    ...(parameters === undefined ? {} : { parameters }), ...(state === undefined ? {} : { state }),
+    ...(externals === undefined ? {} : { externals }), ...(plugin === undefined ? {} : { plugin }) };
+}
+const LEGACY_BINDING = 'legacy';
+const API_KEY_BINDING = 'legacy-api-key';
+const BINDING_ID = /^[a-z][a-z0-9-]{0,31}$/u;
+const bindingId = (value: Json | undefined, at: string) => string(value, at, BINDING_ID, 'a binding id matching ' + BINDING_ID.source);
+
+function recipeParams(value: Json, at: string) {
+  const params = mapping(value, at);
+  for (const key of Object.keys(params)) {
+    string(key, member(at, key), /^[A-Za-z][A-Za-z0-9_]{0,63}$/u, 'a recipe agent field');
+    if (key === 'provider' || key === 'model') throw new DeclError(member(at, key), 'cannot override a model binding slot');
+  }
+  return params;
+}
+
+// Written by update when an explicit binding takes over the deployed implicit route.
+function legacyStorage(value: Json, at: string): true {
+  if (value !== true) throw new DeclError(at, 'must be true');
+  return true;
+}
+
+function agentFields(record: Obj, at: string) {
+  const secrets = optional(record.secrets, join(at, 'secrets'), (value, at) => unique(list(value, at, secretName), at));
+  const bindings = optional(record.bindings, join(at, 'bindings'), (value, at) => list(value, at, binding));
+  const params = optional(record.params, join(at, 'params'), recipeParams);
+  return { provider: word(record.provider, join(at, 'provider')),
+    ...(secrets === undefined ? {} : { secrets }), ...(bindings === undefined ? {} : { bindings }),
+    ...(params === undefined ? {} : { params }) };
+}
+
+function modelTable(value: Json, fields: ReturnType<typeof templateFields>) {
+  const at = 'agent.model_bindings';
+  const table = map(value, at, (entry, at, id) => {
+    bindingId(id, at);
+    if (id === LEGACY_BINDING || id === API_KEY_BINDING) throw new DeclError(at, 'reserved implicit binding id');
+    const record = closed(entry, at, ['provider', 'models', 'secrets'],
+      ['params', 'recipe', 'bindings', 'agent_clis', 'profile', 'plugin', 'switch_from']);
+    const agent = agentFields(record, at);
+    const models = unique(list(record.models, join(at, 'models'), (value, at) => {
+      // A literal id or a nonempty literal prefix followed by a single trailing "*".
+      return typeof value === 'string' && value.endsWith('*') ? word(value.slice(0, -1), at) + '*' : word(value, at);
+    }), join(at, 'models'));
+    if (!models.length) throw new DeclError(join(at, 'models'), 'must not be empty');
+    const recipe = optional(record.recipe, join(at, 'recipe'), inputRecord);
+    const agent_clis = optional(record.agent_clis, join(at, 'agent_clis'), (v, at) => cliTable(v, at, cliPolicy));
+    const profile = optional(record.profile, join(at, 'profile'), profileRecord);
+    const plugin = optional(record.plugin, join(at, 'plugin'), (v, at) => pluginRecord(v, fields.state ?? {}, at));
+    checkCliRoute(agent, agent_clis, join(at, 'agent_clis'));
+    if (agent.params?.codex !== undefined && agent.provider !== 'openai-codex')
+      throw new DeclError(join(at, 'params.codex'), 'only valid on openai-codex');
+    const switch_from = optional(record.switch_from, join(at, 'switch_from'), (v, at) => unique(list(v, at, bindingId), at));
+    return { ...agent, models, recipe, agent_clis, profile, plugin, switch_from };
+  });
+  if (!Object.keys(table).length) throw new DeclError(at, 'must not be empty');
+  for (const [id, route] of Object.entries(table)) {
+    for (const from of route.switch_from ?? []) {
+      if (from === id) throw new DeclError(join(at, id) + '.switch_from', 'cannot name itself');
+      // A predecessor may exist only in a retained template revision.
+    }
+  }
+  return table;
+}
+
+function checkResolved(instance: ReturnType<typeof instanceFields>, template: ReturnType<typeof templateFields>): void {
+  if (Object.values(template.state ?? {}).some(entry => entry.kind === 'git') && instance.git === undefined)
+    throw new DeclError('git', 'required when a state resource has kind git');
+  for (const [key, value] of Object.entries(instance.settings ?? {})) {
+    const at = member('settings', key);
+    if (!template.parameters || !Object.hasOwn(template.parameters, key)) throw new DeclError(at, 'no such declared parameter');
+    parameterValue(value, at, template.parameters[key]!.kind);
+  }
+  for (const key of Object.keys(instance.agreed ?? {})) {
+    if (!Object.hasOwn(template.state ?? {}, key)) throw new DeclError(member('agreed', key), 'no such declared state resource');
+  }
+}
+
+/** A parsed instance, validated on its own. No template has been read. */
+export function validateInstanceDeclaration(data: Json) {
+  return inLayer('instance', () => {
+    const top = closed(document(data), '', ['schema', 'extends', ...INSTANCE_REQUIRED], ['agent', ...INSTANCE_OPTIONAL],
+      { layer: 'template', keys: [...TEMPLATE_REQUIRED, ...TEMPLATE_OPTIONAL, 'install'] });
+    const agent = optional(top.agent, 'agent', (value, at) => closed(value, at, [], ['model', 'auth', 'binding', 'legacy_storage'],
+      { layer: 'template', keys: TEMPLATE_AGENT_FIXED }));
+    const model = optional(agent?.model, 'agent.model', word);
+    const auth = optional(agent?.auth, 'agent.auth', (v, at) => choices(v, at, ['api-key']));
+    const selected = optional(agent?.binding, 'agent.binding', bindingId);
+    const storage = optional(agent?.legacy_storage, 'agent.legacy_storage', legacyStorage);
+    if (storage && (!selected || implicitBinding(selected) || auth))
+      throw new DeclError('agent.legacy_storage', 'requires an explicit model binding');
+    const cli_pins: CliPins | undefined = optional(top.cli_pins, 'cli_pins', (v, at) => cliTable(v, at, cliPin));
+    return { schema: DECL_SCHEMA, ...instanceFields(top),
+      extends: validateTemplateReference(top.extends),
+      ...(cli_pins === undefined ? {} : { cli_pins }),
+      ...(model === undefined && auth === undefined && selected === undefined && storage === undefined ? {} :
+        { agent: { ...(model && { model }), ...(auth && { auth }), ...(selected && { binding: selected }), ...(storage && { legacy_storage: storage }) } }) } as const;
+  });
+}
+
+export function validateTemplateReference(value: Json | undefined) {
+  const ref = closed(value, 'extends', ['source', 'commit', 'sha256']);
+  return { source: templateSource(ref.source, 'extends.source'), commit: validateTemplateCommit(ref.commit),
+    sha256: sha256(ref.sha256, 'extends.sha256') };
+}
+export type TemplateReference = ReturnType<typeof validateTemplateReference>;
+
+export interface InstallPrompt {
+  key: string;
+  label: string;
+  help?: string;
+  default?: string;
+  choices?: readonly string[];
+  required: boolean;
+  validation?: { enum?: readonly string[]; pattern?: RegExp; minLength?: number; maxLength?: number };
+}
+
+// Only these instance slots may be prompted. Account, derived root and frozen agreements
+// are not questions. Tools may be explicitly entered by the operator, never suggested.
+const PROMPT_PATHS = ['home', 'paths.base', 'paths.unit_dir', 'paths.secrets_file', 'paths.data_dir', 'paths.state', 'inputs.dir'];
+const promptTool = (key: string) => key.startsWith('tools.') && Object.hasOwn(TOOL_DEFAULTS, key.slice(6));
+type PromptParameters = Pick<ReturnType<typeof templateFields>, 'parameters'>;
+function promptDecoder(key: string, template: PromptParameters): ((value: Json, at: string) => string) | undefined {
+  if (key === 'name') return (value, at) => string(value, at, INSTANCE_NAME, 'an agent name');
+  if (key === 'agent.model') return word;
+  if (key === 'git.name') return (value, at) => string(value, at, IDENTITY_NAME, 'a plain display name');
+  if (key === 'git.email') return (value, at) => string(value, at, EMAIL, 'an email address');
+  if (PROMPT_PATHS.includes(key) || promptTool(key)) return absolute;
+  const setting = key.startsWith('settings.') ? key.slice(9) : '';
+  const parameters = template.parameters ?? {};
+  if (Object.hasOwn(parameters, setting)) return (value, at) => parameterValue(value, at, parameters[setting]!.kind);
+  return undefined;
+}
+
+const plainPromptText = (value: Json | undefined, at: string, limit: number): string => {
+  const text = string(value, at);
+  if (!text.trim() || text.length > limit || !text.isWellFormed() || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(text))
+    throw new DeclError(at, 'must be nonempty single-line text within the length limit');
+  return text;
+};
+
+// Full match, with one variable repetition at most. No grouping, alternation,
+// assertions or backreferences: never run an unrestricted author regex on input.
+function promptPattern(value: Json, at: string): RegExp {
+  const text = plainPromptText(value, at, 256);
+  const body = text.replace(/^\^/u, '').replace(/(?<!\\)\$$/u, '');
+  const atoms = /(\[(?:\^)?(?:[A-Za-z0-9 ._:@/+\-])+\]|[A-Za-z0-9 ._:@/\-]|\\[.\-+*?^$\\])(\{[0-9]{1,3}(?:,[0-9]{0,3})?\}|[?*+])?/gyu;
+  let cursor = 0, variable = 0;
+  for (let match; (match = atoms.exec(body));) {
+    cursor = atoms.lastIndex;
+    if (match[2] && !/^\{\d+\}$/u.test(match[2])) variable++;
+  }
+  if (!cursor || cursor !== body.length || variable > 1)
+    throw new DeclError(at, 'must use the bounded install pattern syntax');
+  try { return new RegExp('^(?:' + body + ')$', 'u'); }
+  catch { throw new DeclError(at, 'must use the bounded install pattern syntax'); }
+}
+
+export function validateInstallAnswer(prompt: InstallPrompt, value: Json | undefined,
+  template: PromptParameters): string {
+  const key = prompt.key;
+  const answer = plainPromptText(value, key, 4096);
+  credentialFree(answer, key, member);
+  const rule = prompt.validation;
+  if ((prompt.choices && !prompt.choices.includes(answer)) || (rule?.enum && !rule.enum.includes(answer)) ||
+      (rule?.pattern && !rule.pattern.test(answer)) ||
+      answer.length < (rule?.minLength ?? 1) || answer.length > (rule?.maxLength ?? 4096))
+    throw new DeclError(key, 'does not satisfy its install validation');
+  return promptDecoder(key, template)!(answer, key);
+}
+
+function installRecord(value: Json, at: string, template: ReturnType<typeof templateFields>) {
+  const record = closed(value, at, ['prompts']);
+  const prompts = Object.entries(mapping(record.prompts, 'install.prompts'));
+  if (prompts.length > 64) throw new DeclError('install.prompts', 'at most 64 prompts are allowed');
+  return { prompts: prompts.map(([key, entry]): InstallPrompt => {
+    const pointer = member('install.prompts', key);
+    if (!promptDecoder(key, template)) throw new DeclError('install.prompts', 'target is not a promptable instance key');
+    const p = closed(entry, pointer, ['label'], ['help', 'default', 'choices', 'validation', 'required']);
+    const label = plainPromptText(p.label, join(pointer, 'label'), 120);
+    const help = optional(p.help, join(pointer, 'help'), (v, k) => plainPromptText(v, k, 400));
+    if (p.required !== undefined && typeof p.required !== 'boolean')
+      throw new DeclError(join(pointer, 'required'), 'must be a boolean');
+    const options = (v: Json, k: string) => {
+      if (!Array.isArray(v) || !v.length || v.length > 32) throw new DeclError(k, 'must list 1 to 32 distinct strings');
+      return unique(list(v, k, (item, i) => plainPromptText(item, i, 4096)), k);
+    };
+    const length = (v: Json, k: string) => {
+      if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1 || v > 4096)
+        throw new DeclError(k, 'must be an integer from 1 to 4096');
+      return v;
+    };
+    const validation = optional(p.validation, join(pointer, 'validation'), (v, k) => {
+      const r = closed(v, k, [], ['enum', 'pattern', 'minLength', 'maxLength']);
+      const values = optional(r.enum, join(k, 'enum'), options);
+      const pattern = optional(r.pattern, join(k, 'pattern'), promptPattern);
+      const minLength = optional(r.minLength, join(k, 'minLength'), length);
+      const maxLength = optional(r.maxLength, join(k, 'maxLength'), length);
+      if ((minLength ?? 1) > (maxLength ?? 4096)) throw new DeclError(k, 'minLength exceeds maxLength');
+      return { ...(values && { enum: values }), ...(pattern && { pattern }),
+        ...(minLength && { minLength }), ...(maxLength && { maxLength }) };
+    });
+    const choices = optional(p.choices, join(pointer, 'choices'), options);
+    if (promptTool(key) && (p.default !== undefined || choices || validation?.enum))
+      throw new DeclError(pointer, 'tool paths must be entered explicitly, without default, choices or enum');
+    const prompt: InstallPrompt = { key, label, required: p.required === true, ...(help && { help }),
+      ...(validation && { validation }), ...(choices && { choices }) };
+    const check = (value: Json, at: string, rule: InstallPrompt) => {
+      try { return validateInstallAnswer(rule, value, template); }
+      catch { throw new DeclError(at, 'does not meet the target schema and validation'); }
+    };
+    validation?.enum?.forEach((value, i) => {
+      const { choices: _choices, ...rule } = prompt;
+      check(value, join(pointer, 'validation.enum.' + i), rule);
+    });
+    choices?.forEach((value, i) => check(value, join(pointer, 'choices.' + i), prompt));
+    if (p.default !== undefined) prompt.default = check(p.default, join(pointer, 'default'), prompt);
+    return prompt;
+  }) };
+}
+
+/** A parsed template, validated on its own. Instance-only fields, including extends, are forbidden. */
+export function validateTemplateDeclaration(data: Json) {
+  return inLayer('template', () => {
+    const top = closed(document(data), '', ['schema', 'agent', ...TEMPLATE_REQUIRED], [...TEMPLATE_OPTIONAL, 'install'],
+      { layer: 'instance', keys: ['extends', ...INSTANCE_REQUIRED, ...INSTANCE_OPTIONAL] });
+    const explicit = Object.hasOwn(mapping(top.agent, 'agent'), 'model_bindings');
+    const record = explicit ? closed(top.agent, 'agent', ['recipe', 'model_bindings'], ['model', 'bindings'])
+      : closed(top.agent, 'agent', ['provider', 'recipe'], ['model', 'secrets', 'bindings']);
+    const model = optional(record.model, 'agent.model', word);
+    const recipe = inputRecord(record.recipe, 'agent.recipe');
+    const fields = templateFields(top);
+    const install = optional(top.install, 'install', (v, at) => installRecord(v, at, fields));
+    const common = { schema: DECL_SCHEMA, ...fields, ...(install && { install }) } as const;
+    if (explicit) {
+      for (const key of ['profile', 'plugin', 'agent_clis'])
+        if (top[key] !== undefined) throw new DeclError(key, 'declare this on each applicable model binding');
+      const bindings = optional(record.bindings, 'agent.bindings', (v, at) => list(v, at, binding));
+      const model_bindings = modelTable(record.model_bindings!, fields);
+      if (model && !Object.values(model_bindings).some(b => b.models.some(m => matchesModel(m, model))))
+        throw new DeclError('agent.model', 'the default must match a declared model binding: ' + bindingOptions(model_bindings));
+      if (install?.prompts.some(prompt => prompt.key === 'agent.model'))
+        throw new DeclError('install.prompts.agent.model', 'the model binding table supplies this prompt');
+      return { ...common, agent: { recipe, model_bindings, ...(model && { model }), ...(bindings && { bindings }) } };
+    }
+    const agent = { ...agentFields(record, 'agent'), recipe, ...(model && { model }) };
+    checkCliRoute(agent, fields.agent_clis);
+    return { ...common, agent };
+  });
+}
+
+/** The same closed schema for a standalone declaration and for the result of merging both layers. */
+export function validateResolvedDeclaration(data: Json) {
+  return inLayer('resolved', () => {
+    const top = closed(document(data), '', ['schema', 'agent', ...INSTANCE_REQUIRED, ...TEMPLATE_REQUIRED],
+      [...INSTANCE_OPTIONAL.filter(key => key !== 'cli_pins'), ...TEMPLATE_OPTIONAL]);
+    const record = closed(top.agent, 'agent', ['provider', 'recipe', 'model'], ['secrets', 'bindings', 'auth', 'binding', 'params', 'legacy_storage']);
+    const instance = instanceFields(top);
+    const template = templateFields(top);
+    const auth = optional(record.auth, 'agent.auth', (v, at) => choices(v, at, ['api-key']));
+    const selected = optional(record.binding, 'agent.binding', bindingId);
+    const storage = optional(record.legacy_storage, 'agent.legacy_storage', legacyStorage);
+    if (storage && (!selected || implicitBinding(selected) || auth))
+      throw new DeclError('agent.legacy_storage', 'requires an explicit model binding');
+    const agent = { ...agentFields(record, 'agent'), recipe: inputRecord(record.recipe, 'agent.recipe'),
+      model: word(record.model, 'agent.model'), ...(auth && { auth }), ...(selected && { binding: selected }), ...(storage && { legacy_storage: storage }) };
+    if (selected && implicitBinding(selected) && (selected === API_KEY_BINDING) !== (auth === 'api-key'))
+      throw new DeclError('agent.binding', 'does not match the implicit auth route');
+    if (auth && (agent.provider !== 'openai-responses' || !agent.secrets?.includes('OPENAI_API_KEY')))
+      throw new DeclError('agent.auth', 'api-key requires an openai-responses agent with OPENAI_API_KEY');
+    checkCliRoute(agent, template.agent_clis);
+    if (localCodex({ agent }) && !template.agent_clis?.codex)
+      throw new DeclError('agent_clis.codex', 'local openai-codex needs an explicit policy; Kitchen does not use the personal Codex login');
+
+    for (const name of CLI_NAMES) {
+      const pin = template.agent_clis?.[name]?.pin;
+      if (pin && 'track' in pin) throw new DeclError('agent_clis.' + name + '.pin', 'track: latest needs a frozen pin from new, install, or update');
+    }
+    checkResolved(instance, template);
+    return { schema: DECL_SCHEMA, ...instance, ...template, agent } as const;
+  });
+}
+export type InstanceDeclaration = ReturnType<typeof validateInstanceDeclaration>;
+export type TemplateDeclaration = ReturnType<typeof validateTemplateDeclaration>;
+export type ResolvedDeclaration = ReturnType<typeof validateResolvedDeclaration>;
+
+/** No effects: select one declared route before freezing pins or rendering recipes. */
+export function mergeDeclarations(instance: Json, template: Json): ResolvedDeclaration {
+  return resolveDeclarations(validateInstanceDeclaration(instance), validateTemplateDeclaration(template));
+}
+
+export function resolveDeclarations(instance: InstanceDeclaration, template: TemplateDeclaration): ResolvedDeclaration {
+  const { extends: _ref, agent: override, cli_pins, ...instanceFields } = instance;
+  const { agent: _agent, install: _install, agent_clis: _clis, profile: _profile, plugin: _plugin, ...templateFields } = template;
+  const { agent, agent_clis, profile, plugin } = selectAgent(override, template);
+  const policies: CliPolicies = { ...agent_clis };
+  for (const name of CLI_NAMES) {
+    const policy = policies[name], pin = policy?.pin, frozen = cli_pins?.[name];
+    if (pin && 'track' in pin && frozen) policies[name] = { ...policy!, pin: frozen };
+    else if (frozen && !override?.auth) throw new DeclError('cli_pins.' + name, 'only a tracking pin of the selected binding can be frozen here');
+  }
+  const tools = { ...instanceFields.tools };
+  if (!localCodex({ agent })) delete tools.codex;
+  const paths = { ...instanceFields.paths };
+  if (!usesLegacyStorage(agent)) paths.secrets_file += '.binding-' + agent.binding;
+  return validateResolvedDeclaration({ ...templateFields, ...instanceFields, paths, tools,
+    ...(Object.keys(policies).length ? { agent_clis: policies } : {}), ...(profile && { profile }), ...(plugin && { plugin }), agent });
+}
+
+type AgentRoute = { provider: string; secrets?: readonly string[] };
+function checkCliRoute(agent: AgentRoute, policies: CliPolicies | undefined, at = 'agent_clis'): void {
+  if (policies?.codex && !localCodex({ agent }))
+    throw new DeclError(join(at, 'codex'), 'only valid for a local openai-codex subscription');
+}
+
+type ModelTable = ReturnType<typeof modelTable>;
+export const modelBindings = (template: TemplateDeclaration): ModelTable | undefined =>
+  'model_bindings' in template.agent ? template.agent.model_bindings : undefined;
+export const matchesModel = (matcher: string, model: string) => matcher.endsWith('*')
+  ? model.startsWith(matcher.slice(0, -1)) : matcher === model;
+const bindingOptions = (table: ModelTable) => Object.entries(table)
+  .map(([id, route]) => id + ' (' + route.provider + ': ' + route.models.join(', ') + ')').join('; ');
+
+export class AmbiguousBinding extends DeclError {
+  constructor(readonly options: readonly string[], detail: string) { super('agent.binding', detail); }
+}
+
+export function implicitBinding(id: string): boolean { return id === LEGACY_BINDING || id === API_KEY_BINDING; }
+export const chosenBinding = (agent: { binding?: string; auth?: 'api-key' }) =>
+  agent.binding ?? (agent.auth ? API_KEY_BINDING : LEGACY_BINDING);
+export const usesLegacyStorage = (agent: Parameters<typeof chosenBinding>[0] & { legacy_storage?: true }) =>
+  agent.legacy_storage === true || implicitBinding(chosenBinding(agent));
+
+/** Resolve exact IDs or author-declared prefixes only. Legacy templates declare one unrestricted route. */
+export function selectAgent(override: InstanceDeclaration['agent'], template: TemplateDeclaration) {
+  const { model: requested, binding: selected, auth, legacy_storage } = override ?? {};
+  const model = requested ?? template.agent.model;
+  const base = template.agent;
+  if ('model_bindings' in base) {
+    const table = base.model_bindings;
+    if (auth) throw new DeclError('agent.auth', 'choose the openai-responses model binding instead of api-key');
+    if (selected && !Object.hasOwn(table, selected))
+      throw new DeclError('agent.binding', 'unknown binding ' + selected + '; allowed: ' + bindingOptions(table));
+    if (!model) throw new DeclError('agent.model', 'select a model; allowed: ' + bindingOptions(table));
+    const matches = Object.entries(table).filter(([, b]) => b.models.some(m => matchesModel(m, model)));
+    if (!matches.length) throw new DeclError('agent.model', 'no binding matches the selected model; allowed: ' + bindingOptions(table));
+    if (!selected && matches.length > 1)
+      throw new AmbiguousBinding(matches.map(([id]) => id), 'several bindings match the model: ' + bindingOptions(Object.fromEntries(matches)));
+    const match = matches.find(([id]) => !selected || id === selected);
+    if (!match) throw new DeclError('agent.binding', 'the selected binding does not allow this model; matches: ' + bindingOptions(Object.fromEntries(matches)));
+    const [id, { recipe, bindings, ...route }] = match;
+    const { models: _models, switch_from, agent_clis, profile, plugin, ...agent } = route;
+    return { agent: { ...agent, model, binding: id, ...(legacy_storage && { legacy_storage }), recipe: recipe ?? base.recipe,
+      ...((bindings || base.bindings) && { bindings: [...(base.bindings ?? []), ...(bindings ?? [])] }) },
+      agent_clis, profile, plugin, switch_from };
+  }
+  if (legacy_storage) throw new DeclError('agent.legacy_storage', 'requires an explicit model binding');
+  if (auth && !offersCodexLogin({ agent: base, agent_clis: template.agent_clis }))
+    throw new DeclError('agent.auth', 'api-key is available only as an alternative to a legacy local Codex subscription');
+  const id = chosenBinding(auth ? { auth } : {});
+  if (selected && selected !== id) throw new DeclError('agent.binding', 'unknown binding ' + selected + '; expected ' + id);
+  if (!model) throw new DeclError('agent.model', 'a model is required', 'resolved');
+  return { agent: { ...base, model, binding: id, ...(auth && { auth, provider: 'openai-responses', secrets: [...new Set([...(base.secrets ?? []), 'OPENAI_API_KEY'])] }) },
+    agent_clis: auth ? undefined : template.agent_clis, profile: template.profile, plugin: template.plugin, switch_from: undefined };
+}
+
+export function localCodex({ agent }: { agent: AgentRoute }): boolean {
+  return agent.provider === 'openai-codex' && !agent.secrets?.includes('CODEX_GATE_TOKEN');
+}
+export function offersCodexLogin(decl: { agent: AgentRoute; agent_clis?: CliPolicies | undefined }): boolean {
+  return localCodex(decl) && decl.agent_clis?.codex !== undefined;
+}
+
+function readLayer<T>(text: string, layer: Layer, validate: (data: Json) => T): T {
+  return validate(inLayer(layer, () => parseDeclaration(text)));
+}
+export const readInstanceDeclaration = (text: string): InstanceDeclaration => readLayer(text, 'instance', validateInstanceDeclaration);
+export const readTemplateDeclaration = (text: string): TemplateDeclaration => readLayer(text, 'template', validateTemplateDeclaration);
+export const readStandaloneDeclaration = (text: string): ResolvedDeclaration => readLayer(text, 'resolved', validateResolvedDeclaration);
+
+export function readCallerDeclaration(text: string): InstanceDeclaration | ResolvedDeclaration {
+  const data = inLayer('resolved', () => parseDeclaration(text));
+  return data !== null && typeof data === 'object' && Object.hasOwn(data, 'extends')
+    ? validateInstanceDeclaration(data) : validateResolvedDeclaration(data);
+}
+
+export const readOpsDeclaration = readStandaloneDeclaration;
+export type Declaration = ReturnType<typeof readOpsDeclaration>;
+export const unitName = (decl: Pick<Declaration, 'name'>): string => 'connectome-' + decl.name + '.service';

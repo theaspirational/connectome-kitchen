@@ -1,8 +1,19 @@
-# Contract v1 — DRAFT (not frozen)
+# Deployment engine JSON contract v1 — DRAFT (not frozen)
+
+The TypeScript entry point is `dispatch(data, secrets, options)` in
+`src/engine.ts`. It accepts the JSON value model and returns
+`[receipt, exitStatus]`; malformed envelopes throw `ContractError`.
+The public `kitchen` executable accepts agent declarations, **not** engine
+envelopes or `--input`; see [the CLI contract](docs/kitchen-cli.md).
+Its [`update` command](docs/kitchen-cli.md#updating-a-running-agent) is
+CLI orchestration of existing lifecycle steps. It adds no engine command,
+engine envelope fields, or engine state migration.
 
 ## 2. The versioned CLI/JSON contract
 
 ### 2.1 Shape
+
+Historical engine transport shape (oracle tooling, not the public launcher):
 
 ```
 kitchen <command> --input <absolute.json> [--secrets-fd 0] [--receipt <absolute path>]
@@ -48,15 +59,19 @@ Receipt:
 ```
 
 `core` is the differential surface: Python oracle and TS must produce the same
-canonical bytes for it. `meta` is never compared and never hashed. `core` is a
+canonical bytes for it on ported oracle routes (not the TS-only `retire`). `meta` is never compared and never hashed. `core` is a
 closed schema per command; `meta` may grow.
 
-### 2.3 Commands, derived from today's entry points
+### 2.3 Engine commands and options
+
+TypeScript implements `plan`, `apply` and `retire`. The other rows describe
+the historical or planned surfaces; the TS dispatcher refuses them.
 
 | Command | Today | Mutates | Request keys |
 | --- | --- | --- | --- |
 | `plan` | `Deployment(check=True)`; `prepare()` then `activate()` (`deploy.py:767-768`, `:1233-1234`, `:1252-1253`). No lock is taken in check mode (`library/connectome_release.py:30-31`) | nothing | `base`, `root`, `unit_dir`, `layers` or `config`, `versions`, `engines`, `systemctl`, optional `operator_files` |
 | `apply` | `prepare()` + `activate(secrets)` under the per-agent flock (`library/connectome_release.py:32-39`); `phase` selects `prepare`, `activate` or both | builds, units, pointer | as `plan` + `operator_files`, `phase`; secrets on the fd |
+| `retire` | TS only (no Python oracle); journaled retirement of one named managed unit under the per-agent flock | stops the proved invocation, removes its unit artifacts and pointer, reconciles their ownership entries; retains builds, secrets and runtime state | as `apply` without `phase`; no secrets needed |
 | `verify` | no single entry point on main. Composed from the read-only `_activation_plan()` (`deploy.py:1188-1215`), `_lock()` (`:687-747`), `catalog.verify` (`catalog.py:684-735`) and the install-only health branch (`deploy.py:897-914`). `[T]` adds `health`/`mcp` operations (`[T] roles/connectome_agent/tasks/engine.yml:76-88`) | nothing | as `plan` + `build` (`requested` or `current`) |
 | `recover` | spawn `recover`/`reconcile` (`[S] spawn/cli.py:36`†), `abort` (`[T] spawn/cli.py:68`); deploy-level `cutover.reconciled` (`[S] inputs.py:136-148`, `[S] deploy.py:1039-1066`) | bookkeeping only | `target` (`deploy` or `spawn`), `operation`, `reason`, `observed`, `receipt_sha256` |
 | `spawn` | `validate`, `plan`, `dry-run`, `status` (`spawn/cli.py:20`); `[T]` adds `apply`, `verify` | per sub-command | `action`, `template`, `instance`, `catalog`, `stores`, `observed`, `seed`, `name`, `state_root`, `agent` |
@@ -72,6 +87,36 @@ request key, so a minor change (2.6).
 `{cook: {entrypoint, runtime, bun, node}}`, which is what the adapter parses out
 of that argv today (`cook.py:387-391`).
 
+**TS-only retirement.** `retire` accepts the same closed request keys as
+`plan`: exactly one of `layers` or `config`, and no `phase`. It needs no
+secret map, does not prepare or run Cook, and consults the deployment's
+ownership records and the manager before it stops anything. Retirement is
+journaled; retrying reconciles a proven interrupted removal, not a foreign
+unit. Builds, their private environment files and agent state are retained.
+Its `core` has `classification` (`absent`, `deployed`, `partial`, or null),
+`build_dir`, `unit`, `stopped`, `confirmed`, `changes`, `remaining` and
+`changed`; it can include `recovery` and closed engine error fields.
+`changed` is true when effects were recorded, even if retirement failed.
+
+**In-process options (TypeScript only).** These belong to `EngineOptions`,
+not to the envelope, request or Cook spec. The three release/activation
+options below default to absent/false and preserve the legacy oracle
+behavior when not used:
+
+| Option | Meaning |
+| --- | --- |
+| `release_policy` | Lowercase 64-hex SHA-256 digest of the kitchen release policy. When provided, the engine hashes the canonical `{spec, cook, release_policy}` to name the build; without it, the identity remains `{spec, cook}`. It does not add a field to `deployment.json`. The caller uses the same digest for naming, prepare and activation. |
+| `start_inactive` | With normal start activation, use start for a positively stopped unit even on an otherwise unchanged apply. An already-running unchanged unit is not restarted. The kitchen caller proves that the unit is stopped; this is not permission to take over an arbitrary inactive unit. |
+| `restore_inactive` | For activation from a stopped deployment, roll back without starting the previous release. If the candidate is loaded, stop only the proved candidate and confirm inactivity; if the previous fragment is already loaded and proved stopped, no stop is needed. Restore the prior pointer/definition and reload, leaving it stopped. An uncertain or foreign manager state is not rollback confirmation. |
+
+Other in-process options: `host`, `adapter`, `identity` and `run` choose
+the platform, adapter, identity words and child runner; `check_activation`
+adds a policy check; `agreed_drift` supplies approved build drift for rehearsal;
+`kitchen_secrets` opts into kitchen's opened environment-file policy
+(`plan_preparation_only` restricts that plan to prepare); `retire` supplies
+kitchen ownership callbacks and retirement checkpoints; `unexpected` and
+`refused` are diagnostic callbacks. None is a request key.
+
 ### 2.4 Receipt `core` today (to be frozen as v1)
 
 | Outcome | Keys | Source |
@@ -85,7 +130,7 @@ of that argv today (`cook.py:387-391`).
 | activate, done | `changed:true`, `build_dir`, `build_id` + status keys | `deploy.py:1301` |
 | status keys | `external_data_args`; for install-only: `activation`, `unit_state`, `exclusive_with[].state` | `deploy.py:678-685` |
 | `[S]` additions | `activation:'prepare_only'`, `prestaged`; `cutover` on success | `[S] deploy.py:1461-1472`, `:1733`† |
-| error | `error_code`, `msg`; optional `cook_error_code`, `unit`+`scope`, `ancestor_path`, `external_server` | `errors.py:68-74`, `deploy.py:42-100` |
+| error | `error_code`, `msg`; optional `cook_error_code`, `cook_step`, `unit`+`scope`, `ancestor_path`, `external_server` | `errors.py:68-74`, `deploy.py:42-100`; `cook_step` is Kitchen-only |
 | spawn validate | `valid`, `templateHash`, `instanceHash`, `catalogResolved` | `spawn/cli.py:50-51` |
 | spawn plan | `plan`, `planHash`, `idempotenceKey`; `dry-run` adds `wouldWrite` | `spawn/planner.py:186-210`, `spawn/cli.py:59-60` |
 | spawn status | persisted state + `recovery[]`, `identityNotice` | `spawn/lifecycle.py:99-115` |
@@ -162,6 +207,17 @@ Documents the engine writes, which are also compared byte for byte:
 `OBJECT_FORMAT`, `PACKAGE`, `PATH`, `PLAN`, `RANGE`, `REQUIREMENT`, `RESERVED`,
 `VERSION`.
 
+For an uncoded failure inside Kitchen's Cook adapter, `E_COOK_FAILED` can
+carry `cook_step` instead: `verify-checkout`, `install`, or
+`isolation-check`. It identifies the adapter operation, not an inferred
+upstream cause. It is never derived from Cook's output.
+
+Kitchen (not the frozen Python oracle) also accepts a standalone external
+stdio launcher binding in `external_data_args`: `launcher_sha256` pins the
+root-maintained executable itself, and requires a directory bound by the
+exact argv `["serve", path]`, with no flag or recipe environment overrides.
+Without that field, the engine's existing interpreter/script data rule applies.
+
 **New in the contract (2):** `E_CONTRACT` (unsupported contract major or
 malformed envelope, exit 2) and `E_SPAWN_REFUSED` as the code for today's
 value-free spawn refusal, whose `error` text is kept unchanged.
@@ -189,6 +245,8 @@ suffix classes above extend `msg`.
   into a build changes, or how it has cook acquire it. It is `2` since ruling
   D6: an empty Bun cache of the build's own for each cook run, which can
   change the package versions an install resolves, is part of the contract.
+  It is `3` since ruling D7: the cook pin moved to 33ca463, and the record of
+  the adapter's output holds the pin.
 
 
 ## Waiver W1

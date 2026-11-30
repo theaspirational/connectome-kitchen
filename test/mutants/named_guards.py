@@ -9,6 +9,7 @@ from collections import Counter
 from pathlib import Path
 from named_checks import ROOT, build
 from oracle import offset
+from frozen_source import frozen_text
 
 def mutants():
  checks=build();counts=Counter((a['file'],a['line']) for c in checks for a in c['anchors']);result=[]
@@ -16,7 +17,7 @@ def mutants():
   if len(check['anchors'])!=1:continue
   anchor=check['anchors'][0];file=anchor['file'];line=anchor['line']
   if counts[file,line]!=1:continue
-  source=(ROOT/'oracle'/file).read_text();target=None;after=None
+  source=frozen_text(ROOT/'oracle'/file);target=None;after=None
   for node in ast.walk(ast.parse(source)):
    if getattr(node,'lineno',None)!=line:continue
    if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id in ('need','require') and node.args:

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Derive the phase-1 deficit from individual evidence, not hand-edited totals."""
-import argparse, hashlib, importlib.machinery, json
+import argparse, hashlib, importlib.machinery, json, sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'oracle'))
+from frozen_source import frozen_bytes
 M=ROOT/'test/mutants'
 def read(name):return json.loads((M/name).read_text())
 def unit_kill(row):
@@ -11,7 +13,7 @@ def summarize():
  anchors=read('guard-anchors.golden');expected={x['id'] for x in anchors}
  if len(expected)!=573:raise ValueError('missing or duplicate guard anchors')
  for a in anchors:
-  if hashlib.sha256((ROOT/'oracle'/a['file']).read_bytes()).hexdigest()!=a['source_sha256']:raise ValueError('stale oracle anchor')
+  if hashlib.sha256(frozen_bytes(ROOT/'oracle'/a['file'])).hexdigest()!=a['source_sha256']:raise ValueError('stale oracle anchor')
  witnesses={hashlib.sha256(line.encode()).hexdigest() for line in (ROOT/'test/vectors/guard-negative.golden').read_text().splitlines()}
  import sys
  sys.path.insert(0,str(ROOT/'test/mutants'))

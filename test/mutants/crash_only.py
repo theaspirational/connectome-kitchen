@@ -32,6 +32,7 @@ import argparse, concurrent.futures, hashlib, json, os, shutil, subprocess, sys,
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from named_sites import fragments
+from frozen_source import restore_cook
 ROOT=Path(__file__).resolve().parents[2]
 M=ROOT/'test/mutants'
 VECTORS=ROOT/'test/vectors/crash-only.golden'
@@ -86,10 +87,20 @@ def invoke(oracle,vector):
  try:return json.loads(lines[-1])
  except ValueError:return {'harness':'driver-error'}
 
+def frozen_oracle(copy):
+ shutil.copytree(ROOT/'oracle',copy,ignore=shutil.ignore_patterns('__pycache__','.cache'))
+ restore_cook(copy)
+ return copy
+
 def build():
+ (ROOT/'.cache').mkdir(exist_ok=True)
+ with tempfile.TemporaryDirectory(dir=ROOT/'.cache') as folder:
+  return build_vectors(frozen_oracle(Path(folder)/'oracle'))
+
+def build_vectors(oracle):
  rows=[]
  for vector in declared():
-  outcome=invoke(ROOT/'oracle',vector)
+  outcome=invoke(oracle,vector)
   if not outcome.get('declared_refusal'):raise ValueError('not a declared refusal on the frozen oracle: '+vector['id']+' '+json.dumps(outcome))
   rows.append({**{k:vector[k] for k in ('id','function','args') },'kwargs':vector.get('kwargs',{}),**({'tree':vector['tree']} if 'tree' in vector else {}),'outcome':{k:outcome[k] for k in ('exception','code','message')}})
  return rows
@@ -99,7 +110,7 @@ def run(out,workers):
  def work(vector):
   if not hasattr(slot,'tree'):
    with lock:index=counter[0];counter[0]+=1
-   slot.tree=out/('worker-'+str(index));shutil.rmtree(slot.tree,ignore_errors=True);shutil.copytree(ROOT/'oracle',slot.tree/'oracle',ignore=shutil.ignore_patterns('__pycache__','.cache'))
+   slot.tree=out/('worker-'+str(index));shutil.rmtree(slot.tree,ignore_errors=True);frozen_oracle(slot.tree/'oracle')
   oracle=slot.tree/'oracle';mutant=known[vector['id']];expected=dict(vector['outcome'],declared_refusal=True)
   row={'id':vector['id'],'vector_sha256':hashlib.sha256(json.dumps(vector,sort_keys=True).encode()).hexdigest()}
   original=invoke(oracle,vector)
@@ -127,9 +138,10 @@ def main():
   import named_sites
   vector=next(v for v in fragments(a.area)[a.area].get('crash_only',[]) if v['id']==a.id)
   known={r['id']:r for r in json.loads((M/'guard-anchors.golden').read_text())};known.update({r['id']:r for r in named_sites.build(a.area)[0]})
-  original=invoke(ROOT/'oracle',vector);print('original:',json.dumps(original))
   with tempfile.TemporaryDirectory(dir=str((ROOT/'.cache'))) as folder:
-   oracle=Path(folder)/'oracle';shutil.copytree(ROOT/'oracle',oracle,ignore=shutil.ignore_patterns('__pycache__','.cache'));mutant=known[a.id];target=oracle/mutant['file'];source=target.read_text()
+   oracle=frozen_oracle(Path(folder)/'oracle')
+   original=invoke(oracle,vector);print('original:',json.dumps(original))
+   mutant=known[a.id];target=oracle/mutant['file'];source=target.read_text()
    target.write_text(source[:mutant['start']]+mutant['after']+source[mutant['end']:]);mutated=invoke(oracle,vector)
   print('mutated: ',json.dumps(mutated))
   ok=bool(original.get('declared_refusal')) and 'exception' in mutated and not mutated.get('declared_refusal')

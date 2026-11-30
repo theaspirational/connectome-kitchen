@@ -1,0 +1,103 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { isatty } from 'node:tty';
+import { boundedSecretBytes, openSecretFile, SecretReadError } from '../io/secret-files.js';
+import { SECRET_LIMIT, SecretValueError, usableValues } from '../io/secret-environment.js';
+import type { KitchenSecretsPolicy } from '../io/secret-environment.js';
+import { credential_shaped } from '../lock.js';
+import { parseJson } from './yaml.js';
+import { KitchenError } from './errors.js';
+
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+type Reason = 'mode' | 'not_json' | 'names' | 'value' | 'size' | 'terminal' | 'descriptor';
+
+class SecretError extends Error {
+  constructor(readonly reason: Reason) { super(reason); }
+}
+
+const reasonOf = (error: unknown, fallback: Reason) =>
+  error instanceof SecretError || error instanceof SecretReadError || error instanceof SecretValueError ? error.reason : fallback;
+
+/** One scrubber per invocation; stores raw and serialized spellings, not field names. */
+export class SecretScrubber {
+  private readonly spellings = new Set<string>();
+  register = (value: string): void => {
+    if (Buffer.byteLength(value) < 8) return; // shorter strings cannot be bound as secrets
+    this.spellings.add(value);
+    this.spellings.add(JSON.stringify(value).slice(1, -1));
+  };
+  unsafe(text: string): boolean {
+    return credential_shaped(text) || [...this.spellings].some(value => text.includes(value));
+  }
+}
+
+function jsonMap(bytes: Buffer, policy: KitchenSecretsPolicy): Map<string, unknown> {
+  try {
+    const value = parseJson(utf8.decode(bytes));
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error();
+    const values = new Map(Object.entries(value));
+    for (const entry of values.values()) if (typeof entry === 'string') policy.register(entry);
+    return values;
+  } catch { throw new SecretError('not_json'); }
+}
+
+export function readSecretDescriptor(fd: number, policy: KitchenSecretsPolicy): Map<string, unknown> {
+  // Stdout and stderr are receipt sinks, not input descriptors.
+  if (!Number.isSafeInteger(fd) || fd < 0 || fd === 1 || fd === 2 || fd > 0x7fffffff)
+    throw new KitchenError('E_SECRETS', 'descriptor');
+  let accepted = false;
+  try {
+    if (isatty(fd)) throw new SecretError('terminal');
+    const info = fs.fstatSync(fd, { bigint: true });
+    if (!info.isFIFO() && !info.isSocket() && !info.isFile()) throw new SecretError('descriptor');
+    // libuv can allocate its own read/write pipe at an otherwise closed fd number
+    // and marks inherited descriptors CLOEXEC too. A pipe with a writer in this
+    // process (including libuv's) cannot reach EOF while we wait synchronously.
+    if (info.isFIFO()) {
+      for (const peer of fs.readdirSync('/proc/self/fd')) {
+        try {
+          // A named FIFO can be opened through different hard links.
+          const other = fs.fstatSync(Number(peer), { bigint: true });
+          if (info.dev !== other.dev || info.ino !== other.ino) continue;
+          const flags = /^flags:\s*([0-7]+)$/mu.exec(fs.readFileSync('/proc/self/fdinfo/' + peer, 'utf8'));
+          if (!flags || (Number.parseInt(flags[1]!, 8) & 3) !== 0) throw new SecretError('descriptor');
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          // The directory scan can see its own descriptor, closed by the time we stat it.
+          if (code !== 'ENOENT' && code !== 'EBADF') throw error;
+        }
+      }
+    }
+    accepted = true;
+    return jsonMap(boundedSecretBytes(fd, SECRET_LIMIT), policy);
+  } catch (error) {
+    throw new KitchenError('E_SECRETS', reasonOf(error, 'descriptor'));
+  } finally {
+    if (accepted) try { fs.closeSync(fd); } catch { /* already closed */ }
+  }
+}
+
+export type ValidSecretFile = { values: 'file' | 'descriptor_required' | 'none'; map: Map<string, string> };
+export type SecretFile = ValidSecretFile | { values: 'invalid'; reason: Reason };
+
+export function readKitchenSecrets(file: string, uid: number, names: readonly string[], policy: KitchenSecretsPolicy): SecretFile {
+  try {
+    const parent = fs.lstatSync(path.dirname(file));
+    if (!parent.isDirectory() || parent.uid !== uid || (parent.mode & 0o7777) !== 0o700 ||
+        fs.realpathSync(path.dirname(file)) !== path.dirname(file)) throw new SecretError('mode');
+    const opened = openSecretFile(file, uid, 0o600, SECRET_LIMIT);
+    if (!opened) throw new SecretError('mode');
+    const values = jsonMap(opened.bytes, policy);
+    if (values.size === 0) return { values: names.length ? 'descriptor_required' : 'none', map: new Map() };
+    return { values: 'file', map: usableValues(values, names, policy) };
+  } catch (error) { return { values: 'invalid', reason: reasonOf(error, 'mode') }; }
+}
+
+export function activationSecrets(file: SecretFile, descriptor: ReadonlyMap<string, unknown> | undefined,
+  names: readonly string[], policy: KitchenSecretsPolicy): ValidSecretFile {
+  if (file.values === 'invalid') throw new KitchenError('E_SECRETS', file.reason);
+  if (descriptor === undefined && file.values !== 'descriptor_required') return file;
+  if (descriptor === undefined || file.values !== 'descriptor_required') throw new KitchenError('E_SECRETS', 'names');
+  try { return { ...file, map: usableValues(descriptor, names, policy) }; }
+  catch (error) { throw new KitchenError('E_SECRETS', reasonOf(error, 'value')); }
+}

@@ -1987,7 +1987,7 @@
    "{ROOT:home}/example-trial/.local/share/connectome/example-trial/builds/{REQUEST}/deployment.json": {
     "mode": "0600",
     "sha256": "{sha256:path-derived:6}",
-    "text": "{\"config\":{\"agent\":{\"model\":\"mock-example\",\"provider\":\"mock\",\"systemPrompt\":\"Synthetic prompt. Do nothing.\"},\"connectors\":{},\"cook\":{\"connector_state\":{},\"framework_archive\":{\"name\":\"@animalabs/agent-framework\",\"path\":\"{ROOT:home}/example-trial/inputs/agent-framework-4.5.6.tgz\",\"registry_release\":true,\"sha256\":\"0ea3ba812fdff4e74062f50ef98513cd4f4c863d5cb299b798dcaf4b47a2e1ee\",\"version\":\"4.5.6\"},\"host_repo\":\"{ROOT:home}/example-trial/src/connectome-host\"},\"model\":\"mock-example\",\"modules\":{},\"name\":\"example-trial\",\"required_secrets\":[\"EXAMPLE_CANARY\"],\"secrets_file\":\"{ROOT:home}/example-trial/.config/connectome-secrets/trial.json\",\"state_dir\":\"{ROOT:home}/example-trial/.local/state/connectome/example-trial\"},\"pins\":{\"connectors\":{},\"runtime\":{\"agent-framework\":\"aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91\",\"connectome-host\":\"cef933981dc0699fc00e5189b129d854ff8d43f6\",\"cook\":\"1b874d9dd55b529486b8029dd9814a6c0e2147e0\"}}}"
+    "text": "{\"config\":{\"agent\":{\"model\":\"mock-example\",\"provider\":\"mock\",\"systemPrompt\":\"Synthetic prompt. Do nothing.\"},\"connectors\":{},\"cook\":{\"connector_state\":{},\"framework_archive\":{\"name\":\"@animalabs/agent-framework\",\"path\":\"{ROOT:home}/example-trial/inputs/agent-framework-4.5.6.tgz\",\"registry_release\":true,\"sha256\":\"0ea3ba812fdff4e74062f50ef98513cd4f4c863d5cb299b798dcaf4b47a2e1ee\",\"version\":\"4.5.6\"},\"host_repo\":\"{ROOT:home}/example-trial/src/connectome-host\"},\"model\":\"mock-example\",\"modules\":{},\"name\":\"example-trial\",\"required_secrets\":[\"EXAMPLE_CANARY\"],\"secrets_file\":\"{ROOT:home}/example-trial/.config/connectome-secrets/trial.json\",\"state_dir\":\"{ROOT:home}/example-trial/.local/state/connectome/example-trial\"},\"pins\":{\"connectors\":{},\"runtime\":{\"agent-framework\":\"aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91\",\"connectome-host\":\"cef933981dc0699fc00e5189b129d854ff8d43f6\",\"cook\":\"33ca46392867c7ca0841786cadb522b561f87ab6\"}}}"
    },
    "{ROOT:home}/example-trial/.local/share/connectome/example-trial/builds/{REQUEST}/framework.lock.json": {
     "mode": "0644",
@@ -2038,7 +2038,7 @@
    "{ROOT:home}/example-trial/.local/share/connectome/example-trial/verify-cook-calls.jsonl": {
     "mode": "0644",
     "sha256": "{sha256:path-derived:12}",
-    "text": "{\"entrypoint\": \"{ROOT:home}/example-trial/src/connectome-cook/bin/cook\", \"environment_names\": [\"HOME\", \"LANG\", \"PATH\"], \"pin\": \"1b874d9dd55b529486b8029dd9814a6c0e2147e0\"}\n"
+    "text": "{\"entrypoint\": \"{ROOT:home}/example-trial/src/connectome-cook/bin/cook\", \"environment_names\": [\"HOME\", \"LANG\", \"PATH\"], \"pin\": \"33ca46392867c7ca0841786cadb522b561f87ab6\"}\n"
    },
    "{ROOT:home}/example-trial/.local/share/connectome/unit-states.json": {
     "mode": "0644",
@@ -2066,7 +2066,7 @@
      "LANG",
      "PATH"
     ],
-    "pin": "1b874d9dd55b529486b8029dd9814a6c0e2147e0"
+    "pin": "33ca46392867c7ca0841786cadb522b561f87ab6"
    }
   ]
  },
@@ -4489,7 +4489,7 @@
    "{ROOT:home}/example-trial/.local/share/connectome/example-trial/builds/{sha256:path-derived:13}/deployment.json": {
     "mode": "0600",
     "sha256": "{sha256:path-derived:19}",
-    "text": "{\"config\":{\"agent\":{\"model\":\"mock-example\",\"provider\":\"mock\",\"systemPrompt\":\"Synthetic prompt. Do nothing.\"},\"connectors\":{},\"cook\":{\"connector_state\":{},\"framework_archive\":{\"name\":\"@animalabs/agent-framework\",\"path\":\"{ROOT:home}/example-trial/inputs/agent-framework-4.5.6.tgz\",\"registry_release\":true,\"sha256\":\"0ea3ba812fdff4e74062f50ef98513cd4f4c863d5cb299b798dcaf4b47a2e1ee\",\"version\":\"4.5.6\"},\"host_repo\":\"{ROOT:home}/example-trial/src/connectome-host\"},\"model\":\"mock-example\",\"modules\":{},\"name\":\"example-trial\",\"required_secrets\":[\"EXAMPLE_CANARY\"],\"secrets_file\":\"{ROOT:home}/example-trial/.config/connectome-secrets/trial.json\",\"state_dir\":\"{ROOT:home}/example-trial/.local/state/connectome/example-trial\"},\"pins\":{\"connectors\":{},\"runtime\":{\"agent-framework\":\"aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91\",\"connectome-host\":\"cef933981dc0699fc00e5189b129d854ff8d43f6\",\"cook\":\"1b874d9dd55b529486b8029dd9814a6c0e2147e1\"}}}"
+    "text": "{\"config\":{\"agent\":{\"model\":\"mock-example\",\"provider\":\"mock\",\"systemPrompt\":\"Synthetic prompt. Do nothing.\"},\"connectors\":{},\"cook\":{\"connector_state\":{},\"framework_archive\":{\"name\":\"@animalabs/agent-framework\",\"path\":\"{ROOT:home}/example-trial/inputs/agent-framework-4.5.6.tgz\",\"registry_release\":true,\"sha256\":\"0ea3ba812fdff4e74062f50ef98513cd4f4c863d5cb299b798dcaf4b47a2e1ee\",\"version\":\"4.5.6\"},\"host_repo\":\"{ROOT:home}/example-trial/src/connectome-host\"},\"model\":\"mock-example\",\"modules\":{},\"name\":\"example-trial\",\"required_secrets\":[\"EXAMPLE_CANARY\"],\"secrets_file\":\"{ROOT:home}/example-trial/.config/connectome-secrets/trial.json\",\"state_dir\":\"{ROOT:home}/example-trial/.local/state/connectome/example-trial\"},\"pins\":{\"connectors\":{},\"runtime\":{\"agent-framework\":\"aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91\",\"connectome-host\":\"cef933981dc0699fc00e5189b129d854ff8d43f6\",\"cook\":\"33ca46392867c7ca0841786cadb522b561f87ab0\"}}}"
    },
    "{ROOT:home}/example-trial/.local/share/connectome/example-trial/builds/{sha256:path-derived:13}/framework.lock.json": {
     "mode": "0644",
@@ -4571,7 +4571,7 @@
      "LANG",
      "PATH"
     ],
-    "pin": "1b874d9dd55b529486b8029dd9814a6c0e2147e1"
+    "pin": "33ca46392867c7ca0841786cadb522b561f87ab0"
    }
   ]
  },
@@ -4750,7 +4750,7 @@
    "runtime": {
     "agent-framework": "aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91",
     "connectome-host": "cef933981dc0699fc00e5189b129d854ff8d43f6",
-    "cook": "1b874d9dd55b529486b8029dd9814a6c0e2147e0"
+    "cook": "33ca46392867c7ca0841786cadb522b561f87ab6"
    }
   },
   "prepare": {

@@ -54,7 +54,7 @@ export function external_data_flag(value: PyValue): boolean | null {
 }
 
 const DATA_REQUIRED = new Set(['server', 'command', 'args', 'path', 'kind']);
-const DATA_ALLOWED = new Set(['server', 'command', 'args', 'path', 'kind', 'flag']);
+const DATA_ALLOWED = new Set(['server', 'command', 'args', 'path', 'kind', 'flag', 'launcher_sha256']);
 const SERVER = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/u;
 
 /** inputs.py:35-58 */
@@ -73,7 +73,14 @@ export function validate_external_data_args(records: PyValue): void {
       && Array.from(item(record, 'args') as Iterable<PyValue>).every(arg => isStr(arg))
       && external_data_path(item(record, 'path'))
       && isStr(item(record, 'kind')) && (item(record, 'kind') === 'file' || item(record, 'kind') === 'dir')
-      && (!record.has('flag') || external_data_flag(item(record, 'flag')) === true))) {
+      && (!record.has('flag') || external_data_flag(item(record, 'flag')) === true)
+      // Kitchen-only variant. A digest is not a general interpreter bypass:
+      // it authorizes exactly one legacy stdio shape, with one directory.
+      && (!record.has('launcher_sha256') || (
+        isStr(item(record, 'launcher_sha256')) && SHA256.test(item(record, 'launcher_sha256') as string)
+        && item(record, 'launcher_sha256') !== '0'.repeat(64)
+        && !record.has('flag') && item(record, 'kind') === 'dir'
+        && eq(item(record, 'args'), ['serve', item(record, 'path')]))))) {
       valid = false;
       break;
     }

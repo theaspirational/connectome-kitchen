@@ -19,6 +19,8 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from named_sites import fragments
 ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/'oracle'))
+from frozen_source import restore_cook
 M=ROOT/'test/mutants'
 SOLO=r'''
 import json,sys,unittest
@@ -59,6 +61,7 @@ class Scratch:
    with self.lock:index=self.counter;self.counter+=1
    base=self.out/('worker-'+str(index));shutil.rmtree(base,ignore_errors=True)
    shutil.copytree(ROOT/'oracle',base/'oracle',ignore=shutil.ignore_patterns('__pycache__','.cache'))
+   restore_cook(base/'oracle')
    shutil.copytree(ROOT/'test/unit',base/'test/unit',ignore=shutil.ignore_patterns('__pycache__'))
    for extra in ('test/differential','test/mutants','scripts','docs','test/vectors'):
     shutil.copytree(ROOT/extra,base/extra,ignore=shutil.ignore_patterns('__pycache__'))

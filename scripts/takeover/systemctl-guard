@@ -3,13 +3,11 @@
 #
 #   systemctl-guard MODE LOG UNIT SYSTEMCTL ARGS...
 #
-# MODE `readonly`: runs SYSTEMCTL ARGS... when the verb is `is-active` or `show`, and nothing else.
-# MODE `start`:    the same, and `daemon-reload`, and `restart UNIT` for exactly the one UNIT named here.
-# MODE `first-start`: as `start`, and `stop UNIT` for that one UNIT: the start of a first install, where the engine
-#                  takes a failed start back by stopping the unit it installed. No stop of another unit.
-# Every other call exits 97 without running anything: no start, enable, disable, mask or kill reaches the service
-# manager through here, no stop but the one above, and no restart of another unit. Every call is written to LOG first,
-# refused or not.
+# MODE readonly: show and is-active.
+# MODE start: readonly plus daemon-reload and restart of this unit only.
+# MODE first-start and stopped-upgrade: as start, plus start and stop of this unit only.
+# MODE remove: readonly plus daemon-reload and stop of this unit only.
+# All other calls are refused (97); every call is logged first.
 set -eu
 umask 077
 mode=$1
@@ -29,9 +27,11 @@ for arg in "$@"; do
 done
 allowed=refused
 case "$mode:$verb" in
-  readonly:is-active|readonly:show|start:is-active|start:show|first-start:is-active|first-start:show) allowed=allowed ;;
-  start:daemon-reload|first-start:daemon-reload) [ "$count" -eq 0 ] && allowed=allowed ;;
-  start:restart|first-start:restart|first-start:stop) [ "$count" -eq 1 ] && [ "$operands" = "$unit" ] && allowed=allowed ;;
+  readonly:is-active|readonly:show|start:is-active|start:show|first-start:is-active|first-start:show|stopped-upgrade:is-active|stopped-upgrade:show|remove:is-active|remove:show) allowed=allowed ;;
+  start:daemon-reload|first-start:daemon-reload|stopped-upgrade:daemon-reload) [ "$count" -eq 0 ] && allowed=allowed ;;
+  start:restart|first-start:start|first-start:restart|first-start:stop|stopped-upgrade:start|stopped-upgrade:restart|stopped-upgrade:stop) [ "$count" -eq 1 ] && [ "$operands" = "$unit" ] && allowed=allowed ;;
+  remove:daemon-reload) [ "$#" -eq 2 ] && [ "$1" = --user ] && [ "$2" = daemon-reload ] && allowed=allowed ;;
+  remove:stop) [ "$#" -eq 3 ] && [ "$1" = --user ] && [ "$2" = stop ] && [ "$3" = "$unit" ] && allowed=allowed ;;
 esac
 printf '%s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$mode" "$allowed" "$*" >>"$log"
 [ "$allowed" = allowed ] || exit 97

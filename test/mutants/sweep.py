@@ -14,6 +14,8 @@ Errors, skips, timeouts and driver failures are never kills.
 import argparse, concurrent.futures, hashlib, json, os, shutil, subprocess, sys, threading
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/'oracle'))
+from frozen_source import restore_cook
 SOLO=r'''
 import json,sys,unittest
 from pathlib import Path
@@ -76,6 +78,7 @@ class Workers:
    with self.lock:index=self.counter;self.counter+=1
    base=self.out/('worker-'+str(index));shutil.rmtree(base,ignore_errors=True)
    shutil.copytree(ROOT/'oracle',base/'oracle',ignore=shutil.ignore_patterns('__pycache__','.cache'))
+   restore_cook(base/'oracle')
    self.slot.tree=base/'oracle'
   return self.slot.tree
 

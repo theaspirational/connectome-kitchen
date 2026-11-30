@@ -8,6 +8,8 @@ import { loads } from './pylike/pyjson.js';
 
 // row 28 errors.closed: the closed code table. errors.py:5-26
 export const MESSAGES: Readonly<Record<string, string>> = Object.freeze({
+  E_UNIT_CONFLICT: 'Retirement could not prove the unit, invocation or artifacts are still owned; inspect the remaining paths.',
+  E_UNIT: 'Retirement was not confirmed; inspect the service manager and retry remove.',
   E_UNIT_VERIFY: 'Static user unit verification failed; systemd-analyze requires a usable user manager runtime.',
   E_CATALOG_INVALID: 'Catalog pin, installed closure or launch path validation failed.',
   E_UNIT_ACTIVE: 'Install-only deployment refuses an active or transitioning unit; no instance is stopped.',
@@ -50,8 +52,11 @@ export const COOK_CODES: ReadonlySet<string> = new Set([
   'E_HOST_ENGINE_VERSION',
 ]);
 
+const COOK_STEPS = ['verify-checkout', 'install', 'isolation-check'] as const;
+export type CookStep = typeof COOK_STEPS[number];
+
 /** The closed error `core` of contract section 2.4. Key order is the oracle's insertion order. */
-export interface Diagnostic { error_code: string; msg: string; cook_error_code?: string; }
+export interface Diagnostic { error_code: string; msg: string; cook_error_code?: string; cook_step?: CookStep; }
 
 /** What `cook_code_from_stream` needs of a binary stream: `seek(0)` and `read(size)`. */
 export interface ByteStream { seek(position: number): unknown; read(size: number): Uint8Array; }
@@ -90,7 +95,7 @@ export function cook_code_from_stream(stream: ByteStream): string | null {
 }
 
 /** errors.py:68-74 */
-export function diagnostic(code: PyValue, upstream: PyValue = null): Diagnostic {
+export function diagnostic(code: PyValue, upstream: PyValue = null, step: PyValue = null): Diagnostic {
   // row 28 errors.closed: an unknown code collapses. errors.py:69
   const known = typeof code === 'string' && Object.hasOwn(MESSAGES, code) ? code : 'E_DEPLOY_FAILED';
   const result: Diagnostic = { error_code: known, msg: known + ': ' + MESSAGES[known]! };
@@ -98,6 +103,9 @@ export function diagnostic(code: PyValue, upstream: PyValue = null): Diagnostic 
   if (known === 'E_COOK_FAILED' && typeof upstream === 'string' && COOK_CODES.has(upstream)) {
     result.cook_error_code = upstream;
     result.msg += ' (cook: ' + upstream + ')';
+  } else if (known === 'E_COOK_FAILED') {
+    const knownStep = COOK_STEPS.find(value => value === step);
+    if (knownStep) result.cook_step = knownStep;
   }
   return result;
 }
@@ -106,12 +114,12 @@ export function diagnostic(code: PyValue, upstream: PyValue = null): Diagnostic 
 export class SafeError extends PyValueError {
   declare code: PyValue;
   declare cook_error_code: PyValue;
-  constructor(message: string, code: PyValue = 'E_DEPLOY_FAILED', cook_error_code: PyValue = null) {
+  constructor(message: string, code: PyValue = 'E_DEPLOY_FAILED', cook_error_code: PyValue = null, private readonly cook_step: CookStep | null = null) {
     super(message);
     this.code = code; this.cook_error_code = cook_error_code;
   }
   override get pyName(): string { return 'SafeError'; }
-  public(): Diagnostic { return diagnostic(this.code, this.cook_error_code); }
+  public(): Diagnostic { return diagnostic(this.code, this.cook_error_code, this.cook_step); }
 }
 
 /** Accept only an exact closed diagnostic envelope; discard every raw byte. errors.py:87-97 */
@@ -128,7 +136,7 @@ export function adapter_diagnostic(output: unknown): Diagnostic {
     throw error;
   }
   if (!isDict(data)) return fallback;
-  const safe = diagnostic(get(data, 'error_code'), get(data, 'cook_error_code'));
+  const safe = diagnostic(get(data, 'error_code'), get(data, 'cook_error_code'), get(data, 'cook_step'));
   // row 28 errors.closed: the envelope must equal the closed literal exactly. errors.py:95
   return eq(data, new Map(Object.entries(safe))) ? safe : fallback;
 }

@@ -21,6 +21,8 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from oracle import offset
 ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/'oracle'))
+from frozen_source import frozen_text
 M=ROOT/'test/mutants'
 
 def fragments(only=None):
@@ -62,7 +64,7 @@ def build(only=None):
   if name in manual:
    for spec in manual[name]:
     if set(spec)-{'file','before','after','occurrence','why'} or not spec.get('why'):raise ValueError('invalid manual site: '+name)
-    source=(ROOT/'oracle'/spec['file']).read_text();count=source.count(spec['before'])
+    source=frozen_text(ROOT/'oracle'/spec['file']);count=source.count(spec['before'])
     index=spec.get('occurrence',0)
     if count==0 or (count>1 and 'occurrence' not in spec) or index>=count:raise ValueError('ambiguous or missing manual anchor: '+name)
     start=-1
@@ -70,13 +72,13 @@ def build(only=None):
     sites.append((spec['file'],start,start+len(spec['before']),spec['after'],spec['why']))
   else:
    for anchor in check['anchors']:
-    source=(ROOT/'oracle'/anchor['file']).read_text();found=automatic(source,anchor['line'])
+    source=frozen_text(ROOT/'oracle'/anchor['file']);found=automatic(source,anchor['line'])
     if found is None or shared[anchor['file'],anchor['line']]!=1:sites=None;break
     node,after=found
     sites.append((anchor['file'],offset(source,node.lineno,node.col_offset),offset(source,node.end_lineno,node.end_col_offset),after,'standard guard-site mutation at the anchored line'))
   if not sites:missing.append(name);continue
   for index,(file,start,end,after,why) in enumerate(sites,1):
-   source=(ROOT/'oracle'/file).read_text();mutated=source[:start]+after+source[end:]
+   source=frozen_text(ROOT/'oracle'/file);mutated=source[:start]+after+source[end:]
    compile(mutated,file,'exec')
    if mutated==source:raise ValueError('no-op mutation: '+name)
    result.append({'id':name+'#'+str(index),'name':name,'row':check['row'],'file':file,'line':source[:start].count('\n')+1,'start':start,'end':end,'before':source[start:end],'after':after,'why':why,'source_sha256':hashlib.sha256(source.encode()).hexdigest()})

@@ -868,8 +868,9 @@ the same with its own two words (`process.execPath`, `dist/cook-adapter.js`),
 so every upgrade or move of Node and every move of kitchen would have given
 every build a new name: a cook run and a restart for every agent. Since D5 a
 kitchen hashes one word in their place, the name of its adapter contract
-(`ADAPTER_CONTRACT` in `src/cook.ts`, first `kitchen-cook-adapter/1` and since
-ruling D6 `kitchen-cook-adapter/2`), and then
+(`ADAPTER_CONTRACT` in `src/cook.ts`, first `kitchen-cook-adapter/1`, since
+ruling D6 `kitchen-cook-adapter/2` and since ruling D7, with the cook pin at
+33ca463, `kitchen-cook-adapter/3`), and then
 the same words as the oracle's shim: the three fields and the paths of cook's
 runtime, its entrypoint, Bun and Node. The command that is started is still
 this Node and the adapter of this install; `Deployment` takes what is hashed
@@ -890,7 +891,8 @@ fails on a difference until the number is raised
 (`test/unit/adapter-contract.test.js`). It sees what those three cases
 exercise; a change that shows on other input only is left to review.
 
-**The number was raised once, to `/2` (ruling D6).** The adapter first got a
+**The number was raised to `/2` for what the adapter does (ruling D6), and to
+`/3` with the cook pin (ruling D7, below).** The adapter first got a
 Bun cache of the build's own under `/1`, with the number kept, on the ground
 that the two names it adds to cook's environment say where Bun keeps its
 downloads and cannot change what comes into a build. The delta review of
@@ -919,6 +921,26 @@ owner had the number raised. What `/2` says, and what it does not:
   one restart for each agent, once. That is accepted (D6) and is not done by
   this change: no account was touched. The decision counts four running
   agents.
+
+`/3` (ruling D7) came with the cook pin moved from 1b874d9 to 33ca463. The
+adapter did not change: it hands cook the same arguments and environment
+names and leaves the same files. The record under a name also holds the
+request the adapter was started for and the pin it hands `verify_cook`, both
+changed with the pin, and a record under a name is not rewritten; so the
+number was raised and `/3` has a record of its own. No build is made anew
+for `/3` that the pin would not have made anew: the request names the cook
+(`pins.runtime.cook`), and its hash is the name of the build. What cook at
+33ca463 does differently is cook's: the host is installed with
+`bun install --ignore-scripts`, and a source repository at an absolute local
+path is taken with `--no-local` through
+`git -c safe.directory=<path> upload-pack` for that path alone.
+
+For an absolute local source (host or connector), cook now rejects paths
+containing whitespace, single or double quotes, backticks, backslashes, `%`,
+`*` or control characters. If an apply returns `E_COOK_FAILED` with such
+a source, move or rename the repository to a path without those characters
+and update the source reference, or use a supported repository URL. Cook's
+`E_LOCAL_SOURCE_PATH` is not a separate kitchen error code.
 
 What it means for taking over an agent the role deployed: the role's build
 has the role's name, so the first `apply` of a kitchen is a new build beside
@@ -1089,6 +1111,62 @@ by both engines, and with `E_DEPLOY_FAILED` by both mutants. The record in
 who entered it: the implementer, with no review yet. Confirming it is part of
 the review this slice is owed (backlog B25).
 
+## An agreed drift of the running build (not in the oracle)
+
+A build that runs is read again whenever a request is prepared or started beside it (`Deployment._lock` from
+`_activation_plan`, and `preflight_activation` under `install_only`). Where its installed recipe was edited by hand
+after cook, that reading refuses with `E_LOCK_INVALID` "invalid operator recipe provenance" (`map_lock`, the
+operator-recipe rows of 59), and `inputs.installed` would refuse it again. That stays so.
+
+`src/drift.ts` adds one input that is in no oracle module and no field of contract v1: `EngineOptions.agreed_drift`,
+`{"build": <the build current names>, "files": [{"path", "sha256"}]}`, which the takeover runner reads from the optional
+key `agreed_drift` of its input and hands to the engine. The runner rejects a present `null` and other malformed
+declarations before logging, and logs only the validated build, paths and digests. A first install (`expect.live_build`
+null: nothing is deployed) has no running build to agree a drift of: the runner refuses any `agreed_drift` key there,
+before the record is read and before anything is written (exit 3), and the engine refuses one too (no `current`). The
+engine option is laxer than the runner's document at exactly one value: `EngineOptions.agreed_drift` undefined or
+`null` is absence (`src/engine.ts`; `Deployment` likewise), so a caller of the engine that hands it `null` gets the
+behaviour without the option, which agrees no drift. With it, and only for that build:
+
+- `read_lock` is handed the build's configuration without `recipe_file`, so it skips its operator-recipe rows (row
+  59, lock.py:147-158) and holds everything else as it always does (nothing else of it reads that key; the
+  dependency check does not); `Deployment._agreed_recipe` then makes those rows' checks with the agreed digest: the
+  installed recipe read as strictly as before (a regular file, no link alias, a JSON object), the lock recording the
+  operator digest of the build's `deployment.json` and the installed path; `inputs.installed` holds the installed copy
+  (0600, the account's) to the agreed digest. The recorded digest is the recipe digest in `connectome.lock`, not a
+  pin on `connectome.lock` itself;
+- every other check of the lock, the units and the framework provenance is the oracle's;
+- refused by the engine (`E_LOCK_INVALID`): a digest the bytes do not have, no actual drift, a build that `current`
+  does not name (so also any drift where nothing is deployed), the build the request makes, or a malformed declaration
+  submitted directly to the engine (any value but undefined and `null`, which are absence);
+- `prepare` holds the running build to it before making a build, in `plan` as in `apply`, and answers
+  `agreed_drift: {build, files: [{path, locked_sha256, actual_sha256}]}` in its part of the receipt; `activate` holds
+  it again.
+
+Only `cook-recipe.json` can be named. Explicit `units` records are digest-checked and are not driftable. Cook writes
+`launch.userUnit`, which is hashed as found, rather than explicit `units` records. Framework sidecars still undergo
+content validation. Lock `outputs` records, including their digests, are checked for shape only: stable edits or
+additions under `app/` are not compared with historical or cook-time file hashes. The declaration uses the exact
+recipe name; an absolute path, `..`, `./` or a subdirectory is refused.
+
+The incident had two drifts in the build that runs, and the tests have both: the hand-edited recipe, and a host
+bridge in the app checkout (four files changed whose earlier digests a lock's `outputs` may record, two added that no
+lock names). A stable, readable bridge needs no entry. The runner inventories the running build, including all
+six app paths, before and after the operation: it compares path names, filesystem metadata and symlink targets,
+not file bytes or cook-time hashes. Prepare and verify can still refuse if the inventory changes during the operation
+or cannot be completed (for example, an unreadable directory). Prepare also checks that the new build does not
+share inodes with other builds. The tests exercise prepare, verify and start with the recipe agreed and the bridge in
+place (`test_takeover.py`, `test_an_agreed_drift_of_the_running_build`); a bridge-only control prepares without any
+agreement (`test_the_stable_host_bridge_needs_no_agreed_drift`). The adapter hands cook the new build's directory;
+these tests do not exercise real cook on a host.
+
+The ported modules are not changed: `src/lock.ts`, `src/inputs.ts` and PORTING.md are byte for byte those of the
+base, so the differential, the mutants and their anchors hold as they were. Without the option nothing is read
+otherwise. `src/drift.ts` is no port (test_ts_port lists it beside `isolation.ts`).
+Tests: `test/unit/agreed-drift.test.js` (the engine class on the oracle's fixtures, including nothing deployed and
+`null`), `test_an_agreed_drift_of_the_running_build` and the first install's refusal in `test/unit/test_takeover.py`
+(the runner, end to end).
+
 ## Rulings
 
 Received in three rounds, from the technical owner through the dispatch
@@ -1202,9 +1280,10 @@ The mutant classification:
 | B18 | port | `catalog.ts`, and with it the catalog branches of `deploy.ts` and `cook.ts`. Until then an active catalog is refused. None of the five deployments activates it |
 | B19 | port, before any use on input that is not ours | `deploy.ts` and `cook.ts` have no mutants and no hostile vectors; the inventory rows they own (plan section 4.1) are not marked; exception classes on wrongly typed values are not modelled throughout. They are not listed as ported |
 | D6 | the adapter contract raised to `kitchen-cook-adapter/2`: the empty Bun cache of the build's own, and Git's transport for a local source repository, are part of the contract (the owner, after finding M1 of the delta review of `40378ef..22caa8d`) | the exception made under `/1` for the two cache names is withdrawn, since an empty cache can change which package versions enter a build. `/2` distinguishes the acquisition and pins nothing (B26 stays open). Every agent built under `/1` is built anew once, in a later window; no account was touched for this ruling. Received on 2026-11-16 through the dispatch brief |
+| D7 | the adapter contract raised to `kitchen-cook-adapter/3` with the cook pin moved from 1b874d9 to 33ca463 (the implementer applied the dispatch brief’s versioning rule; the owner made no separate decision) | the record of the adapter's output holds the request and the pin handed to `verify_cook`, and both changed with the pin; arguments, environment names and every file the adapter leaves are those of `/2`. The request names the cook, so builds have new names with the pin under either number and `/3` makes no rebuild of its own. Cook at 33ca463 installs the host with `--ignore-scripts` and takes a local source repository through an exact-path `safe.directory` upload-pack. Received on 2026-11-19 |
 | B20 | done (plan steps 4 and 5) | `verify_cook` has met a real cook checkout and cook has run under the TS engine, once, installed and not started, on a trial account (`scripts/rehearse.mjs`; "A rehearsal" above). The build is a case outside the repository, with the lock as cook wrote it, and both engines take it alike. Not done: a started agent, a later release on a real host, a release taken back there |
 | B21 | corpus | cases for the branches no case reaches: rollback onto a previous release, a retired unit, a dropped secret file, a health command, an engine-rendered unit, connectors from descriptors, the ownership refusals |
-| B22 | port, with the command line (plan phase 7) | there is no operational entry: `src/cli.ts` refuses. `src/engine.ts` is a library call; secrets on a descriptor, the receipt file and exit statuses are not built. `scripts/rehearse.mjs` is the runner of a rehearsal and nothing more: it lets the engine read the secrets file, and it installs without a start only |
+| B22 | partially implemented by the CLI slice 1 | [Kitchen CLI](kitchen-cli.md) exposes `plan`, `prepare`, `verify`, `start --mock` and `readback`, with receipts and exit statuses. Live mode, secrets on a descriptor and packaging remain outside slice 1. `scripts/rehearse.mjs` remains a separate install-only rehearsal runner |
 | B23 | ruling (plan Q6) | the lock tool is `/usr/bin/flock`, undigested |
 | B24 | closed | plan Q1, ruled as divergence D5: a kitchen names a build by its adapter contract. It still differs from the role's name, so taking an agent over is one build and one restart; the corpus shows both names and no longer makes them equal without saying so |
 | B25 | review | obligation `archive.L140.4` is recorded as discharged by the implementer, with the witness in `test/unit/engine.test.js`. A review has to confirm it |

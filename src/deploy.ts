@@ -13,16 +13,24 @@
  * The oracle reads owners and the account's home through `Path.lstat` and `pwd.getpwuid`; here every such read goes
  * through a `Host` (`src/io/host.ts`). Line references are to `connectome_deploy.py`.
  */
+import { validCliRecords } from './agent-cli-record.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { isDirectory, isLink, isRegular, permissions, realHost } from './io/host.js';
 import type { Account, Host, PathInfo } from './io/host.js';
+import { openSecretFile, SecretReadError } from './io/secret-files.js';
+import { readSecretEnvironment, SECRET_LIMIT, usableValues } from './io/secret-environment.js';
+import type { KitchenSecretsPolicy } from './io/secret-environment.js';
+import { isStopped, pidGone, RELEASE_PROPERTIES, releaseLinkMatches, showsRelease, showUnit, showUnitProperties } from './io/unit-state.js';
 import * as inputs from './inputs.js';
+import { standaloneNames, verifyStandaloneRuntime } from './standalone-stdio.js';
 import { LockError, read_lock } from './lock.js';
+import { agreed_drift } from './drift.js';
+import type { AgreedDrift } from './drift.js';
 import { SafeError, adapter_diagnostic, diagnostic } from './errors.js';
 import type { Diagnostic } from './errors.js';
 import {
-  dependency_inputs, dependency_provenance, framework_provenance, provenance_record, records_metadata, validate_provenance,
+  dependency_inputs, dependency_provenance, FRAMEWORK, framework_provenance, provenance_record, records_metadata, validate_provenance,
 } from './archive.js';
 import { compare } from './pylike/json.js';
 import { comparePaths } from './pylike/path.js';
@@ -79,7 +87,7 @@ export class UnitVerificationFailed extends DeployError {
 
 /** Activation context built only from fixed steps and sanitized causes. deploy.py:48-58 */
 export class ActivationFailed extends DeployError {
-  constructor(step: string, cause: SafeError, restored: boolean) {
+  constructor(readonly step: string, cause: SafeError, readonly restored: boolean) {
     super('activation failed at ' + step + ': ' + cause.message + '; ' + (restored ? 'previous deployment restored' : 'rollback recovery also failed'),
       restored ? cause.code : 'E_DEPLOY_FAILED');
   }
@@ -277,7 +285,27 @@ export function external_paths(lock: PyDict, recipe: PyValue, data_args: PyValue
     }
     const args = argsOf(server) as string[];
     result.push([name, command as string, false, false]);
-    if (declared.some(entry => eq(item(entry, 'server'), name))) {
+    const data = declared.find(entry => eq(item(entry, 'server'), name));
+    if (data?.has('launcher_sha256')) {
+      // inputs validated [serve, exact dir]; above bound the full invocation
+      // to the installed recipe. Check the executable itself, not a script
+      // passed to an interpreter.
+      const source = dictGet(server, 'source') as PyDict;
+      const transport = dictGet(server, 'transport'), protocol = dictGet(server, 'protocol');
+      if (source.size !== 1 || item(source, 'external') !== true ||
+          ['url', 'env', 'inheritEnv'].some(key => server.has(key)) ||
+          (server.has('transport') && transport !== 'stdio') ||
+          (server.has('protocol') && protocol !== 'legacy')) {
+        throw new ExternalCommandUnsafe(name, 'standalone launcher requires legacy stdio', 'E_EXTERNAL_DATA_ARG');
+      }
+      const checked = check_external_command(name, command as string, false, null, host);
+      if (isLink(host.lstat(command as string))) {
+        throw new ExternalCommandUnsafe(name, 'standalone launcher is a symlink');
+      }
+      let digest: string | undefined;
+      try { digest = sha256(fs.readFileSync(checked)); } catch { /* unreadable */ }
+      if (digest !== item(data, 'launcher_sha256')) throw new ExternalCommandUnsafe(name, 'standalone launcher digest mismatch');
+    } else if (data !== undefined) {
       // Only these resolved interpreter targets consume args[0] as a script. Check the lstat-walk's real target, not a symlink alias.
       try {
         const interpreter = pathlib.name(check_external_command(name, command as string, false, null, host));
@@ -334,7 +362,7 @@ export function make_directory(path: string, mode = 0o700): void {
 }
 
 /** deploy.py:313-324 */
-export function atomic_write(path: string, content: string | Uint8Array, mode = 0o600): void {
+export function atomic_write(path: string, content: string | Uint8Array, mode = 0o600, durable = false): void {
   path = pathlib.pathStr(path);
   make_directory(pathlib.parent(path));
   const temporary = pathio.mkstemp(pathlib.parent(path), '.write-');
@@ -342,12 +370,20 @@ export function atomic_write(path: string, content: string | Uint8Array, mode = 
   try {
     fs.fchmodSync(fd, mode);
     fs.writeFileSync(fd, content);
+    if (durable) fs.fsyncSync(fd);
     fs.closeSync(fd); fd = null;
     pathio.replace(temporary.path, path);
+    if (durable) syncDirectory(pathlib.parent(path));
   } finally {
     if (fd !== null) fs.closeSync(fd);
     if (pathio.osPathExists(temporary.path)) pathio.unlink(temporary.path);
   }
+}
+
+/** Make a preceding name change durable. Do not follow a replaced directory link. */
+export function syncDirectory(directory: string): void {
+  const fd = fs.openSync(directory, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 
 /** deploy.py:327-338 */
@@ -384,6 +420,18 @@ export function validate_config(config: PyValue): void {
     if (error instanceof inputs.ExternalDataArgError) throw new DeployError(error.message, 'E_EXTERNAL_DATA_ARG');
     if (error instanceof PyValueError) throw new DeployError(error.message);
     throw error;
+  }
+  if (strIn('agent_binding', config)) {
+    const binding = dictGet(config, 'agent_binding');
+    if (!isStr(binding) || !/^[a-z][a-z0-9-]{0,31}$/u.test(binding)) throw new DeployError('invalid agent binding id');
+  }
+  if (strIn('agent_clis', config) && !validCliRecords(dictGet(config, 'agent_clis')))
+    throw new DeployError('invalid agent CLI records');
+  if (strIn('codex_home', config)) {
+    Deployment._systemd_path(dictGet(config, 'codex_home') as string);
+    if (!strIn('codex', dictGet(config, 'agent_clis', EMPTY)) ||
+        environment_names(config).some(name => name === 'CODEX_BINARY' || name === 'CODEX_HOME'))
+      throw new DeployError('invalid Codex runtime configuration');
   }
   // NOT PORTED: catalog mode. The oracle goes on into connectome_catalog here; this engine has no such module yet.
   if (catalog_active(config)) throw new DeployError('catalog deployments are not ported to this engine');
@@ -422,15 +470,15 @@ export function inside(root: string, value: string): string {
   return path;
 }
 
-export interface RunOptions { cwd?: string | null; adapter?: boolean; unit_verify?: boolean; env?: Readonly<Record<string, string>> | null; }
+export interface RunOptions { cwd?: string | null; adapter?: boolean; unit_verify?: boolean; stdin?: subprocess.Stream; env?: Readonly<Record<string, string>> | null; timeout?: number; }
 export type Run = (argv: readonly string[], options?: RunOptions) => void;
 
 /** deploy.py:380-398 */
-export function run(argv: readonly string[], { cwd = null, adapter = false, unit_verify = false, env = null }: RunOptions = {}): void {
+export function run(argv: readonly string[], { cwd = null, adapter = false, unit_verify = false, env = null, stdin = 'inherit', timeout }: RunOptions = {}): void {
   // Only prepare may accept the adapter's closed JSON envelope. Systemctl and health output cannot impersonate adapter diagnostics.
   let result: subprocess.Completed;
   try {
-    result = subprocess.run(argv, { cwd, env, stdout: 'ignore', stderr: adapter ? 'pipe' : 'ignore' });
+    result = subprocess.run(argv, { cwd, env, stdin, stdout: 'ignore', stderr: adapter ? 'pipe' : 'ignore', ...(timeout === undefined ? {} : { timeout }) });
   } catch (error) {
     if (!(error instanceof PyOSError)) throw error;
     if (unit_verify) throw new UnitVerificationFailed();
@@ -440,14 +488,17 @@ export function run(argv: readonly string[], { cwd = null, adapter = false, unit
     if (unit_verify) throw new UnitVerificationFailed(result.returncode);
     if (adapter) {
       const safe = adapter_diagnostic(result.stderr.subarray(0, 65537));
-      throw new DeployError(safe.msg, safe.error_code, safe.cook_error_code ?? null);
+      throw new DeployError(safe.msg, safe.error_code, safe.cook_error_code ?? null, safe.cook_step);
     }
     throw new DeployError('command failed (output redacted)');
   }
 }
 
+const decodeSecretText = (bytes: Buffer): string =>
+  new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes).replace(/\r\n?/gu, '\n');
+
 const SECRET_NAME = /^[A-Z_][A-Z0-9_]*$/u;
-const sortedNames = (names: Iterable<string>): string[] => [...new Set(names)].sort(compare);
+const uniqueNamesSorted = (names: Iterable<string>): string[] => [...new Set(names)].sort(compare);
 
 /** deploy.py:401-412 */
 export function direct_secret_names(config: PyValue): string[] {
@@ -456,7 +507,7 @@ export function direct_secret_names(config: PyValue): string[] {
   for (const entry of entries) names.push(...iterate(dictGet(entry, 'required_secrets', [])));
   if (names.some(name => !isStr(name) || !SECRET_NAME.test(name))) throw new DeployError('invalid secret name');
   if (names.includes('DATA_DIR') || names.includes('WORKSPACE_DIR')) throw new DeployError('secret names overlap runtime state environment');
-  return sortedNames(names as string[]);
+  return uniqueNamesSorted(names as string[]);
 }
 
 /** deploy.py:415-420 */
@@ -464,13 +515,13 @@ export function secret_names(config: PyValue): string[] {
   const direct = direct_secret_names(config);
   const records = iterate(dictGet(config, 'secret_files', []));
   if (records.some(record => direct.includes(subscript(record, 'env') as string))) throw new DeployError('secret file environment name conflicts with direct secret delivery');
-  return sortedNames([...direct, ...records.map(record => subscript(record, 'secret') as string)]);
+  return uniqueNamesSorted([...direct, ...records.map(record => subscript(record, 'secret') as string)]);
 }
 
 /** deploy.py:423-429 */
 export function environment_names(config: PyValue): string[] {
   if (truthy(dictGet(config, 'secret_files'))) secret_names(config); // Also reject direct/file destination collisions in standalone adapters.
-  return sortedNames([...direct_secret_names(config), ...iterate(dictGet(config, 'secret_files', [])).map(record => subscript(record, 'env') as string)]);
+  return uniqueNamesSorted([...direct_secret_names(config), ...iterate(dictGet(config, 'secret_files', [])).map(record => subscript(record, 'env') as string)]);
 }
 
 /** deploy.py:432-450 */
@@ -490,7 +541,14 @@ export function resolve_pins(config: PyValue, versions: PyValue): PyDict {
     }
     connectors.set(name, value);
   }
-  const pins = [...['connectome-host', 'agent-framework', 'cook'].map(key => subscript(runtime, key)), ...connectors.values()];
+  const cook = dictGet(config, 'cook', EMPTY);
+  // Only the modern recipe path with an explicit framework artifact can omit a source commit.
+  // The artifact SHA-256 lives in config, not in the commit-only runtime pin map.
+  const artifact = isDict(runtime) && !runtime.has('agent-framework') && strIn('recipe_file', config)
+    && !strIn('framework_archive', cook) && dependency_inputs(config, null)
+      .some(entry => item(entry, 'name') === FRAMEWORK && item(entry, 'kind') === 'artifact');
+  const keys = artifact ? ['connectome-host', 'cook'] : ['connectome-host', 'agent-framework', 'cook'];
+  const pins = [...keys.map(key => subscript(runtime, key)), ...connectors.values()];
   if (pins.some(pin => !isStr(pin) || !/^[a-f0-9]{40}$/u.test(pin) || pin === '0'.repeat(40))) throw new DeployError('unresolved or invalid full commit pin');
   return result;
 }
@@ -532,12 +590,28 @@ function which(name: string): string | null {
 }
 const ASCII_SPACE = /^[ \t\n\r\v\f]+|[ \t\n\r\v\f]+$/gu;
 
+/** The actual adapter argv for this build; these substitutions never enter the request identity. */
+export function cook_argv(command: PyValue, build: string, state_dir: string): string[] {
+  const substitutions = { recipe: inside(build, 'deployment.json'), build_dir: build, state_dir };
+  return (iterate(command) as string[]).map(arg => {
+    if (!isStr(arg)) throw new PyAttributeError("object has no attribute 'format_map'");
+    return format_map(arg, substitutions);
+  });
+}
+
+function lockHealth(lock: PyDict | null): readonly string[] | null {
+  const health = lock?.get('health') ?? null;
+  const command = isDict(health) ? dictGet(health, 'command') : null;
+  return isList(command) && command.length > 0 && command.every(isStr) ? command : null;
+}
+
 /** A planned file or link: its ownership record and, for a file, its text. */
 export type Artifact = [record: PyDict, content: string | null];
 export type Artifacts = Map<string, Artifact>;
 /** Optional policy for a library caller to check the effective activation before any activation writes. */
 export type ActivationCheck = (plan: {
-  build: string; previous: string | null; units: ReadonlyMap<string, string>; artifacts: ReadonlyMap<string, Artifact>;
+  lock_health: readonly [build: string, command: readonly string[]][];
+  build: string; previous: string | null; units: ReadonlyMap<string, string>; artifacts: ReadonlyMap<string, Artifact>; unchanged: boolean;
 }) => void;
 type ActivationPlan = [lock: PyDict, units: Map<string, string>, previous: string | null, previous_lock: PyDict | null, previous_units: Map<string, string>, artifacts: Artifacts];
 
@@ -553,11 +627,28 @@ export interface DeploymentOptions {
    * gives the adapter's contract name here, where the command names the paths of Node and of the adapter. It is never started.
    */
   cook_identity?: PyValue;
+  /** Optional kitchen policy digest; affects the name, never the adapter spec. */
+  release_policy?: string;
+  /** Retirement validates the deployed release, not the requested build or its runtime inputs. */
+  retire_only?: boolean;
+  kitchen_secrets?: KitchenSecretsPolicy;
   systemctl?: PyValue; check?: boolean; base?: string | null; operator_files?: PyValue; analyze_command?: readonly string[] | null;
   /** Who owns a path and where the account's home is. */
   host?: Host;
   /** `connectome_deploy.run`, replaceable as the oracle's tests replace it. */
   run?: Run;
+  /**
+   * Not in the oracle (src/drift.ts): the operator's agreed drift of the build `current` names, as the takeover runner
+   * read it. Null or absent: every build is read as before.
+   */
+  agreed_drift?: PyValue;
+}
+
+/** The engine's naming formula, also used to verify the binding of a prepared kitchen release. */
+export function deploymentRequestId(spec: PyDict, cook: PyValue, release_policy?: string): string {
+  if (release_policy !== undefined && (typeof release_policy !== 'string' || !/^[0-9a-f]{64}$/u.test(release_policy)))
+    throw new DeployError('release_policy must be a sha256 digest');
+  return sha256(canonical(dict({ spec, cook, ...(release_policy === undefined ? {} : { release_policy }) })));
 }
 
 /** deploy.py:453-1301 */
@@ -571,10 +662,12 @@ export class Deployment {
   readonly builds: string; readonly build: string; readonly current: string; readonly state: string;
   readonly state_dir: string; readonly secrets_file: string; readonly manifest_path: string;
   owned = new Map<string, PyDict>();
+  readonly kitchen_secrets: KitchenSecretsPolicy | undefined;
+  readonly agreed_drift: AgreedDrift | null;
 
-  constructor({ root, unit_dir, config, versions, cook_command, cook_identity, systemctl = null, check = false, base = null, operator_files = null, analyze_command = null, host = realHost, run: runner = run }: DeploymentOptions) {
+  constructor({ root, unit_dir, config, versions, cook_command, cook_identity, release_policy, retire_only = false, kitchen_secrets, systemctl = null, check = false, base = null, operator_files = null, analyze_command = null, host = realHost, run: runner = run, agreed_drift: drift = null }: DeploymentOptions) {
     // This constructor must stay mutation-free: the caller creates the root/serialization lock only AFTER all identifiers are validated.
-    this.host = host; this.runner = runner;
+    this.host = host; this.runner = runner; this.kitchen_secrets = kitchen_secrets;
     validate_config(config);
     const settings = config as PyDict;
     this.base = base_path(base !== null ? base : root, host);
@@ -583,21 +676,27 @@ export class Deployment {
     this.config = settings;
     this.activation = dictGet(settings, 'activation', 'start');
     this.operator_files = operator_files;
-    this.pins = resolve_pins(settings, versions);
+    this.pins = retire_only ? new Map() : resolve_pins(settings, versions);
     this.cook_command = cook_command;
     this.systemctl = truthy(systemctl) ? iterate(systemctl) as string[] : ['systemctl', '--user'];
     // None discovers the host verifier; an explicit argv is injectable like cook/systemctl. An empty argv models an unavailable optional verifier.
     this.analyze_command = analyze_command;
     this.check = check;
+    try {
+      this.agreed_drift = drift === null ? null : agreed_drift(drift);
+    } catch (error) {
+      if (error instanceof LockError) throw new DeployError(error.message, 'E_LOCK_INVALID');
+      throw error;
+    }
     this.names = secret_names(settings);
     // Runtime activation policy is not cook input or release identity. An explicit start/empty list must also match legacy request/lock bytes.
     const build_config: PyDict = new Map([...settings].filter(([key]) => key !== 'activation' && key !== 'exclusive_with'));
     this.spec = dict({ config: build_config, pins: this.pins });
     // Deployment request identity differs from cook's emitted build identity.
-    this.request_id = sha256(canonical(dict({ spec: this.spec, cook: cook_identity === undefined ? cook_command : cook_identity })));
+    this.request_id = deploymentRequestId(this.spec, cook_identity === undefined ? cook_command : cook_identity, release_policy);
     this.builds = inside(this.root, 'builds');
     this.build = inside(this.builds, this.request_id);
-    this.current = inside(this.root, 'current');
+    this.current = retire_only ? pathlib.joinPath(this.root, 'current') : inside(this.root, 'current');
     // Deployment bookkeeping is not agent/runtime state.
     this.state = inside(this.root, 'state');
     let value = dictGet(settings, 'state_dir');
@@ -609,8 +708,10 @@ export class Deployment {
     value = dictGet(settings, 'secrets_file', pathlib.joinPath(pathlib.joinPath(home, '.config/connectome-secrets'), name + '.json'));
     if (!canonicalPath(value)) throw new DeployError('secrets_file must be a canonical absolute path');
     this.secrets_file = pathlib.pathStr(pathlib.abspath(value));
-    this._path_preflight();
-    this._validate_state();
+    if (!retire_only) {
+      this._path_preflight();
+      this._validate_state();
+    }
     this.manifest_path = pathlib.joinPath(this.state, 'ownership.json');
     this.lock_path();
   }
@@ -676,7 +777,7 @@ export class Deployment {
     const path = this.secrets_file;
     let valid: boolean;
     try {
-      valid = pathlib.resolve(path) === path && pathlib.resolve(pathlib.parent(path)) === pathlib.parent(path);
+      valid = pathlib.resolve(pathlib.parent(path)) === pathlib.parent(path);
       const directory = this.host.lstat(pathlib.parent(path)), info = this.host.lstat(path);
       valid = valid && isDirectory(directory) && permissions(directory) === 0o700 && directory.uid === process.geteuid!()
         && isRegular(info) && permissions(info) === 0o600 && info.uid === process.geteuid!();
@@ -693,10 +794,12 @@ export class Deployment {
   _read_secrets(): PyDict {
     this._check_secrets_file();
     try {
-      const values = loads(pathlib.readText(this.secrets_file));
+      const opened = openSecretFile(this.secrets_file, process.geteuid!(), 0o600);
+      if (opened === null) throw new PyOSError('ENOENT');
+      const values = loads(decodeSecretText(opened.bytes));
       return new Map(this.names.map(name => [name, subscript(values, name)]));
     } catch (error) {
-      if (error instanceof PyOSError || error instanceof PyValueError || error instanceof PyKeyError || error instanceof PyTypeError) {
+      if (error instanceof SecretReadError || error instanceof TypeError || error instanceof PyOSError || error instanceof PyValueError || error instanceof PyKeyError || error instanceof PyTypeError) {
         throw new DeployError('agent secrets file lookup failed (values redacted)');
       }
       throw error;
@@ -717,7 +820,7 @@ export class Deployment {
         return copy;
       }));
     }
-    const framework = subscript(subscript(this.pins, 'runtime'), 'agent-framework');
+    const framework = dictGet(subscript(this.pins, 'runtime'), 'agent-framework');
     const prepared = pathlib.isFile(pathlib.joinPath(this.build, '.prepared'));
     if (strIn('framework_archive', dictGet(this.config, 'cook', EMPTY))) {
       const lock = pathlib.joinPath(this.build, 'framework.lock.json');
@@ -773,7 +876,7 @@ export class Deployment {
 
   /** deploy.py:642-653 */
   _refuse_active(names: Iterable<string>): void {
-    for (const name of sortedNames(names)) {
+    for (const name of uniqueNamesSorted(names)) {
       this._unit_path(name);
       let result: subprocess.Completed;
       try {
@@ -826,13 +929,13 @@ export class Deployment {
   private recorded(build: string): PyValue { return loads(pathlib.readText(pathlib.joinPath(build, 'deployment.json'))); }
 
   /** deploy.py:687-747 */
-  _lock(build: string | null = null): PyDict {
+  _lock(build: string | null = null, recordedOnly = false): PyDict {
     build = build ?? this.build;
     inside(this.builds, build);
-    const own = build === this.build;
+    const own = !recordedOnly && build === this.build;
     let config: PyDict = own ? this.config : this._config(build);
-    let pin = own ? subscript(subscript(this.pins, 'runtime'), 'agent-framework')
-      : subscript(subscript(subscript(this.recorded(build), 'pins'), 'runtime'), 'agent-framework');
+    let pin = dictGet(own ? subscript(this.pins, 'runtime')
+      : subscript(subscript(this.recorded(build), 'pins'), 'runtime'), 'agent-framework');
     const framework_lock = pathlib.joinPath(build, 'framework.lock.json');
     const archived = (): boolean => strIn('framework_archive', dictGet(config, 'cook', EMPTY));
     let recorded: PyValue = null;
@@ -844,10 +947,15 @@ export class Deployment {
         throw error;
       }
     }
+    // The agreed drift is of one build that runs, by its name; never of the build this request makes.
+    const agreed = !own && this.agreed_drift !== null && pathlib.name(build) === this.agreed_drift.build ? this.agreed_drift.files : null;
     let data: PyDict;
     try {
       data = read_lock(inside(build, 'connectome.lock'), {
-        config, framework_pin: pin, framework_record: recorded,
+        // With an agreed drift the operator recipe is held below (`_agreed_recipe`), against the agreed digest. The lock
+        // reader holds everything else as it does without one: its operator-recipe rows are all it skips without
+        // `recipe_file`, and nothing else of it reads that key (`check_dependencies` does not).
+        config: agreed === null ? config : new Map([...config].filter(([key]) => key !== 'recipe_file')), framework_pin: pin, framework_record: recorded,
         host_pin: own ? subscript(subscript(this.pins, 'runtime'), 'connectome-host') : null,
         required_names: own ? environment_names(config) : [],
       });
@@ -855,6 +963,7 @@ export class Deployment {
       if (error instanceof LockError) throw new DeployError(error.message, 'E_LOCK_INVALID');
       throw error;
     }
+    if (agreed !== null) this._agreed_recipe(build, data, config, agreed);
     const state = dictGet(data, 'state');
     if (!truthy(state)) throw new DeployError('cook lock must declare configured external state_dir', 'E_LOCK_STATE_PATH');
     const recorded_state = subscript(state, 'path');
@@ -882,7 +991,10 @@ export class Deployment {
       }
     }
     try {
-      inputs.installed(build, config);
+      // With an agreed drift the installed copy is held to the agreed digest; `_agreed_recipe` above held the lock and
+      // the build's deployment.json to the recorded one, and refused an agreed digest that is the recorded one.
+      const drifted = agreed?.get('cook-recipe.json');
+      inputs.installed(build, drifted === undefined ? config : new Map([...config, ['recipe_file', new Map<string, PyValue>([['path', subscript(item(config, 'recipe_file'), 'path')], ['sha256', drifted]])]]));
     } catch (error) {
       if (error instanceof PyValueError) throw new DeployError(error.message, 'E_LOCK_INVALID');
       throw error;
@@ -892,8 +1004,56 @@ export class Deployment {
     return data;
   }
 
-  private prepared(changed: boolean): PyDict {
-    return dict({ changed, build_dir: this.build, secret_names: [...this.names], plan: this.plan() });
+  /**
+   * Not in the oracle (src/drift.ts). The operator-recipe rows of `map_lock` (src/lock.ts; lock.py:147-158) for a build
+   * with an agreed drift: the installed recipe is read as strictly, against the agreed digest, which must not be the
+   * recorded one; the lock must record the operator digest of the build's deployment.json and the installed path, as
+   * without a drift. A drift of anything but the recipe of a build that has one is refused.
+   */
+  _agreed_recipe(build: string, lock: PyDict, config: PyDict, agreed: ReadonlyMap<string, string>): void {
+    if (!config.has('recipe_file') || [...agreed.keys()].some(name => name !== 'cook-recipe.json')) {
+      throw new DeployError('agreed drift names a file the build does not hold to a digest', 'E_LOCK_INVALID');
+    }
+    const actual = agreed.get('cook-recipe.json')!;
+    try {
+      inputs.validate(config);
+      const pinned = item(config, 'recipe_file'), recipe = item(lock, 'recipe');
+      const path = pathlib.joinPath(pathlib.pathStr(pathlib.fspath(build)), 'cook-recipe.json');
+      if (eq(actual, subscript(pinned, 'sha256'))) throw new PyValueError('agreed drift of an unchanged file');
+      inputs.read_file(path, new Map<string, PyValue>([['path', subscript(pinned, 'path')], ['sha256', actual]]));
+      if (!(eq(subscript(recipe, 'sha256'), subscript(pinned, 'sha256')) && eq(subscript(recipe, 'path'), path))) throw new PyValueError('operator recipe provenance mismatch');
+    } catch (error) {
+      if (!(error instanceof PyValueError)) throw error;
+      throw new DeployError('the running build is not its agreed drift', 'E_LOCK_INVALID');
+    }
+  }
+
+  private prepared(changed: boolean, drift: PyDict | null): PyDict {
+    const result = dict({ changed, build_dir: this.build, secret_names: [...this.names], plan: this.plan() });
+    if (drift !== null) result.set('agreed_drift', drift);
+    return result;
+  }
+
+  /**
+   * Not in the oracle (src/drift.ts). With an agreed drift: hold the build `current` names to it now, before anything
+   * is prepared or activated, and say what was agreed. The drift must name that build, not the requested one; the
+   * whole reading of its lock is the one `_activation_plan` makes (`_lock`), with the agreed digests in place of the
+   * recorded ones for the files named, so any other difference still refuses. Returns null without a drift.
+   */
+  _agreed_drift(): PyDict | null {
+    if (this.agreed_drift === null) return null;
+    const running = inside(this.builds, this.agreed_drift.build);
+    if (running === this.build) throw new DeployError('an agreed drift is of the running build, never of the requested one', 'E_LOCK_INVALID');
+    if (!pathlib.isSymlink(this.current) || pathlib.resolve(this.current) !== running) throw new DeployError('an agreed drift names a build that current does not name', 'E_LOCK_INVALID');
+    const lock = this._lock(running);
+    const locked = (file: string): PyValue => {
+      if (file === 'cook-recipe.json') return subscript(item(lock, 'recipe'), 'sha256');
+      throw new DeployError('agreed drift names a file the build does not hold to a digest', 'E_LOCK_INVALID');
+    };
+    return dict({
+      build: this.agreed_drift.build,
+      files: [...this.agreed_drift.files].map(([file, actual]) => dict({ path: file, locked_sha256: locked(file), actual_sha256: actual })),
+    });
   }
 
   /** deploy.py:749-816 */
@@ -903,13 +1063,14 @@ export class Deployment {
     this._check_secrets_file();
     this._load_ownership();
     this._check_build_ownership();
+    const drift = this._agreed_drift();
     const supplied = this.config.has('recipe_file');
     if (!this.check && !supplied) this._ensure_state();
     const marker = inside(this.build, '.prepared');
     if (pathlib.isFile(marker) && pathlib.readText(marker) === this.request_id) {
       if (!this.check && supplied) this._ensure_state();
       this._activation_plan();
-      return this.prepared(false);
+      return this.prepared(false, drift);
     }
     let payloads: Map<string, Uint8Array>;
     try {
@@ -918,7 +1079,7 @@ export class Deployment {
       if (error instanceof PyValueError) throw new DeployError(error.message);
       throw error;
     }
-    if (this.check) return this.prepared(true);
+    if (this.check) return this.prepared(true, drift);
     if (!truthy(this.cook_command)) throw new DeployError('configure a pinned cook adapter command');
     if (supplied) this._ensure_state();
     if (pathlib.isSymlink(this.current) && pathlib.resolve(this.current) === this.build) throw new DeployError('refusing to rebuild active directory');
@@ -939,15 +1100,31 @@ export class Deployment {
     const recipe = inside(this.build, 'deployment.json');
     atomic_write(recipe, canonical(this.spec));
     if (supplied) this._write_input(pathlib.joinPath(this.build, 'cook-recipe.json'), payloads.get('cook-recipe.json')!, 0o600);
-    const substitutions = { recipe, build_dir: this.build, state_dir: this.state_dir };
-    this.runner((iterate(this.cook_command) as string[]).map(arg => {
-      if (!isStr(arg)) throw new PyAttributeError("object has no attribute 'format_map'");
-      return format_map(arg, substitutions);
-    }), { cwd: this.build, adapter: true });
+    this.runner(cook_argv(this.cook_command, this.build, this.state_dir), { cwd: this.build, adapter: true });
+    const provenance = ['agent_clis', 'agent_binding'].filter(key => this.config.has(key));
+    if (provenance.length) {
+      // Cook keeps its lock identity; Kitchen adds its selection before marking the build prepared.
+      const file = inside(this.build, 'connectome.lock');
+      const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      try {
+        const info = fs.fstatSync(fd);
+        if (!info.isFile() || info.uid !== process.geteuid!() || info.nlink !== 1 || info.size > (8 << 20))
+          throw new DeployError('invalid Cook lock for agent selection provenance', 'E_LOCK_INVALID');
+        const lock = loads(fs.readFileSync(fd, 'utf8'), { object_pairs_hook: pairs => {
+          const data = new Map(pairs);
+          if (data.size !== pairs.length) throw new DeployError('duplicate Cook lock field', 'E_LOCK_INVALID');
+          return data;
+        } });
+        if (!isDict(lock) || ['agent_clis', 'agent_binding'].some(key => lock.has(key)))
+          throw new DeployError('Cook lock conflicts with agent selection provenance', 'E_LOCK_INVALID');
+        for (const key of provenance) lock.set(key, item(this.config, key));
+        atomic_write(file, canonical(lock), 0o600);
+      } finally { fs.closeSync(fd); }
+    }
     // Surface safe ownership diagnostics before the secret activation step, and before creating env/current/service state.
     this._activation_plan();
     atomic_write(inside(this.build, '.prepared'), this.request_id);
-    return this.prepared(true);
+    return this.prepared(true, drift);
   }
 
   /** deploy.py:818-821 */
@@ -1009,7 +1186,7 @@ export class Deployment {
   }
 
   /** deploy.py:877-881 */
-  _environment_path(build: string): string { return inside(build, 'secrets.env'); }
+  _environment_path(build: string): string { return pathlib.joinPath(build, 'secrets.env'); }
 
   /** deploy.py:883-895 */
   _check_environment_file(name: string, build: string): void {
@@ -1084,7 +1261,11 @@ export class Deployment {
       if (!allowed.has(name) || !isRegular(info) || permissions(info) !== 0o600 || info.uid !== process.geteuid!()) {
         throw new DeployError('secret file must be declared, regular and agent-owned mode 0600; not repaired');
       }
-      result.set(name, pathlib.readBytes(path));
+      try {
+        const opened = openSecretFile(path, process.geteuid!(), 0o600);
+        if (!opened) throw new Error();
+        result.set(name, opened.bytes);
+      } catch { throw new DeployError('secret file must be declared, regular and agent-owned mode 0600; not repaired'); }
     }
     return result;
   }
@@ -1137,6 +1318,11 @@ export class Deployment {
 
   /** deploy.py:1009-1040 */
   _load_ownership(): void {
+    this._read_ownership();
+    this._verify_ownership();
+  }
+
+  _read_ownership(): void {
     this.owned = new Map();
     if (pathlib.isSymlink(this.manifest_path)) throw new DeployError('refusing symlinked ownership manifest');
     if (!pathio.exists(this.manifest_path)) return;
@@ -1170,7 +1356,6 @@ export class Deployment {
       }
       throw error;
     }
-    this._verify_ownership();
   }
 
   /** deploy.py:1042-1044 */
@@ -1198,9 +1383,9 @@ export class Deployment {
   }
 
   /** deploy.py:1057-1059 */
-  _save_ownership(): void {
+  _save_ownership(durable = false): void {
     const entries = [...this.owned].sort(([a], [b]) => comparePaths(a, b)).map(([path, record]) => new Map<string, PyValue>([['path', path], ...record]));
-    atomic_write(this.manifest_path, canonical(dict({ version: loads('1'), entries })));
+    atomic_write(this.manifest_path, canonical(dict({ version: loads('1'), entries })), 0o600, durable);
   }
 
   private owns(path: string, record: PyDict): boolean {
@@ -1223,14 +1408,14 @@ export class Deployment {
   }
 
   /** deploy.py:1073-1083 */
-  _remove(path: string): void {
+  _remove(path: string, afterUnlink?: () => void): void {
     const record = this.owned.get(path);
     if (record === undefined) throw new DeployError('refusing to remove unmanaged or modified artifact');
     if (this._missing_unit_link(path, record)) { /* already gone */ }
-    else if (this._matches(path, record)) pathio.unlink(path);
+    else if (this._matches(path, record)) { pathio.unlink(path); afterUnlink?.(); }
     else throw new DeployError('refusing to remove unmanaged or modified artifact');
     this.owned.delete(path);
-    this._save_ownership();
+    this._save_ownership(afterUnlink !== undefined);
   }
 
   /** deploy.py:1085-1121 */
@@ -1272,8 +1457,11 @@ export class Deployment {
       const rendered = this.rendered_units.get(source);
       if (rendered !== undefined) additions.set(source, [Deployment._file_record(rendered), rendered]);
       additions.set(this._unit_path(name), [Deployment._link_record(source), null]);
-      const body = '[Service]\nEnvironment=DATA_DIR=' + Deployment._systemd_path(item(this._config(build), 'state_dir') as string)
-        + '\nEnvironmentFile=' + Deployment._systemd_path(inside(build, 'secrets.env')) + '\n';
+      const config = this._config(build), codexHome = config.get('codex_home');
+      const provider = codexHome === undefined ? '' : '\nEnvironment=CODEX_HOME=' + Deployment._systemd_path(codexHome as string)
+        + '\nEnvironment=CODEX_BINARY=' + Deployment._systemd_path(dictGet(dictGet(dictGet(config, 'agent_clis'), 'codex'), 'path') as string);
+      const body = '[Service]\nEnvironment=DATA_DIR=' + Deployment._systemd_path(item(config, 'state_dir') as string)
+        + provider + '\nEnvironmentFile=' + Deployment._systemd_path(this._environment_path(build)) + '\n';
       additions.set(this._dropin(name), [Deployment._file_record(body), body]);
       for (const [path, artifact] of additions) {
         const present = result.get(path);
@@ -1297,8 +1485,10 @@ export class Deployment {
   }
 
   /** deploy.py:1158-1186 */
-  _install(units: ReadonlyMap<string, string>, old_units: ReadonlyMap<string, string>, build: string, planned?: Artifacts): void {
-    if (this.activation === 'start') this._exclusive_status(true);
+  _install(units: ReadonlyMap<string, string>, old_units: ReadonlyMap<string, string>, build: string, planned?: Artifacts,
+    service: 'restart' | 'start' | 'none' = 'restart', afterReload?: () => void): void {
+    // Exclusivity guards starting a unit, not restoring the files of a unit that will stay stopped.
+    if (this.activation === 'start' && service !== 'none') this._exclusive_status(true);
     const artifacts = planned ?? this._artifacts(units, build);
     this._preflight(artifacts);
     for (const name of old_units.keys()) {
@@ -1317,9 +1507,10 @@ export class Deployment {
     if (artifacts.size) make_directory(this.unit_dir);
     for (const [path, [record, content]] of artifacts) this._put(path, record, content);
     this.runner([...this.systemctl, 'daemon-reload']);
-    if (this.activation === 'start') {
+    afterReload?.();
+    if (this.activation === 'start' && service !== 'none') {
       this._exclusive_status(true);
-      for (const name of units.keys()) this.runner([...this.systemctl, 'restart', name]);
+      for (const name of units.keys()) this.runner([...this.systemctl, service, name]);
     }
   }
 
@@ -1346,6 +1537,8 @@ export class Deployment {
         if (private_data) check_external_data_arg(name, path, null, null, kind(name, path), this.host);
         else check_external_command(name, path, arg, null, this.host);
       }
+      try { verifyStandaloneRuntime(this.build, recipe, standaloneNames(this.config), lock); }
+      catch { throw new DeployError('invalid standalone runtime recipe output', 'E_LOCK_INVALID'); }
     }
     const units = this._units(this.build, lock);
     const previous = pathlib.isSymlink(this.current) ? pathlib.resolve(this.current) : null;
@@ -1358,15 +1551,59 @@ export class Deployment {
     return [lock, units, previous, previous_lock, previous_units, artifacts];
   }
 
+  /** A stopped rollback must never stop a same-name unit loaded from another fragment. */
+  _stop_candidate(units: ReadonlyMap<string, string>, started: ReadonlyMap<string, string | null>,
+    previousBeforeReload?: { build: string; units: ReadonlyMap<string, string> }): void {
+    for (const [name, source] of units) {
+      const state = this._loaded_unit_state(name), link = this._unit_path(name), originalPid = started.get(name);
+      const previous = previousBeforeReload?.units.get(name);
+      // A reload that did not complete may still have loaded the candidate. Skip the stop only with
+      // positive proof of the distinct, still-stopped previous definition, even if disk is ahead.
+      if (state && previousBeforeReload && previous !== undefined && previous !== source &&
+          showsRelease(state, link, previous, this._environment_path(previousBeforeReload.build))) {
+        if (isStopped(state)) continue;
+        throw new DeployError('previous stopped release not confirmed');
+      }
+      if (!state || state.NeedDaemonReload !== 'no' || !/^(?:0|[1-9][0-9]{0,9})$/u.test(state.MainPID) ||
+          !showsRelease(state, link, source, this._environment_path(this.build)) || !releaseLinkMatches(link, source))
+        throw new DeployError('cannot prove the candidate fragment before stop');
+      this.runner([...this.systemctl, 'stop', name], { timeout: 120_000 });
+      // systemctl stop is synchronous; briefly allow the manager to settle after the job.
+      const until = performance.now() + 2000;
+      while (!this._is_inactive(name, source, this.build) || !pidGone(state.MainPID) ||
+          (originalPid !== undefined && (originalPid === null || !pidGone(originalPid)))) {
+        if (performance.now() >= until) throw new DeployError('candidate inactivity not confirmed');
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      }
+    }
+  }
+
+  private _loaded_unit_state(name: string) {
+    return showUnitProperties(this.systemctl, name, ['ActiveState', 'SubState', 'MainPID', ...RELEASE_PROPERTIES]);
+  }
+
+  _is_inactive(name: string, source: string, build: string): boolean {
+    const state = this._loaded_unit_state(name), link = this._unit_path(name);
+    return state !== null && state.NeedDaemonReload === 'no' && isStopped(state) &&
+      showsRelease(state, link, source, this._environment_path(build)) &&
+      releaseLinkMatches(link, source);
+  }
+
   /** deploy.py:1217-1301 */
-  activate(secrets: PyValue = null, check_activation?: ActivationCheck): PyDict {
+  activate(secrets: PyValue = null, check_activation?: ActivationCheck, {
+    start_inactive = false, restore_inactive = false,
+  }: { start_inactive?: boolean; restore_inactive?: boolean } = {}): PyDict {
     this.validate_paths();
     this.preflight_activation();
     this._check_secrets_file();
-    if (secrets === null) secrets = this.check ? new Map() : this._read_secrets();
+    if (secrets === null) {
+      if (this.kitchen_secrets && !this.check) throw new DeployError('kitchen activation requires a bound secret map', 'E_SECRETS_MODE');
+      secrets = this.check ? new Map() : this._read_secrets();
+    }
     this.rendered_units = new Map();
     this._load_ownership();
     this._check_build_ownership();
+    this._agreed_drift();
     const supplied = new Set(iterate(secrets) as string[]);
     if ((supplied.size !== this.names.length || !this.names.every(name => supplied.has(name))) && !this.check) {
       throw new DeployError('secret provider must return exactly the declared names');
@@ -1378,7 +1615,6 @@ export class Deployment {
     if (direct.some(name => given.has(name) && /[\u0000\n\r]/u.test(given.get(name)!))) throw new DeployError('multiline/NUL env secrets are unsupported');
     if (this.check && !pathlib.isFile(pathlib.joinPath(this.build, '.prepared'))) return dict({ changed: true });
     const [lock, units, previous, previous_lock, previous_units, artifacts] = this._activation_plan();
-    check_activation?.({ build: this.build, previous, units, artifacts });
     const [file_snapshot, file_names] = this._secret_file_snapshot(previous, this.config);
     const secret_files = iterate(dictGet(this.config, 'secret_files', [])) as PyDict[];
     const file_values = new Map<string, Buffer>();
@@ -1394,28 +1630,72 @@ export class Deployment {
     const env = [...env_values].sort(([a], [b]) => compare(a, b))
       .map(([name, value]) => name + '="' + value.replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"\n').join('');
     const env_path = this._environment_path(this.build);
-    const same_env = pathlib.isFile(env_path) && pathlib.readText(env_path) === env && (pathlib.stat(env_path).mode & 0o777) === 0o600;
+    let old_env: string | null = null, same_env = false;
+    try {
+      const uid = process.geteuid!();
+      const policy = this.kitchen_secrets;
+      const opened = policy ? readSecretEnvironment(env_path, uid, environment_names(this.config), policy)
+        : openSecretFile(env_path, uid);
+      if (policy && previous === this.build && opened === null) throw new Error();
+      if (opened) {
+        old_env = decodeSecretText(opened.bytes);
+        same_env = old_env === env && (opened.mode & 0o777) === 0o600;
+      }
+    } catch { throw new DeployError('unusable existing unit environment file', 'E_ENVIRONMENT_FILE'); }
+    if (this.kitchen_secrets && !this.check) {
+      try {
+        usableValues(given, this.names, this.kitchen_secrets);
+        if (Buffer.byteLength(env) > SECRET_LIMIT) throw new Error();
+      } catch { throw new DeployError('unusable bound secrets', 'E_SECRETS_MODE'); }
+    }
     const same_units = [...artifacts].every(([path, [record]]) => this.owns(path, record));
     const retired = [...this.owned.keys()].some(path => pathlib.isRelativeTo(path, this.unit_dir) && !artifacts.has(path));
     const same_activation = this._staged() === (this.activation === 'install_only');
+    const same_files = file_values.size === file_snapshot.size && [...file_values].every(([name, value]) => file_snapshot.get(name)?.equals(value) === true);
+    const unchanged = previous === this.build && same_env && same_units && !retired && same_files && same_activation;
+    if (check_activation) {
+      const lock_health: [string, readonly string[]][] = [];
+      const candidateHealth = lockHealth(lock), previousHealth = lockHealth(previous_lock);
+      if (candidateHealth) lock_health.push([this.build, candidateHealth]);
+      if (previous !== null && previous !== this.build && previousHealth) lock_health.push([previous, previousHealth]);
+      check_activation({ build: this.build, previous, units, artifacts, unchanged, lock_health });
+    }
     if (this.check) return dict({ changed: previous !== this.build || !same_units || retired || !same_activation });
     this._ensure_state();
-    const same_files = file_values.size === file_snapshot.size && [...file_values].every(([name, value]) => file_snapshot.get(name)?.equals(value) === true);
-    if (previous === this.build && same_env && same_units && !retired && same_files && same_activation) {
+    const startStopped = start_inactive && this.activation === 'start';
+    const candidatePids = new Map<string, string | null>();
+    const recordPids = () => {
+      if (restore_inactive) for (const name of units.keys()) candidatePids.set(name, showUnit(this.systemctl, name, 'MainPID'));
+    };
+    if (unchanged) {
       if (file_names.size) this._set_secret_files(file_values, file_names);
+      if (startStopped) {
+        this.runner([...this.systemctl, 'daemon-reload']);
+        try {
+          for (const name of units.keys()) this.runner([...this.systemctl, 'start', name]);
+          recordPids();
+          this._health(units, lock, this.build);
+        } catch {
+          try { if (restore_inactive) this._stop_candidate(units, candidatePids); }
+          catch { throw new ActivationFailed('start of stopped unit', new DeployError('start or health failed'), false); }
+          throw new ActivationFailed('start of stopped unit', new DeployError('start or health failed'), restore_inactive);
+        }
+        return this._status(dict({ changed: true, started: [...units.keys()] }));
+      }
       this._health(units, lock, this.build);
       return this._status(dict({ changed: false }));
     }
-    const old_env = pathio.exists(env_path) ? pathlib.readText(env_path) : null;
     atomic_write(env_path, env);
-    let step = 'secret files';
+    let step = 'secret files', candidateReloaded = false;
     try {
       if (file_names.size) this._set_secret_files(file_values, file_names);
       step = 'release pointer';
       this._put(this.current, Deployment._link_record(this.build));
       step = 'unit installation';
-      this._install(units, previous_units, this.build, check_activation ? artifacts : undefined);
+      this._install(units, previous_units, this.build, check_activation ? artifacts : undefined,
+        startStopped ? 'start' : 'restart', () => { candidateReloaded = true; });
       step = 'health';
+      recordPids();
       this._health(units, lock, this.build);
       step = 'activation state';
       if (this.activation === 'install_only') atomic_write(pathlib.joinPath(this.state, 'activation'), 'install_only\n');
@@ -1427,12 +1707,19 @@ export class Deployment {
         : error instanceof SafeError ? new DeployError(diagnostic(error.code, error.cook_error_code).msg, error.code)
           : new DeployError('unexpected activation exception (details redacted)');
       try {
+        const stoppedRollback = previous !== null && restore_inactive && this.activation === 'start';
+        if (stoppedRollback) this._stop_candidate(units, candidatePids, candidateReloaded ? undefined : { build: previous, units: previous_units });
         if (file_names.size) this._set_secret_files(file_snapshot, file_names);
         if (previous) {
           if (previous === this.build && old_env !== null) atomic_write(env_path, old_env);
           this._put(this.current, Deployment._link_record(previous));
-          this._install(previous_units, units, previous);
-          this._health(previous_units, previous_lock, previous);
+          this._install(previous_units, units, previous, undefined, stoppedRollback ? 'none' : 'restart');
+          if (stoppedRollback) {
+            for (const [name, source] of previous_units) {
+              if (!this._is_inactive(name, source, previous)) throw new DeployError('previous stopped release not confirmed');
+            }
+            // Kitchen independently confirms the previous release's blocking local check uptake.
+          } else this._health(previous_units, previous_lock, previous);
         } else {
           this._remove(this.current);
           this._install(new Map(), units, this.build);
@@ -1442,6 +1729,7 @@ export class Deployment {
       }
       throw new ActivationFailed(step, cause, true);
     }
-    return this._status(dict({ changed: true, build_dir: this.build, build_id: subscript(subscript(lock, 'build'), 'id') }));
+    return this._status(dict({ changed: true, build_dir: this.build, build_id: subscript(subscript(lock, 'build'), 'id'),
+      ...(startStopped ? { started: [...units.keys()] } : {}) }));
   }
 }

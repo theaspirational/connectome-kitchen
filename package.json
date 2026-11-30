@@ -1,22 +1,22 @@
 {
   "name": "connectome-kitchen",
-  "version": "0.0.0-incubation",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "license": "MIT",
   "engines": {"node": ">=24"},
-  "bin": {"kitchen": "dist/cli.js"},
+  "bin": {"kitchen": "dist/kitchen-0.1.0.mjs"},
   "exports": {
     ".": {"types": "./dist/index.d.ts", "default": "./dist/index.js"},
     "./contract": {"types": "./dist/contract.d.ts", "default": "./dist/contract.js"}
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "rm -rf dist && tsc -p tsconfig.json && tsc -p tsconfig.plugins.json && mv dist/plugins/bundle-memory.js dist/plugins/bundle-memory.mjs && node --experimental-vm-modules --disable-warning=ExperimentalWarning scripts/bundle-esm.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.plugins.json --noEmit",
     "pretest": "npm run build",
-    "test": "node --test test/unit/*.test.js",
+    "test": "node --test test/unit/*.test.js test/kitchen/claims.test.js",
     "qualify": "python3 scripts/qualify",
-    "check:public": "python3 scripts/check_public.py",
+    "check:public": "python3 scripts/check_public.py && python3 scripts/check_public.py dist/kitchen-0.1.0.mjs",
     "check:public:dist": "find dist -type f -exec python3 scripts/check_public.py {} +"
   },
   "devDependencies": {"@types/node": "24.19.2", "typescript": "5.9.3"}

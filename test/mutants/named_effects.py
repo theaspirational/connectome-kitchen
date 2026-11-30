@@ -3,6 +3,8 @@
 import json, os, shutil, subprocess, sys
 from pathlib import Path
 from invisible import MUTANTS, ROOT
+sys.path.insert(0,str(ROOT/'oracle'))
+from frozen_source import restore_cook
 ALIASES={
  'cook.argv.stdin':'cook.argv.stdin',
  'cook.argv.safe-directory':'cook.git.safe-directory',
@@ -38,6 +40,7 @@ def main():
  import hashlib
  scratch=ROOT/'.cache/named-effect-mutants';scratch.mkdir(parents=True,exist_ok=True)
  shutil.copytree(ROOT/'oracle',scratch/'oracle',ignore=shutil.ignore_patterns('.cache','__pycache__'),dirs_exist_ok=True)
+ restore_cook(scratch/'oracle')
  shutil.copytree(ROOT/'test/unit',scratch/'test/unit',ignore=shutil.ignore_patterns('__pycache__'),dirs_exist_ok=True)
  results=[];anchors=[]
  for name,row,file,before,after,test in SPECS:

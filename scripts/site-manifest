@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 """Enumerate the freeze's actual line-based sites and bind each to source bytes."""
-import argparse, hashlib, importlib.machinery, json, subprocess
+import argparse, hashlib, importlib.machinery, json, subprocess, sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'oracle'))
+from frozen_source import frozen_bytes
 inv=importlib.machinery.SourceFileLoader('inventory',str(ROOT/'scripts/inventory-sites')).load_module()
 
 def build():
  rows=inv.inventory(ROOT/'docs/approved-plan.md');files=[]
  for name,path in sorted(inv.files(ROOT/'oracle').items()):
-  source=path.read_text();lines=source.splitlines();sites=[]
+  data=frozen_bytes(path,require_overlay=True);source=data.decode();lines=source.splitlines();sites=[]
   for line in inv.sites(source):
    memberships=[r['row'] for r in rows if any(f==name and a<=line<=b for f,a,b in r['refs'])]
    sites.append({'line':line,'text':lines[line-1],'rows':memberships,'helper':(name,line) in inv.HELPERS})
-  files.append({'name':name,'path':str(path.relative_to(ROOT)),'sha256':hashlib.sha256(source.encode()).hexdigest(),'sites':sites})
+  files.append({'name':name,'path':str(path.relative_to(ROOT)),'sha256':hashlib.sha256(data).hexdigest(),'sites':sites})
  return {'freeze':'a49b5dc3bb5104637cb2dc5dc242e59c037576c2','definition':'line-start need/require/unsafe call, raise, or if/except with inline raise','total':sum(len(f['sites']) for f in files),'cited':sum(bool(s['rows']) for f in files for s in f['sites']),'helpers':sum(s['helper'] for f in files for s in f['sites']),'files':files}
 
 def main():

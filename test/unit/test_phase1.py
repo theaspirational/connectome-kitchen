@@ -9,6 +9,7 @@ inv=importlib.machinery.SourceFileLoader('phase1_inventory',str(ROOT/'scripts/in
 summary=importlib.machinery.SourceFileLoader('phase1_summary',str(ROOT/'scripts/summarize-phase1')).load_module()
 from named_checks import build
 from named_guards import mutants
+from frozen_source import frozen_text
 
 class Phase1EvidenceTests(unittest.TestCase):
  @classmethod
@@ -34,7 +35,7 @@ class Phase1EvidenceTests(unittest.TestCase):
   for row in names:
    self.assertTrue(row['anchors'])
    for a in row['anchors']:
-    source=(ROOT/'oracle'/a['file']).read_text()
+    source=frozen_text(ROOT/'oracle'/a['file'])
     self.assertEqual(source.splitlines()[a['line']-1],a['text'])
     self.assertTrue(a['text'].strip());self.assertFalse(a['text'].lstrip().startswith('#'))
     self.assertEqual(hashlib.sha256(source.encode()).hexdigest(),a['source_sha256'])

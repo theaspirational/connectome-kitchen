@@ -9,6 +9,8 @@ import argparse, ast, concurrent.futures, hashlib, importlib.machinery, json, os
 from pathlib import Path
 import shutil, subprocess, sys, threading, time
 ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/'oracle'))
+from frozen_source import frozen_text
 loader=importlib.machinery.SourceFileLoader('inventory',str(ROOT/'scripts/inventory-sites'));inventory=loader.load_module()
 
 def offset(source,line,column):return sum(len(s) for s in source.splitlines(keepends=True)[:line-1])+column
@@ -16,7 +18,7 @@ def offset(source,line,column):return sum(len(s) for s in source.splitlines(keep
 def build(root,coverage):
  rows=inventory.inventory(ROOT/'docs/approved-plan.md');engine=inventory.files(root);mutants={}
  for filename,path in sorted(engine.items()):
-  source=path.read_text();tree=ast.parse(source)
+  source=frozen_text(path);tree=ast.parse(source)
   for node in ast.walk(tree):
    replacement=None;target=node
    if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id in ('need','require') and node.args:
@@ -62,8 +64,8 @@ def main():
    local.tree=out/('worker-'+str(index));shutil.copytree(source,local.tree,ignore=shutil.ignore_patterns('__pycache__'),dirs_exist_ok=True)
   root=local.tree;file=mutant['file']
   target=root/('roles/connectome_agent/module_utils/'+file[len('module_utils/'):] if file.startswith('module_utils/') else 'roles/connectome_agent/'+file if file.startswith(('library/','lookup_plugins/','filter_plugins/')) else file)
-  original=target.read_text();reference=(ROOT/'oracle'/file).read_text()
-  # Only fixture identities differ in the full baseline; engine must match bytewise.
+  original=target.read_text();reference=frozen_text(ROOT/'oracle'/file)
+  # Compare the legacy engine with the frozen reference, not the cook overlay.
   if original!=reference:return {'id':mutant['id'],'status':'anchor-mismatch','rows':mutant['rows']}
   trials=[];status='uncovered' if not mutant['tests'] else 'survived'
   try:

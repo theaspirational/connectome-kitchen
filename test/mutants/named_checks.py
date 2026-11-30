@@ -5,9 +5,11 @@ Each name has its own source anchor(s). Anchoring is not a claim that an
 independent semantic mutant has been implemented or killed. Pending entries
 remain blocking; in particular a shared compound guard is not several kills.
 """
-import hashlib, importlib.machinery, json
+import hashlib, importlib.machinery, json, sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/'oracle'))
+from frozen_source import frozen_text
 inv=importlib.machinery.SourceFileLoader('sites',str(ROOT/'scripts/inventory-sites')).load_module()
 ALIASES={'c':'catalog.py','d':'deploy.py','k':'cook.py','i':'inputs.py','l':'lock.py','sl':'spawn/lifecycle.py','si':'spawn/identity.py','sp':'spawn/persistence.py','ss':'spawn/schema.py','sc':'spawn/catalog.py','sr':'spawn/sources.py','sd':'spawn/data.py','sn':'spawn/seed.py','spl':'spawn/planner.py','cli':'spawn/cli.py','cfg':'config.py'}
 # In inventory order, not lexical order. Multiple anchors mean the named check
@@ -102,7 +104,7 @@ def build():
   for name,token in zip(row['ids'],anchors):
    references=[]
    for file,line in parse(token):
-    source=files[file].read_text();text=source.splitlines()[line-1]
+    source=frozen_text(files[file]);text=source.splitlines()[line-1]
     references.append({'file':str(files[file].relative_to(ROOT/'oracle')),'line':line,'text':text,'source_sha256':hashlib.sha256(source.encode()).hexdigest()})
    status='killed' if name in proof else 'killed-kind-A-crash-only' if name in crash_only_names else 'not-killed' if name in implemented else 'pending-semantic-mutant'
    reason='independent mutation killed' if name in proof else 'every site killed, at least one only by a crash-only kind-A vector; separate category pending acceptance' if name in crash_only_names else 'source anchored; independent killing vector still required'

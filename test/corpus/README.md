@@ -157,8 +157,11 @@ the framework record, the lock after post-processing). `npm test` runs it
 (`test/unit/adapter-contract.test.js`), with three changed adapters that it
 must fail on.
 
-The present name is `kitchen-cook-adapter/2` (ruling D6). Its record holds
-the environment names of each cook call as the adapter hands them, with
+The present name is `kitchen-cook-adapter/3` (ruling D7): `/2` with the cook
+pin moved to 33ca463. Its record is that of `/2` with the pin in the request
+and in the call of `verify_cook`, and with nothing else changed; the record
+of `/2` stays as it was made and nothing checks it. Since `/2` (ruling D6)
+the record holds the environment names of each cook call as the adapter hands them, with
 `BUN_INSTALL_CACHE_DIR` and `COOK_PASS_ENV`: an empty Bun cache of the
 build's own is part of the contract, because it can change which package
 versions an install resolves. The record of `/1` left those two names out,

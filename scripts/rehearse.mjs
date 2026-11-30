@@ -3,7 +3,7 @@
 //
 //   rehearse.mjs check|apply|verify --input <absolute rehearsal.json>
 //
-// Kitchen has no operational CLI yet (src/cli.ts refuses; phase 7). This is not it: it runs one deployment that is
+// This is not the kitchen CLI (src/cli.ts, slice 1: docs/kitchen-cli.md; packaging is phase 7). It is a runner: it runs one deployment that is
 // installed and never started, logs every step, and keeps what cook wrote before the adapter rewrites it.
 //
 //   check   read-only questions, the placeholder secrets file if it is absent, then `plan`. The engine writes nothing.

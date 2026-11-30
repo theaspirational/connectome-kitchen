@@ -1,0 +1,7 @@
+MainPID=0
+ExecMainStartTimestampMonotonic=0
+ExecStartPre={ path=/usr/bin/dash ; argv[]=/usr/bin/dash -c exit 3 capture verify --local --locator /tmp/fixture-locator ; ignore_errors=no ; start_time=[Sat 2026-11-28 09:26 UTC] ; stop_time=[Sat 2026-11-28 09:26 UTC] ; pid=3464071 ; code=exited ; status=3 }
+ActiveState=failed
+SubState=failed
+UnitFileState=linked
+InvocationID=4329ccb1e5124fa898f6fc8c3ff7dc85

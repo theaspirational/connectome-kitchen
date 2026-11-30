@@ -89,7 +89,9 @@ class Port(unittest.TestCase):
         ported = sorted(path.name for path in (ROOT / 'src').glob('*.ts'))
         # deploy, cook, their adapter entry and the contract dispatch are a success-path port (docs/port-notes.md): present, and not in the porting map.
         # isolation is no port: the oracle has no counterpart (a build's own Bun cache; "Where the port knowingly differs" in the notes).
-        self.assertEqual(ported, ['archive.ts', 'cli.ts', 'config.ts', 'contract.ts', 'cook-adapter.ts', 'cook.ts', 'deploy.ts', 'engine.ts', 'errors.ts', 'index.ts', 'inputs.ts', 'isolation.ts', 'lock.ts'])
+        # drift is no port either: an agreed drift of the running build ("An agreed drift of the running build" in the notes).
+        self.assertEqual(ported, ['archive.ts', 'cli.ts', 'config.ts', 'contract.ts', 'cook-adapter.ts', 'cook.ts', 'deploy.ts', 'drift.ts', 'engine.ts', 'errors.ts', 'index.ts', 'inputs.ts', 'isolation.ts', 'lock.ts'])
+        self.assertNotIn('drift', porting_text_of_lock := (ROOT / 'PORTING.md').read_text())
         self.assertNotIn('isolation', porting_text := (ROOT / 'PORTING.md').read_text())
         porting = porting_text
         for module in ('connectome_deploy', 'connectome_cook'):
@@ -140,7 +142,7 @@ class Port(unittest.TestCase):
     def test_rulings_are_recorded_as_received_and_nothing_unkilled_counts_as_killed(self):
         record = json.loads((ROOT / 'test/port-rulings.golden').read_text())
         rulings = {entry['id']: entry for entry in record['rulings']}
-        self.assertEqual(sorted(rulings), ['B9', 'C1', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'L1', 'M1', 'O1', 'R6'])
+        self.assertEqual(sorted(rulings), ['B9', 'C1', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'L1', 'M1', 'O1', 'R6'])
         for entry in rulings.values():
             self.assertGreater(len(entry['as_received']), 40, entry['id'])
         results = {r['id']: r['status'] for r in json.loads(ts_mutants.RESULTS.read_text())['results']}
@@ -154,15 +156,18 @@ class Port(unittest.TestCase):
         self.assertEqual(sum(status == 'killed' for status in results.values()), 262)
         self.assertEqual(len(results), 270)
         # A choice a ruling left open is recorded as the implementer's, apart from the ruling's own words.
-        for ident in ('D3', 'D4', 'D5', 'D6', 'B9', 'L1'):
+        for ident in ('D3', 'D4', 'D5', 'D6', 'D7', 'B9', 'L1'):
             self.assertGreater(len(rulings[ident]['left_to_the_implementer']), 20, ident)
-        # D5, and D6 which raised the number: the contract name the later ruling records is the one the adapter states, and a record of
-        # the adapter's output is kept under it. The earlier name stays in D5 as received, with its record.
+        # D5, D6 which raised the number, and D7 which raised it with the cook pin: the contract name the last of them records is the one
+        # the adapter states, and a record of the adapter's output is kept under it. The earlier names stay where they were received,
+        # each with its record. D7 has the name as the implementer's, by the rule of the brief; the brief does not spell it.
         name = re.search(r"^export const ADAPTER_CONTRACT = '([^']+)';$", (ROOT / 'src/cook.ts').read_text(), re.M)[1]
-        self.assertIn('`%s`' % name, rulings['D6']['left_to_the_implementer'])
-        self.assertIn('`%s`' % name, rulings['D6']['as_received'])
+        self.assertIn('`%s`' % name, rulings['D7']['left_to_the_implementer'])
+        self.assertIn('`kitchen-cook-adapter/2`', rulings['D6']['left_to_the_implementer'])
+        self.assertIn('`kitchen-cook-adapter/2`', rulings['D6']['as_received'])
         self.assertIn('`kitchen-cook-adapter/1`', rulings['D5']['left_to_the_implementer'])
-        self.assertTrue((ROOT / 'test/corpus/adapter-contract/kitchen-cook-adapter-1.golden').is_file())
+        for kept in ('1', '2'):
+            self.assertTrue((ROOT / ('test/corpus/adapter-contract/kitchen-cook-adapter-%s.golden' % kept)).is_file())
         self.assertEqual(json.loads((ROOT / 'test/corpus/adapter-contract' / (name.replace('/', '-') + '.golden')).read_text())['contract'], name)
         # The witness a ruling moved to a later module is an open obligation with a trigger, not a note.
         owed = {entry['id']: entry for entry in record['obligations']}

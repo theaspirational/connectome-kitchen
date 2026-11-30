@@ -13,7 +13,7 @@ import * as inputs from './inputs.js';
 import { environment_names, resolve_pins, validate_config } from './deploy.js';
 import { LockError, credential_shaped, read_lock, repository, text } from './lock.js';
 import { SafeError, cook_code_from_stream, diagnostic } from './errors.js';
-import type { Diagnostic } from './errors.js';
+import type { CookStep, Diagnostic } from './errors.js';
 import { ArchiveError, FRAMEWORK, dependency_provenance, framework_provenance, records_metadata } from './archive.js';
 import * as pathio from './pylike/pathio.js';
 import * as pathlib from './pylike/pathlib.js';
@@ -28,8 +28,9 @@ import { join as shlex_join } from './pylike/shlex.js';
 import * as subprocess from './pylike/subprocess.js';
 import { strip } from './pylike/text.js';
 import * as isolation from './isolation.js';
+import { lowerStandaloneRuntime, standaloneNames } from './standalone-stdio.js';
 
-export const COOK_COMMIT = '1b874d9dd55b529486b8029dd9814a6c0e2147e0';
+export const COOK_COMMIT = '33ca46392867c7ca0841786cadb522b561f87ab6';
 /**
  * The name the adapter has in a build's request identity (ruling D5, plan question Q1). The engine hashes this word where
  * the oracle hashes the interpreter and the script path (deploy.py:482), so a build is named by what the adapter does
@@ -54,8 +55,22 @@ export const COOK_COMMIT = '1b874d9dd55b529486b8029dd9814a6c0e2147e0';
  * These names were first added under `/1` with the number kept, on the ground that they could not change what comes into
  * a build. A review showed the ground false for the first of them, the owner had the number raised, and the exception
  * is gone: every name in cook's environment is under the number, and the record of `/2` holds them all.
+ *
+ * `/3` is `/2` with another cook: `COOK_COMMIT` moved from 1b874d9 to 33ca463. What the adapter writes, stages and hands
+ * cook is what it was under `/2`: the record of `/3` differs from that of `/2` only in the request it was made for
+ * (`pins.runtime.cook` in `deployment.json`) and in the pin handed to `verify_cook`. The number was raised because the
+ * record holds those two, and a record under a name is not rewritten. The request names the cook, so a build had a new
+ * name with that pin whatever the number; `/3` makes no rebuild of its own. What cook at this pin does otherwise, and
+ * the adapter does not: it has Bun install the host with `--ignore-scripts`, so no lifecycle script runs, and it takes a
+ * source repository at a local path through `git -c safe.directory=<path> upload-pack` for exactly that path
+ * (`--no-local`), which it also records as `remote.origin.uploadpack` in the clone.
  */
-export const ADAPTER_CONTRACT = 'kitchen-cook-adapter/2';
+export const ADAPTER_CONTRACT = 'kitchen-cook-adapter/3';
+// Distinct identity for the opt-in shape: its Cook runtime output and lock
+// digest are normalized. Legacy requests still emit exactly /3's outputs.
+export function adapterContract(config: PyValue): string {
+  return standaloneNames(config).length ? 'kitchen-cook-adapter/4' : ADAPTER_CONTRACT;
+}
 export const BASE_ENV: ReadonlySet<string> = new Set(['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR']);
 
 export const AdapterError = ArchiveError;
@@ -78,10 +93,10 @@ export function validate_arguments(argv: PyValue, flag_indices: readonly number[
     'command arguments contain invalid or credential-shaped values');
 }
 
-export interface CommandOptions { cwd?: string | null; env?: Environment | null; capture?: boolean; flag_indices?: readonly number[]; }
+export interface CommandOptions { cwd?: string | null; env?: Environment | null; capture?: boolean; flag_indices?: readonly number[]; step?: CookStep; }
 
 /** cook.py:42-57 */
-export function command(argv: readonly string[], { cwd = null, env = null, capture = false, flag_indices = [] }: CommandOptions = {}): Buffer | null {
+export function command(argv: readonly string[], { cwd = null, env = null, capture = false, flag_indices = [], step }: CommandOptions = {}): Buffer | null {
   validate_arguments([...argv], flag_indices);
   // Capture privately. No raw output or exception containing argv ever crosses the adapter boundary.
   let result: subprocess.Completed;
@@ -89,11 +104,11 @@ export function command(argv: readonly string[], { cwd = null, env = null, captu
     result = subprocess.run(argv, { cwd, env, stdin: 'ignore', stdout: capture ? 'pipe' : 'ignore', stderr: 'pipe' });
   } catch (error) {
     if (!(error instanceof PyOSError)) throw error;
-    throw new AdapterError('local command unavailable', 'E_COOK_FAILED');
+    throw new AdapterError('local command unavailable', 'E_COOK_FAILED', null, step);
   }
   if (result.returncode) {
     const upstream = capture ? null : cook_code_from_stream(new BytesIO(result.stderr));
-    throw new AdapterError('cook adapter command failed (output redacted)', 'E_COOK_FAILED', upstream);
+    throw new AdapterError('cook adapter command failed (output redacted)', 'E_COOK_FAILED', upstream, step);
   }
   return capture ? result.stdout : null;
 }
@@ -127,7 +142,7 @@ export function verify_cook(entrypoint: string, pin: PyValue, env: Environment):
   const prefix_flags = [1, 3, 5, 7, 8];
   const git = (args: readonly string[], flag_indices: readonly number[] = []): string =>
     strip(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
-      command([...prefix, ...args], { env, capture: true, flag_indices: [...prefix_flags, ...flag_indices.map(index => index + prefix.length)] })!));
+      command([...prefix, ...args], { env, capture: true, step: 'verify-checkout', flag_indices: [...prefix_flags, ...flag_indices.map(index => index + prefix.length)] })!));
   need(git(['rev-parse', 'HEAD']) === pin, 'cook checkout differs from requested pin');
   need(git(['rev-parse', 'HEAD^{tree}']) === git(['rev-parse', COOK_COMMIT + '^{tree}']), 'unsupported cook source tree');
   need(!git(['status', '--porcelain', '--untracked-files=normal'], [1, 2]), 'cook source checkout must be clean');
@@ -327,7 +342,8 @@ export function adapt(spec_file: PyValue, build_dir: PyValue, state_dir: PyValue
   const external = external_servers(recipe);
   const connector_state = item(settings, 'connector_state');
   need(isDict(connector_state) && ![...connector_state.keys()].some(name => external.has(name)), 'connector_state must not name an external server');
-  const framework_pin = subscript(pins, 'agent-framework');
+  const framework_pin = settings.has('framework_archive')
+    ? subscript(pins, 'agent-framework') : dictGet(pins, 'agent-framework');
   const dependencies = dependency_provenance(config, framework_pin);
   let provenance: PyDict | null = null;
   if (settings.has('framework_archive')) {
@@ -387,12 +403,13 @@ export function adapt(spec_file: PyValue, build_dir: PyValue, state_dir: PyValue
   const cache = isolation.cache_dir(root, request);
   isolation.sweep(root, request);
   try {
-    command(argv as string[], { cwd: build, env: { ...env, [isolation.CACHE_ENV]: cache, [isolation.PASS_ENV]: isolation.CACHE_ENV, ...isolation.git_environment(sources) }, flag_indices });
+    command(argv as string[], { cwd: build, env: { ...env, [isolation.CACHE_ENV]: cache, [isolation.PASS_ENV]: isolation.CACHE_ENV, ...isolation.git_environment(sources) }, flag_indices, step: 'install' });
   } finally {
     isolation.remove(cache);
   }
   // What the cache of its own is for, held on the build itself: no file of it is a file of another build.
-  need(isolation.shared(pathlib.parent(build), request).with_other_builds === 0, 'cook left files in the build that another build shares', 'E_COOK_FAILED');
+  if (isolation.shared(pathlib.parent(build), request).with_other_builds !== 0)
+    throw new AdapterError('cook left files in the build that another build shares', 'E_COOK_FAILED', null, 'isolation-check');
   const lock_path = pathlib.joinPath(build, 'connectome.lock');
   let lock = read_lock(lock_path, { host_pin: subscript(pins, 'connectome-host'), required_names: names });
   need(eq(dictGet(lock, 'layout'), layout) && eq(dictGet(lock, 'state'), dict({ path: state })),
@@ -420,17 +437,26 @@ export function adapt(spec_file: PyValue, build_dir: PyValue, state_dir: PyValue
     need(eq(subscript(dep, 'version'), item(record, 'version')) && eq(subscript(dep, 'sha256'), item(record, 'sha256')),
       'cook dependency identity differs from inputs', 'E_LOCK_INVALID');
   }
-  if (records_metadata(config)) {
+  const standalone = standaloneNames(config);
+  if (records_metadata(config) || standalone.length) {
     // Keep cook's raw schema (not the reader's derived units) on disk.
-    const raw = loads(pathlib.readText(lock_path));
-    for (const dep of iterate(subscript(raw, 'hostDependencies'))) {
+    const raw = loads(pathlib.readText(lock_path)) as PyDict;
+    if (standalone.length) {
+      try { lowerStandaloneRuntime(build, recipe, standalone, raw); }
+      catch { throw new AdapterError('invalid standalone runtime recipe output', 'E_LOCK_INVALID'); }
+    }
+    for (const dep of records_metadata(config) ? iterate(subscript(raw, 'hostDependencies')) : []) {
       const record = expected.get(subscript(dep, 'name') as string);
       if (record === undefined || !isDict(dep)) throw new PyKeyError('hostDependencies');
       dep.set('provenance', record);
     }
     pathio.writeBytes(lock_path, indented(raw) + '\n');
   }
-  lock = read_lock(lock_path, { host_pin: subscript(pins, 'connectome-host'), required_names: names, config, framework_pin, framework_record: provenance });
+  // The deployment engine appends agent selection provenance, not Cook. Validate this
+  // pre-annotation lock against the rest of the same config.
+  const cookConfig = config.has('agent_clis') || config.has('agent_binding')
+    ? new Map([...config].filter(([key]) => key !== 'agent_clis' && key !== 'agent_binding')) : config;
+  lock = read_lock(lock_path, { host_pin: subscript(pins, 'connectome-host'), required_names: names, config: cookConfig, framework_pin, framework_record: provenance });
   // No values were supplied. Refuse unexpected value-bearing generated env, so run.sh cannot override the role's runtime EnvironmentFile secrets.
   const env_file = pathlib.joinPath(item(layout, 'config') as string, '.env');
   need(!pathio.exists(env_file) || !strip(pathlib.readText(env_file)), 'cook unexpectedly wrote runtime env values');

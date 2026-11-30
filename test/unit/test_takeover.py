@@ -131,6 +131,19 @@ class Takeover(unittest.TestCase):
         tools = lambda log: [entry['kind'] for entry in log if entry['step'] == 'tool started']
         guard = lambda log: [(entry['level'], entry['asked'], entry['refused']) for entry in log if entry['step'] == 'guard self-test']
 
+        # Where nothing runs there is nothing to agree a drift of (src/drift.ts): any agreed_drift key, well formed, null
+        # or malformed, is refused in every mode before the record is read and before anything is written, the log too.
+        plain = self.input.read_text()
+        entry = {'path': 'cook-recipe.json', 'sha256': '0' * 64}
+        for drift in ({'build': '0' * 64, 'files': [entry]}, {'build': self.name, 'files': [entry]}, None, {}):
+            for mode in ('check', 'prepare', 'verify', 'start'):
+                with self.subTest(drift=drift, mode=mode):
+                    self.input.write_text(json.dumps({**json.loads(plain), 'agreed_drift': drift}))
+                    done, log, verbs = self.run_mode(world, mode)
+                    self.assertEqual((done.returncode, root.exists(), unit_dir.exists(), log, verbs, self.keep.exists()), (3, False, False, [], [], False), done.stderr)
+                    self.assertIn('a first install has none', done.stderr)
+        self.input.write_text(plain)
+
         done, log, verbs = self.run_mode(world, 'check')
         self.assertEqual((done.returncode, root.exists(), unit_dir.exists()), (0, False, False), done.stderr)
         self.assertEqual(set(verbs), {'is-active', 'show'})
@@ -439,6 +452,127 @@ class Takeover(unittest.TestCase):
         for value in world.secrets.values():
             self.assertNotIn(value, kept)
         self.assertNotIn(hashlib.sha256(Path(world.effective['secrets_file']).read_bytes()).hexdigest(), kept)
+
+    @staticmethod
+    def bridge(live):
+        """The other drift of the incident: a host bridge patched into the running build's app checkout. Four files changed,
+        whose digests before the patch the lock's `outputs` record (as if cook had), and two added that no lock names."""
+        changed = ['src/headless.ts', 'src/modules/fleet-types.ts', 'package.json', 'bun.lock']
+        added = ['src/provider-wait-ipc.ts', 'scripts/provider-wait-ipc.mjs']
+        app = live / 'app'
+        for name in changed:
+            (app / name).parent.mkdir(parents=True, exist_ok=True)
+            (app / name).write_text('cooked %s\n' % name)
+        lock = json.loads((live / 'connectome.lock').read_text())
+        lock['outputs'] = lock['outputs'] + [{'path': 'app/' + name, 'mode': 0o644, 'sha256': hashlib.sha256((app / name).read_bytes()).hexdigest()} for name in changed]
+        (live / 'connectome.lock').write_text(json.dumps(lock, sort_keys=True, indent=2) + '\n')
+        for name in changed:
+            with (app / name).open('a') as stream:
+                stream.write('// host bridge (uncommitted)\n')
+        for name in added:
+            (app / name).parent.mkdir(parents=True, exist_ok=True)
+            (app / name).write_text('// host bridge: new file\n')
+        return changed + added
+
+    def test_the_stable_host_bridge_needs_no_agreed_drift(self):
+        """The runner inventories the app, but no comparison with historical output digests requires an agreement."""
+        world = self.world('bridge-alone')
+        self.bridge(self.live)
+        done, log, verbs = self.run_mode(world, 'prepare')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn('agreed_drift', next(entry for entry in log if entry['step'] == 'apply answered')['core']['prepare'])
+
+    def test_invalid_agreed_drift_is_refused_at_the_document_boundary(self):
+        world = self.world('invalid-drift')
+        before = self.pointers(world)
+        canary = 'not-for-diagnostics'
+        entry = {'path': 'cook-recipe.json', 'sha256': 'a' * 64}
+        valid = {'build': self.role['request_id'], 'files': [entry]}
+        for drift in (None, {**valid, 'extra': canary}, {**valid, 'files': []},
+                      {**valid, 'files': [{**entry, 'extra': canary}]}, {**valid, 'files': [entry, entry]},
+                      {**valid, 'files': [{**entry, 'sha256': canary}]}):
+            with self.subTest(drift=drift):
+                self.input.write_text(json.dumps({**self.document, 'agreed_drift': drift}))
+                done, log, verbs = self.run_mode(world, 'check')
+                self.assertEqual((done.returncode, log, verbs, self.pointers(world)), (3, [], [], before), done.stderr)
+                self.assertFalse(self.keep.exists())
+                self.assertEqual(done.stderr.strip(), 'takeover: invalid agreed drift')
+
+    def test_an_agreed_drift_of_the_running_build(self):
+        """The running-build drift case: the installed recipe of the build that runs was edited by hand. Without the input the
+        prepare is refused as it is today; with an agreed drift that is exactly the edit it is prepared, what was agreed is
+        in the log and the receipt of `plan` before `apply` cooks, and the start goes through; any other drift refuses
+        before cook runs."""
+        world = self.world('drift')
+        root = Path(world.root)
+        cook_calls = lambda: len(corpus.lines(root / 'cook-calls.jsonl'))
+        installed = self.live / 'cook-recipe.json'
+        # The recipe's bytes as pinned, kept where the runner reads them; then the running build's copy is edited.
+        source = world.sandbox / 'pinned-recipe.json'
+        source.write_bytes(installed.read_bytes())
+        locked = hashlib.sha256(installed.read_bytes()).hexdigest()
+        document = json.loads(installed.read_text())
+        document['agent'] = {key: value for key, value in document.get('agent', {}).items() if key != 'systemPrompt'}
+        document['edited_by_hand'] = True
+        installed.write_text(json.dumps(document) + '\n')
+        actual = hashlib.sha256(installed.read_bytes()).hexdigest()
+        self.assertNotEqual(locked, actual)
+        # And the host bridge in app/, as on the host: both drifts are there for every run below.
+        bridged = self.bridge(self.live)
+        before = self.pointers(world)
+
+        def run(mode, drift):
+            changed = copy.deepcopy(self.document)
+            changed['recipe']['source'] = str(source)
+            if drift is not None:
+                changed['agreed_drift'] = drift
+            self.input.write_text(json.dumps(changed))
+            return self.run_mode(world, mode)
+        files = lambda digest: [{'path': 'cook-recipe.json', 'sha256': digest}]
+
+        # No input: today's refusal, by the engine, at the reading of the running build.
+        done, log, verbs = run('prepare', None)
+        self.assertEqual((done.returncode, self.pointers(world)[:4]), (1, before[:4]), done.stderr)
+        self.assertIn('invalid operator recipe provenance', [entry.get('reason') for entry in log if entry['step'] == 'engine refused'])
+        self.assertFalse([entry for entry in log if entry['step'] == 'agreed drift'])
+        # Today that refusal comes after cook: the new build's directory is made and entered in ownership.json.
+        self.assertEqual(cook_calls(), 2)
+        before, calls = self.pointers(world), cook_calls()
+        # Wrong digest, the locked digest (a drift that is not there), another file, another build: refused before cook.
+        for drift, status, word in ((dict(build=self.role['request_id'], files=files('f' * 64)), 1, 'the running build is not its agreed drift'),
+                                    (dict(build=self.role['request_id'], files=files(locked)), 1, 'the running build is not its agreed drift'),
+                                    (dict(build=self.role['request_id'], files=[{'path': '../cook-recipe.json', 'sha256': actual}]), 3, 'invalid agreed drift'),
+                                    (dict(build=self.role['request_id'], files=files(actual) + [{'path': 'app/bridge.patch', 'sha256': actual}]), 3, 'invalid agreed drift'),
+                                    *((dict(build=self.role['request_id'], files=files(actual) + [{'path': 'app/' + name, 'sha256': 'c' * 64}]), 3, 'invalid agreed drift') for name in bridged),
+                                    (dict(build=self.name, files=files(actual)), 3, 'agreed_drift must be')):
+            done, log, verbs = run('prepare', drift)
+            self.assertEqual((done.returncode, self.pointers(world), cook_calls()), (status, before, calls), (drift, done.stderr))
+            if status == 3:  # the runner's own refusal, before its log is opened
+                self.assertIn(word, done.stderr)
+                continue
+            self.assertEqual([entry.get('reason') for entry in log if entry['step'] == 'engine refused'], [word])
+        # The agreed drift: declared in the log, held and answered by `plan` before `apply`, and in the receipt of each.
+        evidence = {'build': self.role['request_id'], 'files': [{'path': 'cook-recipe.json', 'locked_sha256': locked, 'actual_sha256': actual}]}
+        done, log, verbs = run('prepare', dict(build=self.role['request_id'], files=files(actual)))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        steps = [entry['step'] for entry in log]
+        self.assertLess(steps.index('agreed drift'), steps.index('plan asked'))
+        declared = next(entry for entry in log if entry['step'] == 'agreed drift')
+        self.assertEqual((declared['build'], declared['files']), (self.role['request_id'], files(actual)))
+        self.assertLess(steps.index('plan answered'), steps.index('apply asked'))
+        planned = next(entry for entry in log if entry['step'] == 'plan answered')
+        self.assertEqual(planned['core']['prepare']['agreed_drift'], evidence)
+        self.assertEqual(json.loads(Path(planned['receipt']).read_text())['core']['prepare']['agreed_drift'], evidence)
+        self.assertEqual(next(entry for entry in log if entry['step'] == 'apply answered')['core']['prepare']['agreed_drift'], evidence)
+        self.assertEqual((cook_calls(), self.pointers(world)[:4]), (calls + 1, before[:4]))
+        self.assertIs(next(entry for entry in log if entry['step'] == 'running deployment')['untouched_by_this_run'], True)
+        self.assertEqual(hashlib.sha256(installed.read_bytes()).hexdigest(), actual)  # nothing restored
+        # verify and start with the same drift; the start is the one restart.
+        done, log, verbs = run('verify', dict(build=self.role['request_id'], files=files(actual)))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        done, log, verbs = run('start', dict(build=self.role['request_id'], files=files(actual)))
+        self.assertEqual((done.returncode, verbs.count('restart')), (0, 1), done.stderr)
+        self.assertEqual(self.pointers(world)[0], str(root / 'builds' / self.name))
 
     def test_refuses_install_only_another_live_build_a_wrong_recipe_and_missing_secret(self):
         world = self.world('refusals')
@@ -821,18 +955,19 @@ os.chmod(_dst, 0o755)
         self.assertEqual(status('start', '--user', 'restart', 'a.service'), 0)
         refusals = [('readonly', 'daemon-reload'), ('readonly', 'restart', 'a.service'), ('start', 'restart', 'b.service'), ('start', 'restart', 'a.service', 'b.service'),
                     ('start', 'restart'), ('start', 'daemon-reload', 'a.service'), ('other', 'show', 'a.service'), ('start',)]
-        refusals += [(mode, verb, 'a.service') for mode in ('readonly', 'start') for verb in ('start', 'stop', 'enable', 'disable', 'reload-or-restart', 'try-restart', 'mask', 'kill', 'isolate', 'edit', 'link', 'set-property')]
+        refusals += [('readonly', 'start', 'a.service'), ('start', 'start', 'a.service'), ('start', 'start', 'b.service')]
+        refusals += [(mode, verb, 'a.service') for mode in ('readonly', 'start') for verb in ('stop', 'enable', 'disable', 'reload-or-restart', 'try-restart', 'mask', 'kill', 'isolate', 'edit', 'link', 'set-property')]
         for mode, *args in refusals:
             self.assertEqual(status(mode, '--user', *args), 97, (mode, args))
         self.assertEqual(len(called.read_text().splitlines()), 8)
         self.assertEqual(len(log.read_text().splitlines()), 8 + len(refusals))
-        # The mode of a first start: what `start` passes, and `stop` of this one unit, with which the engine takes a failed
-        # first start back. Nothing else: no stop of another unit, and none of the verbs `start` refuses.
-        passed = questions + (['--user', 'daemon-reload'], ['--user', 'restart', 'a.service'], ['--user', 'stop', 'a.service'])
+        # First start also passes `start` and `stop` of this one unit. The engine uses the latter to take a failed first start back.
+        passed = questions + (['--user', 'daemon-reload'], ['--user', 'restart', 'a.service'], ['--user', 'start', 'a.service'], ['--user', 'stop', 'a.service'])
         for args in passed:
             self.assertEqual(status('first-start', *args), 0, args)
         first = [('stop', 'b.service'), ('stop', 'a.service', 'b.service'), ('stop',), ('restart', 'b.service'), ('daemon-reload', 'a.service')]
-        first += [(verb, 'a.service') for verb in ('start', 'enable', 'disable', 'reload-or-restart', 'try-restart', 'mask', 'kill', 'isolate', 'edit', 'link', 'set-property')]
+        first += [('start', 'b.service')]
+        first += [(verb, 'a.service') for verb in ('enable', 'disable', 'reload-or-restart', 'try-restart', 'mask', 'kill', 'isolate', 'edit', 'link', 'set-property')]
         for args in first:
             self.assertEqual(status('first-start', '--user', *args), 97, args)
         self.assertEqual(len(called.read_text().splitlines()), 8 + len(passed))

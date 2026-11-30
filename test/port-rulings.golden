@@ -91,6 +91,17 @@
    ],
    "transcription": "The brief names the package by its absolute path on the host; here the directory above `KITCHEN-D5V2-e62b4cf` is written `<review drop>`.",
    "not_seen_by_the_implementer": "Nothing of this round: the six review reports were read as files, and the owner's decisions the brief cites concern the Ansible layer and the window, not this record."
+  },
+  {
+   "round": "the cook pin moved from 1b874d9 to 33ca463, and the adapter contract with it",
+   "date": "2026-11-19",
+   "from": "the manager of the dispatch, in the dispatch brief for the cook re-pin",
+   "brief": [
+    "Move the cook pin from 1b874d9dd55b529486b8029dd9814a6c0e2147e0 to 33ca46392867c7ca0841786cadb522b561f87ab6 and determine from the evidence whether the adapter contract must move from `kitchen-cook-adapter/2` to `/3`.",
+    "Check whether the request identity already includes the cook pin and whether any adapter-side output changes: lock post-processing, the recorded install, arguments or environment names. Show the changes to the golden records. If the contract record changes, raise the number and make a new record."
+   ],
+   "transcription": "English paraphrase of the technical instructions in the brief; logistical details are omitted.",
+   "not_seen_by_the_implementer": "The two reviews of cook 33ca463 the brief cites, and any decision of the owner on the number. No review of this change is recorded here; there was none when it was made."
   }
  ],
  "delta_review": {
@@ -588,6 +599,27 @@
     "test/corpus/corpus.py compare on the public and on the private cases, Node 22 and 24: each line names the build by `kitchen-cook-adapter/2`"
    ],
    "not_shown": "No real cook ran for this ruling and no account was touched: cook is the stand-in or the replay of a kept build. That the pinned cook hands `GIT_CONFIG_*` on to its Git was read in its source (`src/process-env.ts`, `gitEnvironment`) and its function was called with a real Git; cook's install was not run with a local connector. That Git applies `insteadOf` to a path given to `clone` was seen with Git 2.43.0 only. The Git of no live host was asked. Which package versions a rebuild of a live agent under `/2` resolves was not looked at."
+  },
+  {
+   "id": "D7",
+   "subject": "divergence",
+   "closes": "whether the adapter contract number moves with the cook pin",
+   "as_received": "Apply the versioning rule to the observed contract record: if the record changes, raise the adapter contract number and make a new record (paraphrased from the dispatch brief).",
+   "left_to_the_implementer": "The implementer applied that rule: the name is `kitchen-cook-adapter/3`. The record changed with the pin, so the number was raised and a new record made. The `/2` record remains as it was made and is no longer checked against current output. This records the implementer's application of the rule, not a separate decision of the owner.",
+   "bounds": [
+    "What changes in the record, in each of the three public cases, is two values and nothing else: the request the adapter was started for (`pins.runtime.cook` in the `deployment.json` it was given) and the pin it hands `verify_cook`. How it called cook (arguments, working directory, environment names), every file it left with mode and text, its status and its output are those of `/2`.",
+    "So by what the adapter puts into a build for one request, `/3` is `/2`. The number was raised because `test/corpus/adapter_contract.py` holds the request and the pin in the record, the cases and stand-ins are the files `/2` was recorded with, and a record under a name is not rewritten for anything else.",
+    "`/3` causes no rebuild of its own. The request names the cook pin (`pins.runtime.cook` in the spec that is hashed, src/deploy.ts and deploy.py:482), so every build has a new name with the new pin under either number: the oracle's request id in the golden of `example-replay`, which has no contract name in it, changed with the pin alone.",
+    "What a build under `/3` has from cook 33ca463 that one under `/2` had not from 1b874d9, as read in cook's source: Bun's install of the host runs with `--ignore-scripts`; a source repository named by an absolute local path is cloned with `--no-local` through `git -c safe.directory=<path> -c safe.directory=<path>/.git upload-pack`, and that command is recorded as `remote.origin.uploadpack` in the clone; such a path with whitespace, a quote, a backslash, `%`, `*` or a control character is refused by cook (`E_LOCAL_SOURCE_PATH`).",
+    "The adapter's `url.file://PATH.insteadOf = PATH` for a connector at a local path (ruling D6) is still handed to cook. Cook's own clone of such a path is now `--no-local` as well."
+   ],
+   "evidence": [
+    "src/cook.ts (COOK_COMMIT, ADAPTER_CONTRACT and the comment above it), oracle/module_utils/connectome_cook.py, oracle/versions.yml",
+    "test/corpus/adapter-contract/kitchen-cook-adapter-3.golden against kitchen-cook-adapter-2.golden: the `fixtures` are equal, and the cases differ at `given/.../deployment.json/text` and `verify_cook_calls/0/pin` only, in each by the pin",
+    "test/corpus/synthetic/*.golden, rewritten by `corpus.py record`: every changed line is the pin, apart from `deployment_json_sha256` and `request_id` of the kept build in example-replay",
+    "test/mutants: the digest of oracle/module_utils/connectome_cook.py in the six anchor files is that of the file with the new pin; named_sites.py, named_guards.py and named_checks.py write the same files from it"
+   ],
+   "not_shown": "No mutant of the oracle was run again for the new digest of connectome_cook.py: the change is the one constant, of the same length, and every anchored span is the text it was; guard-anchors.golden and named-effect-anchors.golden were given the new digest and not made anew. With the real cook at 33ca463, Bun 1.4.3 and Node 24.14.0, the oracle's adapter and the TS adapter each made the six builds of oracle/tests RealCookTests that reach cook under a world-writable temporary directory, and refused the trusted dependency; the tests' own `Deployment` steps after cook refuse that directory at either pin, and no directory without a group-writable ancestor was available, so those eleven tests were not seen to pass whole. The host is at a local path in them and no connector is: cook's install was not run with a local connector and the adapter's `insteadOf` together. No account was touched and no agent rebuilt."
   }
  ],
  "obligations": [

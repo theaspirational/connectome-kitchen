@@ -4,7 +4,7 @@
 //
 //   takeover.mjs check|prepare|verify|start --input <absolute takeover.json>
 //
-// Kitchen has no operational CLI yet (src/cli.ts refuses; phase 7). This is not it: it runs one deployment whose
+// This is not the kitchen CLI (src/cli.ts, slice 1: docs/kitchen-cli.md; packaging is phase 7). It is a runner: it runs one deployment whose
 // activation is `start`, logs every step, and keeps the build apart from the restart.
 //
 //   check    read-only questions, then `plan`. The engine writes nothing.
@@ -60,6 +60,14 @@
 // `prepare` also counts the files of the new build that have a name outside it, and ends with status 3 where one is a
 // file of another build.
 //
+// An agreed drift (optional key `agreed_drift` of the input; src/drift.ts): the operator's word for files of the running
+// build whose bytes are no longer the ones its lock recorded, `{"build": <live_build>, "files": [{"path", "sha256"}]}`.
+// Without the key nothing differs. With it the runner logs what was declared (`agreed drift`) and hands it to the engine,
+// which holds the running build to it in `plan`, before `apply` prepares anything, and refuses where any declared file
+// is not exactly its agreed digest, where a declared file did not drift, where it names a file that kitchen does not hold
+// to a digest, and where any other file it holds differs from the lock. What was agreed is in the receipt of `plan`
+// and of `apply` (`prepare.agreed_drift`: path, locked and actual digest). It never applies to the new build.
+//
 // Exit status: 0 done; 1 the engine refused (the receipt says why); 2 unusable invocation or contract; 3 this
 // runner refused. Everything is logged under <home>/kitchen-takeover/<name>/: `takeover.log` (one JSON object per
 // line), `systemctl-calls.log`, and one receipt per call of the engine, `<NNN>-<mode>-<command>.receipt.json`,
@@ -71,10 +79,12 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { merge_layers } from '../dist/config.js';
+import { agreed_drift } from '../dist/drift.js';
 import { shared } from '../dist/isolation.js';
 import * as deploy from '../dist/deploy.js';
 import { ContractError, dispatch } from '../dist/engine.js';
 import { realHost } from '../dist/io/host.js';
+import { LockError } from '../dist/lock.js';
 import { canonical, dict } from '../dist/pylike/pydump.js';
 import { loads } from '../dist/pylike/pyjson.js';
 
@@ -84,6 +94,7 @@ export const SYSTEMCTL_GUARD = path.join(HERE, 'takeover', 'systemctl-guard');
 export const ADAPTER = fileURLToPath(new URL('../dist/cook-adapter.js', import.meta.url));
 const MODES = ['check', 'prepare', 'verify', 'start'];
 const INPUT_KEYS = ['schema', 'request', 'systemctl', 'files', 'recipe', 'expect'];
+const OPTIONAL_KEYS = ['agreed_drift'];
 const REQUEST_KEYS = ['base', 'root', 'unit_dir', 'layers', 'versions', 'engines'];
 const EXPECT_KEYS = ['home', 'account', 'request_id', 'live_build'];
 const TEXT_LIMIT = 1 << 20;
@@ -227,8 +238,8 @@ export function takeover(mode, inputFile, { host = realHost, start = deploy.run,
     const text = fs.readFileSync(inputFile);
     const read = () => loads(text);
     const input = read();
-    need(input instanceof Map && [...input.keys()].every(key => INPUT_KEYS.includes(key)) && INPUT_KEYS.every(key => input.has(key)) && input.get('schema') === SCHEMA,
-      'the input is not a ' + SCHEMA + ' document with exactly the keys ' + INPUT_KEYS.join(', '));
+    need(input instanceof Map && [...input.keys()].every(key => INPUT_KEYS.includes(key) || OPTIONAL_KEYS.includes(key)) && INPUT_KEYS.every(key => input.has(key)) && input.get('schema') === SCHEMA,
+      'the input is not a ' + SCHEMA + ' document with exactly the keys ' + INPUT_KEYS.join(', ') + ' and optionally ' + OPTIONAL_KEYS.join(', '));
     const request = input.get('request');
     need(request instanceof Map && REQUEST_KEYS.every(key => request.has(key)) && request.size === REQUEST_KEYS.length, 'the request must hold exactly ' + REQUEST_KEYS.join(', '));
     const real = input.get('systemctl');
@@ -238,6 +249,19 @@ export function takeover(mode, inputFile, { host = realHost, start = deploy.run,
     const wanted = expect.get('request_id'), live = expect.get('live_build');
     const first = live === null;
     need(HEX.test(wanted) && (first || (HEX.test(live) && wanted !== live)), 'expect.request_id and expect.live_build must be two different build names, or live_build null where nothing is deployed');
+    // Validate before opening the log, including present-null. Use the same closed record the engine accepts. A first
+    // install (live_build null) has no running build to agree a drift of: any agreed_drift key is refused, before the
+    // record is read and before anything is written.
+    let drift = null;
+    if (input.has('agreed_drift')) {
+      need(!first, 'agreed_drift with live_build null: a drift is agreed for the running build only, and a first install has none');
+      try { drift = agreed_drift(input.get('agreed_drift')); }
+      catch (error) {
+        if (!(error instanceof LockError)) throw error;
+        throw new Refusal('invalid agreed drift');
+      }
+      need(drift.build === live, 'agreed_drift must be for expect.live_build: a drift is agreed for the running build only');
+    }
 
     // Who and where. Nothing has been written yet.
     const uid = process.geteuid();
@@ -323,6 +347,9 @@ export function takeover(mode, inputFile, { host = realHost, start = deploy.run,
       need(sha256(bytes) === pin, 'the recipe source is not the bytes the configuration pins');
       operatorFiles = new Map([['cook-recipe.json', bytes.toString('base64')]]);
     }
+
+    // The agreed drift as declared, before the engine is asked anything. The engine holds the running build to it.
+    if (drift !== null) log('agreed drift', { build: drift.build, files: [...drift.files].map(([path, sha256]) => ({ path, sha256 })) });
 
     // The service manager behind the guard. `start` alone may reload it and restart this one unit; the `start` of a first
     // install may also stop it, which is how the engine takes a failed first start back.
@@ -429,6 +456,7 @@ export function takeover(mode, inputFile, { host = realHost, start = deploy.run,
       log(command + ' asked', { keys: [...body.keys()].sort(), phase: extra.phase ?? null });
       const [receipt, status] = dispatch(dict({ contract: 'connectome.kitchen/v1', command, request: body }), null, {
         host, run, unexpected, refused, ...(first && mode === 'start' ? { check_activation: checkActivation } : {}),
+        ...(drift !== null ? { agreed_drift: read().get('agreed_drift') } : {}),
       });
       const file = saveReceipt(command, canonical(receipt) + '\n');
       log(command + ' answered', { status, receipt: file, core: plain(receipt.get('core')) });

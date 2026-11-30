@@ -1,0 +1,238 @@
+#!/bin/sh
+# A user service manager for kitchen's tests and e2e. Test fixture only: it runs no service.
+#
+#   fake-systemctl --user <verb> [args...]
+#
+# It knows one unit at a time, from the unit directory beside it (KITCHEN_FAKE_UNIT_DIR is written into this file by the
+# fixture). As systemd does, it keeps the definition it LOADED (the unit file and its drop-ins, `UNIT.d/*.conf`) apart
+# from what is on disk: a unit is loaded on demand by its first start, and loaded again by `daemon-reload`; until then
+# an edit on disk is not seen (`NeedDaemonReload=yes`); `show` of a unit not loaded yet loads it, as a reference does in
+# systemd. `restart UNIT` (and `start UNIT`) runs every loaded
+# ExecStartPre= of the unit file and then of its drop-ins, in name order, each to its end, and then the unit's ExecStart
+# once, to its end (one mock turn). As in systemd.service(5), an empty `ExecStartPre=` resets the list built so far
+# (for execution and for `show` alike), and a `-` before the command ignores its failure (`ignore_errors=yes` in
+# `show`). A failing ExecStartPre= without `-` fails the start before ExecStart. The unit is left `active`
+# if all exited 0 and `failed` otherwise; `stop UNIT` leaves it `inactive`; `is-active` and `show -p P --value` answer
+# from the state, `DropInPaths`, `ExecStartPre` (systemd's `{ path=... ; argv[]=... ; ... }` form) and
+# `NeedDaemonReload` from the loaded definition. A successful start assigns a new `InvocationID` and synthetic MainPID. A file `fail-daemon-reload` in the state directory makes daemon-reload
+# fail and load nothing (a manager that keeps its prior definition); a file `fail-start` makes every start fail before
+# anything runs. A file `zero-stop-timestamp` simulates the manager having no saved stop timestamp.
+# The processes get what a user manager gives a
+# unit: HOME, USER, LOGNAME, PATH, XDG_RUNTIME_DIR. Every call is appended to the calls log.
+set -eu
+here=$(dirname "$0")
+unit_dir=__UNIT_DIR__
+node=__NODE__
+unit_child=__UNIT_CHILD__
+observe=__OBSERVE__
+state_dir=$here/fake-systemd
+mkdir -p "$state_dir"
+printf '%s\n' "$*" >>"$state_dir/calls.log"
+if [ "$observe" = yes ]; then
+  "$node" "$(dirname "$unit_child")/observe.mjs" "$state_dir/children.jsonl" "$@"
+fi
+[ "${1:-}" = --user ] && shift
+verb=${1:-}
+[ $# -gt 0 ] && shift
+quiet=no
+property=
+value_only=no
+args=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --quiet) quiet=yes ;;
+    --value) value_only=yes ;;
+    --all) ;;
+    -p) shift; property=$1 ;;
+    *) args="$args $1" ;;
+  esac
+  shift
+done
+unit=$(echo $args)
+state_of() { cat "$state_dir/$1.state" 2>/dev/null || echo inactive; }
+loaded=$state_dir/loaded
+invocation_of() { cat "$state_dir/$unit.invocation" 2>/dev/null || echo 0; }
+started() {
+  n=$(invocation_of)
+  echo "$((n + 1))" >"$state_dir/$unit.invocation"
+  echo active >"$state_dir/$unit.state"
+}
+disk_fragment() {
+  if [ -f "$unit_dir/$1" ]; then printf '%s\n' "$unit_dir/$1"
+  elif [ -f "$state_dir/lower-priority/$1" ]; then printf '%s\n' "$state_dir/lower-priority/$1"
+  fi
+}
+# load UNIT: copy the definition on disk into the loaded one (the unit file, and its drop-in directory's *.conf files).
+load() {
+  rm -rf "$loaded/$1.new"
+  mkdir -p "$loaded/$1.new/d"
+  source=$(disk_fragment "$1")
+  if [ -n "$source" ]; then
+    cat "$source" >"$loaded/$1.new/unit"
+    # The real manager exposes the lookup path, not the resolved link target.
+    printf '%s\n' "$source" >"$loaded/$1.new/fragment"
+    readlink -f "$source" >"$loaded/$1.new/target"
+  fi
+  for conf in "$unit_dir/$1.d"/*.conf; do
+    [ -e "$state_dir/ignore-local-check" ] && [ "${conf##*/}" = 50-kitchen-local-check.conf ] && continue
+    [ -f "$conf" ] && cat "$conf" >"$loaded/$1.new/d/$(basename "$conf")"
+  done
+  rm -rf "$loaded/$1"
+  mv "$loaded/$1.new" "$loaded/$1"
+}
+# The loaded unit's effective ExecStartPre= lines: the unit file's, then each drop-in's, in name order; an empty
+# assignment resets the list built so far.
+loaded_pre() {
+  { sed -n 's/^ExecStartPre=//p' "$loaded/$1/unit" 2>/dev/null; for conf in "$loaded/$1/d"/*.conf; do [ -f "$conf" ] && sed -n 's/^ExecStartPre=//p' "$conf"; done; } \
+    | awk 'length($0) == 0 { n = 0; next } { v[++n] = $0 } END { for (i = 1; i <= n; i++) print v[i] }' || true
+}
+loaded_env() {
+  for conf in "$loaded/$1/d"/*.conf; do
+    [ -f "$conf" ] && sed -n 's/^EnvironmentFile=//p' "$conf"
+  done | tail -n 1
+}
+case "$verb" in
+  daemon-reload)
+    [ -e "$state_dir/fail-daemon-reload" ] && exit 1
+    for known in "$loaded"/*; do [ -d "$known" ] || continue; case "$known" in *.new) continue ;; esac; load "$(basename "$known")"; done
+    exit 0 ;;
+  restart|start)
+    me=$(id -un)
+    [ -d "$loaded/$unit" ] || load "$unit"
+    if [ -e "$state_dir/fail-start" ]; then echo failed >"$state_dir/$unit.state"; exit 1; fi
+    env_file=$(loaded_env "$unit")
+    unset CODEX_HOME CODEX_BINARY
+    for conf in "$loaded/$unit/d"/*.conf; do
+      [ -f "$conf" ] || continue
+      for key in CODEX_HOME CODEX_BINARY; do
+        value=$(sed -n "s/^Environment=$key=//p" "$conf")
+        [ -z "$value" ] || export "$key=$value"
+      done
+    done
+    if [ "$observe" = yes ]; then export KITCHEN_FIXTURE_PRESTART="$state_dir/prestart.jsonl"; fi
+    run_unit() { USER="$me" LOGNAME="$me" "$node" "$unit_child" "$env_file" "$@" >>"$state_dir/$unit.journal" 2>&1; }
+    pre=$(loaded_pre "$unit")
+    exec_start=$(sed -n 's/^ExecStart=//p' "$loaded/$unit/unit" 2>/dev/null | head -n 1)
+    ok=yes
+    for_each_pre=$(printf '%s\n' "$pre")
+    old_ifs=$IFS
+    IFS='
+'
+    for line in $for_each_pre; do
+      IFS=$old_ifs
+      [ -n "$line" ] || continue
+      case "$line" in
+        -*) # shellcheck disable=SC2086
+          run_unit ${line#-} || true ;;
+        *) # shellcheck disable=SC2086
+          run_unit $line || { ok=no; break; } ;;
+      esac
+    done
+    IFS=$old_ifs
+    # shellcheck disable=SC2086
+    pidfile=$state_dir/$unit.pid
+    if [ "$ok" = yes ] && [ -f "$state_dir/hold-fragment" ] &&
+       cmp -s "$state_dir/hold-fragment" "$loaded/$unit/target"; then
+      KITCHEN_FIXTURE_HOST_PID="$pidfile" run_unit $exec_start </dev/null >/dev/null 2>&1 &
+      i=0
+      while [ ! -s "$pidfile" ] && [ "$i" -lt 100 ]; do sleep 0.02; i=$((i + 1)); done
+      [ -s "$pidfile" ] || { echo failed >"$state_dir/$unit.state"; exit 1; }
+      started; exit 0
+    fi
+    if [ "$ok" = yes ] && run_unit $exec_start; then
+      started; exit 0
+    else
+      echo failed >"$state_dir/$unit.state"; exit 1
+    fi ;;
+  reset-failed)
+    if [ "$(state_of "$unit")" = failed ]; then echo inactive >"$state_dir/$unit.state"; fi
+    exit 0 ;;
+  stop)
+    pidfile=$state_dir/$unit.pid
+    if [ -s "$pidfile" ]; then
+      pid=$(cat "$pidfile")
+      kill -TERM "$pid"
+      i=0
+      while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.02; i=$((i + 1)); done
+      ! kill -0 "$pid" 2>/dev/null || exit 1
+      rm "$pidfile"
+    fi
+    echo inactive >"$state_dir/$unit.state"; exit 0 ;;
+  is-active)
+    s=$(state_of "$unit")
+    [ "$quiet" = yes ] || echo "$s"
+    [ "$s" = active ] ;;
+  show)
+    [ -n "$unit" ] && [ ! -d "$loaded/$unit" ] && load "$unit"
+    s=$(state_of "$unit")
+    show_property() {
+    case "$property" in
+      ActiveState) echo "$s" ;;
+      SubState) case "$s" in active) echo running ;; failed) echo failed ;; inactive) echo dead ;; *) echo unknown ;; esac ;;
+      LoadState) if [ -f "$loaded/$unit/fragment" ]; then echo loaded; else echo not-found; fi ;;
+      UnitFileState) if [ -e "$unit_dir/default.target.wants/$unit" ]; then echo enabled; else echo disabled; fi ;;
+      FragmentPath) shape=fragment
+        # Only the pre-fix bundle fixture needs the previous fake's shape.
+        [ ! -f "$state_dir/report-resolved-fragment" ] || shape=target
+        if [ -f "$loaded/$unit/$shape" ]; then cat "$loaded/$unit/$shape"; else echo; fi ;;
+      SourcePath) echo ;;
+      ControlPID) echo 0 ;;
+      Job) if [ -f "$state_dir/$unit.job" ]; then cat "$state_dir/$unit.job"; else echo; fi ;;
+      Result) echo success ;;
+      KillMode) echo control-group ;;
+      MainPID)
+        if [ -s "$state_dir/$unit.main-pid" ]; then cat "$state_dir/$unit.main-pid"; return 0; fi
+        if [ -s "$state_dir/$unit.pid" ]; then cat "$state_dir/$unit.pid"; return 0; fi
+        # The one-turn Host already exited. This synthetic nonzero value is above Linux PID_MAX_LIMIT.
+        case "$s" in active|activating|deactivating|reloading|refreshing) echo "$((2147483647 - $(invocation_of)))" ;; *) echo 0 ;; esac ;;
+      InvocationID)
+        case "$s" in active|activating) printf '%032x\n' "$(invocation_of)" ;; *) echo ;; esac ;;
+      InactiveEnterTimestampMonotonic)
+        if [ -e "$state_dir/zero-stop-timestamp" ]; then echo 0; else invocation_of; fi ;;
+      NRestarts) echo 0 ;;
+      EnvironmentFiles)
+        value=$(loaded_env "$unit")
+        if [ -n "$value" ]; then printf '%s (ignore_errors=no)\n' "$value"; fi ;;
+      DropInPaths)
+        paths=
+        if [ -d "$loaded/$unit" ]; then for conf in "$loaded/$unit/d"/*.conf; do [ -f "$conf" ] && paths="$paths $unit_dir/$unit.d/$(basename "$conf")"; done; fi
+        echo $paths ;;
+      ExecStartPre)
+        out=
+        if [ -d "$loaded/$unit" ]; then
+          old_ifs=$IFS; IFS='
+'
+          for line in $(loaded_pre "$unit"); do
+            ignore=no
+            case "$line" in -*) ignore=yes; line=${line#-} ;; esac
+            out="$out{ path=${line%% *} ; argv[]=$line ; ignore_errors=$ignore ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 } "
+          done
+          IFS=$old_ifs
+        fi
+        echo "$out" ;;
+      NeedDaemonReload)
+        if [ -d "$loaded/$unit" ]; then
+          load_probe=$state_dir/probe.$$
+          rm -rf "$load_probe"; mkdir -p "$load_probe/d"
+          source=$(disk_fragment "$unit")
+          if [ -n "$source" ]; then
+            cat "$source" >"$load_probe/unit"
+            printf '%s\n' "$source" >"$load_probe/fragment"
+            readlink -f "$source" >"$load_probe/target"
+          fi
+          for conf in "$unit_dir/$unit.d"/*.conf; do [ -f "$conf" ] && cat "$conf" >"$load_probe/d/$(basename "$conf")"; done
+          if diff -r "$load_probe" "$loaded/$unit" >/dev/null 2>&1; then echo no; else echo yes; fi
+          rm -rf "$load_probe"
+        else echo no; fi ;;
+      *) echo ;;
+    esac
+    }
+    if [ "$value_only" = yes ]; then show_property; else
+      properties=$(printf '%s' "$property" | tr , ' ')
+      for property in $properties; do
+        value=$(show_property) || exit 1
+        printf '%s=%s\n' "$property" "$value"
+      done
+    fi ;;
+  *) echo "fake-systemctl: unsupported verb $verb" >&2; exit 1 ;;
+esac

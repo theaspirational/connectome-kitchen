@@ -53,8 +53,8 @@ function fixture(label){
  // `safe_ancestors` of oracle/tests/deploy_fixtures.py: only the directories above the fixture are shown as root's, 0755.
  const above=new Set();for(let current=path.dirname(tmp);;current=path.dirname(current)){above.add(current);if(current==='/')break;}
  const host={...realHost,lstat:target=>above.has(target)?{mode:fs.constants.S_IFDIR|0o755,uid:0,gid:0}:realHost.lstat(target)};
- const deployment=(activation,check=false)=>new Deployment({root,unit_dir:units,config:loads(JSON.stringify({...settings,activation})),versions:loads(JSON.stringify(example.versions)),
-  cook_command:cook,systemctl,check,analyze_command:analyze,host});
+ const deployment=(activation,check=false,additional={})=>new Deployment({root,unit_dir:units,config:loads(JSON.stringify({...settings,activation,...additional.config})),versions:loads(JSON.stringify(example.versions)),
+  cook_command:cook,systemctl,check,analyze_command:analyze,host,kitchen_secrets:additional.kitchen_secrets});
  const apply=dep=>{
   const plan=dep.prepare();
   return dep.activate(new Map(plan.get('secret_names').map(name=>[name,provider[name]])));
@@ -134,4 +134,32 @@ test('start then install_only without an Install section: refused while the unit
  assert.deepEqual(verbs().slice(before).filter(verb=>['enable','start','restart','stop','disable'].includes(verb)),[]);
  assert.equal(deployment('install_only').activate(new Map()).get('changed'),false);
  assert.equal(fs.readFileSync(path.join(root,'cook-calls'),'utf8').split('\n').filter(Boolean).length,1);
+});
+
+test('2i unopted legacy replay and rotation retain file destinations and three-byte direct values', () => {
+ const {deployment,units,root}=fixture('legacy-secrets');
+ const config = { required_secrets: ['EXAMPLE_DIRECT'], secret_files: [{secret: 'EXAMPLE_KEY', env: 'EXAMPLE_FILE'}] };
+ const make = kitchen_secrets => deployment('start', false, { config, kitchen_secrets });
+ const supply = direct => new Map([['EXAMPLE_DIRECT', direct], ['EXAMPLE_KEY', 'legacy fixture text']]);
+ const first = make();
+ first.prepare();
+ assert.equal(first.activate(supply('abc')).get('changed'), true);
+ const env=path.join(first.build,'secrets.env'), old=fs.readFileSync(env,'utf8');
+ assert.match(old,/^EXAMPLE_DIRECT="abc"$/mu);
+ assert.match(old,/^EXAMPLE_FILE=".*\/EXAMPLE_FILE"$/mu);
+ assert.doesNotMatch(old,/EXAMPLE_KEY/u);
+ assert.equal(make().activate(supply('abc')).get('changed'), false);
+ assert.equal(make().activate(supply('xyz')).get('changed'), true);
+ const rotated=fs.readFileSync(env,'utf8');
+ assert.match(rotated,/^EXAMPLE_DIRECT="xyz"$/mu);
+ const current=path.join(root,'current'), unit=path.join(units,'connectome-example.service');
+ const state=()=>[fs.readlinkSync(current),fs.readlinkSync(unit),fs.lstatSync(env).ino];
+ const before=state();
+ // Same installed bytes and config; only opted-in policy now rejects the three-byte value.
+ assert.throws(()=>make({register(){}}).activate(supply('xyz')),e=>e.code==='E_ENVIRONMENT_FILE');
+ assert.deepEqual(state(),before);
+ assert.equal(fs.readFileSync(env,'utf8'),rotated);
+ fs.renameSync(env,env+'.held');fs.symlinkSync(env+'.held',env);
+ assert.throws(()=>make().activate(supply('xyz')),e=>e.code==='E_ENVIRONMENT_FILE');
+ assert.equal(fs.readFileSync(env+'.held','utf8'),rotated);
 });

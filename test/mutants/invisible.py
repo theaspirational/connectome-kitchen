@@ -3,6 +3,8 @@
 import json, shutil, subprocess, sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/'oracle'))
+from frozen_source import restore_cook
 MUTANTS=[
  ('cook.argv.stdin',51,'connectome_cook.py','stdin=subprocess.DEVNULL,','stdin=None,','test_row51_stdio_and_environment'),
  ('cook.argv.stdout',51,'connectome_cook.py','stdout=subprocess.PIPE if capture else subprocess.DEVNULL,','stdout=subprocess.PIPE,','test_row51_stdio_and_environment'),
@@ -39,6 +41,7 @@ def main():
  scratch=ROOT/'.cache/invisible-mutants';scratch.mkdir(parents=True,exist_ok=True)
  copy=scratch/'repo';copy.mkdir(exist_ok=True)
  shutil.copytree(ROOT/'oracle',copy/'oracle',ignore=shutil.ignore_patterns('.cache','__pycache__'),dirs_exist_ok=True)
+ restore_cook(copy/'oracle')
  shutil.copytree(ROOT/'test/unit',copy/'test/unit',ignore=shutil.ignore_patterns('__pycache__'),dirs_exist_ok=True)
  results=[]
  for name,row,file,before,after,test in MUTANTS:

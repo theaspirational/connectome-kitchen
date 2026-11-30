@@ -1,0 +1,287 @@
+/**
+ * The kitchen CLI's body (src/cli.ts starts it). See src/cli.ts for the invocation and the exit statuses.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { VERSION } from '../contract.js';
+import { validateTemplateCommit } from './decl.js';
+import { KITCHEN_CODES, KitchenError, lateFailureStatus } from './errors.js';
+import { readSecretDescriptor, SecretScrubber } from './secrets.js';
+import { hasSystemCAStartup, nullStdin, resetEnvironment } from './process.js';
+import { MESSAGES } from '../errors.js';
+import { OPS, keepReceipt, loadCaller, callerFromBytes, resolveCaller, readback, runOp, verifyLocal } from './ops.js';
+import type { Caller, Context, Op, Outcome } from './ops.js';
+import type { StateSeams } from './state.js';
+import { locatorPath } from './release.js';
+import { fetchInputs } from './fetch.js';
+import type { FetchFacts, FetchSeams } from './fetch.js';
+import { remove } from './retire.js';
+import { newDeclaration, type NewArgs } from './new.js';
+import type { TemplateGitSeams } from './template-git.js';
+import type { Host } from '../io/host.js';
+import { distinctReceipt, snapshotDeclaration } from './decl-edit.js';
+import { annotateContext, fetchCheckpoint, CLI_CONTRACT, operationFailure, receiptLine, writeAtomic } from './receipt.js';
+import { update, type UpdateOptions } from './update.js';
+import { login } from './login.js';
+import { install, type InstallArgs } from './install.js';
+import { openKitchenUI, type KitchenUI } from './prompt.js';
+
+export { CLI_CONTRACT };
+
+interface Args { op: Op | 'new' | 'install' | 'login' | 'version'; decl: string | null; locator: string | null; receipt: string | null; human: boolean; secretsFd: number | null; localOnly: boolean; newArgs?: NewArgs; installArgs?: InstallArgs; to?: string; model?: string; binding?: string; planOnly?: boolean; interactive?: boolean; }
+
+function parseSecretFd(word: string | undefined): number {
+  if (word === undefined || !/^\d+$/u.test(word)) throw new KitchenError('E_SECRETS', 'descriptor');
+  return Number(word);
+}
+
+function parse(argv: readonly string[]): Args {
+  const [op, ...rest] = argv;
+  if (op === 'version' && rest.length === 0) return { op, decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
+  if (op !== 'new' && op !== 'install' && op !== 'login' && !OPS.includes(op as Op)) throw new KitchenError('E_CONTRACT', 'the first word must be one of new, install, login, ' + OPS.join(', ') + ', or version');
+  const args: Args = { op: op as Op | 'new' | 'install' | 'login', decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
+  if (op === 'install') {
+    const settings: InstallArgs = { source: null, commit: null, dir: null, decl: null, answers: null, secretsFd: null, yes: false };
+    for (let index = 0; index < rest.length; index++) {
+      const flag = rest[index];
+      if (flag === '--yes' && !settings.yes) { settings.yes = true; continue; }
+      const value = rest[++index];
+      if (!value || value.startsWith('--') || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value))
+        throw new KitchenError('E_CONTRACT', 'install option requires one usable value');
+      if (flag === '--secrets-fd' && settings.secretsFd === null) settings.secretsFd = parseSecretFd(value);
+      else if (flag === '--from' && settings.source === null) settings.source = value;
+      else if (flag === '--commit' && settings.commit === null) settings.commit = value;
+      else if (flag === '--dir' && settings.dir === null) settings.dir = value;
+      else if (flag === '--answers' && settings.answers === null) settings.answers = value;
+      else if (flag === '--decl' && settings.decl === null && path.isAbsolute(value)) settings.decl = value;
+      else throw new KitchenError('E_CONTRACT', 'unknown or repeated install argument, or non-absolute --decl');
+    }
+    if (settings.decl === null ? settings.source === null : settings.source !== null || settings.commit !== null || settings.dir !== null)
+      throw new KitchenError('E_CONTRACT', 'install takes --from <source> or resumes with --decl <absolute agent.yaml>');
+    args.installArgs = settings;
+    args.secretsFd = settings.secretsFd;
+    return args;
+  }
+  if (op === 'new') {
+    const [name, ...flags] = rest;
+    let source: string | null = null, commit: string | null = null, out: string | null = null, model: string | undefined;
+    for (let i = 0; i < flags.length; i++) {
+      const flag = flags[i];
+      if (flag === '--human' && !args.human) { args.human = true; continue; }
+      const value = flags[++i];
+      if (value === undefined || value.startsWith('--')) throw new KitchenError('E_CONTRACT', 'new option requires a value');
+      if (flag === '--from' && source === null) source = value;
+      else if (flag === '--commit' && commit === null) commit = value;
+      else if (flag === '--model' && model === undefined) model = value;
+      else if (flag === '--out' && out === null && path.isAbsolute(value)) out = value;
+      else throw new KitchenError('E_CONTRACT', 'unknown or repeated new argument, or non-absolute --out');
+    }
+    if (!name || source === null) throw new KitchenError('E_CONTRACT', 'new takes a name and --from <source>');
+    args.newArgs = { name, source, commit, out, ...(model !== undefined && { model }) };
+    return args;
+  }
+  for (let index = 0; index < rest.length; index++) {
+    const word = rest[index]!;
+    if (word === '--decl' || word === '--receipt' || word === '--locator') {
+      const value = rest[++index];
+      const key = word === '--decl' ? 'decl' : word === '--locator' ? 'locator' : 'receipt';
+      if (value === undefined || !path.isAbsolute(value) || args[key] !== null) throw new KitchenError('E_CONTRACT', word + ' takes one absolute path, once');
+      args[key] = value;
+    } else if (word === '--human' && !args.human) args.human = true;
+    else if (word === '--secrets-fd') {
+      if ((op !== 'start' && op !== 'update') || args.secretsFd !== null) throw new KitchenError('E_CONTRACT', '--secrets-fd belongs to start or update and is accepted once');
+      args.secretsFd = parseSecretFd(rest[++index]);
+    }
+    else if (word === '--to' && op === 'update' && args.to === undefined) {
+      const commit = rest[++index];
+      try { args.to = validateTemplateCommit(commit); }
+      catch { throw new KitchenError('E_CONTRACT', '--to takes an exact Git commit (40 or 64 lowercase hex digits) or a retained build ID'); }
+    }
+    else if (word === '--model' && op === 'update' && args.model === undefined) {
+      const model = rest[++index];
+      if (!model || model.startsWith('--')) throw new KitchenError('E_CONTRACT', '--model takes one model ID');
+      args.model = model;
+    }
+    else if (word === '--binding' && op === 'update' && args.binding === undefined) {
+      const binding = rest[++index];
+      if (!binding || !/^[a-z][a-z0-9-]{0,31}$/u.test(binding))
+        throw new KitchenError('E_CONTRACT', '--binding takes one binding ID');
+      args.binding = binding;
+    }
+    else if (word === '--plan-only' && op === 'update' && !args.planOnly) args.planOnly = true;
+    else if (word === '--interactive' && op === 'update' && !args.interactive) args.interactive = true;
+    else if (word === '--local' && !args.localOnly) args.localOnly = true;
+    else throw new KitchenError('E_CONTRACT', 'unknown or repeated argument');
+  }
+  if (args.locator !== null && (!args.localOnly || args.op !== 'verify' || args.decl !== null))
+    throw new KitchenError('E_CONTRACT', '--locator belongs to verify --local and cannot be combined with --decl');
+  if (args.decl === null && args.locator === null) throw new KitchenError('E_CONTRACT', '--decl is required');
+  if (args.op === 'login' && args.receipt) throw new KitchenError('E_CONTRACT', 'login writes only its stdout receipt');
+  if (args.op !== 'verify' && args.localOnly) throw new KitchenError('E_CONTRACT', '--local belongs to verify');
+  return args;
+}
+
+/** What tests hand in: the adapter started in place of this install's own (see `Context.adapter`). Never set by the CLI. */
+export interface MainOptions {
+  adapter?: readonly [string, string];
+  host?: Host;
+  stateSeams?: StateSeams;
+  fetchSeams?: FetchSeams;
+  newSeams?: TemplateGitSeams;
+  secretSeams?: NonNullable<Context['secretSeams']>;
+  retireCheckpoint?: NonNullable<Context['retireCheckpoint']>;
+  updateCheckpoint?: NonNullable<UpdateOptions['checkpoint']>;
+}
+
+export async function main(argv: readonly string[], options: MainOptions = {}): Promise<number> {
+  let args: Args | null = null, ctx: Context | null = null, outcome: Outcome;
+  let caller: Caller | null = null;
+  let ui: KitchenUI | undefined;
+  // The renderer is the sole consumer. Keep the environment scrub unchanged
+  // and do not forward this setting (or other inherited state) to children.
+  const noColor = Object.hasOwn(process.env, 'NO_COLOR');
+  const scrubber = new SecretScrubber();
+  const fetchFacts: FetchFacts = { scratch_not_owned: [], template: null };
+  try {
+    // Refuse before touching fd 0 or reading any descriptor. Merely clearing NODE_OPTIONS here
+    // is too late: Node may already be opening files on its system-CA worker.
+    if (hasSystemCAStartup()) {
+      resetEnvironment();
+      throw new KitchenError('E_CONTRACT', 'kitchen cannot run with Node system-CA startup enabled; unset NODE_USE_SYSTEM_CA and remove --use-system-ca');
+    }
+    let descriptor: ReturnType<typeof readSecretDescriptor> | undefined;
+    try {
+      try {
+        args = parse(argv);
+        if (args.op === 'update') {
+          // Refuse an aliased receipt sink even on earlier startup failures.
+          try { distinctReceipt(args.decl!, args.receipt); }
+          catch (error) { args.receipt = null; throw error; }
+        }
+        if (args.op === 'fetch' || args.op === 'update' || args.op === 'install' || args.op === 'new') {
+          const startupOption = ['NODE_EXTRA_CA_CERTS', 'NODE_OPTIONS', 'NODE_USE_ENV_PROXY'].find(key => Object.hasOwn(process.env, key));
+          if (startupOption !== undefined) throw new KitchenError('E_CONTRACT', args.op + ' cannot run with inherited ' + startupOption);
+        }
+      } finally { resetEnvironment(); }
+      if (args.secretsFd !== null) descriptor = readSecretDescriptor(args.secretsFd, scrubber);
+      if (args.op === 'install' || args.op === 'login' || args.op === 'new' || args.interactive) ui = openKitchenUI(scrubber, noColor);
+    } finally { nullStdin(); }
+    const withScrubber = { ...options, scrubber };
+    if (args.op === 'version') outcome = { core: { version: VERSION, contract: CLI_CONTRACT }, status: 0 };
+    else if (args.op === 'new') outcome = await newDeclaration(args.newArgs!, options.newSeams, options.fetchSeams?.transport, ui);
+    else if (args.op === 'install') outcome = await install(args.installArgs!, { callerOptions: options, scrubber, ui: ui!,
+      ...(options.fetchSeams && { fetchSeams: options.fetchSeams }), ...(descriptor && { descriptor }) });
+    else if (args.locator !== null) outcome = verifyLocal(args.locator, options.host, scrubber);
+    else if (args.op === 'update') {
+      const original = snapshotDeclaration(args.decl!);
+      caller = callerFromBytes(original.bytes, withScrubber);
+      outcome = await update(caller, original, { to: args.to ?? null, planOnly: args.planOnly === true, ...(args.model !== undefined && { model: args.model }), ...(args.binding !== undefined && { binding: args.binding }),
+        ...(ui && { ui }),
+        ...(descriptor === undefined ? {} : { descriptor }),
+        ...(options.fetchSeams ? { fetchSeams: options.fetchSeams } : {}),
+        ...(options.updateCheckpoint ? { checkpoint: options.updateCheckpoint } : {}) });
+    } else {
+      caller = loadCaller(args.decl!, withScrubber);
+      if (args.localOnly) outcome = verifyLocal(locatorPath(caller.keep), caller.host, scrubber);
+      else if (args.op === 'readback') outcome = await readback(caller);
+      else if (args.op === 'login') outcome = await login(caller, ui!);
+      else if (args.op === 'remove') outcome = remove(caller);
+      else if (args.op === 'fetch') {
+        const current = caller;
+        outcome = await fetchInputs(current, fetchFacts, () => fetchCheckpoint(current, fetchFacts), options.fetchSeams);
+      } else {
+        ctx = resolveCaller(caller);
+        outcome = await runOp(args.op, ctx, descriptor === undefined ? {} : { descriptor });
+      }
+    }
+  } catch (error) {
+    // What the op had changed before it failed is reported, never hidden behind changed: false.
+    const changes = ctx?.changes ?? (args?.op === 'fetch' || args?.op === 'remove' || args?.op === 'update' || args?.op === 'login' ? caller?.changes : undefined) ?? [];
+    outcome = operationFailure(error, args?.op, ctx ?? undefined, changes);
+  } finally { ui?.interview?.close(); }
+  if (ctx !== null) annotateContext(ctx, outcome);
+  if (args?.op === 'fetch') Object.assign(outcome.core, { template: fetchFacts.template, scratch_not_owned: fetchFacts.scratch_not_owned });
+  const render = (): string => {
+    const digest = outcome.meta?.['decl_sha256'];
+    const line = receiptLine(args?.op ?? null, caller?.declSha256 ?? (typeof digest === 'string' ? digest : null), outcome);
+    if (!scrubber.unsafe(line)) return line;
+    const original = outcome.core['error_code'];
+    const code = typeof original === 'string' && (Object.hasOwn(KITCHEN_CODES, original) || Object.hasOwn(MESSAGES, original)) ? original : 'E_FAILED';
+    const fixed = { changed: outcome.core['changed'] === true, error_code: code,
+      msg: 'a field of this receipt is withheld', withheld: true };
+    outcome = { core: fixed, status: lateFailureStatus(outcome.status) };
+    // No provenance, changes, or other uncontrolled fields survive a withholding.
+    const safe = JSON.stringify({ op: args?.op ?? null, core: fixed }) + '\n';
+    if (!scrubber.unsafe(safe)) return safe;
+    // A usable value can coincide with a fixed word. Encode strings without emitting that spelling.
+    const escaped = safe.replace(/"([^"]*)"/gu, (_, word: string) => '"' +
+      [...word].map(char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0')).join('') + '"');
+    return scrubber.unsafe(escaped) ? '{}\n' : escaped;
+  };
+  let line = render();
+  // --receipt first: if it cannot be written, a 0 becomes 1 (EXIT_PRECEDENCE), and every copy of the receipt says so.
+  let receiptWritten = false;
+  if (args?.receipt && outcome.core['cutover'] !== true) {
+    try {
+      if (args.op === 'update') distinctReceipt(args.decl!, args.receipt);
+      writeAtomic(args.receipt, line);
+      receiptWritten = true;
+    } catch {
+      const core = outcome.core as Record<string, unknown>;
+      outcome = { core: { ...core, receipt_file: 'not written', ...(core['error_code'] ? { receipt_error_code: 'E_RECEIPT' } : { error_code: 'E_RECEIPT', msg: 'the op ran, and the --receipt copy could not be written' }) }, status: lateFailureStatus(outcome.status) };
+      line = render();
+    }
+  }
+  // A keep directory alone is not a publication; first-time refusals must not create receipts/.
+  const keptUpdate = args?.op === 'update' && outcome.core['changed'] === true;
+  const keepContext = ctx ?? (args?.op === 'fetch' || args?.op === 'remove' || keptUpdate ? caller : null);
+  const published = keepContext?.changes.some(change => change !== 'directory ' + keepContext.keep);
+  // On a refusal, fetch only keeps a receipt if the receipt directory already exists. A Git observation
+  // can also have reserved a numbered checkpoint during publication; finish exactly that receipt.
+  if (keepContext !== null && (args?.op === 'prepare' || args?.op === 'start' || args?.op === 'fetch' || args?.op === 'remove' || args?.op === 'update') &&
+    ((outcome.status === 0 && (args.op !== 'remove' || fs.existsSync(keepContext.keep))) || (args.op !== 'fetch' && published) || fs.existsSync(path.join(keepContext.keep, 'receipts')))) {
+    try {
+      if (fetchFacts.receiptPath) writeAtomic(fetchFacts.receiptPath, line);
+      else keepReceipt(keepContext, args.op, line);
+    } catch {
+      const core = outcome.core as Record<string, unknown>;
+      outcome = { core: { ...core, kept_receipt: 'not written', ...(core['error_code'] ? { receipt_error_code: 'E_RECEIPT' } : { error_code: 'E_RECEIPT', msg: 'the op ran, and its numbered receipt under the root could not be kept' }) }, status: lateFailureStatus(outcome.status) };
+      line = render();
+      if (receiptWritten) {
+        try {
+          if (args.op === 'update') distinctReceipt(args.decl!, args.receipt);
+          writeAtomic(args.receipt!, line);
+        } catch { /* stdout below says it */ }
+      }
+    }
+  }
+  process.stdout.write(line);
+  if (args?.human) {
+    const core = outcome.core as Record<string, unknown>;
+    const checks = Array.isArray(core['checks']) ? core['checks'] as { name: string; ok: boolean; detail: string }[] : [];
+    const lines = [`kitchen ${args.op}: exit ${outcome.status}${core['error_code'] ? ' ' + String(core['error_code']) + ': ' + String(core['msg']) : ''}`,
+      ...checks.map(check => `  [${check.ok ? ' ok ' : 'FAIL'}] ${check.name}: ${check.detail}`)];
+    if (args.op === 'new' && core['template'] && !core['error_code']) {
+      const template = core['template'] as { commit: string; sha256: string };
+      lines.push('  Template commit: ' + template.commit, '  template.yaml SHA-256: ' + template.sha256);
+      if (typeof core['warning'] === 'string') lines.push('  ' + core['warning']);
+      if (typeof core['cli_warning'] === 'string') lines.push('  ' + core['cli_warning'], '  ' + JSON.stringify(core['cli_pins']));
+    }
+    if (args.op === 'update') {
+      if (core['failed_step']) lines.push('  Failed step: ' + String(core['failed_step']));
+      if (core['declaration']) lines.push('  Declaration: ' + String(core['declaration']));
+      const steps = core['steps'] as Partial<Record<string, Outcome>> | undefined;
+      if (steps?.['declaration']?.core['realigned']) lines.push('  declaration realigned to the deployed release');
+      if (core['target_extends']) lines.push('  Target: ' + JSON.stringify(core['target_extends']));
+      for (const detail of [...(Array.isArray(core['cli_diff']) ? core['cli_diff'] : []),
+        ...(Array.isArray(core['cli_warnings']) ? core['cli_warnings'] : [])]) lines.push('  ' + detail);
+      for (const [key, difference] of Object.entries(core['summary'] ?? {}))
+        lines.push('  ' + key + ': ' + JSON.stringify(difference));
+    }
+    for (const raw of lines) {
+      const printable = raw.replace(/[^ -~→]/gu, '?');
+      if (!scrubber.unsafe(raw) && !scrubber.unsafe(printable)) process.stderr.write(printable + '\n');
+    }
+  }
+  return outcome.status;
+}
