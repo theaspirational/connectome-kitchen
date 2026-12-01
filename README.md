@@ -46,7 +46,7 @@ Secrets never go into `agent.yaml`, command-line arguments, or Git repositories.
 Run the lifecycle against your declaration (`--decl` takes an absolute path):
 
 ```sh
-# Fetch pinned inputs into inputs.dir and verify SHA256SUMS (with `kitchen new`, the only steps that use the network unless the template sets `build.network: public`, which lets `prepare` reach package registries)
+# Fetch pinned inputs into inputs.dir and verify SHA256SUMS (with `kitchen new`, the only steps that use the network, unless `build.network` is `public`, the default, which lets `prepare` reach package registries; `build.network: none` isolates the build)
 kitchen fetch --decl /path/to/agent.yaml --human
 
 # Preview the build id, inputs, host checks, and state plan (writes nothing)
