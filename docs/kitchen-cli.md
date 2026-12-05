@@ -422,6 +422,7 @@ keys are accepted. The resolved form after merging an instance and template must
 | `agent` | `{provider, model, recipe, secrets?, bindings?, params?, binding?, auth?, legacy_storage?}`; resolved `auth: api-key` records the explicit Codex-template alternative; provider/model are words, recipe is `{input, sha256, url?}`, secrets is a list of distinct logical names, bindings is a list of `{at, value}` |
 | `state?` | `{<key>: {kind: git, seed, frozen?}}` or `{<key>: {kind: empty, frozen?}}`, mixed kinds allowed. Seed is `{input, sha256, commit, url?}`. A resource lives at `<paths.state>/<key>` |
 | `externals?` | `{<server>: {command, script?, sha256, commit, data?}}`; absolute command/script paths, digest of the script (or command if no script). `data` names a declared state resource and is required without `script`. |
+| `connector_secrets?` | `{<server>: {files: [{secret, env}, ...]}}` for a declared external, or `{<server>: {token}}` for a websocket server of the recipe; names only. See [Connector secrets](#connector-secrets) |
 | `plugin?` | `{input, sha256, url?, config?, capabilities, readback?, milestone?}`; see [Pinned plugins](#pinned-plugins) |
 
 - All declaration paths are canonical absolute paths (characters `[A-Za-z0-9_./@+-]`, no trailing slash,
@@ -536,9 +537,12 @@ For example, `{at: /extensions/bundle-memory/config/bundlePath, value: state.pac
 Each declared parameter needs a setting in `settings` or a default, of kind `word`, `text` (up to 1024 printable
 ASCII characters), or `sha256` (64 lowercase hex). Settings take precedence. Neither parameters nor the effective
 recipe may hold credentials; interpolation placeholders and credential-named environment bindings are refused.
+The one exception is a reference declared in [`connector_secrets`](#connector-secrets), and only with its exact
+`${NAME}` value.
 
 Each named external server has an exact `source: {external: true}` block in the recipe, its pinned `command`,
-and no `url`. Both forms require root ownership and no group/other write permission on the launcher and
+and no `url`. The recipe's `mcpServers` are exactly the declared externals plus the websocket servers that
+`connector_secrets` gives a token. Both forms require root ownership and no group/other write permission on the launcher and
 its resolved ancestry:
 
 - With `script`, the pinned non-executable script must be `args[0]`, and `sha256` pins that file.
@@ -777,8 +781,13 @@ The receipt lists the retained locations: builds, engine state (only unit owners
 data and state resources, the operator's secrets file, input store and cook checkout. For an instance whose
 template is not read, the state and cook locations are their parent directories. **The retired build's private
 `secrets.env` is kept** with the build. To discard it after confirmed retirement, run
-`rm -- /absolute/path/to/the/retired/build/secrets.env` as its owner. A subsequent `start` of the same prepared
-release uses that retained build as a first start; there is no need to rebuild it.
+`rm -- /absolute/path/to/the/retired/build/secrets.env` as its owner. **Connector secret files stay too**, under
+`<root>/state/secret-files/` (the receipt's `retained.secret_files`): `remove` never deletes one, since nothing
+proves a file there is still the one the engine wrote. It deletes their identity record instead, so nothing keeps
+authority over those names, and the next `start` refuses any file it finds there and leaves it as it is
+([Connector secrets](#connector-secrets)). Before starting again, inspect that directory and delete it as its owner. A
+subsequent `start` of the same prepared release uses that retained build as a first start; there is no need to
+rebuild it.
 
 ## Readback sections
 
@@ -1343,8 +1352,9 @@ and the names forwarded in the unit environment (for example `PATH`, `HOME`, `NO
 
 The effective secrets path (`paths.secrets_file`, with `.binding-<id>` appended
 for an explicit model binding) must be a real, single-link 0600 file in a real 0700 directory, both of this account.
-Its strict UTF-8 JSON object has exactly the declared names. Each string value is 8–8192 UTF-8 bytes,
-with no NUL, CR or LF. Input is capped at 64 KiB. `prepare` creates `{}` if the file is absent.
+Its strict UTF-8 JSON object has exactly the declared names (`agent.secrets` and the
+[connector secrets](#connector-secrets)). Each string value is 8–8192 UTF-8 bytes,
+with no NUL, CR or LF. A value that is only written to a connector secret file may also contain LF. Input is capped at 64 KiB. `prepare` creates `{}` if the file is absent.
 Receipts report `secrets_file.values` (never the values themselves):
 
 | File | Status | At start |
@@ -1421,6 +1431,190 @@ plugin, the Host, the operator's own tools) can read the operator's files, and t
 of logs" covers kitchen's own outputs: receipts, `kitchen.log`, `--human` text, and the output of `verify --local`
 in the journal. The Host's own logging is the Host's.
 
+### Connector secrets
+
+`connector_secrets` (a template field, like `externals`) gives a recipe server the secrets it needs at start, by
+name. Values stay in the [secrets source](#secrets-and-live-mode) and never appear in the recipe, the declaration,
+the lock, receipts or logs. Each key is a server of the recipe's `mcpServers`:
+
+```yaml
+connector_secrets:
+  telegram:                     # a declared external (stdio)
+    files: [{secret: TELEGRAM_BOT_TOKEN, env: TELEGRAM_BOT_TOKEN_FILE}]
+  terminal:
+    files: [{secret: TERMINAL_SESSION_TOKEN, env: SESSION_SERVER_TOKEN_FILE}]
+  zulip:
+    files: [{secret: ZULIPRC_CONTENT, env: ZULIP_RC_PATH}]
+  mcpl:                         # a websocket MCPL server, not an external
+    token: MCPL_SERVER_TOKEN      # recipe: {"url": "wss://…", "token": "${MCPL_SERVER_TOKEN}", "tokenTransport": "header"}
+```
+
+- `files` is for a declared external only. Each `{secret, env}` is one of the engine's `secret_files` records. On
+  `start` the engine writes the secret's value to `<root>/state/secret-files/<env>`, a regular file of the
+  account with mode 0600 in a 0700 directory. The unit environment (`secrets.env`) gets the env name set to
+  that path, not the value. The server's recipe entry must reference it as exactly
+  `"env": {"<env>": "${<env>}"}`. A binding whose env name that server does not reference, or whose server is
+  not a declared external, is refused. Another server that references `${<env>}` is refused too.
+- `token` is for a websocket server that is **not** a declared external. Its recipe entry has a `ws://` or
+  `wss://` `url` with a host and no user information, as the WHATWG URL parser (the runtime's) reads it; no
+  `command`, `args`, `env` or `source`; no `transport` other than `websocket` (the framework picks the transport
+  from an explicit `transport` before the url); no `#` fragment, which the framework's dial refuses; no `protocol`
+  (a network server's family is its url's) and no `credentialRequired: true`, which forbids a static token; no
+  `access`, whose identity credential the Host would dial with instead of the declared token;
+  `"token": "${<NAME>}"` exactly; and `"tokenTransport": "header"` exactly, with no `token` parameter in the url.
+  The token then goes only in the upgrade request's `Authorization: Bearer` header, never in the url: at the pinned
+  agent-framework an absent, `null` or `"query"` mode appends it to the url as `?token=`, and any other value is
+  refused by the framework, so Kitchen refuses all of those. The bound token value must be one a header carries as
+  configured (printable ASCII, no space at either end, the framework's own rule); another value is refused before
+  any Host starts (`E_SECRETS` `route`, and a red `secrets.env` in `verify --local`). These are refused (`E_RECIPE`) without quoting the url or field. The secret goes into the unit environment directly. Kitchen does not resolve
+  the reference: the Host does at start, as for a connector's `${NAME}` env reference. A literal token, another name, or a token with anything else (`"Bearer ${...}"`) is refused.
+- Every secret and env name is a valid, non-reserved secret name ([Secrets and live mode](#secrets-and-live-mode)).
+  Each is declared once and does not occur in `agent.secrets`. A token and a file binding's env name go into the
+  Host's own environment, so neither may be a name the Host passes to **every** stdio child whatever its recipe
+  `env` says, or one it reads itself: the pinned agent-framework's default child environment (`PATH`, `HOME`,
+  `DISPLAY`, `TMP`, `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`, the TLS bundle names, `LC_*` and the rest of its
+  `CHILD_ENV_ALLOWLIST`), `AGENT_TIMEZONE` and `DISCORD_SUPPRESSED_REACTIONS_BASELINE`, which the Host and framework
+  set over a child's env, and the names the pinned Host and framework read from their own environment, directly or
+  through a helper handed it: provider keys and endpoints, `CODEX_GATE_TOKEN` (the Codex gate credential),
+  `SLEEP_PRIVILEGED_FILE` (the wake gate's privileged-user list), `MCPL_AGENT_OVERLAY_FILE`, `GATE_TELEMETRY`,
+  `NO_UPDATE_NOTIFIER`, `ALL_PROXY`, `DEBUG_CONTEXT`, `SUPPRESS_INFERENCE_FAILED_MARKER`, `AGENT_FRAMEWORK_WS_URL`,
+  and every `AWS_*` (Bedrock), `ANTHROPIC_*` (the Anthropic SDK) and `CODEX_*` (the local Codex app-server) name.
+  Otherwise every connector would receive another's token or path, or the Host would use it for something else.
+  (A file binding's `secret` name is not in the Host's environment and may be any of these.) A declared external
+  server key has `files`, and a websocket server key has `token`.
+- With `connector_secrets` declared, each `agent.secrets` name of the selected route (a model binding's, or the
+  implicit api-key route's) goes into the same Host environment, so it may not be a name every child receives (the
+  list above, first part), nor a Host-read name other than an input of its own provider: `anthropic` takes
+  `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` and the two `ANTHROPIC_OAUTH_*` settings;
+  `openai-responses` `OPENAI_API_KEY` and `OPENAI_BASE_URL`; `openai-codex` `CODEX_GATE_TOKEN` and `CODEX_BASE_URL`;
+  `openai-compatible` `OPENAI_COMPATIBLE_API_KEY`; `openrouter` `OPENROUTER_API_KEY`; `bedrock` `AWS_ACCESS_KEY_ID`,
+  `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_REGION` and `BEDROCK_BASE_URL`. So `DISPLAY` or
+  `AGENT_TIMEZONE` is refused, and `ANTHROPIC_BASE_URL` on an `openai-responses` route; other names (a tool's
+  token) are not restricted. Without `connector_secrets`, `agent.secrets` is unchanged.
+- With `connector_secrets` declared on `openai-codex`, the Codex Gate takes `CODEX_GATE_TOKEN` and `CODEX_BASE_URL`
+  **together**: declaring only one of them is refused (`E_DECL`). A token without its base URL stops the pinned Host,
+  and a base URL without a token selects the local Codex login (see [the Gate route's boundary](#the-codex-gate-route-what-is-isolated)).
+  Each bound Gate value must also be present as the pinned Host reads it: the Host trims each value and treats an
+  empty result as absent, and with the token absent it starts the local Codex login instead of the Gate. So a value
+  that is empty after `trim()` (spaces, tabs, no-break or ideographic spaces) is refused before any Host starts:
+  `E_SECRETS` with reason `route` at `plan`, `prepare` and `start`, and a red `secrets.env` check in `verify --local`,
+  which runs before every unit start. Kitchen never lets a bad Gate value switch the provider; it fails closed.
+- `CODEX_BASE_URL` is supplied through the secrets source like `agent.secrets`, but it is **not a confidential
+  value**: it is the Gate's route address, declared explicitly by name, and the pinned Host shows it whole. The Host
+  names the endpoint in its credential source (`openai-codex via <CODEX_BASE_URL>`), and on an auth failure (401/403)
+  that name goes into the auth-rejected message and the ops alert's data, which the framework writes to
+  `failures.log` and its traces. Kitchen keeps it out of its own receipts and logs, but cannot keep it out of the
+  Host's diagnostics. So no credential may ride in it: with connector secrets declared, the Gate base URL must be
+  an absolute `https://` or `http://` URL in printable ASCII without spaces, with no userinfo (no `@` at all), no
+  backslash, no query and no fragment (no `?` or `#` at all, even empty). Anything else is refused like a blank Gate
+  value (`E_SECRETS` `route`, and a red `secrets.env` in `verify --local`). Its **path must not contain a secret or a
+  private identifier** either; Kitchen cannot tell a path segment from a token, so that part is the operator's.
+- Every other credential-named env name or field, and every other `${...}`, is still refused (`E_RECIPE`).
+  The one exception for a declared reference is matched by its structural member path (`mcpServers` → server →
+  `env` → name, or → `token`), so no other key, however spelled, gets it.
+  With `connector_secrets` declared, no recipe server may set `inheritEnv: true`. So a server gets only the names
+  its own recipe entry references (through the Host's filtered child environment), and a server that is not
+  named here gets nothing.
+- The Host takes a server whose id its working directory's `mcpl-servers.json` also defines from that file: the
+  recipe then overrides only some fields, not `env`, and an `inheritEnv: true` in the file stays. The working
+  directory is the data directory (`paths.data_dir`). So with `connector_secrets` declared, `verify`, `start` and
+  `verify --local` (before each Host start) check `host.mcpl_servers`: red when `<data_dir>/mcpl-servers.json`
+  defines any recipe server, or is not strict JSON, or is not a plain file of the account; a file that names
+  only other servers is fine (the Host ignores them). The agent overlay (`mcpl-servers.agent.json`) cannot set
+  `inheritEnv` and is not substituted, and is not checked.
+
+The secrets source holds the names of `agent.secrets` and every `connector_secrets` secret. A value bound to a
+file may contain line feeds, as a `zuliprc` does. Supply it with `--secrets-fd` or the secrets file (JSON
+`\n`); hidden install entry is one line. `verify --local` checks that `secrets.env` holds the direct names and
+the file names, each file name exactly the engine's path for its own file (`<root>/state/secret-files/<env>`), not
+another's. It also checks (`secret_files`) that each of those files is a regular, single-link file of the account
+with mode 0600 in a 0700 directory of the account. It never reads a secret file.
+
+A file under `<root>/state/secret-files/` is the engine's to replace or delete only on positive authority: the
+deployed release (the build `current` names) declares it, or this same activation wrote it. Under that authority the
+engine also checks that the file is still the one it recorded in `<root>/state/secret-files.identity.json` (0600;
+names with each file's device, inode, change time and size, no value). That record only detects a change; it is not
+proof of ownership by itself (a file created in the same clock tick, on a reused inode, with the same size, matches).
+So:
+
+- **While deployed**, `start` rotates the deployed release's files (same release or the next), and a failed activation
+  rolls back to the old bytes or, on a first start, deletes the files it wrote. A file the deployed release does not
+  name is refused (`E_ENGINE`, with a message naming the case) and left as it is. A file the deployed release names
+  but that has *detectably* changed since the engine recorded it (moved there, written again, renamed and moved back)
+  is refused the same way. A replacement the record cannot tell apart (same tick, reused inode, same size) is not
+  detected, and the next rotation replaces it; refusal while deployed covers detectable changes only.
+- **After `remove`**, the files stay and the record is gone. There is no deployed release and no proof, so the next
+  `start` (and `plan`) refuses any file there (`E_ENGINE`: *connector secret files are present that no deployed release proves the
+  engine wrote*), even the engine's own: it never adopts, overwrites or deletes one. This is a **documented manual
+  step**: inspect `<root>/state/secret-files/`, delete it as the account, and `start` again; the start writes the files
+  from the secrets source. An operator's file at a managed name therefore survives `remove` and every later `start`:
+  with no deployed release, nothing reauthorizes a name, whatever the file's identity. This inspection runs only when
+  an activation has secret-file destinations; a release that declares none skips it and leaves retained files untouched.
+- **After an interruption** (a crash or kill between writing a file and recording it, or between the release pointer
+  and the record), the next `start` may find a file without authority or one that no longer matches. It refuses it
+  in the same way; recover by the same manual step (delete the refused files, or the whole directory while the unit
+  is stopped). A malformed identity record is refused too (`not repaired`): with the unit stopped, delete the record
+  and the files together. Deleting only the record leaves the files unproven, and the next `start` refuses them.
+
+The engine without Kitchen's policy keeps the oracle's rule: before activation it inspects only the previous
+release's file names, and a file already at a name only the new release declares is refused (*secret file must be
+declared*), its bytes untouched.
+
+The Cook that builds the release must list every direct and file env name in its lock (`credentials` or
+`requirements`). Otherwise the engine refuses the build with "lock omits a declared required secret". The pinned Cook
+(33ca463) lists only names it finds in the recipe: each `${NAME}` reference, the Anthropic pair for any provider but
+`openai-codex`, and each `requirements` entry. So Kitchen adds every other delivered name (for example the Gate pair,
+or `OPENAI_API_KEY`) to the **effective** recipe as a cook-only requirement, `{exposeAs: NAME, required: false}`: a
+name, no value, as the engine's generated recipe does. The pinned recipe is not changed and must still declare no
+requirements. A deployment whose names Cook already finds gets no block, so its effective recipe and release digest
+stay the same.
+
+Kitchen adds the block only to a recipe that Cook walks on its own. Cook also walks every
+`modules.fleet.children[].recipe`, whether or not fleet is enabled (33ca463 `src/walker.ts`). It merges `requirements`
+over all walked recipes by key, and the parent's entry wins (`src/requirements.ts`). Kitchen does not read child
+recipes, so an entry added to the parent could change what a child's requirement exposes. So a recipe that names child
+recipes gets no added block, and each runtime-only name must come from a walked recipe. If every name is declared that
+way, prepare works with the recipe as written. Otherwise Cook's lock leaves a name out, and prepare fails with
+`E_RECIPE`: connector_secrets with runtime-only agent secrets is unsupported with child recipes unless a walked recipe
+declares each name. No child requirement is changed.
+
+The block reaches the Host's configuration as Cook ships it, and Cook records that file's digest in its lock. The
+pinned Host (0d316aaa) does not read `requirements` and logs only the key name as ignored. Keeping the block there is a
+compatibility choice. Provenance does not force it: a scoped lowering of the runtime copy could remove it and rebind
+that output's digest, as is done for standalone stdio servers. The engine on its own, given an operator's
+`recipe_file`, adds nothing: that recipe is bound to its digest.
+
+### The Codex Gate route: what is isolated
+
+Connector secrets keep each connector's token and file path away from the other connectors and from the agent's
+provider values. That holds for **one** configuration, checked at the pinned Host (connectome-host 0d316aaa) and
+agent-framework (aa134e75): the `openai-codex` route with both Gate inputs bound and present (`CODEX_GATE_TOKEN`,
+`CODEX_BASE_URL`), no fleet module, and the Host started directly by the managed unit (Cook's `run.sh` execs the
+pinned Bun on the Host's entry point). On that route:
+
+- **Isolated:** each stdio connector gets the framework's filtered child environment and its own recipe `env`, so its
+  own file path, and no other connector's token or path and no agent secret. The websocket token goes into the Host
+  and is sent only in the dial's `Authorization` header. The Gate token stays in the Host process: the Host
+  authenticates to the Gate with it and starts no local Codex app-server, and no local quota reader.
+- **Visible, not confidential:** `CODEX_BASE_URL` may appear whole in Host diagnostics, ops alerts and the
+  framework's `failures.log` (see the `CODEX_BASE_URL` rule above). Keep secrets and private identifiers out of it.
+
+**Not isolated** (limits; Kitchen does not claim them, and does not change them):
+
+- **Local Codex login.** `openai-codex` without the Gate pair starts the local Codex app-server with the Host's
+  **whole** environment, every connector token, path and agent secret included. Kitchen still accepts that route
+  beside connector secrets; it is not isolated.
+- **Fleet.** With a fleet module enabled in the recipe, each fleet child gets the Host's whole environment, with a few
+  names set or removed.
+- **The Host's update launcher.** A Host installation started through its own service entry runs the update
+  launcher first, which replaces itself with the Host and keeps its whole environment. Kitchen's managed unit does
+  not start it, but a deployment that does is not isolated by these rules.
+- **Before and inside the Host.** The unit's shell wrapper has the whole unit environment before the Host starts.
+  Inside the Host, trusted modules, extensions, plugins and SDKs share one process environment, and an executable
+  they start is outside these rules; a `/bug` report or an update's maintenance commands are among those.
+- **Other provider routes** follow the same name rules ([Connector secrets](#connector-secrets)), but only this
+  route's selection and recipients were reviewed in the Host's code.
+
 ### Pinned Host provider-key measurement
 
 A read-only inspection of the pinned Host commit
@@ -1433,7 +1627,7 @@ the recipe's `requirements`. For example, `anthropic` reads
 environment names in `agent.secrets`; no credential goes into the recipe.
 This was source inspection only; no Host or provider was invoked. The cook adapter also requires the
 prepared lock to advertise the declared names. The pinned Cook derives the Anthropic names from the
-provider; a different provider must use a recipe and pin whose lock declares its names too.
+provider; for other names Kitchen declares them to Cook in the effective recipe (see above).
 
 ## Network
 
@@ -1632,6 +1826,10 @@ that resets the blocking local check still prevents activation.
   exact distribution (including the console script's shebang interpreter) and installing it at
   root-maintained paths. A
   pinned launcher alone is not a runtime installation.
+- **Connector secrets are isolated on the Codex Gate route only.** The local Codex login, a fleet module, the Host's
+  update launcher, and code inside or before the Host get the whole environment; see
+  [the Gate route's boundary](#the-codex-gate-route-what-is-isolated). After `remove`, the kept connector secret files
+  need a manual deletion before the next `start`.
 - **No real-systemd qualification yet.** In-tree checks exercise the packaged CLI and a stand-in
   manager, not a boot or a restart by real systemd. The [maintainer checklist](qualification/README.md)
   tracks the pending disposable-VM qualification.

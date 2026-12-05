@@ -19,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { COOK_COMMIT } from '../../dist/cook.js';
 import { parseDeclaration } from '../../dist/kitchen/yaml.js';
 
@@ -110,7 +110,7 @@ export const PACK_FILES = {
   'protocols/memory.md': '---\ntype: Protocol\ntitle: Memory\n---\nHow memory is reviewed.\n',
 };
 
-export function world({ scratch, node, account, cookRepo = null, chronicle = null, loginctl = null, name = 'kitchen-e2e', network = 'public', packFiles = PACK_FILES, declDna = DNA_FILES, plain = false, liveDigest = null, extraSlotDigests = {}, observe = false, holdHost = false, gitIdentity = { name: 'Kitchen Fixture Agent', email: 'kitchen-e2e@example.invalid' } }) {
+export function world({ scratch, node, account, cookRepo = null, chronicle = null, loginctl = null, name = 'kitchen-e2e', network = 'public', packFiles = PACK_FILES, declDna = DNA_FILES, plain = false, liveDigest = null, extraSlotDigests = {}, connectorOwners = null, connectorWatch = [], observe = false, holdHost = false, gitIdentity = { name: 'Kitchen Fixture Agent', email: 'kitchen-e2e@example.invalid' } }) {
   fs.mkdirSync(scratch, { recursive: true, mode: 0o700 });
   fs.chmodSync(scratch, 0o700);
   const home = path.join(scratch, 'home'), work = path.join(scratch, 'work'), tools = path.join(scratch, 'tools');
@@ -147,9 +147,13 @@ export function world({ scratch, node, account, cookRepo = null, chronicle = nul
   const mockHost = fs.readFileSync(path.join(HERE, 'mock-host.mjs'), 'utf8')
     .replace('/* fixture hold host */ false', String(holdHost))
     .replace('/* fixture digest */ null', JSON.stringify(liveDigest))
-    .replace('/* fixture extra slot digests */ {}', JSON.stringify(extraSlotDigests));
+    .replace('/* fixture extra slot digests */ {}', JSON.stringify(extraSlotDigests))
+    // With `connectorOwners` (value digest -> the one server that may hold it, or null), the stand-in Host starts each
+    // stdio server as connector stand-ins that report their environment names to tools/connector-children.jsonl.
+    // `connectorWatch` names the variables whose value digests each stand-in reports too (a digest, never a value).
+    .replace('/* fixture connector children */ null', JSON.stringify(connectorOwners && { owners: connectorOwners, watch: connectorWatch,
+      model: pathToFileURL(path.join(HERE, 'host-child-env.mjs')).href, out: path.join(tools, 'connector-children.jsonl') }));
   const standIn = fs.readFileSync(path.join(HERE, 'stand-in-cook.mjs'), 'utf8')
-    .replace('/* fixture extra slot names */ []', JSON.stringify(Object.keys(extraSlotDigests)))
     .replace("'__KITCHEN_MOCK_HOST__'", JSON.stringify(mockHost));
   write(path.join(source, 'bun'), '#!/bin/sh\n# Stand-in for Bun as cook\'s runtime (kitchen fixture): it builds nothing and fetches nothing.\nnode=\nprev=\n' +
     'for arg in "$@"; do [ "$prev" = --node-path ] && node=$arg; prev=$arg; done\nexec "$node" --input-type=module - "$@" <<\'KITCHEN_STAND_IN_COOK\'\n' + standIn + '\nKITCHEN_STAND_IN_COOK\n', 0o755);

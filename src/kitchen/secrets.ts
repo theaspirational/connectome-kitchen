@@ -3,13 +3,13 @@ import path from 'node:path';
 import { isatty } from 'node:tty';
 import { boundedSecretBytes, openSecretFile, SecretReadError } from '../io/secret-files.js';
 import { SECRET_LIMIT, SecretValueError, usableValues } from '../io/secret-environment.js';
-import type { KitchenSecretsPolicy } from '../io/secret-environment.js';
+import type { KitchenSecretsPolicy, ValueRules } from '../io/secret-environment.js';
 import { credential_shaped } from '../lock.js';
 import { parseJson } from './yaml.js';
 import { KitchenError } from './errors.js';
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-type Reason = 'mode' | 'not_json' | 'names' | 'value' | 'size' | 'terminal' | 'descriptor';
+type Reason = 'mode' | 'not_json' | 'names' | 'value' | 'size' | 'terminal' | 'descriptor' | 'route';
 
 class SecretError extends Error {
   constructor(readonly reason: Reason) { super(reason); }
@@ -80,7 +80,8 @@ export function readSecretDescriptor(fd: number, policy: KitchenSecretsPolicy): 
 export type ValidSecretFile = { values: 'file' | 'descriptor_required' | 'none'; map: Map<string, string> };
 export type SecretFile = ValidSecretFile | { values: 'invalid'; reason: Reason };
 
-export function readKitchenSecrets(file: string, uid: number, names: readonly string[], policy: KitchenSecretsPolicy): SecretFile {
+export function readKitchenSecrets(file: string, uid: number, names: readonly string[], policy: KitchenSecretsPolicy,
+  multiline: readonly string[] = [], rules: ValueRules = new Map()): SecretFile {
   try {
     const parent = fs.lstatSync(path.dirname(file));
     if (!parent.isDirectory() || parent.uid !== uid || (parent.mode & 0o7777) !== 0o700 ||
@@ -89,15 +90,15 @@ export function readKitchenSecrets(file: string, uid: number, names: readonly st
     if (!opened) throw new SecretError('mode');
     const values = jsonMap(opened.bytes, policy);
     if (values.size === 0) return { values: names.length ? 'descriptor_required' : 'none', map: new Map() };
-    return { values: 'file', map: usableValues(values, names, policy) };
+    return { values: 'file', map: usableValues(values, names, policy, multiline, rules) };
   } catch (error) { return { values: 'invalid', reason: reasonOf(error, 'mode') }; }
 }
 
 export function activationSecrets(file: SecretFile, descriptor: ReadonlyMap<string, unknown> | undefined,
-  names: readonly string[], policy: KitchenSecretsPolicy): ValidSecretFile {
+  names: readonly string[], policy: KitchenSecretsPolicy, multiline: readonly string[] = [], rules: ValueRules = new Map()): ValidSecretFile {
   if (file.values === 'invalid') throw new KitchenError('E_SECRETS', file.reason);
   if (descriptor === undefined && file.values !== 'descriptor_required') return file;
   if (descriptor === undefined || file.values !== 'descriptor_required') throw new KitchenError('E_SECRETS', 'names');
-  try { return { ...file, map: usableValues(descriptor, names, policy) }; }
+  try { return { ...file, map: usableValues(descriptor, names, policy, multiline, rules) }; }
   catch (error) { throw new KitchenError('E_SECRETS', reasonOf(error, 'value')); }
 }

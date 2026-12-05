@@ -3,6 +3,7 @@ import { exactCliVersion } from '../agent-cli-record.js';
 import path from 'node:path';
 import { credential_shaped, external_name, repository } from '../lock.js';
 import { DeclSyntaxError, parseDeclaration, type Json } from './yaml.js';
+import type { ValueRules } from '../io/secret-environment.js';
 
 export const DECL_SCHEMA = 'connectome.kitchen-agent/v1';
 
@@ -66,7 +67,7 @@ type Layer = NonNullable<DeclError['layer']>;
 const INSTANCE_REQUIRED = ['name', 'user', 'home', 'paths', 'inputs'] as const;
 const INSTANCE_OPTIONAL = ['tools', 'git', 'settings', 'agreed', 'cli_pins'] as const;
 const TEMPLATE_REQUIRED = ['pins'] as const;
-const TEMPLATE_OPTIONAL = ['profile', 'build', 'externals', 'parameters', 'state', 'plugin', 'agent_clis'] as const;
+const TEMPLATE_OPTIONAL = ['profile', 'build', 'externals', 'connector_secrets', 'parameters', 'state', 'plugin', 'agent_clis'] as const;
 const TEMPLATE_AGENT_FIXED = ['provider', 'recipe', 'secrets', 'bindings', 'model_bindings', 'params'] as const;
 const INSTANCE_NAME = /^[a-z][a-z0-9-]{0,30}$/u;
 export const validateAgentName = (value: Json | undefined) => string(value, 'name', INSTANCE_NAME, 'an agent name matching ' + INSTANCE_NAME.source);
@@ -82,6 +83,78 @@ const RESERVED_SECRET = new Set([
   'LOGS_DIRECTORY', 'CONFIGURATION_DIRECTORY',
 ]);
 const RESERVED_SECRET_PREFIX = /^(?:LC|XDG|DBUS|SYSTEMD|LISTEN|WATCHDOG|NODE|BUN|NPM|LD|GIT|SSH|CONNECTOME|KITCHEN)_/u;
+/**
+ * Names a connector token or a secret file's environment name may not take, beyond the reserved ones above. A token
+ * and a file path are both put in the Host's own environment, so such a name must be one the Host neither passes to
+ * other children nor reads itself (the file's secret name goes only to the engine, which writes the file):
+ * - every stdio child gets these Host variables by default, whatever its recipe `env` says (`inheritEnv` false):
+ *   agent-framework aa134e75 src/mcpl/transport.ts:185-221 (`CHILD_ENV_ALLOWLIST`; the `LC_` prefix of line 217 is
+ *   reserved above). The Windows names fold case there; the secret-name pattern is upper case, as they are here.
+ * - HOST_READS below: what the pinned Host and framework read from their own environment, directly or through a helper
+ *   handed `process.env`.
+ */
+export const HOST_CHILD_ENV = [
+  'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TERM', 'LANG', 'TZ', 'TMPDIR', 'TMP', 'TEMP', 'DISPLAY', 'WAYLAND_DISPLAY',
+  'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS',
+  'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE', 'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
+  '__CF_USER_TEXT_ENCODING', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE', 'USERNAME',
+] as const;
+/**
+ * Set over a child's environment by the Host or framework, from the Host's own environment:
+ * - AGENT_TIMEZONE: connectome-host 0d316aaa src/mcpl-config.ts:818-826 over every server's env, from the zone that
+ *   agent-framework aa134e75 src/timezone.ts:20-29 resolves from the Host's AGENT_TIMEZONE (Host src/index.ts:283).
+ * - DISCORD_SUPPRESSED_REACTIONS_BASELINE: the framework's legacy stdio env getter (src/framework.ts:36748-36770,
+ *   :37385-37414), inherited from the Host's environment with `inheritEnv`.
+ */
+const CHILD_SET = ['AGENT_TIMEZONE', 'DISCORD_SUPPRESSED_REACTIONS_BASELINE'] as const;
+/**
+ * What the pinned Host (connectome-host 0d316aaa) and framework (agent-framework aa134e75) read from their process
+ * environment for their own purposes, beyond CHILD_SET:
+ * - Host `process.env.NAME` under src/ (provider credentials and endpoints, state and overlay paths); MCPL_AGENT_OVERLAY_FILE
+ *   through agentOverlayPath(cwd, process.env) (src/update/agent-overlay-path.ts:5-8, src/mcpl-config.ts:200).
+ * - Through helpers handed `process.env`: codexGateAuth (src/index.ts:966, src/codex-subscription-adapter.ts:387-396:
+ *   CODEX_GATE_TOKEN is the provider's gate credential), gateOptionsFor (src/index.ts:358, src/gate-options.ts:18-31:
+ *   SLEEP_PRIVILEGED_FILE is the wake gate's privileged-user list), failureHint (src/failure-hint.ts:15-42: also
+ *   AWS_SESSION_TOKEN), gateTelemetryHeaders (src/gate-telemetry.ts:117-118: GATE_TELEMETRY), the update notice
+ *   (src/update/update.ts:81-82: NO_UPDATE_NOTIFIER; CONNECTOME_* is reserved above), and the Pilot Review proxy check
+ *   (src/index.ts:894: any (https?|all)_proxy, so ALL_PROXY).
+ * - Framework `process.env.NAME`: DEBUG_CONTEXT (src/framework.ts:11434 and others), SUPPRESS_INFERENCE_FAILED_MARKER
+ *   (:35093), AGENT_FRAMEWORK_WS_URL (src/api/mcp-server.ts:13).
+ * - Whole namespaces (HOST_READ_PREFIX): AWS_* is the Bedrock adapter's (src/index.ts:1011-1019; failure-hint.ts:26-30);
+ *   ANTHROPIC_* the Anthropic SDK's under the pinned membrane (bun.lock:28,30); CODEX_* the local Codex app-server's,
+ *   which the Host starts with its whole environment (src/codex-subscription-adapter.ts:236-245).
+ */
+const HOST_READS = new Set<string>([
+  'MCPL_AGENT_OVERLAY_FILE', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_OAUTH_AUTO_REFRESH',
+  'ANTHROPIC_OAUTH_CREDENTIALS_FILE', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'BEDROCK_BASE_URL',
+  'CODEX_BASE_URL', 'CODEX_BINARY', 'CODEX_GATE_TOKEN', 'CODEX_HOME', 'CONTEXT_MANAGER_COMPRESSION_LOG', 'COUNT_TOKENS_MODEL',
+  'DATA_DIR', 'IDENTITY_HOME', 'IDENTITY_KEY_FILE', 'LLM_CALLS_FULL_PAYLOADS', 'MODEL', 'OBSERVERS_FILE', 'OPENAI_API_KEY',
+  'OPENAI_BASE_URL', 'OPENAI_COMPATIBLE_API_KEY', 'OPENROUTER_API_KEY', 'SLEEP_PRIVILEGED_FILE', 'GATE_TELEMETRY',
+  'NO_UPDATE_NOTIFIER', 'ALL_PROXY', 'DEBUG_CONTEXT', 'SUPPRESS_INFERENCE_FAILED_MARKER', 'AGENT_FRAMEWORK_WS_URL',
+]);
+const HOST_READ_PREFIX = /^(?:AWS|ANTHROPIC|CODEX)_/iu;
+/** A name every stdio child receives from, or as set over it by, the Host. */
+const childPassed = (name: string): boolean => (HOST_CHILD_ENV as readonly string[]).some(entry => entry.toUpperCase() === name.toUpperCase())
+  || /^LC_/iu.test(name) || (CHILD_SET as readonly string[]).includes(name.toUpperCase());
+const hostReads = (name: string): boolean => HOST_READS.has(name.toUpperCase()) || HOST_READ_PREFIX.test(name);
+const hostOwned = (name: string): boolean => childPassed(name) || hostReads(name);
+/**
+ * The Host inputs each provider route takes from the Host's environment: connectome-host 0d316aaa src/index.ts:140-151
+ * (the config), :911 and :1011-1019 (Bedrock), :966 and src/codex-subscription-adapter.ts:387-396, :421 (the Codex
+ * gate), and the route table of src/failure-hint.ts:15-42. An agent secret beside connector secrets may be one of
+ * these only on its own route.
+ */
+const PROVIDER_INPUTS: Readonly<Record<string, readonly string[]>> = {
+  anthropic: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_OAUTH_CREDENTIALS_FILE', 'ANTHROPIC_OAUTH_AUTO_REFRESH'],
+  'openai-responses': ['OPENAI_API_KEY', 'OPENAI_BASE_URL'],
+  'openai-codex': ['CODEX_GATE_TOKEN', 'CODEX_BASE_URL'],
+  'openai-compatible': ['OPENAI_COMPATIBLE_API_KEY'],
+  openrouter: ['OPENROUTER_API_KEY'],
+  bedrock: ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'AWS_REGION', 'BEDROCK_BASE_URL'],
+};
+/** An agent secret that, beside connector secrets, would reach every connector or another Host purpose. */
+const ambientAgentSecret = (name: string, provider: string): boolean =>
+  childPassed(name) || (hostReads(name) && !(Object.hasOwn(PROVIDER_INPUTS, provider) && PROVIDER_INPUTS[provider]!.includes(name)));
 const PROTOTYPE_KEY = new Set(['__proto__', 'constructor', 'prototype']);
 
 /** Only scanned, plain key names are shown, never values or arbitrary text. */
@@ -345,6 +418,107 @@ function secretName(value: Json, at: string) {
   if (RESERVED_SECRET.has(name) || RESERVED_SECRET_PREFIX.test(name)) throw new DeclError(at, 'reserved secret name');
   return name;
 }
+/**
+ * Per recipe server, the secrets it receives at start (names only). `files` binds a secret to the environment name that
+ * receives the path of a private file the engine writes from it (its `secret_files`); only a declared external stdio
+ * server takes files. `token` names the secret a websocket (url) server's recipe `token` references as `${NAME}`; it is
+ * delivered to the Host's environment directly. Every secret and environment name is declared once.
+ */
+function connectorSecrets(value: Json, at: string, externals: Record<string, unknown>) {
+  const seen = new Set<string>();
+  // Errors point at the record and name the field in words: a pointer ending in `.secret` or `.token` followed by a
+  // colon reads as a credential assignment, and the receipt would be withheld whole.
+  const once = (value: Json | undefined, pointer: string, field: string) => {
+    let name: string;
+    try { name = secretName(value ?? null, pointer); }
+    catch (error) { throw error instanceof DeclError ? new DeclError(pointer, 'the ' + field + ' name is not usable (' + error.detail + ')') : error; }
+    // A token and a file's path both go into the Host's environment: never under a name the Host passes to every
+    // stdio child or reads itself (the file's secret name goes only to the engine, which writes the file).
+    if (field !== 'secret' && hostOwned(name))
+      throw new DeclError(pointer, 'the ' + field + ' name is one the Host passes to every connector or reads itself');
+    if (seen.has(name)) throw new DeclError(pointer, 'each connector secret and environment name is declared once');
+    seen.add(name);
+    return name;
+  };
+  return map(value, at, (entry, pointer, key) => {
+    if (!external_name(key)) throw new DeclError(pointer, 'must be a recipe server name');
+    const record = closed(entry, pointer, [], ['files', 'token']);
+    const external = Object.hasOwn(externals, key);
+    const files = optional(record.files, join(pointer, 'files'), (v, at) => list(v, at, (item, p) => {
+      const file = closed(item, p, ['secret', 'env']);
+      return { secret: once(file.secret, p, 'secret'), env: once(file.env, p, 'env') };
+    }));
+    const token = optional(record.token, pointer, (v, p) => once(v, p, 'token'));
+    if (!files?.length && token === undefined) throw new DeclError(pointer, 'declare files or a token');
+    if (files && !external) throw new DeclError(join(pointer, 'files'), 'secret files go only to a declared external server');
+    if (token !== undefined && external) throw new DeclError(pointer, 'a token goes only to a websocket server, not a declared external');
+    return { ...(files && { files }), ...(token !== undefined && { token }) };
+  });
+}
+export type ConnectorSecrets = ReturnType<typeof connectorSecrets>;
+type SecretRoutes = { agent: { secrets?: readonly string[] }; connector_secrets?: ConnectorSecrets };
+/** File bindings in declaration order, as the engine's `secret_files` records. */
+export const secretFiles = (decl: SecretRoutes) =>
+  Object.values(decl.connector_secrets ?? {}).flatMap(entry => (entry.files ?? []).map(({ secret, env }) => ({ secret, env })));
+/** Names delivered to the unit environment directly: the agent's, then each websocket server's token. */
+export const directSecretNames = (decl: SecretRoutes): string[] => [...(decl.agent.secrets ?? []),
+  ...Object.values(decl.connector_secrets ?? {}).flatMap(entry => entry.token === undefined ? [] : [entry.token])];
+/** Every name the operator's secrets source holds. */
+export const secretNames = (decl: SecretRoutes): string[] => [...directSecretNames(decl), ...secretFiles(decl).map(file => file.secret)];
+/** Names whose values become file contents and so may span lines. */
+export const fileSecretNames = (decl: SecretRoutes): string[] => secretFiles(decl).map(file => file.secret);
+
+/** The openai-codex Gate inputs (connectome-host 0d316aaa src/index.ts:966, src/codex-subscription-adapter.ts:387-396). */
+export const GATE_INPUTS = ['CODEX_GATE_TOKEN', 'CODEX_BASE_URL'] as const;
+type ValueRoutes = { agent: { provider: string; secrets?: readonly string[] }; connector_secrets?: ConnectorSecrets };
+/** The selected route is the Codex Gate beside connector secrets: both Gate inputs declared (validateResolvedDeclaration). */
+export const gateRoute = (decl: ValueRoutes): boolean => decl.connector_secrets !== undefined &&
+  decl.agent.provider === 'openai-codex' && GATE_INPUTS.every(name => decl.agent.secrets?.includes(name));
+/**
+ * The pinned Host's own presence test for a Gate input: codexGateAuth reads `env.CODEX_GATE_TOKEN?.trim()` and
+ * `env.CODEX_BASE_URL?.trim()` and treats a falsy result as absent (connectome-host 0d316aaa
+ * src/codex-subscription-adapter.ts:387-390). With the token absent it returns undefined and the Host builds the local
+ * Codex app-server login instead (src/index.ts:966-977, codex-subscription-adapter.ts:409-410): another provider.
+ * String.prototype.trim is the same predicate here (ECMAScript WhiteSpace and LineTerminator).
+ */
+export const hostPresent = (value: string): boolean => value.trim() !== '';
+/**
+ * The Gate's base URL is a route address, not a confidential value: the pinned Host names the whole endpoint in its
+ * credential source (connectome-host 0d316aaa src/codex-subscription-adapter.ts:461-466), which reaches auth-failure
+ * messages, ops alerts and the framework's failures.log (src/credential-state.ts:169-184, :438-466; src/index.ts:1192-1218).
+ * So no credential may ride in it: an absolute http(s) URL in printable ASCII without spaces, with no userinfo (no `@`
+ * at all, and no backslash, which the URL parser reads as a slash), no query and no fragment (no `?` or `#` at all,
+ * since an empty one still parses away). The path is the operator's: the docs say it must not hold a secret either.
+ */
+export function routeAddress(value: string): boolean {
+  if (!/^[\x21-\x7e]+$/u.test(value) || /[@\\?#]/u.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && url.host !== '' && url.username === '' && url.password === '';
+  } catch { return false; }
+}
+/**
+ * Whether an `Authorization: Bearer` header carries a token as configured: printable ASCII with no space at either end.
+ * The pinned framework's own predicate (agent-framework aa134e75 src/mcpl/protocol-family.ts:833-835), which refuses a
+ * header-mode static token outside it (:717-722) and refuses the dial (src/mcpl/transport.ts:735-738).
+ */
+export const headerCarries = (value: string): boolean => /^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/u.test(value);
+/**
+ * Per bound name, what Kitchen checks of its value beyond usability, at plan/prepare/start and in the installed
+ * environment check (`kitchen verify --local`, which every unit start runs before the Host): on the Gate route beside
+ * connector secrets, each Gate input is present as the pinned Host reads it, so the Host never falls back to local Codex,
+ * and the base URL is a route address; and each connector token is one a header carries.
+ */
+export function secretValueRules(decl: ValueRoutes): ValueRules {
+  const rules = new Map<string, (value: string) => boolean>();
+  if (gateRoute(decl)) {
+    rules.set('CODEX_GATE_TOKEN', hostPresent);
+    rules.set('CODEX_BASE_URL', value => hostPresent(value) && routeAddress(value));
+  }
+  for (const entry of Object.values(decl.connector_secrets ?? {})) if (entry.token !== undefined) rules.set(entry.token, headerCarries);
+  return rules;
+}
+
 function pluginRecord(value: Json, resources: Record<string, unknown>, at = 'plugin') {
   const record = closed(value, at, [...PIN_FIELDS, 'capabilities'], ['url', 'config', 'readback', 'milestone']);
   const capabilities = unique(list(record.capabilities, join(at, 'capabilities'),
@@ -449,11 +623,13 @@ function templateFields(top: Obj) {
       sha256: sha256(record.sha256, join(pointer, 'sha256')), commit: commit(record.commit, join(pointer, 'commit')),
       ...(data === undefined ? {} : { data }) };
   }));
+  const connector_secrets = optional(top.connector_secrets, 'connector_secrets', (v, at) => connectorSecrets(v, at, externals ?? {}));
   const agent_clis: CliPolicies | undefined = optional(top.agent_clis, 'agent_clis', (v, at) => cliTable(v, at, cliPolicy));
   const plugin = optional(top.plugin, 'plugin', value => pluginRecord(value, state ?? {}));
   return { pins, build, ...(agent_clis === undefined ? {} : { agent_clis }), ...(profile === undefined ? {} : { profile }),
     ...(parameters === undefined ? {} : { parameters }), ...(state === undefined ? {} : { state }),
-    ...(externals === undefined ? {} : { externals }), ...(plugin === undefined ? {} : { plugin }) };
+    ...(externals === undefined ? {} : { externals }), ...(connector_secrets === undefined ? {} : { connector_secrets }),
+    ...(plugin === undefined ? {} : { plugin }) };
 }
 const LEGACY_BINDING = 'legacy';
 const API_KEY_BINDING = 'legacy-api-key';
@@ -722,6 +898,22 @@ export function validateResolvedDeclaration(data: Json) {
       throw new DeclError('agent.binding', 'does not match the implicit auth route');
     if (auth && (agent.provider !== 'openai-responses' || !agent.secrets?.includes('OPENAI_API_KEY')))
       throw new DeclError('agent.auth', 'api-key requires an openai-responses agent with OPENAI_API_KEY');
+    const connectorNames = Object.values(template.connector_secrets ?? {})
+      .flatMap(entry => [...(entry.files ?? []).flatMap(file => [file.secret, file.env]), ...(entry.token === undefined ? [] : [entry.token])]);
+    if (connectorNames.some(name => agent.secrets?.includes(name)))
+      throw new DeclError('connector_secrets', 'a connector secret or environment name is also an agent secret');
+    // Agent secrets go into the Host's environment directly, beside the connectors' tokens and paths: with those
+    // declared, none may be a name every connector receives, or a Host input of another route or purpose.
+    if (template.connector_secrets) agent.secrets?.forEach((name, i) => {
+      if (ambientAgentSecret(name, agent.provider)) throw new DeclError('agent.secrets.' + i,
+        'with connector secrets declared, an agent secret may not be a name the Host passes to every connector or reads for another purpose');
+    });
+    // Beside connector secrets the Codex Gate is selected only as a pair: a token without its base URL stops the
+    // pinned Host, and a base URL without a token would select the local Codex app-server, which takes the Host's whole
+    // environment (connectome-host 0d316aaa src/codex-subscription-adapter.ts:236-245, :387-396).
+    if (template.connector_secrets && agent.provider === 'openai-codex' &&
+        GATE_INPUTS.some(name => agent.secrets?.includes(name)) && !GATE_INPUTS.every(name => agent.secrets?.includes(name)))
+      throw new DeclError('agent.secrets', 'with connector secrets declared, the Codex Gate takes CODEX_GATE_TOKEN and CODEX_BASE_URL together');
     checkCliRoute(agent, template.agent_clis);
     if (localCodex({ agent }) && !template.agent_clis?.codex)
       throw new DeclError('agent_clis.codex', 'local openai-codex needs an explicit policy; Kitchen does not use the personal Codex login');

@@ -1,0 +1,1 @@
+export const DEFAULT_DISCORD_AWARENESS_EMOJI = '💤';

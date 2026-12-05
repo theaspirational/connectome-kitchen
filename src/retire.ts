@@ -357,6 +357,17 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
         if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
       }
     }
+    if (kitchen) {
+      // Nothing retains authority over the connector secret files' names: the files stay, since nothing proves each is
+      // still the one the engine wrote, and their identity record goes. The next start refuses any file it finds there.
+      const record = dep._secret_identity_path();
+      dep._safe_parent(record);
+      if (onDisk(record)) {
+        fs.unlinkSync(record);
+        syncDirectory(path.dirname(record));
+        note('removed ' + record);
+      }
+    }
     if (onDisk(stepFile)) {
       fs.unlinkSync(stepFile);
       syncDirectory(keep);

@@ -163,3 +163,45 @@ test('2i unopted legacy replay and rotation retain file destinations and three-b
  assert.throws(()=>make().activate(supply('xyz')),e=>e.code==='E_ENVIRONMENT_FILE');
  assert.equal(fs.readFileSync(env+'.held','utf8'),rotated);
 });
+
+// R4 P2: the snapshot before activation inspects only the *previous* release's file names (deploy.py:933-939); the union
+// with the candidate's is for the writes that follow. A file already at a candidate-only name is foreign: refused, its
+// bytes untouched, on the unopted engine as on Kitchen (where the authority check refuses it first, as kept).
+test('unopted engine refuses a pre-existing file at a candidate-only secret file name (first activation and upgrade)', () => {
+ const {deployment,root}=fixture('legacy-occupied');
+ const dir=path.join(root,'state','secret-files');
+ const occupy=name=>{fs.mkdirSync(dir,{recursive:true,mode:0o700});fs.chmodSync(dir,0o700);const file=path.join(dir,name);fs.writeFileSync(file,'operator fixture',{mode:0o600});return file;};
+ const DECLARED=/^secret file must be declared, regular and agent-owned mode 0600; not repaired$/u;
+ const one={secret_files:[{secret:'EXAMPLE_KEY',env:'EXAMPLE_FILE'}]};
+ const first=deployment('start',false,{config:one});
+ first.prepare();
+ const occupied=occupy('EXAMPLE_FILE');
+ assert.equal(fs.existsSync(path.join(root,'current')),false);
+ assert.throws(()=>first.activate(new Map([['EXAMPLE_KEY','replacement fixture']])),e=>DECLARED.test(e.message));
+ assert.equal(fs.readFileSync(occupied,'utf8'),'operator fixture');
+ assert.equal(fs.existsSync(path.join(root,'current')),false);
+ fs.unlinkSync(occupied);
+ // Upgrade: the deployed release manages EXAMPLE_FILE; the candidate adds OTHER_FILE, where an operator file already is.
+ const again=deployment('start',false,{config:one});again.prepare();
+ assert.equal(again.activate(new Map([['EXAMPLE_KEY','managed fixture']])).get('changed'),true);
+ const deployed=fs.readlinkSync(path.join(root,'current'));
+ const two={secret_files:[...one.secret_files,{secret:'EXAMPLE_KEY',env:'OTHER_FILE'}]};
+ const upgrade=deployment('start',false,{config:two});upgrade.prepare();
+ const other=occupy('OTHER_FILE');
+ assert.throws(()=>upgrade.activate(new Map([['EXAMPLE_KEY','replacement fixture']])),e=>DECLARED.test(e.message));
+ assert.equal(fs.readFileSync(other,'utf8'),'operator fixture');
+ assert.equal(fs.readFileSync(path.join(dir,'EXAMPLE_FILE'),'utf8'),'managed fixture');
+ assert.equal(fs.readlinkSync(path.join(root,'current')),deployed);
+});
+
+test('Kitchen engine refuses the same occupied candidate-only name as kept, before the declared-name check', () => {
+ const {deployment,root}=fixture('kitchen-occupied');
+ const dir=path.join(root,'state','secret-files');
+ const config={secret_files:[{secret:'EXAMPLE_KEY',env:'EXAMPLE_FILE'}]};
+ const first=deployment('start',false,{config,kitchen_secrets:{register(){}}});
+ first.prepare();
+ fs.mkdirSync(dir,{recursive:true,mode:0o700});fs.chmodSync(dir,0o700);
+ const occupied=path.join(dir,'EXAMPLE_FILE');fs.writeFileSync(occupied,'operator fixture',{mode:0o600});
+ assert.throws(()=>first.activate(new Map([['EXAMPLE_KEY','replacement fixture']])),e=>e.kind==='kept');
+ assert.equal(fs.readFileSync(occupied,'utf8'),'operator fixture');
+});

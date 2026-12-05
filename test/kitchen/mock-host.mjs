@@ -21,6 +21,26 @@ for (const [slot, digest] of Object.entries(/* fixture extra slot digests */ {})
     process.exit(1);
   }
 }
+// Connector stand-ins: start each stdio server of the recipe as the pinned Host would (test/kitchen/host-child-env.mjs),
+// with a stand-in command that appends to the fixture's report its environment's names (never a value), and which of
+// them hold a value the fixture lists for another server (by digest).
+const connectorChildren = /* fixture connector children */ null;
+if (connectorChildren) {
+  const model = await import(connectorChildren.model);
+  const reporter = 'import fs from "node:fs"; import { createHash } from "node:crypto";\n' +
+    'const [id, out, owners, watched] = process.argv.slice(1), held = JSON.parse(owners);\n' +
+    'const names = Object.keys(process.env).sort();\n' +
+    'const digest = name => createHash("sha256").update(process.env[name]).digest("hex");\n' +
+    'const foreign = names.filter(name => Object.hasOwn(held, digest(name)) && held[digest(name)] !== id);\n' +
+    'const digests = Object.fromEntries(JSON.parse(watched).filter(name => Object.hasOwn(process.env, name)).map(name => [name, digest(name)]));\n' +
+    'fs.appendFileSync(out, JSON.stringify({ server: id, names, foreign, digests }) + "\\n");\n';
+  for (const child of model.stdioChildren(recipe, process.env, process.cwd())) {
+    const done = spawnSync(process.execPath, ['--input-type=module', '-e', reporter, child.id, connectorChildren.out, JSON.stringify(connectorChildren.owners),
+      JSON.stringify(connectorChildren.watch ?? [])],
+      { env: child.env, stdio: 'ignore' });
+    if (done.status !== 0) { console.error('stand-in Host: a connector stand-in failed'); process.exit(1); }
+  }
+}
 const tools = path.resolve(build, '../../../../../../..', 'tools');
 const watch = path.join(tools, 'host-executions');
 const valueDigest = createHash('sha256').update((recipe.agent.provider === 'openai-responses' ? process.env.OPENAI_API_KEY : process.env.ANTHROPIC_API_KEY) ?? '').digest('hex');
@@ -30,7 +50,16 @@ if (fs.existsSync(watch)) {
   const file = path.join(tools, 'expect-digest');
   if (fs.existsSync(file)) expected = fs.readFileSync(file, 'utf8').trim();
 }
-if (expected) {
+if (expected && recipe.agent.provider === 'openai-codex') {
+  // The Codex Gate route: both Gate inputs present as the pinned Host reads them (trimmed, connectome-host 0d316aaa
+  // src/codex-subscription-adapter.ts:387-390), so it would not start the local Codex app-server. Their values are
+  // checked by digest above (extra slot digests).
+  if (!process.env.CODEX_GATE_TOKEN?.trim() || !process.env.CODEX_BASE_URL?.trim() || 'CODEX_HOME' in process.env || 'CODEX_BINARY' in process.env) {
+    console.error('stand-in Host: Gate route check failed');
+    process.exit(1);
+  }
+  console.log('stand-in Host: Gate route environment verified');
+} else if (expected) {
   if (!['anthropic', 'openai-responses'].includes(recipe.agent.provider) ||
       valueDigest !== expected || 'CODEX_HOME' in process.env || 'CODEX_BINARY' in process.env) {
     console.error('stand-in Host: provider check failed');

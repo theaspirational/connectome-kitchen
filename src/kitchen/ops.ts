@@ -12,7 +12,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { adapterContract, COOK_COMMIT } from '../cook.js';
 import { verifyStandaloneRuntime } from '../standalone-stdio.js';
-import { ActivationFailed, DeployError, Deployment, cook_argv, check_external_command, check_external_data_arg, external_paths, make_directory } from '../deploy.js';
+import { ActivationFailed, DeployError, Deployment, SecretFileRefused, cook_argv, check_external_command, check_external_data_arg, external_paths, make_directory } from '../deploy.js';
 import { SafeError } from '../errors.js';
 import { item } from '../pylike/py.js';
 import type { ActivationCheck, Run, RunOptions } from '../deploy.js';
@@ -26,7 +26,7 @@ import { canonical, dict } from '../pylike/pydump.js';
 import { loads } from '../pylike/pyjson.js';
 import type { PyDict, PyValue } from '../pylike/py.js';
 import { cliChecks, codexHome, provisionAgentClis, resolveAgentClis, type CliFacts, type CliSystemSkips } from './agent-cli.js';
-import { DeclError, chosenBinding, implicitBinding, offersCodexLogin, readCallerDeclaration, readTemplateDeclaration, resolveDeclarations, unitName } from './decl.js';
+import { DeclError, chosenBinding, directSecretNames, fileSecretNames, implicitBinding, secretValueRules, offersCodexLogin, readCallerDeclaration, readTemplateDeclaration, resolveDeclarations, secretFiles, secretNames, unitName } from './decl.js';
 import type { Declaration } from './decl.js';
 import { KitchenError, REVERSE_ADOPTION_HINT } from './errors.js';
 import { removeOwnedBuildEnvironment, sweepBuildEnvironments } from './owned-build.js';
@@ -178,6 +178,13 @@ export interface RecipeFacts {
   bytes: Buffer;
   sha256: string;
   externals: Record<string, string[]>;
+  /**
+   * The recipe names fleet child recipes, which Cook walks and Kitchen does not, and some delivered name is not one
+   * the parent recipe alone makes Cook list: Kitchen declares nothing for it (cookRequirements), so only a child recipe
+   * can; if none does, Cook's lock omits it and the engine refuses the build (prepare explains that refusal).
+   */
+  /** The delivered names Kitchen leaves to a walked child recipe to declare (empty unless Cook walks children). */
+  childTreeUndeclared: string[];
 }
 
 export function checkRecipe(decl: Declaration): RecipeFacts {
@@ -185,6 +192,13 @@ export function checkRecipe(decl: Declaration): RecipeFacts {
   if (sha256(bytes) !== decl.agent.recipe.sha256) throw new KitchenError('E_INPUT_DIGEST', 'agent.recipe is not the pinned bytes');
   const recipe = parseRecipe(bytes);
   renderRecipe(recipe, decl);
+  const operator = recipe.requirements;
+  if (!(operator === undefined || (isObj(operator) && Object.keys(operator).length === 0)))
+    throw new KitchenError('E_RECIPE', 'the recipe must not declare secret requirements; declare environment names in agent.secrets');
+  // Only the effective copy (parsed from the pinned bytes above) gains entries, and only when Cook walks no recipe but
+  // this one (cookRequirements): the block above is empty, so no entry Cook merges with is replaced or shadowed.
+  const added = cookRequirements(decl, recipe);
+  if (Object.keys(added).length) recipe.requirements = { ...((operator ?? {}) as Obj), ...added };
   const effective = Buffer.from(canonicalJson(recipe));
   if (effective.length > RECIPE_LIMIT) throw new KitchenError('E_RECIPE', 'the effective recipe exceeds the size limit');
   return effectiveFacts(decl, recipe, effective, sha256(effective));
@@ -199,43 +213,171 @@ function parseRecipe(bytes: Buffer): Obj {
 }
 
 /** The content rules apply even to a pinned recipe whose binding slots have not been rendered. */
-export function validatePinnedRecipe(bytes: Buffer): void { scanRecipe(parseRecipe(bytes)); }
+export function validatePinnedRecipe(bytes: Buffer, decl?: Declaration): void { scanRecipe(parseRecipe(bytes), decl ? recipeReferences(decl) : new Map()); }
 
-function scanRecipe(r: Obj): void {
+/**
+ * The only recipe members that may hold a credential-named name and a `${NAME}` placeholder, each with the one exact
+ * value it may hold: a declared file binding's env entry of its own server (the engine puts the file's path in that
+ * name), and a declared websocket server's token (the engine puts the secret in that name). Keyed by member path.
+ */
+type RecipeReferences = ReadonlyMap<string, string>;
+// JSON of the segment list: one encoding per path, whatever a key holds (the strict reader admits an escaped NUL in a
+// key, so a delimiter-joined string could make two different member paths equal).
+const memberPath = (parts: readonly string[]): string => JSON.stringify(parts);
+const TOKEN_TRANSPORT = 'tokenTransport';
+function recipeReferences(decl: Declaration): RecipeReferences {
+  const allowed = new Map<string, string>();
+  for (const [server, entry] of Object.entries(decl.connector_secrets ?? {})) {
+    for (const { env } of entry.files ?? []) allowed.set(memberPath(['mcpServers', server, 'env', env]), '${' + env + '}');
+    if (entry.token !== undefined) {
+      allowed.set(memberPath(['mcpServers', server, 'token']), '${' + entry.token + '}');
+      // Not a credential: the delivery mode of the token, which must be 'header' (effectiveFacts).
+      allowed.set(memberPath(['mcpServers', server, TOKEN_TRANSPORT]), 'header');
+    }
+  }
+  return allowed;
+}
+
+function scanRecipe(r: Obj, references: RecipeReferences): void {
   const need = (condition: boolean, message: string): void => { if (!condition) throw new KitchenError('E_RECIPE', message); };
   // Reject token-, key-, secret- or password-named bindings and credential-shaped strings
   // anywhere. Nothing of the recipe is quoted back: neither a name nor a value nor a pointer.
-  const scan = (value: Json, parentKey: string | null): void => {
+  // A declared connector reference (above) is the one exception, and only with its exact value; a token server's
+  // tokenTransport is checked by effectiveFacts instead.
+  const scan = (value: Json, at: readonly string[]): void => {
+    const parentKey = at.length ? at[at.length - 1]! : null;
     if (typeof value === 'string') {
       need(!credential_shaped(value), 'the recipe holds a credential-shaped value: tokens never belong in a recipe');
-      need(!value.includes('${'), 'the recipe must be literal: no interpolation placeholders');
+      need(!value.includes('${') || references.get(memberPath(at)) === value, 'the recipe must be literal: no interpolation placeholders');
     }
-    else if (Array.isArray(value)) value.forEach(entry => scan(entry, null));
+    else if (Array.isArray(value)) value.forEach((entry, index) => scan(entry, [...at, String(index)]));
     else if (isObj(value)) for (const [key, entry] of Object.entries(value)) {
       need(!credential_shaped(key), 'the recipe holds a credential-shaped key');
       need(!key.includes('${'), 'the recipe must be literal: no interpolation placeholders');
+      const declared = references.get(memberPath([...at, key]));
+      if (declared !== undefined && entry === declared) { scan(entry, [...at, key]); continue; }
       if (parentKey !== null && ENV_MAPS.has(parentKey)) need(!sensitiveEnvName(key), 'the recipe binds an environment variable named as a credential (a token, key, secret or password); secrets never come through the recipe');
-      else need(!(typeof entry === 'string' && entry !== '' && isSensitiveField(key)), 'the recipe sets a field named as a credential (a token, key, secret or password); secrets never come through the recipe');
-      scan(entry, key);
+      // A token server's delivery mode with another value is refused by effectiveFacts, with its own value-free rule.
+      else if (!(declared !== undefined && key === TOKEN_TRANSPORT))
+        need(!(typeof entry === 'string' && entry !== '' && isSensitiveField(key)), 'the recipe sets a field named as a credential (a token, key, secret or password); secrets never come through the recipe');
+      scan(entry, [...at, key]);
     }
   };
-  scan(r, null);
+  scan(r, []);
+}
+
+/** A ws:// or wss:// url as the runtime parses it (WHATWG URL), with a host and no user information. */
+function websocketUrl(text: string): boolean {
+  if (!/^wss?:\/\/[^\s@/?#\\]+(?:[/?#][^\s\\]*)?$/u.test(text)) return false;
+  let url: URL;
+  try { url = new URL(text); } catch { return false; }
+  return (url.protocol === 'ws:' || url.protocol === 'wss:') && url.hostname !== '' && url.username === '' && url.password === '';
+}
+
+/**
+ * Cook 33ca463 lists in its lock's `credentials` only the names it finds itself (src/lockfile.ts:163-174
+ * `credentialNames`): every `${NAME}` or `${NAME:-default}` in a string leaf of the recipe (src/env-collector.ts:34, the
+ * Host's own pattern), the Anthropic pair for any agent provider but openai-codex (src/prompts.ts:28-42, :97-107), and
+ * the `exposeAs` name of each `requirements` entry. The engine refuses a lock that omits a name the deployment delivers
+ * (src/lock.ts `read_lock`, "lock omits a declared required secret"). So every delivered name Cook would not find
+ * itself is declared to Cook as a requirement of the effective recipe, exactly as the generated recipe does
+ * (src/cook.ts `recipe_from_spec`): `{exposeAs: NAME, required: false}`, a name only, no value, nothing to resolve.
+ * A deployment whose names Cook already finds gets no block, so its effective recipe keeps its bytes and digest. Only a
+ * recipe Cook walks alone gets a block (walksChildRecipes below).
+ * The block reaches the Host's configuration as Cook ships it (Cook hashes that output into its lock); the Host at
+ * 0d316aaa reads no `requirements` and only logs the key name as ignored (src/recipe.ts:2001-2004, :2285-2290). Keeping
+ * it there is a compatibility choice, not a provenance necessity: a scoped lowering of the runtime copy that rebinds
+ * the lock's output row (as src/standalone-stdio.ts does) could strip it, at the cost of another adapter rewrite.
+ */
+const COOK_REFERENCE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}/gu;
+const COOK_PROVIDER_NAMES = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
+/**
+ * Whether Cook may walk a recipe besides this one. Cook 33ca463 `walkRecipe` (src/walker.ts:49-87) visits the parent,
+ * then every `modules.fleet.children[].recipe`, depth-first, and merges `requirements` over all walked recipes by key,
+ * the first declaration's `exposeAs` winning (src/requirements.ts:76-103, parent first). Kitchen reads no child recipe,
+ * so an entry it added to the parent could change what a child's requirement of the same key exposes. Read as the
+ * adapter reads it (src/cook.ts `refers_to_recipes`): any `children` but an empty list counts, whether or not fleet
+ * is enabled.
+ */
+export function walksChildRecipes(recipe: Obj): boolean {
+  const modules = recipe.modules, fleet = isObj(modules) ? modules.fleet : undefined;
+  const children = isObj(fleet) ? fleet.children : undefined;
+  return children !== undefined && !(Array.isArray(children) && children.length === 0);
+}
+/**
+ * The cook-only requirements Kitchen adds to the effective recipe: none when Cook walks child recipes (walksChildRecipes;
+ * their names are then theirs to declare, and a missing one is refused at prepare, `childTreeUndeclared`).
+ */
+export function cookRequirements(decl: Declaration, recipe: Obj): Obj {
+  if (walksChildRecipes(recipe)) return {};
+  return Object.fromEntries(cookUndeclared(decl, recipe).map(name => [name, { exposeAs: name, required: false }]));
+}
+/** The delivered names Cook would not list from this recipe alone. */
+function cookUndeclared(decl: Declaration, recipe: Obj): string[] {
+  const referenced = new Set<string>();
+  const walk = (value: Json): void => {
+    if (typeof value === 'string') for (const match of value.matchAll(COOK_REFERENCE)) referenced.add(match[1]!);
+    else if (Array.isArray(value)) value.forEach(walk);
+    else if (isObj(value)) Object.values(value).forEach(walk);
+  };
+  for (const [key, value] of Object.entries(recipe)) if (key !== 'requirements') walk(value);
+  const agent = recipe.agent;
+  if (!(isObj(agent) && agent.provider === 'openai-codex')) for (const name of COOK_PROVIDER_NAMES) referenced.add(name);
+  const names = [...new Set([...directSecretNames(decl), ...secretFiles(decl).map(file => file.env)])].sort();
+  return names.filter(name => !referenced.has(name));
 }
 
 function effectiveFacts(decl: Declaration, r: Obj, bytes: Buffer, digest: string): RecipeFacts {
   const need = (condition: boolean, message: string): void => { if (!condition) throw new KitchenError('E_RECIPE', message); };
-  scanRecipe(r);
+  const requirements = r.requirements;
+  // Absent, empty, or exactly the block checkRecipe adds for this declaration and this recipe: nothing else.
+  need(requirements === undefined || (isObj(requirements) && (Object.keys(requirements).length === 0
+    || canonicalJson(requirements) === canonicalJson(cookRequirements(decl, r)))),
+  'the recipe must not declare secret requirements; declare environment names in agent.secrets');
+  scanRecipe(Object.fromEntries(Object.entries(r).filter(([key]) => key !== 'requirements')), recipeReferences(decl));
   const agent = r.agent, servers = r.mcpServers;
   need(isObj(agent), 'the recipe has no agent');
   const a = agent as Obj;
   need(decl.agent.provider !== 'mock' || (decl.agent.secrets?.length ?? 0) === 0, 'mock declares no provider secrets');
   need(a.provider === decl.agent.provider && a.model === decl.agent.model, 'the effective recipe agent must match the declaration');
-  const requirements = r.requirements;
-  need(requirements === undefined || (isObj(requirements) && Object.keys(requirements).length === 0), 'the recipe must not declare secret requirements; declare environment names in agent.secrets');
   const pins = decl.externals ?? {};
   need(servers === undefined || isObj(servers), 'mcpServers must map server names to records');
   const mcp = (servers ?? {}) as Obj;
-  need(Object.keys(mcp).length === Object.keys(pins).length, 'the recipe must name exactly the declared external servers');
+  const connectors = decl.connector_secrets ?? {};
+  const tokens = Object.entries(connectors).filter(([, entry]) => entry.token !== undefined);
+  // Connector secrets reach the Host's environment; no server may take that whole environment.
+  need(Object.keys(connectors).length === 0 || Object.values(mcp).every(srv => !isObj(srv) || srv.inheritEnv !== true),
+    'with connector secrets declared, no recipe server may inherit the Host environment');
+  need(Object.keys(mcp).length === Object.keys(pins).length + tokens.length, 'the recipe must name exactly the declared external and token servers');
+  for (const [name, { token }] of tokens) {
+    const entry = Object.hasOwn(mcp, name) ? mcp[name] : undefined;
+    need(isObj(entry), 'the recipe is missing a declared token server');
+    const srv = entry as Obj;
+    need(srv.command === undefined && srv.args === undefined && srv.env === undefined && srv.inheritEnv === undefined && srv.source === undefined,
+      'a token server is a websocket url server: no command, args, env or source');
+    // The framework picks the transport from an explicit `transport` first (stdio needs no url), then from the url's
+    // scheme as `new URL` reads it (agent-framework aa134e75 src/mcpl/protocol-family.ts:547-603).
+    need(srv.transport === undefined || srv.transport === 'websocket', 'a token server takes only the websocket transport');
+    need(typeof srv.url === 'string' && websocketUrl(srv.url), 'a token server needs a ws:// or wss:// url without user information');
+    // What would defeat this dial at the pin, never quoted: a fragment, which the dial refuses (agent-framework aa134e75
+    // src/mcpl/transport.ts:972-974); `protocol`, which a network server may not set, and `credentialRequired`, which
+    // forbids a static token (src/mcpl/protocol-family.ts:726-733, :766-781); and `access`, whose identity provider's
+    // credential the Host attaches and the dial prefers to the declared token (connectome-host 0d316aaa
+    // src/index.ts:505-516; transport.ts:697-719).
+    need(!(srv.url as string).includes('#') && srv.protocol === undefined && (srv.credentialRequired === undefined || srv.credentialRequired === false)
+      && srv.access === undefined && srv.accessProvider === undefined,
+      'a token server dials its url with its declared token only: no fragment, protocol, credentialRequired or access');
+    need(srv.token === '${' + token + '}', 'a token server takes its token only as the reference to its declared secret');
+    // The token goes in the upgrade request's Authorization header, never in the url. At the pinned framework an
+    // absent, null or 'query' tokenTransport appends it to the url as `?token=` (agent-framework aa134e75
+    // src/mcpl/transport.ts:975-978, protocol-family.ts:805-808), any other value but 'header' is refused (:809-811), and
+    // 'header' with a url `token` parameter of its own is refused (:812-815; userinfo is refused above). The token's value
+    // must be one a header carries as configured: decl.ts secretValueRules.
+    let urlToken = true;
+    try { urlToken = new URL(srv.url as string).searchParams.has('token'); } catch { /* refused above */ }
+    need(srv.tokenTransport === 'header' && !urlToken,
+      'a token server sends its token as a header only, so it needs tokenTransport header and a url without a token parameter');
+  }
   const externals: Record<string, string[]> = Object.create(null);
   for (const [name, pin] of Object.entries(pins)) {
     const entry = Object.hasOwn(mcp, name) ? mcp[name] : undefined;
@@ -263,9 +405,12 @@ function effectiveFacts(decl: Declaration, r: Obj, bytes: Buffer, digest: string
     need(srv.env === undefined || (isObj(srv.env) && Object.values(srv.env).every(value => typeof value === 'string')),
       'external env must map names to strings');
     need(srv.inheritEnv === undefined || typeof srv.inheritEnv === 'boolean', 'external inheritEnv must be a boolean');
+    for (const { env } of connectors[name]?.files ?? []) {
+      need(isObj(srv.env) && srv.env[env] === '${' + env + '}', 'a declared connector secret file must be referenced by its server env');
+    }
     externals[name] = args;
   }
-  return { bytes, sha256: digest, externals };
+  return { bytes, sha256: digest, externals, childTreeUndeclared: walksChildRecipes(r) ? cookUndeclared(decl, r) : [] };
 }
 
 /** Mappings whose keys are environment variable or header names. */
@@ -445,7 +590,8 @@ export function engineRequest(ctx: Context, recipe: RecipeFacts, guardMode: Guar
       name: decl.name, activation: 'start', ...(decl.agent.binding && { agent_binding: decl.agent.binding }), state_dir: decl.paths.data_dir, secrets_file: decl.paths.secrets_file,
       ...(Object.keys(clis).length ? { agent_clis: clis } : {}),
       ...(offersCodexLogin(decl) ? { codex_home: codexHome(decl) } : {}),
-      ...(decl.agent.secrets?.length ? { required_secrets: decl.agent.secrets } : {}),
+      ...(directSecretNames(decl).length ? { required_secrets: directSecretNames(decl) } : {}),
+      ...(secretFiles(decl).length ? { secret_files: secretFiles(decl) } : {}),
       ...(data.length ? { external_data_args: data } : {}),
       recipe_file: { path: recipePath(ctx.keep, recipe.sha256), sha256: recipe.sha256 },
       cook: {
@@ -486,11 +632,11 @@ export function nameBuild(ctx: Context, body: Map<string, PyValue>): { request_i
   }
 }
 
-interface EngineCall { status: number; core: PyDict; receipt: PyDict; activationFailure?: ActivationFailed; }
+interface EngineCall { status: number; core: PyDict; receipt: PyDict; activationFailure?: ActivationFailed; secretFileRefusal?: string; }
 
 function callEngine(ctx: Context, command: 'plan' | 'apply', body: Map<string, PyValue>, options: Pick<EngineOptions, 'start_inactive' | 'restore_inactive' | 'check_activation'> & { preparationOnly?: boolean; secrets?: Map<string, string>; run?: Run; adapterBuild?: string; health?: RunPermit['health'];
     gate?: (verb: string, invoke: () => void) => void; log?: (line: Record<string, unknown>) => void } = {}): EngineCall {
-  let activationFailure: ActivationFailed | undefined;
+  let activationFailure: ActivationFailed | undefined, secretFileRefusal: string | undefined;
   const request = dict({ contract: 'connectome.kitchen/v1', command, request: body });
   const adapter = ctx.adapter ?? [process.execPath, CLI_PATH] as const;
   const guard = item(body, 'systemctl') as string[];
@@ -511,11 +657,14 @@ function callEngine(ctx: Context, command: 'plan' | 'apply', body: Map<string, P
     // The engine's own words for a refusal go to the account's private log only; the receipt keeps the closed code.
     refused: error => {
       if (error instanceof ActivationFailed) activationFailure = error;
+      // A fixed, value-free message the operator needs to act on (a kept or replaced connector secret file).
+      if (error instanceof SecretFileRefused) secretFileRefusal = error.message;
       options.log?.({ engine_refused: error.code ?? null, reason: error.message });
     },
     unexpected: error => { options.log?.({ engine_unexpected: String((error as Error)?.message ?? error) }); },
   });
-  return { status, core: receipt.get('core') as PyDict, receipt, ...(activationFailure ? { activationFailure } : {}) };
+  return { status, core: receipt.get('core') as PyDict, receipt, ...(activationFailure ? { activationFailure } : {}),
+    ...(secretFileRefusal ? { secretFileRefusal } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -585,19 +734,43 @@ function ensureSecretsFile(ctx: Context): 'created' | 'present' {
 }
 
 const secretsFile = (ctx: Context): SecretFile =>
-  readKitchenSecrets(ctx.decl.paths.secrets_file, ctx.uid, ctx.decl.agent.secrets ?? [], ctx.scrubber);
+  readKitchenSecrets(ctx.decl.paths.secrets_file, ctx.uid, secretNames(ctx.decl), ctx.scrubber, fileSecretNames(ctx.decl), secretValueRules(ctx.decl));
 
 function secretsCheck(file: SecretFile): Check & { values: SecretFile['values'] } {
   return { name: 'secrets_file', ok: file.values !== 'invalid', values: file.values,
     detail: file.values === 'invalid' ? file.reason : file.values };
 }
 
-function environmentCheck(ctx: Context, build: string): Check {
+/** The engine's own path for a secret file: `<root>/state/secret-files/<env>` (deploy.ts `_secret_file_path`). */
+const secretFilePath = (decl: Declaration, env: string): string => path.join(decl.paths.root, 'state', 'secret-files', env);
+
+/**
+ * The installed environment holds exactly the declared names, each file-bound name exactly the engine's path for its
+ * file; and each such file is there as the engine leaves it: a regular, single-link, agent-owned 0600 file in an
+ * agent-owned 0700 directory. Nothing is read from a secret file, and no diagnostic names a value.
+ */
+function environmentCheck(ctx: Context, build: string): Check[] {
+  const files = secretFiles(ctx.decl);
   let ok = false;
   try {
-    ok = readSecretEnvironment(path.join(build, 'secrets.env'), ctx.uid, ctx.decl.agent.secrets ?? [], ctx.scrubber) !== null;
+    ok = readSecretEnvironment(path.join(build, 'secrets.env'), ctx.uid, directSecretNames(ctx.decl), ctx.scrubber,
+      new Map(files.map(file => [file.env, secretFilePath(ctx.decl, file.env)])), secretValueRules(ctx.decl)) !== null;
   } catch { /* a fixed, value-free diagnostic below */ }
-  return { name: 'secrets.env', ok, detail: ok ? 'environment names match' : 'unusable installed environment file' };
+  const checks: Check[] = [{ name: 'secrets.env', ok, detail: ok ? 'environment names match' : 'unusable installed environment file' }];
+  if (files.length) {
+    let private_ = false;
+    try {
+      const directory = fs.lstatSync(path.dirname(secretFilePath(ctx.decl, files[0]!.env)));
+      private_ = directory.isDirectory() && directory.uid === ctx.uid && (directory.mode & 0o7777) === 0o700 &&
+        files.every(({ env }) => {
+          const info = fs.lstatSync(secretFilePath(ctx.decl, env));
+          return info.isFile() && info.nlink === 1 && info.uid === ctx.uid && (info.mode & 0o7777) === 0o600;
+        });
+    } catch { /* missing: red below */ }
+    checks.push({ name: 'secret_files', ok: private_, detail: private_ ? 'each connector secret file is private to the agent'
+      : 'a connector secret file is missing or not a private agent-owned file' });
+  }
+  return checks;
 }
 
 function preparePreflight(ctx: Context): ReturnType<typeof statePreflight> {
@@ -905,7 +1078,7 @@ export async function plan(ctx: Context, previewStore?: string): Promise<Outcome
   if (checks.some(check => !check.ok && check.name.startsWith('template.')))
     return { core: { ...core, error_code: 'E_CHECK', msg: 'a template check is red' }, status: 3 };
   if (named.request_id === null) return { core: { ...core, error_code: 'E_ENGINE', msg: 'the engine refuses this request', engine_error_code: named.error_code ?? null }, status: 1 };
-  if (called !== null && called.status !== 0) return { core: { ...core, error_code: 'E_ENGINE', msg: 'the engine refused the plan', engine_error_code: engine['error_code'] ?? null }, status: 1 };
+  if (called !== null && called.status !== 0) return { core: { ...core, error_code: 'E_ENGINE', msg: called.secretFileRefusal ?? 'the engine refused the plan', engine_error_code: engine['error_code'] ?? null }, status: 1 };
   if (offlineRefused(ctx, named.request_id))
     return { core: { ...core, would_prepare: 'refuse (E_OFFLINE)', error_code: 'E_OFFLINE', msg: 'build.network is none, and this build exists without a record of being made offline: prepare would refuse' }, status: 1 };
   return { core, status: 0 };
@@ -947,6 +1120,42 @@ function layOutCook(ctx: Context, log: (line: Record<string, unknown>) => void =
   if (recovery.recovered) ctx.changes.push('removed ' + recovery.recovered + ' temporary cook checkout(s) of an interrupted prepare');
   ctx.changes.push('cook checkout ' + target);
   return { path: target, created: true, commit: decl.pins.cook.commit, recovered_temporary: recovery.recovered, uncertain_temporary_left: recovery.uncertain };
+}
+
+const CHILD_TREE_REFUSAL = 'the recipe names fleet child recipes (modules.fleet.children), which Cook walks and Kitchen does not: '
+  + 'Kitchen declares no runtime-only agent secret to Cook for such a recipe tree, and the lock Cook made omits one; '
+  + 'connector_secrets with runtime-only agent secrets is unsupported with child recipes unless a walked recipe declares each name';
+
+const LOCK_READ_LIMIT = 4 * 1024 * 1024;
+/**
+ * Whether the lock file positively lacks one of `names` in its `credentials` and `requirements[].envName`, as read_lock
+ * checks them (src/lock.ts, 'lock omits a declared required secret'). False whenever that is not established: no names,
+ * an unreadable, unsafe, oversized or malformed lock. Names only; no value is read out of the lock.
+ */
+function lockOmitsAny(file: string, uid: number, names: readonly string[]): boolean {
+  if (names.length === 0) return false;
+  let lock: Json;
+  try {
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    try {
+      const info = fs.fstatSync(fd);
+      if (!info.isFile() || info.uid !== uid || info.nlink !== 1 || info.size > LOCK_READ_LIMIT) return false;
+      const bytes = Buffer.alloc(info.size);
+      for (let at = 0; at < bytes.length;) {
+        const n = fs.readSync(fd, bytes, at, bytes.length - at, null);
+        if (n === 0) return false;
+        at += n;
+      }
+      lock = parseJson(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    } finally { fs.closeSync(fd); }
+  } catch { return false; }
+  if (!isObj(lock) || !Array.isArray(lock.credentials) || !Array.isArray(lock.requirements)) return false;
+  const declared = new Set<Json>(lock.credentials.filter(name => typeof name === 'string'));
+  for (const requirement of lock.requirements) {
+    if (!isObj(requirement) || typeof requirement.envName !== 'string') return false;
+    declared.add(requirement.envName);
+  }
+  return names.some(name => !declared.has(name));
 }
 
 /** Prepare all state first, then ensure the secrets file and ask the engine to build without activating. */
@@ -1034,7 +1243,13 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
       ...cliSkipReceipt(ctx),
       state: staged.resources,
       checks: [...staged.checks, ...external], secrets_file: { ...secret, setup: secrets }, cook, network: networkOf(ctx, requestId), linger };
-    if (applied.status !== 0) return { core: { ...core, error_code: 'E_ENGINE', msg: 'the engine refused or failed in prepare', engine_error_code: (engine.apply as Record<string, unknown>)['error_code'] ?? null }, status: 1 };
+    const engineCode = (engine.apply as Record<string, unknown>)['error_code'] ?? null;
+    // Cook's lock is refused, and the lock Cook made in this prepare itself lacks a name Kitchen left for the child
+    // recipes to declare (checkRecipe): say so. Any other lock refusal (provenance, schema, ...) is the engine's, below.
+    if (applied.status !== 0 && engineCode === 'E_LOCK_INVALID' && observed.adapter > 0
+      && lockOmitsAny(path.join(buildPath, 'connectome.lock'), ctx.uid, recipe.childTreeUndeclared))
+      return { core: { ...core, error_code: 'E_RECIPE', msg: CHILD_TREE_REFUSAL, engine_error_code: engineCode }, status: 1 };
+    if (applied.status !== 0) return { core: { ...core, error_code: 'E_ENGINE', msg: 'the engine refused or failed in prepare', engine_error_code: engineCode }, status: 1 };
     if (cacheHitRefused) return { core: { ...core, error_code: 'E_OFFLINE', msg: 'build.network is none, and the engine found this build already made, without a record of being made offline: it is not an offline build' }, status: 1 };
     const cli = cliChecks(decl, clis, ctx.uid);
     if (cli.some(check => !check.ok)) return { core: { ...core, checks: [...core.checks, ...cli], error_code: 'E_CHECK',
@@ -1105,9 +1320,44 @@ function externalChecks(ctx: Context, recipe: RecipeFacts | null): Check[] {
 }
 
 /** Generic checks that can change after prepare and need no build. */
+const HOST_SERVERS_LIMIT = 1 << 20;
+/**
+ * With connector secrets, each recipe server's routing must be the recipe's. The Host takes a server whose id its
+ * working directory's mcpl-servers.json also defines from that file, and lets the recipe override only some fields, not
+ * `env`, and not an `inheritEnv` the recipe leaves out (connectome-host 0d316aaa src/index.ts:493-497 and
+ * src/mcpl-config.ts:78-188). The working directory is the data directory (the unit's and the launcher's). Red when the
+ * file defines any recipe server, or cannot be read as strict JSON; nothing of the file is shown.
+ */
+function hostServersFileCheck(decl: Declaration, uid: number): Check[] {
+  if (!Object.keys(decl.connector_secrets ?? {}).length) return [];
+  const servers = [...Object.keys(decl.externals ?? {}),
+    ...Object.entries(decl.connector_secrets ?? {}).filter(([, entry]) => entry.token !== undefined).map(([name]) => name)];
+  const file = path.join(decl.paths.data_dir, 'mcpl-servers.json');
+  const red = (detail: string): Check[] => [{ name: 'host.mcpl_servers', ok: false, detail }];
+  let bytes: Buffer;
+  try {
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK | fs.constants.O_NOCTTY);
+    try {
+      const info = fs.fstatSync(fd);
+      if (!info.isFile() || info.uid !== uid || info.size > HOST_SERVERS_LIMIT) return red('the Host server file is not a plain agent-owned file');
+      bytes = fs.readFileSync(fd);
+    } finally { fs.closeSync(fd); }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [{ name: 'host.mcpl_servers', ok: true, detail: 'no Host server file in the data directory' }];
+    return red('the Host server file is not a plain agent-owned file');
+  }
+  let defined: unknown;
+  try { defined = (JSON.parse(bytes.toString('utf8')) as { mcplServers?: unknown } | null)?.mcplServers; }
+  catch { return red('the Host server file is not strict JSON, so it may define a recipe server'); }
+  const overrides = defined !== null && typeof defined === 'object' && servers.some(server => Object.hasOwn(defined as object, server));
+  return overrides ? red('the Host server file defines a recipe server, which would replace its connector secret routing')
+    : [{ name: 'host.mcpl_servers', ok: true, detail: 'the Host server file defines no recipe server' }];
+}
+
 function localChecks(ctx: Context, recipe: RecipeFacts | null, secret: SecretFile): Check[] {
   const { decl } = ctx;
   const checks = stateChecks(decl, ctx.uid, ctx.host ?? realHost);
+  checks.push(...hostServersFileCheck(decl, ctx.uid));
   checks.push(secretsCheck(secret));
   checks.push(...externalChecks(ctx, recipe));
   return checks;
@@ -1132,7 +1382,7 @@ export function matchingCliRelease(ctx: Context, deployed: Deployed | null): Dep
 /** Every check `verify` makes, read-only. `start` runs the same under the kitchen lock before it activates anything. */
 async function verification(ctx: Context, source?: ValidSecretFile, log?: ReturnType<typeof privateLog>): Promise<Verified> {
   const { decl } = ctx;
-  const names = decl.agent.secrets ?? [];
+  const names = secretNames(decl);
   const secret: SecretFile = source === undefined ? secretsFile(ctx)
     : source.map.size === names.length && names.every(name => source.map.has(name)) ? source : { values: 'invalid', reason: 'names' };
   const checks: Check[] = [];
@@ -1181,7 +1431,7 @@ async function verification(ctx: Context, source?: ValidSecretFile, log?: Return
       buildDir = String(p['build_dir']); requestId = path.basename(buildDir);
       prepared = p['changed'] === false && fs.existsSync(path.join(buildDir, '.prepared'));
     }
-    checks.push({ name: 'engine.prepared', ok: prepared, detail: prepared ? 'build ' + requestId + ' is prepared; plan has nothing to make' : called.status === 0 ? 'the build is not prepared: run prepare' : 'the engine refused the plan' });
+    checks.push({ name: 'engine.prepared', ok: prepared, detail: prepared ? 'build ' + requestId + ' is prepared; plan has nothing to make' : called.status === 0 ? 'the build is not prepared: run prepare' : called.secretFileRefusal ?? 'the engine refused the plan' });
     if (prepared && requestId !== null) {
       const named = nameBuild(ctx, body);
       let bound = false;
@@ -1251,7 +1501,7 @@ export function verifyLocal(locator: string, host: Host = realHost, scrubber = n
   }
   const plugin = decl.plugin ? readReleasePlugin(release, uid) : null;
   const secret = secretsFile(ctx);
-  checks.push(...cliChecks(decl, policy.agent_clis ?? {}, uid), environmentCheck(ctx, current), ...localChecks(ctx, recipe, secret), ...checkPlugin(ctx, plugin, recipe, 'local'));
+  checks.push(...cliChecks(decl, policy.agent_clis ?? {}, uid), ...environmentCheck(ctx, current), ...localChecks(ctx, recipe, secret), ...checkPlugin(ctx, plugin, recipe, 'local'));
   const ok = checks.every(check => check.ok);
   const core = { ...(policy.agent_clis && { agent_clis: policy.agent_clis }), externals: externalsReceipt(ctx, checks), profile: policy.profile, binding: chosenBinding(decl.agent), ...gitUsage(decl),
     template: policy.template === null ? null : observationView(keep, policy.template, uid), secrets_file: secretsCheck(secret), changed: false, ok, local_only: true,
@@ -1316,11 +1566,11 @@ export interface UpdateActivation { state: 'not_started' | 'uncertain' | 'active
 
 /** Binds the values once, then verifies and activates the prepared release under the kitchen lock. */
 export async function start(ctx: Context, descriptor?: ReadonlyMap<string, unknown>, update?: UpdateActivation): Promise<Outcome> {
-  if (!occupied(ctx.keep) && !occupied(ctx.decl.paths.secrets_file) && descriptor === undefined && !ctx.decl.agent.secrets?.length)
+  if (!occupied(ctx.keep) && !occupied(ctx.decl.paths.secrets_file) && descriptor === undefined && !secretNames(ctx.decl).length)
     throw new KitchenError('E_NOT_PREPARED', 'nothing is prepared under the root: run prepare first');
   const source = secretsFile(ctx);
   let delivery: ValidSecretFile;
-  try { delivery = activationSecrets(source, descriptor, ctx.decl.agent.secrets ?? [], ctx.scrubber); }
+  try { delivery = activationSecrets(source, descriptor, secretNames(ctx.decl), ctx.scrubber, fileSecretNames(ctx.decl), secretValueRules(ctx.decl)); }
   catch (error) {
     if (!(error instanceof KitchenError)) throw error;
     throw new KitchenError(error.code, error.detail, { secrets_file: secretsCheck(source) });
@@ -1621,7 +1871,7 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
     const code = envRefused ? 'E_ENVIRONMENT_FILE' : gate !== null || (unchanged && stopped) ? 'E_UNIT' : 'E_ENGINE';
     const msg = gate !== null ? 'service-manager gate refused: ' + gate +
       (serviceStart === undefined ? '; the unit was not started (no Host turn)' : '') : envRefused ? 'unusable existing unit environment file'
-      : policyRefusal ?? 'the engine refused or failed in activate';
+      : policyRefusal ?? applied.secretFileRefusal ?? 'the engine refused or failed in activate';
     return { core: { ...core, error_code: code, msg: msg + back, engine_error_code: engine['error_code'] ?? null }, status: 1 };
   }
   if (!success?.confirmed)
@@ -1766,7 +2016,7 @@ async function readbackLocked(caller: Caller): Promise<Outcome> {
     ? 'current names a prepared build bound to this release policy' : 'no valid deployed release binding' });
   let lock: Obj | null = null;
   if (deployed) {
-    checks.push(environmentCheck(ctx, deployed.build), ...cliChecks(decl, deployed.policy.agent_clis ?? {}, uid));
+    checks.push(...environmentCheck(ctx, deployed.build), ...cliChecks(decl, deployed.policy.agent_clis ?? {}, uid));
     try {
       const recorded = readLock(deployed.build, uid);
       if (canonicalJson(recorded.agent_clis ?? null) === canonicalJson(deployed.policy.agent_clis ?? null)) lock = recorded;

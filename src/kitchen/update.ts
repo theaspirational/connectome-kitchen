@@ -4,7 +4,7 @@ import path from 'node:path';
 import { realHost } from '../io/host.js';
 import { cliChecks, codexHome, systemCli, type CliFacts, type CliSystemSkips } from './agent-cli.js';
 import { frozenPins, resolveLatest, trackingNames } from './cli-pins.js';
-import { AmbiguousBinding, CLI_NAMES, chosenBinding, implicitBinding, matchesModel, modelBindings, offersCodexLogin, readTemplateDeclaration, resolveDeclarations, selectAgent, validateInstanceDeclaration, type Declaration, type TemplateReference } from './decl.js';
+import { AmbiguousBinding, CLI_NAMES, chosenBinding, fileSecretNames, secretValueRules, implicitBinding, matchesModel, modelBindings, offersCodexLogin, readTemplateDeclaration, resolveDeclarations, secretNames, selectAgent, validateInstanceDeclaration, type Declaration, type TemplateReference } from './decl.js';
 import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclarationDirectory, type DeclarationSnapshot } from './decl-edit.js';
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
@@ -145,7 +145,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
       throw new KitchenError('E_DECL', 'update requires the template source of the deployed release');
     // Register file-based values before any numbered fetch receipt. Each lifecycle
     // step still checks the file normally, and start binds the activation map itself.
-    readKitchenSecrets(deployed.decl.paths.secrets_file, uid, deployed.decl.agent.secrets ?? [], caller.scrubber);
+    readKitchenSecrets(deployed.decl.paths.secrets_file, uid, secretNames(deployed.decl), caller.scrubber, fileSecretNames(deployed.decl));
     done({ status: 0, core: { request_id: deployed.id } });
 
     step = 'fetch';
@@ -474,7 +474,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
       enter('credentials');
       ctx.bindingSwitch!.recheck();
       const file = declaration.paths.secrets_file;
-      const names = declaration.agent.secrets ?? [];
+      const names = secretNames(declaration), multiline = fileSecretNames(declaration), rules = secretValueRules(declaration);
       const ui = options.ui;
       if (file === original.file) throw new KitchenError('E_DECL', 'the secrets file cannot name the declaration');
       requireAncestors(file, uid, caller.host ?? realHost);
@@ -486,7 +486,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
         if (login.method === 'api-key') throw new Error('unavailable login choice');
         choice = login;
       }
-      const creds = await collectSecrets(file, uid, names, { ...(ui && { ui }), scrubber: caller.scrubber,
+      const creds = await collectSecrets(file, uid, names, { ...(ui && { ui }), scrubber: caller.scrubber, multiline, rules,
         ...(options.descriptor && { descriptor: options.descriptor }) }, true);
       if (!('content' in creds)) throw new Error('binding switch must collect fresh credentials');
       if (caller.scrubber.unsafe(bytes.toString('utf8')))
@@ -495,7 +495,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
       ctx.bindingSwitch!.recheck();
       safeDirectory(path.dirname(file), uid, true);
       if (occupied(file)) {
-        if (readKitchenSecrets(file, uid, names, caller.scrubber).values === 'invalid')
+        if (readKitchenSecrets(file, uid, names, caller.scrubber, multiline, rules).values === 'invalid')
           throw new KitchenError('E_SECRETS', 'the target binding credential file is not a usable private file; relocate it before retrying');
         replaceDeclaration(snapshotDeclaration(file), Buffer.from(creds.content), layer.tools.python3);
       } else if (!publishNewFile(file, creds.content, '.kitchen-secrets-')) {

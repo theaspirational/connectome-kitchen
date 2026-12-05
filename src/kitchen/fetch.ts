@@ -38,7 +38,7 @@ interface FetchOptions {
   /** Update preflight only. Writes no live store, provenance, or deployment metadata. */
   preview?: { store: string; transitionOnly: boolean };
 }
-interface Item { pin: Pin; inputs: Set<string>; limit: number; recipe: boolean; source?: Source; }
+interface Item { pin: Pin; inputs: Set<string>; limit: number; recipe: boolean; source?: Source; decl?: Declaration; }
 interface Identity { dev: bigint; ino: bigint; }
 type Stats = fs.BigIntStats;
 const hex = /^[0-9a-f]{64}$/u, name = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
@@ -208,7 +208,7 @@ function verifyFd(fd: number, item: Item, role: boolean): void {
   // and its parser sees exactly the bytes just hashed, without opening the path again.
   const recipe = role && item.recipe ? readBoundedFd(fd, RECIPE_LIMIT) : null;
   if ((recipe ? sha256(recipe) : digestFd(fd, item.limit)) !== item.pin.sha256) throw digestError(item);
-  if (recipe) validatePinnedRecipe(recipe);
+  if (recipe) validatePinnedRecipe(recipe, item.decl);
 }
 function checkObject(store: string, item: Item, uid: number, role: boolean): boolean {
   let fd: number;
@@ -317,7 +317,7 @@ export async function fetchInputs(caller: Caller, facts: FetchFacts, reserveRece
     for (const pin of pins) {
       let source: Source | undefined;
       const limit = pin.key === 'extends' ? TEMPLATE_LIMIT : pin.key === 'agent.recipe' ? RECIPE_LIMIT : pin.key.startsWith('agent_clis.') ? CLI_ARCHIVE_LIMIT : INPUT_LIMIT;
-      const item: Item = { pin, inputs: new Set([pin.input]), limit, recipe: pin.key === 'agent.recipe' };
+      const item: Item = { pin, inputs: new Set([pin.input]), limit, recipe: pin.key === 'agent.recipe', ...(pin.key === 'agent.recipe' && { decl }) };
       if (pin.key === 'extends') source = { bytes: manifest! };
       else if (pin.url) source = { url: pin.url };
       else if (git) {
@@ -335,6 +335,7 @@ export async function fetchInputs(caller: Caller, facts: FetchFacts, reserveRece
         prior.inputs.add(pin.input);
         prior.limit = Math.min(prior.limit, limit);
         prior.recipe ||= item.recipe;
+        if (item.decl) prior.decl = item.decl;
         if (source && !prior.source) prior.source = source;
       } else items.set(file, { ...item, ...(source ? { source } : {}) });
     }

@@ -74,6 +74,8 @@ export function remove(caller: Caller): Outcome {
   };
   const retained = {
     builds: path.join(paths.root, 'builds'), engine_state: path.join(paths.root, 'state'),
+    // Connector secret files are kept (never deleted without proof they are the engine's); the next start refuses them.
+    secret_files: path.join(paths.root, 'state', 'secret-files'),
     data_dir: paths.data_dir, state: paths.state,
     resources: 'extends' in layer ? [] : stateTargets(layer).filter(target => target.kind !== 'data_dir').map(target => target.path),
     secrets_file: paths.secrets_file, store: layer.inputs.dir,

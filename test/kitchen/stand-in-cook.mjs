@@ -88,10 +88,45 @@ fs.writeFileSync(path.join(build, 'run.sh'), '#!/bin/sh\n# stand-in launcher: on
 fs.chmodSync(path.join(build, 'run.sh'), 0o755);
 fs.writeFileSync(path.join(build, unit), '[Unit]\nDescription=Connectome agent (stand-in cook)\n[Service]\nType=simple\nWorkingDirectory=' + layout.state +
   '\nExecStart=' + path.join(build, 'run.sh') + '\nRestart=on-failure\n[Install]\nWantedBy=default.target\n');
-// Match the pinned cook's Anthropic name inventory (prompts.ts and lockfile.ts).
-// Extra fixture slots are fixed in the stand-in, never inferred from the engine request.
-const providerNames = recipeJson.agent.provider === 'anthropic' ? ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'] : recipeJson.agent.provider === 'openai-responses' ? ['OPENAI_API_KEY'] : [];
-const names = [...new Set([...providerNames, ...(/* fixture extra slot names */ [])])];
+// The pinned cook's name inventory (33ca463 src/lockfile.ts:163-174 `credentialNames`), from the walked recipes alone and
+// never from the engine request. The walk (src/walker.ts:49-87): the parent, then each local `modules.fleet.children[]
+// .recipe` (relative to the recipe naming it), depth-first, each path once. Over all walks: every `${NAME}` /
+// `${NAME:-default}` in a string leaf (src/env-collector.ts:34, :90ff), the Anthropic pair unless the tree is
+// Codex-only (src/prompts.ts:28-42 `requiresAnthropicCredential`, :97-107), and each `requirements` entry's `exposeAs`,
+// else its key as an env name, merged by key with the first declaration's exposeAs winning (src/requirements.ts:76-103).
+// This double is a name inventory only: it keeps the first entry per key and records name/origin rows; it neither merges
+// nor enforces `required` (Cook's :45-47). Requirements are recorded name-only; with no value in the env file or
+// the (clean) environment and --no-prompts, their origin is `unresolved` (:102-120).
+const walks = [], visited = new Set();
+const visit = (loc, recipe) => {
+  if (visited.has(loc)) return;
+  visited.add(loc);
+  walks.push(recipe ??= JSON.parse(fs.readFileSync(loc, 'utf8')));
+  const fleet = recipe.modules?.fleet;
+  for (const child of (fleet && typeof fleet === 'object' ? fleet.children ?? [] : [])) visit(path.resolve(path.dirname(loc), child.recipe));
+};
+visit(path.resolve(recipePath), recipeJson);
+const referenced = new Set();
+const leaves = value => {
+  if (typeof value === 'string') for (const match of value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/gu)) referenced.add(match[1]);
+  else if (Array.isArray(value)) value.forEach(leaves);
+  else if (value && typeof value === 'object') Object.values(value).forEach(leaves);
+};
+walks.forEach(leaves);
+const merged = new Map();
+for (const walk of walks) for (const [name, req] of Object.entries(walk.requirements ?? {})) if (!merged.has(name)) merged.set(name, req);
+const requirements = [...merged].map(([name, req]) => {
+  const envName = req.exposeAs ?? name.replace(/[^A-Za-z0-9]+/gu, '_').replace(/^_+|_+$/gu, '').toUpperCase();
+  return { name, envName, origin: process.env[envName] ? 'process-env' : 'unresolved' };
+});
+const anthropic = walks.some(walk => {
+  const fleet = walk.modules?.fleet, children = fleet?.children ?? [];
+  return walk.agent?.provider !== 'openai-codex' || (!!fleet && (fleet === true
+    || (children.length === 0 && fleet.allowedRecipes === undefined)
+    || (fleet.allowedRecipes ?? []).some(entry => entry.includes('*') || !children.some(child => child.recipe === entry))));
+});
+const providerNames = anthropic ? ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'] : [];
+const names = [...new Set([...providerNames, ...referenced, ...requirements.map(r => r.envName)])].sort();
 const healthTool = path.resolve(build, '../../../../../../..', 'tools', 'health');
 const outputs = [{ path: 'run.sh', mode: 0o755, sha256: sha256(fs.readFileSync(path.join(build, 'run.sh'))) }];
 if (lockedExternal.some(({ name }) => recipeJson.mcpServers[name].args?.[0] === 'serve')) {
@@ -110,7 +145,7 @@ const lock = {
   build: { id: sha256(recipeBytes), dir: build },
   connectomeHost: { url: options['--ch-repo'][0], ref: options['--ch-ref'][0], commit: options['--ch-ref'][0] },
   components: [], localExtensions: [],
-  requirements: [], credentials: names,
+  requirements, credentials: names,
   outputs,
   launch: { kind: 'script', script: 'run.sh', userUnit: unit }, layout, state: { path: layout.state },
   ...(dependencies.length ? { hostDependencies: dependencies } : {}),

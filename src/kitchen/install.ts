@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { realHost } from '../io/host.js';
-import { SECRET_LIMIT } from '../io/secret-environment.js';
-import { chosenBinding, implicitBinding, modelBindings, offersCodexLogin, resolveDeclarations, TOOL_DEFAULTS, validateAgentName, validateInstanceDeclaration, validateTemplateReference,
+import { SECRET_LIMIT, type ValueRules } from '../io/secret-environment.js';
+import { chosenBinding, fileSecretNames, implicitBinding, secretValueRules, modelBindings, offersCodexLogin, resolveDeclarations, secretNames, TOOL_DEFAULTS, validateAgentName, validateInstanceDeclaration, validateTemplateReference,
   type CliPins, type InstallPrompt, type TemplateDeclaration } from './decl.js';
 import { resolveLatest, trackingNames } from './cli-pins.js';
 import { authFile, type CliFacts, type CliSystemSkips } from './agent-cli.js';
@@ -180,20 +180,20 @@ export function safeDirectory(directory: string, uid: number, privateMode: boole
 
 type SecretPublication = { content: string } | { existing: true };
 export async function collectSecrets(file: string, uid: number, names: readonly string[],
-  options: Pick<InstallOptions, 'descriptor' | 'scrubber'> & { ui?: KitchenUI }, fresh = false): Promise<SecretPublication> {
-  const { ui, descriptor, scrubber } = options;
+  options: Pick<InstallOptions, 'descriptor' | 'scrubber'> & { ui?: KitchenUI; multiline?: readonly string[]; rules?: ValueRules }, fresh = false): Promise<SecretPublication> {
+  const { ui, descriptor, scrubber, multiline = [], rules = new Map() } = options;
   const questions = ui?.interview;
   if (!fresh && occupied(file)) {
-    const existing = readKitchenSecrets(file, uid, names, scrubber);
+    const existing = readKitchenSecrets(file, uid, names, scrubber, multiline, rules);
     if (!descriptor && existing.values === 'descriptor_required' && ui?.inputUnavailable)
       throw terminalInputUnavailable('--secrets-fd');
     if (!descriptor && existing.values === 'descriptor_required' && questions)
       throw new KitchenError('E_SECRETS', 'the existing file is a descriptor placeholder; supply --secrets-fd, or remove the empty file to use hidden entry');
-    activationSecrets(existing, descriptor, names, scrubber);
+    activationSecrets(existing, descriptor, names, scrubber, multiline, rules);
     return { existing: true };
   }
   if (descriptor) {
-    activationSecrets({ values: names.length ? 'descriptor_required' : 'none', map: new Map() }, descriptor, names, scrubber);
+    activationSecrets({ values: names.length ? 'descriptor_required' : 'none', map: new Map() }, descriptor, names, scrubber, multiline, rules);
     return { content: '{}\n' };
   }
   if (!names.length) return { content: '{}\n' };
@@ -204,7 +204,7 @@ export async function collectSecrets(file: string, uid: number, names: readonly 
     for (;;) {
       const value = await questions.password('Secret ' + name);
       try {
-        activationSecrets({ values: 'descriptor_required', map: new Map() }, new Map([[name, value]]), [name], scrubber);
+        activationSecrets({ values: 'descriptor_required', map: new Map() }, new Map([[name, value]]), [name], scrubber, [], rules);
         values.set(name, value);
         break;
       } catch (error) {
@@ -384,7 +384,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     const secretPath = declaration.paths.secrets_file;
     requireAncestors(secretPath, uid, realHost);
     if (secretPath === snapshot.file) throw new KitchenError('E_DECL', 'the secrets file cannot name the declaration');
-    const secrets = await collectSecrets(secretPath, uid, declaration.agent.secrets ?? [], options);
+    const secrets = await collectSecrets(secretPath, uid, secretNames(declaration), { ...options, multiline: fileSecretNames(declaration), rules: secretValueRules(declaration) });
     questions?.close();
     if (scrubber.unsafe(bytes.toString('utf8'))) throw new KitchenError('E_DECL', 'the candidate declaration cannot be written safely');
 

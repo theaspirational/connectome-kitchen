@@ -47,6 +47,10 @@ import * as subprocess from './pylike/subprocess.js';
 import { splitlines, strip } from './pylike/text.js';
 import { contains, space } from './pylike/unicode.js';
 
+/** Kitchen's record of the secret files the engine wrote (`_secret_identities`): its schema, and a bound on its size. */
+const SECRET_IDENTITY_SCHEMA = 'connectome.secret-file-identities/v1';
+const SECRET_IDENTITY_LIMIT = 64 << 10;
+
 export { canonical };
 
 const sha256 = (content: Uint8Array | string): string => createHash('sha256').update(content).digest('hex');
@@ -68,6 +72,20 @@ export interface PublicError extends Diagnostic { unit?: string; scope?: string;
 export class DeployError extends SafeError {
   override get pyName(): string { return 'DeployError'; }
   override public(): PublicError { return super.public(); }
+}
+
+/**
+ * Kitchen only: a file under `secret-files/` that the engine cannot prove it wrote, refused and left as it is. `kept`:
+ * no deployed release names it and this activation did not write it (a file `remove` kept, a crash's leftover, or an
+ * operator's); `changed`: the deployed release names it, but it is not the file the engine recorded. The message is
+ * fixed and value-free; Kitchen shows it.
+ */
+export class SecretFileRefused extends DeployError {
+  constructor(readonly kind: 'kept' | 'changed') {
+    super(kind === 'kept'
+      ? 'connector secret files are present that no deployed release proves the engine wrote (remove keeps them); inspect and delete them under the state directory\'s secret-files, then start again; not repaired'
+      : 'a connector secret file of the deployed release is not the one the engine wrote; inspect and delete it, then start again; not repaired');
+  }
 }
 
 /** Closed tool identity and numeric status only; never command output. deploy.py:35-45 */
@@ -1241,8 +1259,63 @@ export class Deployment {
     const old = previous ? iterate(dictGet(this._config(previous), 'secret_files', [])) : [];
     const before = old.map(record => subscript(record, 'env') as string);
     const after = iterate(dictGet(config, 'secret_files', [])).map(record => subscript(record, 'env') as string);
-    if (!before.length && !after.length) return [new Map(), new Set()];
-    return [this._inspect_secret_files(new Set(before)), new Set([...before, ...after])];
+    // Kitchen: authority over a managed name comes only from the deployed release (`current`, whose build names the
+    // file) and from this activation's own writes (_secret_files_written). Nothing else is evidence: not a retired
+    // build, not the identity record alone (reusable metadata), not the bytes. See _inspect_secret_files.
+    this._secret_files_deployed = new Set(before);
+    const prior = new Set(before);
+    if (!prior.size && !after.length) return [new Map(), new Set()];
+    // As the oracle: only the previous release's names are inspected now; the union is only for the writes that follow.
+    // A file already at a candidate-only name is refused, never read nor overwritten (on Kitchen, as kept, first).
+    return [this._inspect_secret_files(prior), new Set([...prior, ...after])];
+  }
+
+  /** Kitchen: the deployed release's file names, set by _secret_file_snapshot for this activation. */
+  _secret_files_deployed: ReadonlySet<string> = new Set();
+  /** Kitchen: the names this process wrote in this activation, so its own rollback can replace or delete them. */
+  readonly _secret_files_written = new Set<string>();
+
+  /**
+   * Kitchen only: the engine's record of the secret files of the deployed release,
+   * `<state>/secret-files.identity.json` (agent-owned, 0600, beside the files' directory): each name with the device,
+   * inode, change time and size its file had right after the engine wrote it. Names and file identities only: no value,
+   * and no build is read. It is a change detector under the deployed release's authority, not proof of ownership on its
+   * own: a file created in the same clock tick on a reused inode with the same size can match. Retirement deletes it.
+   */
+  _secret_identity_path(): string { return pathlib.joinPath(this.state, 'secret-files.identity.json'); }
+
+  static _secret_file_identity(file: string): string {
+    const info = fs.lstatSync(file, { bigint: true });
+    return [info.dev, info.ino, info.ctimeNs, info.size].map(String).join(':');
+  }
+
+  _secret_identities(): Map<string, string> {
+    const unusable = () => new DeployError('the secret file identity record is unusable; not repaired');
+    let data: unknown;
+    try {
+      const opened = openSecretFile(this._secret_identity_path(), process.geteuid!(), 0o600, SECRET_IDENTITY_LIMIT);
+      if (opened === null) return new Map();
+      data = JSON.parse(opened.bytes.toString('utf8'));
+    } catch { throw unusable(); }
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) throw unusable();
+    const { schema, files, ...rest } = data as Record<string, unknown>;
+    if (schema !== SECRET_IDENTITY_SCHEMA || Object.keys(rest).length || files === null || typeof files !== 'object' || Array.isArray(files)) throw unusable();
+    const result = new Map<string, string>();
+    for (const [name, identity] of Object.entries(files as Record<string, unknown>)) {
+      if (!/^[A-Z_][A-Z0-9_]*$/u.test(name) || typeof identity !== 'string' || !/^\d+:\d+:\d+:\d+$/u.test(identity)) throw unusable();
+      result.set(name, identity);
+    }
+    return result;
+  }
+
+  _write_secret_identities(identities: ReadonlyMap<string, string>): void {
+    const record = this._secret_identity_path();
+    if (!identities.size) {
+      if (pathio.exists(record)) { pathio.unlink(record); syncDirectory(this.state); }
+      return;
+    }
+    const files = Object.fromEntries([...identities].sort(([a], [b]) => compare(a, b)));
+    atomic_write(record, JSON.stringify({ schema: SECRET_IDENTITY_SCHEMA, files }) + '\n', 0o600, true);
   }
 
   /** deploy.py:941-957 */
@@ -1254,9 +1327,19 @@ export class Deployment {
     if (!isDirectory(info) || permissions(info) !== 0o700 || info.uid !== process.geteuid!()) {
       throw new DeployError('secret file directory must be agent-owned mode 0700; not repaired');
     }
+    const identities = this.kitchen_secrets ? this._secret_identities() : null;
     const result = new Map<string, Buffer>();
     for (const name of pathio.listdir(directory)) {
       const path = pathlib.joinPath(directory, name);
+      // Kitchen: a file is the engine's only under the deployed release's authority or this activation's own write,
+      // and only if it is still the file recorded then; checked before anything of it is read. Any other file (one
+      // remove kept, an operator's, a crash's leftover) is refused and left as it is, never adopted or overwritten.
+      if (identities !== null) {
+        if (!this._secret_files_deployed.has(name) && !this._secret_files_written.has(name)) throw new SecretFileRefused('kept');
+        let same = false;
+        try { same = identities.get(name) === Deployment._secret_file_identity(path); } catch { /* not proven */ }
+        if (!same) throw new SecretFileRefused('changed');
+      }
       info = this.host.lstat(path);
       if (!allowed.has(name) || !isRegular(info) || permissions(info) !== 0o600 || info.uid !== process.geteuid!()) {
         throw new DeployError('secret file must be declared, regular and agent-owned mode 0600; not repaired');
@@ -1274,9 +1357,22 @@ export class Deployment {
   _set_secret_files(content: ReadonlyMap<string, Uint8Array>, allowed: ReadonlySet<string>): void {
     const existing = this._inspect_secret_files(allowed);
     const directory = pathlib.joinPath(this.state, 'secret-files');
+    // Kitchen: the identity record follows each change, so this activation's rollback finds every file it wrote proven.
+    const identities = this.kitchen_secrets ? new Map([...this._secret_identities()].filter(([name]) => existing.has(name))) : null;
     if (content.size) make_directory(directory);
-    for (const env of existing.keys()) if (!content.has(env)) pathio.unlink(this._secret_file_path(env));
-    for (const [env, value] of content) atomic_write(this._secret_file_path(env), value);
+    for (const env of existing.keys()) if (!content.has(env)) {
+      pathio.unlink(this._secret_file_path(env));
+      if (identities?.delete(env)) this._write_secret_identities(identities);
+    }
+    for (const [env, value] of content) {
+      atomic_write(this._secret_file_path(env), value);
+      if (identities) {
+        this._secret_files_written.add(env);
+        identities.set(env, Deployment._secret_file_identity(this._secret_file_path(env)));
+        this._write_secret_identities(identities);
+      }
+    }
+    if (identities && !identities.size) this._write_secret_identities(identities);
     if (pathio.exists(directory) && !pathio.listdir(directory).length) pathio.rmdir(directory);
   }
 
@@ -1615,7 +1711,6 @@ export class Deployment {
     if (direct.some(name => given.has(name) && /[\u0000\n\r]/u.test(given.get(name)!))) throw new DeployError('multiline/NUL env secrets are unsupported');
     if (this.check && !pathlib.isFile(pathlib.joinPath(this.build, '.prepared'))) return dict({ changed: true });
     const [lock, units, previous, previous_lock, previous_units, artifacts] = this._activation_plan();
-    const [file_snapshot, file_names] = this._secret_file_snapshot(previous, this.config);
     const secret_files = iterate(dictGet(this.config, 'secret_files', [])) as PyDict[];
     const file_values = new Map<string, Buffer>();
     if (!this.check) {
@@ -1634,7 +1729,9 @@ export class Deployment {
     try {
       const uid = process.geteuid!();
       const policy = this.kitchen_secrets;
-      const opened = policy ? readSecretEnvironment(env_path, uid, environment_names(this.config), policy)
+      // Secret-file names carry the files' paths, not values: checked as paths, never registered as secrets.
+      const opened = policy ? readSecretEnvironment(env_path, uid, direct, policy, new Map(secret_files.map(record =>
+        [item(record, 'env') as string, this._secret_file_path(item(record, 'env') as string)])))
         : openSecretFile(env_path, uid);
       if (policy && previous === this.build && opened === null) throw new Error();
       if (opened) {
@@ -1642,9 +1739,12 @@ export class Deployment {
         same_env = old_env === env && (opened.mode & 0o777) === 0o600;
       }
     } catch { throw new DeployError('unusable existing unit environment file', 'E_ENVIRONMENT_FILE'); }
+    // After the unit environment's own check: both only read, and a file refused here is left as it is.
+    const [file_snapshot, file_names] = this._secret_file_snapshot(previous, this.config);
     if (this.kitchen_secrets && !this.check) {
       try {
-        usableValues(given, this.names, this.kitchen_secrets);
+        // A value the engine writes only to a private file may span lines; a direct one may not (refused above too).
+        usableValues(given, this.names, this.kitchen_secrets, this.names.filter(name => !direct.includes(name)));
         if (Buffer.byteLength(env) > SECRET_LIMIT) throw new Error();
       } catch { throw new DeployError('unusable bound secrets', 'E_SECRETS_MODE'); }
     }

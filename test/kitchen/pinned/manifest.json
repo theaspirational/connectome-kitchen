@@ -1,0 +1,123 @@
+[
+ {
+  "file": "af-transport-child-env.ts",
+  "repo": "agent-framework",
+  "commit": "aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91",
+  "path": "src/mcpl/transport.ts",
+  "lines": [
+   185,
+   242
+  ],
+  "sha256": "66d4384c0f416483d1da1a439b732520887c68a1c561de2a2c7c5d3470efe16b"
+ },
+ {
+  "file": "af-transport-websocket.ts",
+  "repo": "agent-framework",
+  "commit": "aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91",
+  "path": "src/mcpl/transport.ts",
+  "lines": [
+   989,
+   995
+  ],
+  "sha256": "d6807054c26d7dd7af0754fcd6f32c9d97e5b706d5fa29fe4b09c0513956420c"
+ },
+ {
+  "file": "af-protocol-url-scheme.ts",
+  "repo": "agent-framework",
+  "commit": "aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91",
+  "path": "src/mcpl/protocol-family.ts",
+  "lines": [
+   549,
+   558
+  ],
+  "sha256": "07ee5e199ccd04fdca94f9b35a14ed167dd5c39195a239fb0b9e6d5552a4c560"
+ },
+ {
+  "file": "af-protocol-binding.ts",
+  "repo": "agent-framework",
+  "commit": "aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91",
+  "path": "src/mcpl/protocol-family.ts",
+  "lines": [
+   568,
+   605
+  ],
+  "sha256": "42fb7d39e2404952fdfabcf8647b31be090999ed442f9ada42dfef62479b0a00"
+ },
+ {
+  "file": "af-timezone.ts",
+  "repo": "agent-framework",
+  "commit": "aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91",
+  "path": "src/timezone.ts",
+  "lines": [
+   11,
+   29
+  ],
+  "sha256": "e9d5b0dcda387256a1b691c590be6f554b530fc83a3f5afcea4c67b657379198"
+ },
+ {
+  "file": "af-refusal-reactions.ts",
+  "repo": "agent-framework",
+  "commit": "aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91",
+  "path": "src/refusal-reactions.ts",
+  "lines": [
+   22,
+   39
+  ],
+  "sha256": "ff231872beb72fff6275a5df9dd05c670feb92bf84b0656c5711913d8c9ffb9c"
+ },
+ {
+  "file": "af-awareness-emoji.ts",
+  "repo": "agent-framework",
+  "commit": "aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91",
+  "path": "src/recovery/discord-awareness-outbox.ts",
+  "lines": [
+   57,
+   57
+  ],
+  "sha256": "7cc5d89fb92d330c7717afae1a60d906f788afba5f2b7bc529583b42aee017d6"
+ },
+ {
+  "file": "af-framework-derives-baseline.ts",
+  "repo": "agent-framework",
+  "commit": "aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91",
+  "path": "src/framework.ts",
+  "lines": [
+   37324,
+   37326
+  ],
+  "sha256": "edf49f547ea49853d51d93d6a6a859fe3f9e83b7693d7a52196990f783f80abd"
+ },
+ {
+  "file": "af-framework-placed-baseline.ts",
+  "repo": "agent-framework",
+  "commit": "aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91",
+  "path": "src/framework.ts",
+  "lines": [
+   37341,
+   37361
+  ],
+  "sha256": "2c1e3cc6d0713fe3b17f813b8ea859fef39321f4ef2e28494a9fd260d3f75e2e"
+ },
+ {
+  "file": "af-framework-declared-baseline.ts",
+  "repo": "agent-framework",
+  "commit": "aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91",
+  "path": "src/framework.ts",
+  "lines": [
+   37385,
+   37414
+  ],
+  "sha256": "0dfa14be4321adb2ea6f7ba2c865b49f72327f18175a35a54c004e621006a0b8"
+ },
+ {
+  "file": "af-framework-stdio-env-getter.ts",
+  "repo": "agent-framework",
+  "commit": "aa134e75fc19bc8cb3b73cb1ec53465dd9cf5c91",
+  "path": "src/framework.ts",
+  "lines": [
+   36748,
+   36770
+  ],
+  "sha256": "fe1fe37003c32dfbfb6b2293a8321825169c57143a7eef1c735a918fadadbf64"
+ }
+]
