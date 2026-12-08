@@ -154,8 +154,11 @@ export function world({ scratch, node, account, cookRepo = null, chronicle = nul
     .replace('/* fixture connector children */ null', JSON.stringify(connectorOwners && { owners: connectorOwners, watch: connectorWatch,
       model: pathToFileURL(path.join(HERE, 'host-child-env.mjs')).href, out: path.join(tools, 'connector-children.jsonl') }));
   const standIn = fs.readFileSync(path.join(HERE, 'stand-in-cook.mjs'), 'utf8')
-    .replace("'__KITCHEN_MOCK_HOST__'", JSON.stringify(mockHost));
-  write(path.join(source, 'bun'), '#!/bin/sh\n# Stand-in for Bun as cook\'s runtime (kitchen fixture): it builds nothing and fetches nothing.\nnode=\nprev=\n' +
+    .replace("'__KITCHEN_MOCK_HOST__'", JSON.stringify(mockHost))
+    .replace("'__KITCHEN_TOOLS__'", JSON.stringify(tools));
+  // Run as the Host admission CLI (`--admission-only`), it is test/kitchen/admission-stand-in.mjs instead.
+  write(path.join(source, 'bun'), '#!/bin/sh\n# Stand-in for Bun as cook\'s runtime (kitchen fixture): it builds nothing and fetches nothing.\n' +
+    'case " $* " in *" --admission-only "*) exec \'' + node + '\' \'' + path.join(HERE, 'admission-stand-in.mjs') + '\' \'' + tools + '\' "$@" ;; esac\nnode=\nprev=\n' +
     'for arg in "$@"; do [ "$prev" = --node-path ] && node=$arg; prev=$arg; done\nexec "$node" --input-type=module - "$@" <<\'KITCHEN_STAND_IN_COOK\'\n' + standIn + '\nKITCHEN_STAND_IN_COOK\n', 0o755);
   // OKFy is installed on the host outside cook, as the engine runs an external server with private data: a
   // root-maintained interpreter and a root-maintained, non-executable script. The fixture has no OKFy: it pins a
@@ -300,13 +303,13 @@ export function stageTemplate(w, bytes, source = 'example.invalid/team/template'
 
 /** Split the fixture into disjoint layers; the template is a hand-staged JSON document (also valid YAML). */
 export function splitTemplate(w) {
-  const { schema, name, user, home, paths, tools, inputs, git, settings, agreed, agent, ...owned } =
+  const { schema, name, user, home, paths, tools, inputs, git, settings, agreed, launch, agent, ...owned } =
     parseDeclaration(fs.readFileSync(w.decl, 'utf8'));
   const { model, ...fixed } = agent;
   const template = { schema, ...owned, agent: { ...fixed, model: 'template-default' } };
   const bytes = Buffer.from(JSON.stringify(template, null, 2) + '\n');
   const { file, pin } = stageTemplate(w, bytes);
-  const instance = { schema, extends: pin, name, user, home, paths, tools, inputs, git, settings, agreed, agent: { model } };
+  const instance = { schema, extends: pin, name, user, home, paths, tools, inputs, git, settings, agreed, launch, agent: { model } };
   fs.writeFileSync(w.decl, JSON.stringify(instance, null, 2) + '\n');
   return { file, pin, template, bytes, instance };
 }

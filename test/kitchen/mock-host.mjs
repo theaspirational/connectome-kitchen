@@ -47,6 +47,8 @@ const valueDigest = createHash('sha256').update((recipe.agent.provider === 'open
 let expected = fixtureDigest;
 if (fs.existsSync(watch)) {
   fs.appendFileSync(watch, JSON.stringify({ build, valueDigest }) + '\n');
+  // The Host's command-line arguments after the recipe (Cook's unit gives run.sh `--headless`), per start.
+  fs.appendFileSync(path.join(tools, 'host-args'), JSON.stringify({ build, args: process.argv.slice(3) }) + '\n');
   const file = path.join(tools, 'expect-digest');
   if (fs.existsSync(file)) expected = fs.readFileSync(file, 'utf8').trim();
 }

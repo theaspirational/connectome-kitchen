@@ -6,6 +6,7 @@ import { isObj, sha256 } from './recipe.js';
 import type { Check } from './state.js';
 import { DeclSyntaxError, parseJson } from './yaml.js';
 import type { Json } from './yaml.js';
+import { HOST_ADMISSION_CHECKS, type HostAdmissionSchema } from './host-admission.js';
 
 export const PROTOCOL = 'connectome.kitchen-plugin/v1';
 export const PLUGIN_LIMIT = 8 << 20;
@@ -19,7 +20,7 @@ const FIELD = /^[a-z][a-zA-Z0-9_]{0,31}$/u;
 const SCALAR = /^[A-Za-z0-9._:/@+-]{0,128}$/u;
 const reasons = ['unreadable', 'malformed', 'stale', 'wrong_release', 'wrong_resource'] as const;
 type Reason = typeof reasons[number];
-export type Hook = 'check' | 'state' | 'milestone' | 'switch_preflight';
+export type Hook = 'check' | 'state' | 'milestone' | 'switch_preflight' | 'host_admission';
 type Header<H extends Hook> = { protocol: typeof PROTOCOL; hook: H };
 type Agent = Pick<Declaration['agent'], 'provider' | 'model' | 'binding'> & { name: string };
 type Profile = { id: string | null; version: number | null; sha256: string };
@@ -55,7 +56,13 @@ export type SwitchPreflightRequest = Header<'switch_preflight'> & BindingSwitch 
   config: Json;
   paths: CheckFields['paths'];
 };
-export type Request = CheckRequest | StateRequest | MilestoneRequest | SwitchPreflightRequest;
+/**
+ * Which Host admission check the plugin declares for a release (the Host commit is information only:
+ * no pin is required). The core names no strategy: the script (a path inside the Host app) and the closed verdict
+ * schema are the plugin's.
+ */
+export type HostAdmissionRequest = Header<'host_admission'> & { config: Json; host: { commit: string } };
+export type Request = CheckRequest | StateRequest | MilestoneRequest | SwitchPreflightRequest | HostAdmissionRequest;
 export type PluginCheck = { name: string; ok: boolean; detail?: string; code?: string };
 type Scalars = Record<string, string | number | boolean | null>;
 type Compatibility = { from: string; to: string; compatible: boolean; basis: string };
@@ -72,7 +79,9 @@ type SwitchPreflightResult = Header<'switch_preflight'> & (
   { status: 'ok'; reason?: string } |
   { status: 'refused' | 'unknown'; reason: string }
 );
-type Result = CheckResult | StateResult | MilestoneResult | SwitchPreflightResult;
+/** The schema is src/kitchen/host-admission.ts's HostAdmissionSchema, checked here as closed data. */
+export type HostAdmissionResult = Header<'host_admission'> & { preflight: null | { script: string; schema: HostAdmissionSchema } };
+type Result = CheckResult | StateResult | MilestoneResult | SwitchPreflightResult | HostAdmissionResult;
 type ResultOf<R extends Request> = Extract<Result, { hook: R['hook'] }>;
 export type Failure = 'digest' | 'node_pin' | 'exit_status' | 'timeout' | 'output_limit' | 'not_one_line' | 'not_json' |
   'schema' | 'duplicate' | 'credential_shaped' | 'wrong_hook' | 'wrong_milestone' | 'copy_changed';
@@ -123,6 +132,31 @@ function checksFailure(value: Json | undefined): Failure | null {
   return null;
 }
 
+/** A plain relative path inside the Host app: words of [A-Za-z0-9_.-], no `.` or `..` segment, no leading `/`. */
+const SCRIPT = /^(?!.*(?:^|\/)\.\.?(?:\/|$))[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}(?:\/[A-Za-z0-9_.][A-Za-z0-9_.-]{0,63}){0,15}$/u;
+const FACT = /^[a-z][A-Za-z0-9]{0,63}$/u;
+const CODE = /^[a-z][a-z0-9-]{0,63}$/u;
+/** The closed verdict schema a plugin names (types, sizes, every code's facts among the declared facts, `ok` present). */
+function admissionSchema(value: Json | undefined): boolean {
+  if (!isObj(value) || !closed(value, ['facts', 'codes', 'errors'])) return false;
+  const { facts, codes, errors } = value;
+  if (!Array.isArray(facts) || facts.length > 64 || !Array.isArray(errors) || errors.length > 64 || !isObj(codes)) return false;
+  const names = new Set<string>();
+  for (const fact of facts) {
+    if (!Array.isArray(fact) || fact.length !== 2 || !matches(fact[0], FACT) || (fact[1] !== 'count' && fact[1] !== 'boolean') || names.has(fact[0])) return false;
+    names.add(fact[0]);
+  }
+  if (!errors.every(code => matches(code, CODE)) || new Set(errors).size !== errors.length) return false;
+  if (!closed(codes, [...HOST_ADMISSION_CHECKS])) return false;
+  return HOST_ADMISSION_CHECKS.every(check => {
+    const table = codes[check];
+    if (!isObj(table) || !Object.hasOwn(table, 'ok') || Object.keys(table).length > 128) return false;
+    return Object.entries(table).every(([code, carried]) => CODE.test(code) && Array.isArray(carried) && carried.length === 2
+      && carried.every(list => Array.isArray(list) && list.every(fact => typeof fact === 'string' && names.has(fact)))
+      && new Set([...(carried[0] as string[]), ...(carried[1] as string[])]).size === (carried[0] as string[]).length + (carried[1] as string[]).length);
+  });
+}
+
 function credentialIn(value: Json): boolean {
   if (typeof value === 'string') return credential_shaped(value);
   if (value === null || typeof value !== 'object') return false;
@@ -150,6 +184,12 @@ function validate<R extends Request>(value: Json, request: R): Answer<R> {
           (value.status !== 'ok' && value.status !== 'refused' && value.status !== 'unknown') ||
           ((value.status !== 'ok' || value.reason !== undefined) && !matches(value.reason, /^[ -~]{1,160}$/u)))
         return { failure: 'schema' };
+      break;
+    }
+    case 'host_admission': {
+      const preflight = value.preflight;
+      if (!closed(value, [...header, 'preflight']) || (preflight !== null && (!isObj(preflight) || !closed(preflight, ['script', 'schema'])
+          || !matches(preflight.script, SCRIPT) || !admissionSchema(preflight.schema)))) return { failure: 'schema' };
       break;
     }
     case 'state': {

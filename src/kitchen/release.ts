@@ -187,15 +187,18 @@ export class BindingRecordMismatch extends Error {
 }
 
 /** Resolve current and prove its release binding before a caller inspects any deployed state. */
-export function readCurrentRelease(file: string, uid: number, host: Host) {
+export function readCurrentRelease(file: string, uid: number, host: Host) { return readLocatedRelease(file, uid, host, null); }
+
+/** As readCurrentRelease, for the build `given` names (a build of the locator's root), or else the one current names. */
+export function readLocatedRelease(file: string, uid: number, host: Host, given: string | null) {
   requireAncestors(file, uid, host);
   const locator = parseJson(decode(openedBytes(file, uid, 0o400, LOCATOR_LIMIT)));
   if (!isObj(locator) || !closed(locator, ['schema', 'name', 'root', 'unit', 'uid']) || locator.schema !== LOCATOR
     || locator.uid !== uid || typeof locator.root !== 'string' || !path.isAbsolute(locator.root)
     || file !== locatorPath(path.join(locator.root, 'kitchen'))) throw new Error('invalid locator');
   const root = locator.root, keep = path.join(root, 'kitchen');
-  const build = fs.readlinkSync(path.join(root, 'current')), id = path.basename(build);
-  if (build !== path.join(root, 'builds', id)) throw new Error('current does not name a build');
+  const build = given ?? fs.readlinkSync(path.join(root, 'current')), id = path.basename(build);
+  if (build !== path.join(root, 'builds', id)) throw new Error(given === null ? 'current does not name a build' : 'not a build of this root');
   const release = readPreparedRelease(root, id, uid, host);
   if (!locatorMatches(keep, release.decl, uid)) throw new Error('policy does not match locator');
   return release;

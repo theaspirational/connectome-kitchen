@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as decls from '../../dist/kitchen/decl.js';
+import { UNSET_NAMES } from '../../dist/stable-launch.js';
 import { CHILD_ENV_ALLOWLIST } from '../kitchen/host-child-env.mjs';
 import { NAMES, STDIO, VALUES, clean, connectorFixtures, expect, recipeServers, ref } from '../kitchen/connector-fixture.mjs';
 import { OKFY, privateScratch } from '../kitchen/world.mjs';
@@ -80,6 +81,19 @@ test('connector routing: kitchen reserves exactly the pinned framework default c
   for (const name of [...CHILD_ENV_ALLOWLIST, 'LC_ALL', 'LC_FIXTURE', 'AGENT_TIMEZONE', 'MCPL_AGENT_OVERLAY_FILE', 'ANTHROPIC_BASE_URL']) {
     refused({ env: name, token: 'MCPL_SERVER_TOKEN' });
     refused({ env: 'TELEGRAM_BOT_TOKEN_FILE', token: name });
+  }
+  // The names the stable unit unsets (UnsetEnvironment=) would come back through secrets.env, which the
+  // launcher sources with `set -a` after systemd's filter: a token named BASHOPTS reached the Host. Reserved for every
+  // secret and environment name (a token, a file's env and secret name, an agent secret), whatever the launch mode.
+  for (const name of UNSET_NAMES) {
+    refused({ env: name, token: 'MCPL_SERVER_TOKEN' });
+    refused({ env: 'TELEGRAM_BOT_TOKEN_FILE', token: name });
+    const file = decl({ env: 'TELEGRAM_BOT_TOKEN_FILE', token: 'MCPL_SERVER_TOKEN' });
+    file.connector_secrets.telegram.files[0].secret = name;
+    assert.throws(() => readOpsDeclaration(JSON.stringify(file)), /reserved secret name/u, name);
+    const agent = decl({ env: 'TELEGRAM_BOT_TOKEN_FILE', token: 'MCPL_SERVER_TOKEN' });
+    agent.connector_secrets = undefined; agent.agent.secrets = [name];
+    assert.throws(() => readOpsDeclaration(JSON.stringify(agent)), /reserved secret name/u, name);
   }
 });
 
@@ -191,4 +205,39 @@ test('connector routing: a Host server file that defines a recipe server fails c
   // Written after start: the local check before the next Host start refuses it too.
   fs.writeFileSync(file, JSON.stringify({ mcplServers: { mcpl: { command: '/bin/true' } } }) + '\n', { mode: 0o600 });
   assert.equal(expect(launch(w, ['verify', '--local']), 3, 'E_CHECK').checks.find(check => check.name === 'host.mcpl_servers').ok, false);
+});
+
+test('connector routing: a token named BASHOPTS is refused at plan, and a release prepared with it is refused before its secrets.env', () => {
+  // The stable unit unsets BASHOPTS, but secrets.env gave it back to run.sh's bash and the Host.
+  for (const name of ['BASHOPTS', 'SHELLOPTS']) {
+    const w = fixture('unset-' + name.toLowerCase(), { names: { ...NAMES, mcpl: name }, stable: {} });
+    assert.match(expect(launch(w, ['plan']), 2, 'E_DECL').msg, /reserved secret name/u);
+  }
+  // As one prepared before the rule: the declaration names the token BASHOPTS once the release exists.
+  const w = fixture('unset-prepared', { stable: {} });
+  const build = expect(launch(w, ['prepare'])).build_dir;
+  fs.writeFileSync(w.decl, fs.readFileSync(w.decl, 'utf8').replace('{token: ' + NAMES.mcpl + '}', '{token: BASHOPTS}'));
+  fs.writeFileSync(w.paths.secrets_file, JSON.stringify({ ...w.values, BASHOPTS: VALUES.mcpl }) + '\n');
+  for (const verb of ['start', 'update', 'verify']) assert.match(expect(launch(w, [verb]), 2, 'E_DECL').msg, /reserved secret name/u, verb);
+  assert.equal(fs.existsSync(path.join(build, 'secrets.env')), false, 'no secrets.env written');
+  assert.equal(fs.existsSync(path.join(w.root, 'current')), false, 'nothing activated');
+  assert.deepEqual(reports(w), [], 'no connector or Host started');
+});
+
+test('connector routing: a started deployment whose declaration names BASHOPTS is removed with that declaration; the unit goes', () => {
+  // The reservation refuses activation only, never retirement. A deployment an earlier Kitchen release installed with a
+  // token named BASHOPTS is retired with its unchanged declaration; prepare and start of it stay refused.
+  const w = fixture('unset-remove', { stable: {} });
+  expect(prepareAndStart(w));
+  fs.writeFileSync(w.decl, fs.readFileSync(w.decl, 'utf8').replace('{token: ' + NAMES.mcpl + '}', '{token: BASHOPTS}'));
+  fs.writeFileSync(w.paths.secrets_file, JSON.stringify({ ...w.values, BASHOPTS: VALUES.mcpl }) + '\n');
+  for (const verb of ['prepare', 'start']) assert.match(expect(launch(w, [verb]), 2, 'E_DECL').msg, /reserved secret name/u, verb);
+  const unit = path.join(w.paths.unit_dir, 'connectome-kitchen-e2e.service');
+  assert.ok(fs.existsSync(unit), 'installed');
+  expect(launch(w, ['remove']));
+  for (const file of [unit, path.join(w.paths.unit_dir, 'default.target.wants', 'connectome-kitchen-e2e.service'), path.join(w.root, 'launch')])
+    assert.equal(fs.existsSync(file), false, file);
+  // Only the names the stable unit unsets are let through to retirement; another reserved name is still refused.
+  fs.writeFileSync(w.decl, fs.readFileSync(w.decl, 'utf8').replace('{token: BASHOPTS}', '{token: IFS}'));
+  assert.match(expect(launch(w, ['remove']), 2, 'E_DECL').msg, /reserved secret name/u);
 });

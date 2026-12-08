@@ -14,7 +14,7 @@
  * through a `Host` (`src/io/host.ts`). Line references are to `connectome_deploy.py`.
  */
 import { validCliRecords } from './agent-cli-record.js';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { isDirectory, isLink, isRegular, permissions, realHost } from './io/host.js';
 import type { Account, Host, PathInfo } from './io/host.js';
@@ -46,12 +46,205 @@ import { loads } from './pylike/pyjson.js';
 import * as subprocess from './pylike/subprocess.js';
 import { splitlines, strip } from './pylike/text.js';
 import { contains, space } from './pylike/unicode.js';
+import { ADMITTED, CHECK_MODE, CHECKING, COOK_RUN_ARGS, cookRunArgs, formerLauncherText, formerUnitText, NONCE, checkText, HELD_CHECK, HOLD, LAUNCH_CHECK, LAUNCH_CHECKS, LAUNCH_ENV, LAUNCH_NAMES, LAUNCHED, launchEnvText, launcherText, REFUSED, RUN_SCRIPT, shellDiffers, stableLaunch, StableLaunchError, unitText, UNSET_NAMES } from './stable-launch.js';
+import type { StableLaunch } from './stable-launch.js';
 
 /** Kitchen's record of the secret files the engine wrote (`_secret_identities`): its schema, and a bound on its size. */
 const SECRET_IDENTITY_SCHEMA = 'connectome.secret-file-identities/v1';
 const SECRET_IDENTITY_LIMIT = 64 << 10;
 
 export { canonical };
+
+/**
+ * A secret file's identity as the engine records it right after it wrote the file (`<dev>:<ino>:<ctime ns>:<size>`,
+ * lstat: a link is its own identity). Kitchen's sweep (src/kitchen/owned-build.ts) compares against the same value.
+ */
+export function secretFileIdentity(file: string): string {
+  const info = fs.lstatSync(file, { bigint: true });
+  return [info.dev, info.ino, info.ctimeNs, info.size].map(String).join(':');
+}
+
+/**
+ * The engine's record of the secret files it wrote (`secret-files.identity.json`): each name and the identity its file had
+ * right after the write. Empty when there is no record; throws when the record is unusable (not agent-owned 0600, not
+ * the closed schema). Names and identities only, never a value.
+ */
+export function readSecretIdentities(file: string, uid: number): Map<string, string> {
+  const opened = openSecretFile(file, uid, 0o600, SECRET_IDENTITY_LIMIT);
+  if (opened === null) return new Map();
+  const data: unknown = JSON.parse(opened.bytes.toString('utf8'));
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new Error('unusable');
+  const { schema, files, ...rest } = data as Record<string, unknown>;
+  if (schema !== SECRET_IDENTITY_SCHEMA || Object.keys(rest).length || files === null || typeof files !== 'object' || Array.isArray(files)) throw new Error('unusable');
+  const result = new Map<string, string>();
+  for (const [name, identity] of Object.entries(files as Record<string, unknown>)) {
+    if (!/^[A-Z_][A-Z0-9_]*$/u.test(name) || typeof identity !== 'string' || !/^\d+:\d+:\d+:\d+$/u.test(identity)) throw new Error('unusable');
+    result.set(name, identity);
+  }
+  return result;
+}
+
+/**
+ * The secrets model, for stable_launch and for every activation in a root that has held
+ * a stable release (stableRoot, so it holds after a stable → opt-off switch too). The secret files of an activation
+ * (the release's `secrets.env`, and the connector files `secret-files/<ENV>`: the release's own under stable_launch, the
+ * oracle's `<state>/secret-files` otherwise) are written only by creating a new file of the engine's own: a private
+ * temporary, linked to the name (link(2) never replaces: EEXIST is a refusal). The engine never overwrites, and never
+ * deletes, a file it did not create in the same activation; a file it created is removed (a failed activation's undo)
+ * only while it is still that inode, which the engine holds open until the activation ends, so the inode cannot be
+ * reused. An existing file of unknown origin is a refusal decided before any change (SecretFileRefused 'exists'); files
+ * that already hold exactly what the activation needs are left as they are, and nothing is written.
+ *
+ * The model's record: one record, `<root>/state/secrets-model.json` (SECRETS_MODEL_RECORD), written
+ * before the first secret file of the model and never removed by the engine or Kitchen. (b) Its presence keeps the root
+ * under the model for good: pruning launch metadata or clearing the shared secret files does not bring the oracle's
+ * sweep back. (c) Its entries are the origin of each file the engine created (the inode as it was right after the
+ * create: dev, ino, ctime, size): an existing file is used as it is only if it is that inode and holds exactly what is
+ * needed; a byte-identical file of unknown origin is refused. The record only ever allows leaving a file as it is: no
+ * write, replace or delete is decided from it.
+ */
+export interface SecretPlan {
+  /** Create the release's secrets.env (it is absent); false: it already holds exactly what is needed. */
+  readonly env: boolean;
+  /** The connector files (stable_launch, names under `<build>/secret-files`) to create; the others hold what is needed. */
+  readonly files: readonly string[];
+}
+/** Nothing to write: every file is already there with exactly what the activation needs. */
+const inPlace = (plan: SecretPlan): boolean => !plan.env && !plan.files.length;
+
+/** The secrets model's record, under `<root>/state`: its presence marks a root that has held a stable release. */
+export const SECRETS_MODEL_RECORD = 'secrets-model.json';
+const SECRETS_MODEL_SCHEMA = 'connectome.secrets-model/v1';
+const SECRETS_MODEL_LIMIT = 1 << 20;
+/** The origin of a file the engine created: its inode right after the create (`<dev>:<ino>:<ctime ns>:<size>`). */
+const createdIdentity = (info: fs.BigIntStats): string => [info.dev, info.ino, info.ctimeNs, info.size].map(String).join(':');
+
+/**
+ * The secrets model's record: each secret file the engine created (absolute path) with its origin identity. Null when
+ * there is no record; throws when it is unusable (not agent-owned 0600, not the closed schema). Paths only, no value.
+ */
+export function readSecretsModel(file: string, uid: number): Map<string, string> | null {
+  const opened = openSecretFile(file, uid, 0o600, SECRETS_MODEL_LIMIT);
+  if (opened === null) return null;
+  const data: unknown = JSON.parse(opened.bytes.toString('utf8'));
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) throw new Error('unusable');
+  const { schema, files, ...rest } = data as Record<string, unknown>;
+  if (schema !== SECRETS_MODEL_SCHEMA || Object.keys(rest).length || files === null || typeof files !== 'object' || Array.isArray(files)) throw new Error('unusable');
+  const result = new Map<string, string>();
+  for (const [file, identity] of Object.entries(files as Record<string, unknown>)) {
+    if (!file.startsWith('/') || typeof identity !== 'string' || !/^\d+:\d+:\d+:\d+$/u.test(identity)) throw new Error('unusable');
+    result.set(file, identity);
+  }
+  return result;
+}
+
+/** A build that was ever a stable_launch release: prepare wrote its launch files there (or the hold set its pointer aside). */
+export function stableRelease(build: string): boolean {
+  for (const leaf of [LAUNCH_CHECK, LAUNCH_CHECKS, LAUNCH_ENV, HELD_CHECK]) {
+    try { fs.lstatSync(pathlib.joinPath(build, leaf)); return true; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return true; }
+  }
+  return false;
+}
+
+/**
+ * A root that has held a stable release: the secrets model applies to every activation in it, the oracle's unit included
+ * (after a stable → opt-off switch). The model's record (`state/secrets-model.json`, never removed) says so for
+ * good; without it, a build with launch files does. Anything unreadable counts as one (fail closed).
+ */
+export function stableRoot(root: string): boolean {
+  try { fs.lstatSync(pathlib.joinPath(pathlib.joinPath(root, 'state'), SECRETS_MODEL_RECORD)); return true; }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return true; }
+  const builds = pathlib.joinPath(root, 'builds');
+  let ids: string[];
+  try { ids = fs.readdirSync(builds); } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT'; }
+  return ids.some(id => stableRelease(pathlib.joinPath(builds, id)));
+}
+
+/** The release secret files present in a build (secrets.env, secret-files and each entry of it): paths only, never read. */
+export function releaseSecretFiles(build: string): string[] {
+  const out: string[] = [];
+  const there = (file: string): boolean => {
+    try { fs.lstatSync(file); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT'; }
+  };
+  const env = pathlib.joinPath(build, 'secrets.env'), directory = pathlib.joinPath(build, 'secret-files');
+  if (there(env)) out.push(env);
+  if (!there(directory)) return out;
+  try {
+    if (!fs.lstatSync(directory).isDirectory()) return [...out, directory];
+    const leaves = fs.readdirSync(directory).sort();
+    return leaves.length ? [...out, ...leaves.map(leaf => pathlib.joinPath(directory, leaf))] : [...out, directory];
+  } catch { return [...out, directory]; }
+}
+
+/** A file the engine created in this activation: its path and an open descriptor of its inode (the identity it holds). */
+interface CreatedFile { readonly path: string; readonly fd: number; }
+/** A directory the engine created in this activation (removed by the undo only while empty). */
+interface CreatedDirectory { readonly path: string; readonly ino: bigint; readonly dev: bigint; }
+
+/**
+ * Create `file` with `content` (0600) as a new file of the engine's own: a private temporary in the same directory,
+ * linked to the name. An existing name (any kind, a dangling link included) is SecretFileRefused('exists'): nothing is
+ * replaced. Returns a read-only descriptor of the new inode, which the caller keeps open as its identity.
+ */
+export function createSecretFile(file: string, content: Uint8Array | string): number {
+  const directory = pathlib.parent(file);
+  const temporary = pathio.mkstemp(directory, '.create-');
+  let fd: number | null = temporary.fd;
+  try {
+    fs.fchmodSync(fd, 0o600);
+    fs.writeFileSync(fd, content);
+    fs.fsyncSync(fd);
+    try { fs.linkSync(temporary.path, file); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new SecretFileRefused('exists');
+      throw error;
+    }
+    const held = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const mine = fs.fstatSync(fd, { bigint: true }), named = fs.fstatSync(held, { bigint: true });
+    if (mine.dev !== named.dev || mine.ino !== named.ino) { fs.closeSync(held); throw new SecretFileRefused('exists'); }
+    return held;
+  } finally {
+    if (fd !== null) { fs.closeSync(fd); fd = null; }
+    pathio.unlinkMissingOk(temporary.path);
+    syncDirectory(directory);
+  }
+}
+
+/**
+ * Undo one file this activation created: move whatever is at the name aside (rename is atomic), then delete it only if
+ * it is the inode the engine holds open. Anything else (an operator's file that replaced it) is linked back to the name,
+ * never deleted: link(2) replaces nothing, so if the name was taken again meanwhile, it stays at the aside path, which is
+ * reported. Never reads a value.
+ */
+export function removeCreatedFile(created: CreatedFile): { status: 'removed' | 'absent' | 'kept'; path: string } {
+  const directory = pathlib.parent(created.path), leaf = pathlib.name(created.path);
+  const aside = pathlib.joinPath(directory, '.' + leaf + '.undo-' + randomBytes(8).toString('hex'));
+  try { fs.renameSync(created.path, aside); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { status: 'absent', path: created.path };
+    throw error;
+  }
+  const mine = fs.fstatSync(created.fd, { bigint: true }), there = fs.lstatSync(aside, { bigint: true });
+  if (mine.dev === there.dev && mine.ino === there.ino) {
+    fs.unlinkSync(aside);
+    syncDirectory(directory);
+    return { status: 'removed', path: created.path };
+  }
+  try {
+    if (there.isDirectory()) {
+      // link(2) takes no directory: move it back only while the name is still free (a directory is never deleted).
+      try { fs.lstatSync(created.path); return { status: 'kept', path: aside }; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return { status: 'kept', path: aside }; }
+      fs.renameSync(aside, created.path);
+    } else {
+      fs.linkSync(aside, created.path);
+      fs.unlinkSync(aside);
+    }
+  } catch { return { status: 'kept', path: aside }; }
+  syncDirectory(directory);
+  return { status: 'kept', path: created.path };
+}
 
 const sha256 = (content: Uint8Array | string): string => createHash('sha256').update(content).digest('hex');
 const EMPTY: PyDict = new Map();
@@ -75,16 +268,33 @@ export class DeployError extends SafeError {
 }
 
 /**
- * Kitchen only: a file under `secret-files/` that the engine cannot prove it wrote, refused and left as it is. `kept`:
- * no deployed release names it and this activation did not write it (a file `remove` kept, a crash's leftover, or an
- * operator's); `changed`: the deployed release names it, but it is not the file the engine recorded. The message is
- * fixed and value-free; Kitchen shows it.
+ * A runner's refusal of a command it did not send (Kitchen's gate before a start): the manager was never asked. Every
+ * other failure of a start leaves its outcome unknown; stable_launch counts only this one as no start issued.
+ */
+export class NotDispatched extends DeployError {}
+
+/**
+ * A secret file refused and left as it is; the message is fixed and value-free (Kitchen shows it). Kitchen, opt-off:
+ * `kept`, a file under `secret-files/` no deployed release names and this activation did not write (a file `remove`
+ * kept, a crash's leftover, an operator's); `changed`, the deployed release names it but it is not the file the engine
+ * recorded. The secrets model (stable_launch, or a build that was a stable release): `exists`, a release secret file
+ * the activation would have to write is already there and does not hold exactly what it needs (an operator's, an
+ * earlier activation's with other values, a rotation); `discard`, prepare would discard a build that holds secret files;
+ * `record`, the model's record would grow past the limit its own reader accepts.
  */
 export class SecretFileRefused extends DeployError {
-  constructor(readonly kind: 'kept' | 'changed') {
+  /** `discard`: the doubtful tree, left in place for separate cleanup, and the secret files found in it. */
+  readonly left: { readonly tree: string; readonly files: readonly string[] } | null;
+  constructor(readonly kind: 'kept' | 'changed' | 'exists' | 'discard' | 'record', left: { tree: string; files: string[] } | null = null) {
     super(kind === 'kept'
       ? 'connector secret files are present that no deployed release proves the engine wrote (remove keeps them); inspect and delete them under the state directory\'s secret-files, then start again; not repaired'
-      : 'a connector secret file of the deployed release is not the one the engine wrote; inspect and delete it, then start again; not repaired');
+      : kind === 'changed' ? 'a connector secret file of the deployed release is not the one the engine wrote; inspect and delete it, then start again; not repaired'
+        : kind === 'exists' ? 'an existing secret file of the release (its secrets.env or secret-files) does not hold exactly what this activation needs, and the engine never overwrites or deletes a file it did not create in the same activation (an operator\'s file, or one written earlier with other values: a secret rotation): kept as it is, nothing changed; inspect it, delete the release\'s secrets.env and secret-files yourself if they are to be replaced, then start again'
+          : kind === 'record' ? 'the secrets model record (state/secrets-model.json) would exceed its reader\'s limit of ' + SECRETS_MODEL_LIMIT
+            + ' bytes: not written, and the secret files this activation created are undone; delete the record\'s entries for files that no longer exist (never the record itself), then start again'
+          : 'the build to discard holds secret files (its secrets.env or secret-files), which the engine never deletes: kept, nothing changed; inspect and delete them, then prepare again'
+            + (left ? ' (left in place for separate cleanup: ' + left.tree + ')' : ''));
+    this.left = left;
   }
 }
 
@@ -105,9 +315,24 @@ export class UnitVerificationFailed extends DeployError {
 
 /** Activation context built only from fixed steps and sanitized causes. deploy.py:48-58 */
 export class ActivationFailed extends DeployError {
-  constructor(readonly step: string, cause: SafeError, readonly restored: boolean) {
-    super('activation failed at ' + step + ': ' + cause.message + '; ' + (restored ? 'previous deployment restored' : 'rollback recovery also failed'),
-      restored ? cause.code : 'E_DEPLOY_FAILED');
+  /** stable_launch: true when no rollback was made by design (`refused` says why), not because recovery failed. */
+  readonly rollback_refused: boolean;
+  /** stable_launch: the fixed code of that decision (CHECK_REFUSED, ...), or null. */
+  readonly refusal: LaunchRefusal | null;
+  /**
+   * The secrets model: what the undo of this activation's own secret files removed, kept (not its own), and left (a
+   * directory it made that now holds a file it did not create, or is not that directory: never deleted, for separate
+   * cleanup). Paths only.
+   */
+  secrets_undo: { readonly removed: readonly string[]; readonly kept: readonly string[]; readonly left: readonly string[] } | null = null;
+  constructor(readonly step: string, cause: SafeError, readonly restored: boolean, refused: string | null = null,
+    /** stable_launch, CHECK_UNDECIDED: what the engine read back after it stopped the unit, before it reported. */
+    readonly reconciled: LaunchReconciled | null = null) {
+    super('activation failed at ' + step + ': ' + cause.message + '; ' + (restored ? 'previous deployment restored'
+      : refused ?? 'rollback recovery also failed') + (reconciled?.fresh ? '; ' + freshOutcome(reconciled.fresh) : ''),
+    restored ? cause.code : 'E_DEPLOY_FAILED');
+    this.rollback_refused = !restored && refused !== null;
+    this.refusal = this.rollback_refused ? (Object.entries(LAUNCH_REFUSALS).find(([, text]) => text === refused)?.[0] as LaunchRefusal | undefined) ?? null : null;
   }
   override get pyName(): string { return 'ActivationFailed'; }
   override public(): PublicError {
@@ -115,6 +340,113 @@ export class ActivationFailed extends DeployError {
     result.msg += ' (' + this.message + ')';
     return result;
   }
+}
+
+/** stable_launch: why a failed activation is not rolled back by pointer. */
+export const ROLLBACK_REFUSED = 'automatic rollback refused: a start of the unit (one this activation issued, or another start once '
+  + 'current named the release) may have launched a release (run.sh) '
+  + 'that may have written state; the unit is stopped and nothing is started again, the previous release included; current is '
+  + 'left as it is; the reconciliation says what was found; the operator decides';
+/** stable_launch: why a failed fresh launch check of the active release (its check changed) is not rolled back. */
+export const FRESH_CHECK_FAILED = 'no automatic rollback: the active release was restarted for a fresh launch check of its '
+  + 'changed check, which did not admit it or it did not become healthy; current still names it; the operator decides';
+
+/**
+ * stable_launch: why an activation whose candidate its launch check refused is neither restored nor restarted. Every
+ * activation path (first install, switch, reapply with rotated secrets, start of a stopped unit) ends here on a refusal.
+ */
+export const CHECK_REFUSED = 'no automatic restore or restart: the launch check refused the release (run.sh did not start); '
+  + 'the unit stays stopped, and current and the secrets are left as they are; the operator decides';
+
+/**
+ * stable_launch: why an activation whose candidate's launch check began and gave no verdict (killed by systemd's start
+ * timeout, or by a stop) is neither restored nor restarted. run.sh did not start (no `.launched`); whether the check
+ * would have refused is not known, so this is no CHECK_REFUSED. The engine first stops the unit and reads back the
+ * nonce, `admitted` and the markers (ActivationFailed.reconciled); it then starts nothing, the previous release included.
+ */
+export const CHECK_UNDECIDED = 'no automatic restore or restart: the launch check of the release began and gave no verdict '
+  + '(start timeout or stopped; run.sh did not start); the unit is stopped, current still names the release; the operator decides';
+
+/** stable_launch: the fixed codes of the activations that are not rolled back by design, and their messages. */
+export const LAUNCH_REFUSALS = { CHECK_REFUSED, ROLLBACK_REFUSED, FRESH_CHECK_FAILED, CHECK_UNDECIDED } as const;
+export type LaunchRefusal = keyof typeof LAUNCH_REFUSALS;
+/**
+ * stable_launch: what the engine read back, after the hold and before (process) and after (the rest) its stop, once an
+ * activation that issued a start failed, another start began a check of the candidate, or the stop failed. Never a
+ * value. A start may have launched something (a timeout on the restart, current moved between the check and the run):
+ * this, not the candidate's markers alone, decides that nothing is restored or started. With `unit_stopped` false no
+ * code is given: the recovery failed, the hold stays.
+ */
+export interface LaunchReconciled {
+  /**
+   * The nonce of the restart this activation sent, or may have sent (null: it sent none: none armed, the nonce or its
+   * hold not written, or the restart refused before it was sent). Whether `admitted` records the nonce this activation
+   * armed (written to `launch.nonce`, sent or not: a check that read it admitted a release), and for which release.
+   */
+  readonly nonce: string | null; readonly admitted_release: string | null; readonly admitted_nonce_matches: boolean;
+  /**
+   * `admitted` is no longer what it was when this activation last armed a nonce (with none: when the candidate's
+   * markers were cleared): a check began since (it removes the record first).
+   */
+  readonly admitted_changed: boolean;
+  /** The candidate's markers: a check of it admitted it, the latest check of it refused it, a check of it began. */
+  readonly launched: boolean; readonly refused: boolean; readonly checking: boolean;
+  /** The service manager's view before the stop (null: it did not answer): the unit's state and main process. */
+  readonly process: { readonly active_state: string; readonly main_pid: string } | null;
+  /**
+   * After the stop: the manager shows the unit stopped with no main process, loaded from this root's unit file (or not
+   * loaded at all, never from another fragment), and the process seen before is gone.
+   */
+  readonly unit_stopped: boolean;
+  /** FRESH_CHECK_FAILED only (no stop was issued): what the facts prove about the active release. See FreshReconciled. */
+  readonly fresh?: FreshReconciled;
+}
+
+/**
+ * stable_launch, a failed fresh restart of the active release (FRESH_CHECK_FAILED): read back without a stop. `running`:
+ * the restart this activation issued started the release (`admitted` names it with this nonce, its `.launched`), its main
+ * process is the same and alive at both reads, `current` names it, and no other release's check began since the nonce
+ * (every check marks its release `.checking` first): it is left running, nothing is held or stopped. `not_running`: its
+ * check refused it, the unit is shown stopped with no main process at both reads (skipped: never restarted
+ * automatically), `admitted` carries no nonce of this restart, and no other release's check began: left as it is.
+ * Anything else is `uncertain`: the launch hold is set so that nothing starts automatically (in the root, or, if the
+ * root cannot be written, by setting the release's check pointer aside), the unit is not stopped, and nothing is
+ * started. `held` is what the engine read back afterwards: if no hold could be set, it is false and the report says so.
+ */
+export interface FreshReconciled {
+  readonly outcome: 'running' | 'not_running' | 'uncertain';
+  readonly current_names_release: boolean;
+  /** The manager's view after the files were read (null: it did not answer). */
+  readonly process_after: { readonly active_state: string; readonly main_pid: string } | null;
+  /** Other releases whose check began since this activation's nonce (null: not established). */
+  readonly other_checks: readonly string[] | null;
+  /** Read back, never assumed: whether a hold refuses every start now, and where (null: none). */
+  readonly held: boolean;
+  readonly hold: 'root' | 'release' | null;
+}
+
+/** The fixed sentence Kitchen and the engine add to FRESH_CHECK_FAILED for each outcome (freshOutcome adds the hold). */
+export const FRESH_OUTCOMES = {
+  running: 'reconciled: the release is running, started by this restart and admitted by its check; no other release started; it is left running (not stopped)',
+  not_running: 'reconciled: the check refused the release; the unit is stopped and no other release started; nothing is started',
+  uncertain: 'reconciled: whether the release runs, or whether another release started, could not be proven; nothing is stopped and nothing is started; the operator decides',
+} as const;
+/** What a hold the engine read back means, as the engine and Kitchen report it. Never "set" unless it was read back. */
+export const HOLD_STATES = {
+  root: 'the launch hold is set (' + HOLD + '): no start passes it until the operator removes it',
+  release: 'the launch hold is set: the root could not be written, so the release\'s check pointer was set aside (' + HELD_CHECK
+    + '; the launcher refuses a release without one, and prepare writes it again): no start passes it',
+  none: 'the launch hold is NOT set: it could not be written (neither the root nor the release could be written), so a later start '
+    + '(Restart=, an operator\'s) is not refused; this is not fail-closed; the operator decides',
+} as const;
+/** FRESH_CHECK_FAILED's sentence: the outcome, and the hold as read back (`held`, `hold`). */
+export function freshOutcome(fresh: Pick<FreshReconciled, 'outcome' | 'held' | 'hold'>): string {
+  return FRESH_OUTCOMES[fresh.outcome] + '; ' + (fresh.held ? HOLD_STATES[fresh.hold ?? 'root'] : fresh.outcome === 'uncertain' ? HOLD_STATES.none : 'no hold');
+}
+
+/** stable_launch's own refusals, as the engine's. */
+function asDeployError<T>(make: () => T): T {
+  try { return make(); } catch (error) { throw error instanceof StableLaunchError ? new DeployError(error.message) : error; }
 }
 
 /** Unit names and scopes have passed the closed input/unit-name schema. deploy.py:61-70 */
@@ -660,6 +992,12 @@ export interface DeploymentOptions {
    * read it. Null or absent: every build is read as before.
    */
   agreed_drift?: PyValue;
+  /**
+   * Not in the oracle (src/stable-launch.ts): a unit written once whose `ExecStart=` is the fixed launcher
+   * `<root>/launch`, and a launch check per build. Null or absent (the default): the oracle's build-bound unit, as before,
+   * but for the proof before the stop of a unit _install retires (a declared divergence: _install, _recovery_stop).
+   */
+  stable_launch?: StableLaunch | null;
 }
 
 /** The engine's naming formula, also used to verify the binding of a prepared kitchen release. */
@@ -676,14 +1014,43 @@ export class Deployment {
   readonly config: PyDict; readonly activation: PyValue; readonly operator_files: PyValue; readonly pins: PyDict;
   readonly cook_command: PyValue; readonly systemctl: string[]; readonly analyze_command: readonly string[] | null; readonly check: boolean;
   rendered_units = new Map<string, string>();
+  /**
+   * stable_launch: per path, the bytes an earlier Kitchen release wrote there, which retire accepts as owned when the
+   * ownership record holds exactly them: the unit (formerUnitText) and the root's launcher (formerLauncherText).
+   */
+  former_artifacts = new Map<string, string>();
   readonly names: string[]; readonly spec: PyDict; readonly request_id: string;
   readonly builds: string; readonly build: string; readonly current: string; readonly state: string;
   readonly state_dir: string; readonly secrets_file: string; readonly manifest_path: string;
   owned = new Map<string, PyDict>();
   readonly kitchen_secrets: KitchenSecretsPolicy | undefined;
   readonly agreed_drift: AgreedDrift | null;
+  /** stable_launch: the option, and the launcher it installs (null: off). */
+  readonly stable: StableLaunch | null;
+  readonly launcher: string;
+  /** stable_launch: the link to the release the last launch check admitted, and the hold that refuses every start. */
+  readonly admitted: string; readonly hold: string;
+  /**
+   * stable_launch: the nonce this activation last armed for a start of its own (null: none yet): the hold names it and,
+   * once written, `launch.nonce` too. Armed is not issued: the restart may never have been sent (dispatched_nonce).
+   * Health counts only an admission that records it: the verdict of the check of that start, never an earlier admission.
+   */
+  launch_nonce: string | null = null;
+  /**
+   * stable_launch: the nonce of the last start this activation sent to the manager, or may have sent (its call failed
+   * with its outcome unknown). Null: none was sent: nothing armed, the nonce or its hold could not be written, or the
+   * runner refused the restart before sending it (NotDispatched). Only this counts as a start this activation issued.
+   */
+  dispatched_nonce: string | null = null;
+  /**
+   * stable_launch: the bytes of `admitted` when launch_nonce was written, or, before any nonce, when the candidate's
+   * markers were cleared (null: there was no record).
+   */
+  _admitted_at_nonce: string | null = null;
+  /** stable_launch: when this activation's nonce was written (the file's change time), for _other_checks. */
+  _nonce_mtime: bigint | null = null;
 
-  constructor({ root, unit_dir, config, versions, cook_command, cook_identity, release_policy, retire_only = false, kitchen_secrets, systemctl = null, check = false, base = null, operator_files = null, analyze_command = null, host = realHost, run: runner = run, agreed_drift: drift = null }: DeploymentOptions) {
+  constructor({ root, unit_dir, config, versions, cook_command, cook_identity, release_policy, retire_only = false, kitchen_secrets, systemctl = null, check = false, base = null, operator_files = null, analyze_command = null, host = realHost, run: runner = run, agreed_drift: drift = null, stable_launch = null }: DeploymentOptions) {
     // This constructor must stay mutation-free: the caller creates the root/serialization lock only AFTER all identifiers are validated.
     this.host = host; this.runner = runner; this.kitchen_secrets = kitchen_secrets;
     validate_config(config);
@@ -715,6 +1082,14 @@ export class Deployment {
     this.builds = inside(this.root, 'builds');
     this.build = inside(this.builds, this.request_id);
     this.current = retire_only ? pathlib.joinPath(this.root, 'current') : inside(this.root, 'current');
+    this.stable = asDeployError(() => stableLaunch(stable_launch));
+    // stable_launch: secrets.env is sourced (with `set -a`) after the unit's UnsetEnvironment=, so a direct secret or a
+    // file's environment name the unit unsets would reach run.sh's bash and the Host. Refused here, before any plan,
+    // write or read of a secrets.env, for a release prepared before this rule too.
+    if (this.stable && !retire_only && environment_names(settings).some(name => (UNSET_NAMES as readonly string[]).includes(name)))
+      throw new DeployError('stable_launch: a secret or secret file environment name is one the stable unit unsets (' + UNSET_NAMES.join(' ') + ')');
+    this.launcher = pathlib.joinPath(this.root, 'launch');
+    this.admitted = pathlib.joinPath(this.root, ADMITTED); this.hold = pathlib.joinPath(this.root, HOLD);
     // Deployment bookkeeping is not agent/runtime state.
     this.state = inside(this.root, 'state');
     let value = dictGet(settings, 'state_dir');
@@ -1087,8 +1462,14 @@ export class Deployment {
     const marker = inside(this.build, '.prepared');
     if (pathlib.isFile(marker) && pathlib.readText(marker) === this.request_id) {
       if (!this.check && supplied) this._ensure_state();
-      this._activation_plan();
-      return this.prepared(false, drift);
+      // The secrets model: a stable prepare marks the root for good (the record is never removed).
+      if (!this.check && this.stable) this._model_mark();
+      // stable_launch: the build id does not cover the option, so a prepared build whose launch files are not this
+      // option's (another check argv) gets them again; the old check is never reused.
+      const stale = this.stable !== null && !this._launch_files_match(this.build);
+      if (stale && !this.check) this._write_launch_files(this.build);
+      if (!stale || !this.check) this._activation_plan();
+      return this.prepared(stale, drift);
     }
     let payloads: Map<string, Uint8Array>;
     try {
@@ -1101,18 +1482,29 @@ export class Deployment {
     if (!truthy(this.cook_command)) throw new DeployError('configure a pinned cook adapter command');
     if (supplied) this._ensure_state();
     if (pathlib.isSymlink(this.current) && pathlib.resolve(this.current) === this.build) throw new DeployError('refusing to rebuild active directory');
+    // stable_launch: the release a launcher's run may still read (`admitted` names it) is never discarded either.
+    if (this.stable && this._admitted_release() === this.build) throw new DeployError('refusing to rebuild the admitted release');
     if ([...this.owned.keys()].some(path => path !== this.build && pathlib.isRelativeTo(path, this.build))) {
       throw new DeployError('refusing to rebuild a directory with manifest-owned unit files');
     }
     if (pathio.exists(this.build)) {
       // _check_build_ownership refused unknown directories, even if they contained a plausible .prepared marker.
       // Only our own incomplete, inactive request directory may be recursively discarded.
+      // The secrets model: a build holding any secret file is a doubtful tree (files this operation did not create): never
+      // discarded, left in place and reported for separate cleanup. Known limit: a file arriving between this scan and
+      // the rmtree below is deleted with the tree (docs/kitchen-cli.md, "Known limits").
+      if (this._modeled()) {
+        const files = releaseSecretFiles(this.build);
+        if (files.length) throw new SecretFileRefused('discard', { tree: this.build, files });
+      }
       pathio.rmtree(this.build);
     }
     make_directory(this.root);
     make_directory(this.builds);
     make_directory(this.build);
     make_directory(this.state);
+    // The secrets model: a stable prepare marks the root for good, before anything of the release is written.
+    if (this.stable) this._model_mark();
     this.owned.set(this.build, dict({ kind: 'directory' }));
     this._save_ownership(); // persist ownership before invoking cook
     const recipe = inside(this.build, 'deployment.json');
@@ -1139,6 +1531,8 @@ export class Deployment {
         atomic_write(file, canonical(lock), 0o600);
       } finally { fs.closeSync(fd); }
     }
+    // stable_launch: the build's launch files, before it is marked prepared (the launcher refuses a build without them).
+    if (this.stable) this._write_launch_files(this.build);
     // Surface safe ownership diagnostics before the secret activation step, and before creating env/current/service state.
     this._activation_plan();
     atomic_write(inside(this.build, '.prepared'), this.request_id);
@@ -1160,14 +1554,20 @@ export class Deployment {
       if (dictGet(launch, 'kind') !== 'script') throw new DeployError('host script launcher required');
       const script = pathlib.resolve(inside(build, subscript(launch, 'script') as string));
       if (!pathlib.isFile(script)) throw new DeployError('missing launcher');
+      // stable_launch: the launcher starts the release's run.sh only, and the unit, installed as a file, names no build.
+      if (this.stable && script !== pathlib.joinPath(build, RUN_SCRIPT)) throw new DeployError('stable_launch starts only the build\'s ' + RUN_SCRIPT);
       const name = identifier(dictGet(this._config(build), 'name', 'example'));
-      const unit = inside(build, 'connectome-' + name + '.service');
-      const body = '[Unit]\nDescription=Connectome agent\n[Service]\nType=simple\nWorkingDirectory='
+      const unit = this.stable ? this._unit_path('connectome-' + name + '.service') : inside(build, 'connectome-' + name + '.service');
+      // stable_launch: one text per root, so rendering any release's unit gives the same bytes.
+      const body = this.stable ? asDeployError(() => unitText(Deployment._systemd_path(this.launcher)))
+        : '[Unit]\nDescription=Connectome agent\n[Service]\nType=simple\nWorkingDirectory='
         + Deployment._systemd_path(item(this._config(build), 'state_dir') as string) + '\nExecStart='
         + Deployment._systemd_path(script) + '\nRestart=on-failure\n[Install]\nWantedBy=default.target\n';
       this.rendered_units.set(unit, body);
+      if (this.stable) this.former_artifacts.set(unit, asDeployError(() => formerUnitText(Deployment._systemd_path(this.launcher))));
       return new Map([[pathlib.name(unit), unit]]);
     }
+    if (this.stable) return this._stable_lock_unit(build, lock, units);
     const result = new Map<string, string>();
     for (const entry of iterate(units)) {
       const path = pathlib.resolve(inside(build, subscript(entry, 'path') as string));
@@ -1182,6 +1582,31 @@ export class Deployment {
     }
     if (!result.size) throw new DeployError('no units to activate');
     return result;
+  }
+
+  /**
+   * stable_launch with a unit Cook exports (`launch.userUnit`, which the lock reader turns into one `units` record,
+   * as Kitchen's builds have it): exactly one unit, its bytes as recorded, and the launch script the
+   * build's run.sh. Cook's unit names the build (WorkingDirectory, ExecStart), so it is not installed: its name is kept
+   * and the root's stable unit, which names no build, is installed under it, as for the host script launcher.
+   */
+  _stable_lock_unit(build: string, lock: PyDict, units: PyValue): Map<string, string> {
+    const records = iterate(units);
+    if (records.length !== 1) throw new DeployError('stable_launch needs exactly one user unit');
+    const launch = dictGet(lock, 'launch', EMPTY);
+    if (dictGet(launch, 'kind') !== 'script') throw new DeployError('host script launcher required');
+    const script = pathlib.resolve(inside(build, subscript(launch, 'script') as string));
+    if (script !== pathlib.joinPath(build, RUN_SCRIPT) || !pathlib.isFile(script)) throw new DeployError('stable_launch starts only the build\'s ' + RUN_SCRIPT);
+    const record = records[0]!, exported = pathlib.resolve(inside(build, subscript(record, 'path') as string)), leaf = pathlib.name(exported);
+    if (!/^[A-Za-z0-9_.@-]+\.service$/u.test(leaf)) throw new DeployError('invalid or duplicate user unit');
+    if (sha256(pathlib.readBytes(exported)) !== subscript(record, 'sha256')) throw new DeployError('unit output digest mismatch');
+    // The Host starts as Cook's unit starts it (run.sh --headless, not batch mode); a unit that starts it otherwise is refused.
+    const args = cookRunArgs(pathlib.readText(exported), build);
+    if (args === null) throw new DeployError('stable_launch: the exported unit does not start the build\'s ' + RUN_SCRIPT + ' as Cook does (/bin/bash, ' + COOK_RUN_ARGS.join(' ') + ')');
+    const unit = this._unit_path(leaf);
+    this.rendered_units.set(unit, asDeployError(() => unitText(Deployment._systemd_path(this.launcher), args)));
+    this.former_artifacts.set(unit, asDeployError(() => formerUnitText(Deployment._systemd_path(this.launcher), args)));
+    return new Map([[leaf, unit]]);
   }
 
   /** deploy.py:857-865 */
@@ -1206,6 +1631,172 @@ export class Deployment {
   /** deploy.py:877-881 */
   _environment_path(build: string): string { return pathlib.joinPath(build, 'secrets.env'); }
 
+  /** Opt-off only (the oracle's write): a build under the secrets model gets its files from _create_secrets. */
+  _write_environment(env_path: string, text: string): void {
+    atomic_write(env_path, text);
+  }
+
+  /** The secrets model applies to this activation: stable_launch, or a root that has held a stable release. */
+  _modeled(): boolean { return this.stable !== null || stableRoot(this.root); }
+
+  /** The secrets model's record: `<root>/state/secrets-model.json`. */
+  _model_record(): string { return pathlib.joinPath(this.state, SECRETS_MODEL_RECORD); }
+
+  /** The origins the record holds (empty without a record); an unusable record is a refusal, never repaired. */
+  _model_origins(): Map<string, string> {
+    try { return readSecretsModel(this._model_record(), process.geteuid!()) ?? new Map(); }
+    catch { throw new DeployError('the secrets model record (state/secrets-model.json) is unusable; not repaired'); }
+  }
+
+  /** Write the record (agent-owned 0600, durable); `files` replaces its entries. Metadata only: never a value. */
+  _model_write(files: ReadonlyMap<string, string>): void {
+    if (pathlib.isSymlink(this._model_record())) throw new DeployError('the secrets model record (state/secrets-model.json) is unusable; not repaired');
+    const entries = [...files].sort(([a], [b]) => compare(a, b));
+    const text = JSON.stringify({ schema: SECRETS_MODEL_SCHEMA, files: Object.fromEntries(entries) }) + '\n';
+    // Never write a record its own reader would refuse (readSecretsModel, SECRETS_MODEL_LIMIT bytes at most).
+    if (Buffer.byteLength(text, 'utf8') > SECRETS_MODEL_LIMIT) throw new SecretFileRefused('record');
+    atomic_write(this._model_record(), text, 0o600, true);
+  }
+
+  /** The root has held a stable release (or holds one now): the record exists from here on (it is never removed). */
+  _model_mark(): void {
+    try { fs.lstatSync(this._model_record()); return; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new DeployError('the secrets model record (state/secrets-model.json) is unusable; not repaired'); }
+    this._model_write(new Map());
+  }
+
+  /** The secrets model: the files this activation created (open descriptors: their identity), and the directory. */
+  _created_files: CreatedFile[] = [];
+  _created_directories: CreatedDirectory[] = [];
+  /** The secrets model: what the last undo removed, kept and left (null: none ran). */
+  secrets_undo: { removed: string[]; kept: string[]; left: string[] } | null = null;
+
+  /**
+   * The secrets model, before any change: each of the release's secret files now, against what this activation needs:
+   * `env`, and under stable_launch the connector files `names` (its own secret-files) with their `values` (null in
+   * check mode, which has none). A file that already holds exactly those bytes (regular, agent-owned, 0600, one link)
+   * is left as it is, but only if it is of known origin (the record names it with the identity of the inode
+   * the engine created, and it is still that inode, unchanged); an absent one is to be created (SecretPlan); any other
+   * (a byte-identical file of unknown origin, an operator's file, one written earlier with other values: a rotation, a
+   * link, a directory, an undeclared entry, a directory not agent-owned 0700) is SecretFileRefused('exists'), never
+   * overwritten nor deleted. In check mode a well-formed file of known origin counts as holding what is needed (its bytes
+   * cannot be compared). Never registers a value.
+   */
+  _secret_plan(env_path: string, env: string, names: readonly string[] | null, values: ReadonlyMap<string, Buffer> | null): SecretPlan {
+    const uid = process.geteuid!(), origins = this._model_origins();
+    const absent = (file: string, bytes: Buffer | undefined): boolean => {
+      let fd: number;
+      try { fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK | fs.constants.O_NOCTTY); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new SecretFileRefused('exists');
+        try { fs.lstatSync(file); } catch (missing) { if ((missing as NodeJS.ErrnoException).code === 'ENOENT') return true; }
+        throw new SecretFileRefused('exists');
+      }
+      try {
+        // One descriptor for the origin and the bytes: what is compared is what was identified.
+        const info = fs.fstatSync(fd, { bigint: true });
+        if (!info.isFile() || info.uid !== BigInt(uid) || info.nlink !== 1n || (info.mode & 0o7777n) !== 0o600n
+          || origins.get(file) !== createdIdentity(info)) throw new SecretFileRefused('exists');
+        if (bytes !== undefined && !fs.readFileSync(fd).equals(bytes)) throw new SecretFileRefused('exists');
+        return false;
+      } finally { fs.closeSync(fd); }
+    };
+    const files: string[] = [];
+    if (names !== null) {
+      const directory = this._secret_directory();
+      let leaves: string[] = [];
+      try {
+        const info = fs.lstatSync(directory);
+        if (!info.isDirectory() || (info.mode & 0o777) !== 0o700 || info.uid !== uid) throw new SecretFileRefused('exists');
+        leaves = fs.readdirSync(directory);
+      } catch (error) {
+        if (error instanceof SecretFileRefused) throw error;
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new SecretFileRefused('exists');
+      }
+      if (leaves.some(leaf => !names.includes(leaf))) throw new SecretFileRefused('exists');
+      for (const name of [...names].sort(compare)) {
+        const value = values === null ? undefined : values.get(name) ?? Buffer.alloc(0);
+        if (absent(pathlib.joinPath(directory, name), value)) files.push(name);
+      }
+    }
+    return { env: absent(env_path, values === null ? undefined : Buffer.from(env, 'utf8')), files };
+  }
+
+  /**
+   * The secrets model, the only write: create what the plan names as new files of the engine's own (each linked from a
+   * private temporary; a name taken since the plan is SecretFileRefused('exists')), connector files first, secrets.env
+   * last. On any failure, what this call created is undone (_undo_secrets) and the failure is thrown.
+   */
+  _create_secrets(env_path: string, env: string, plan: SecretPlan, values: ReadonlyMap<string, Uint8Array>): void {
+    try {
+      if (plan.files.length) {
+        const directory = this._secret_directory();
+        this._safe_parent(pathlib.joinPath(directory, '.path-check'));
+        try {
+          fs.mkdirSync(directory, 0o700);
+          const info = fs.lstatSync(directory, { bigint: true });
+          this._created_directories.push({ path: directory, dev: info.dev, ino: info.ino });
+          fs.chmodSync(directory, 0o700);
+        } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+        const info = fs.lstatSync(directory);
+        if (!info.isDirectory() || (info.mode & 0o777) !== 0o700 || info.uid !== process.geteuid!()) throw new SecretFileRefused('exists');
+        for (const name of plan.files) {
+          const file = pathlib.joinPath(directory, name), value = values.get(name);
+          if (value === undefined) throw new DeployError('secret provider must return exactly the declared names');
+          this._created_files.push({ path: file, fd: createSecretFile(file, value) });
+        }
+      }
+      if (plan.env) this._created_files.push({ path: env_path, fd: createSecretFile(env_path, env) });
+      // The origin of each file created, from the inode the engine holds (not from the name), before any use.
+      if (this._created_files.length) {
+        const origins = this._model_origins();
+        for (const created of this._created_files) origins.set(created.path, createdIdentity(fs.fstatSync(created.fd, { bigint: true })));
+        this._model_write(origins);
+      }
+    } catch (error) {
+      try { this._undo_secrets(); } catch { /* the first failure is reported; what is left stays */ }
+      // The failure carries what the undo removed, kept and left, so Kitchen reports a directory left in place.
+      if (error !== null && typeof error === 'object') Object.assign(error, { secrets_undo: this.secrets_undo });
+      throw error;
+    }
+  }
+
+  /**
+   * The secrets model: undo this activation's own secret files, newest first: each goes only while it is still the inode
+   * this activation created (removeCreatedFile); anything else at its name is kept and listed. The directory goes only if
+   * this activation made it and it is empty. Never touches a file this activation did not create.
+   */
+  _undo_secrets(): { removed: string[]; kept: string[]; left: string[] } {
+    const report = this.secrets_undo ?? { removed: [], kept: [], left: [] };
+    this.secrets_undo = report;
+    while (this._created_files.length) {
+      const created = this._created_files.pop()!;
+      try {
+        const done = removeCreatedFile(created);
+        if (done.status === 'removed') report.removed.push(created.path);
+        else if (done.status === 'kept') report.kept.push(done.path);
+      } finally { fs.closeSync(created.fd); }
+    }
+    while (this._created_directories.length) {
+      const made = this._created_directories.pop()!;
+      // rmdir(2) removes an empty directory only. A doubtful one (it holds a file this activation did not create,
+      // or it is no longer the directory made) is never deleted: left as it is and reported for separate cleanup.
+      try {
+        const info = fs.lstatSync(made.path, { bigint: true });
+        if (info.isDirectory() && info.dev === made.dev && info.ino === made.ino) fs.rmdirSync(made.path);
+        else report.left.push(made.path);
+      } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') report.left.push(made.path); }
+    }
+    report.removed.sort(compare); report.kept.sort(compare); report.left.sort(compare);
+    return report;
+  }
+
+  /** The secrets model: the activation is over; the identities it held are released (the files stay). */
+  _release_created(): void {
+    for (const created of this._created_files.splice(0)) { try { fs.closeSync(created.fd); } catch { /* closed */ } }
+    this._created_directories = [];
+  }
+
   /** deploy.py:883-895 */
   _check_environment_file(name: string, build: string): void {
     const expected = Deployment._systemd_path(this._environment_path(build));
@@ -1215,6 +1806,11 @@ export class Deployment {
     } catch (error) {
       if (!(error instanceof PyOSError)) throw error;
       throw new DeployError('cannot inspect unit environment file', 'E_ENVIRONMENT_FILE');
+    }
+    // stable_launch: the launcher alone reads the release's environment; the manager must read no environment file.
+    if (this.stable) {
+      if (result.returncode || result.stdout.toString('latin1').trim() !== '') throw new DeployError('stable unit reads an environment file', 'E_ENVIRONMENT_FILE');
+      return;
     }
     // systemctl show is the documented machine-readable manager view, not the on-disk text. Require this exact non-optional file in every unit.
     const accepted = new RegExp('(?:^|[ \\t\\n\\r\\v\\f])' + expected.replace(/[^A-Za-z0-9_/]/gu, '\\$&') + ' \\(ignore_errors=no\\)(?:[ \\t\\n\\r\\v\\f]|$)').test(result.stdout.toString('latin1'));
@@ -1243,6 +1839,8 @@ export class Deployment {
       this.runner([...this.systemctl, 'is-active', '--quiet', name]);
       if (secret_names(this._config(build)).length) this._check_environment_file(name, build);
     }
+    // stable_launch: active is not enough; the start that made it active must be this release's, admitted by its check.
+    if (this.stable && units.size && !this._admitted(build, this.launch_nonce)) throw new DeployError('stable_launch: the running start was not admitted for this release');
     const health = dictGet(lock, 'health', dictGet(this._config(build), 'health', new Map()));
     const command = dictGet(health, 'command');
     if (truthy(command)) {
@@ -1252,13 +1850,20 @@ export class Deployment {
   }
 
   /** deploy.py:930-931 */
-  _secret_file_path(env: string): string { return pathlib.joinPath(pathlib.joinPath(this.state, 'secret-files'), env); }
+  _secret_file_path(env: string): string { return pathlib.joinPath(this._secret_directory(), env); }
+
+  /**
+   * Where the secret files of this activation live. stable_launch: in the release, `<build>/secret-files`, so a start
+   * of another release never reads them (its secrets.env names its own); otherwise the oracle's shared directory.
+   */
+  _secret_directory(): string { return pathlib.joinPath(this.stable ? this.build : this.state, 'secret-files'); }
 
   /** deploy.py:933-939 */
   _secret_file_snapshot(previous: string | null, config: PyDict): [Map<string, Buffer>, Set<string>] {
-    const old = previous ? iterate(dictGet(this._config(previous), 'secret_files', [])) : [];
-    const before = old.map(record => subscript(record, 'env') as string);
     const after = iterate(dictGet(config, 'secret_files', [])).map(record => subscript(record, 'env') as string);
+    // stable_launch: the files are the candidate release's own, so the names under its authority are its own.
+    const old = this.stable ? [] : previous ? iterate(dictGet(this._config(previous), 'secret_files', [])) : [];
+    const before = this.stable ? after : old.map(record => subscript(record, 'env') as string);
     // Kitchen: authority over a managed name comes only from the deployed release (`current`, whose build names the
     // file) and from this activation's own writes (_secret_files_written). Nothing else is evidence: not a retired
     // build, not the identity record alone (reusable metadata), not the bytes. See _inspect_secret_files.
@@ -1282,30 +1887,13 @@ export class Deployment {
    * and no build is read. It is a change detector under the deployed release's authority, not proof of ownership on its
    * own: a file created in the same clock tick on a reused inode with the same size can match. Retirement deletes it.
    */
-  _secret_identity_path(): string { return pathlib.joinPath(this.state, 'secret-files.identity.json'); }
+  _secret_identity_path(): string { return pathlib.joinPath(this.stable ? this.build : this.state, 'secret-files.identity.json'); }
 
-  static _secret_file_identity(file: string): string {
-    const info = fs.lstatSync(file, { bigint: true });
-    return [info.dev, info.ino, info.ctimeNs, info.size].map(String).join(':');
-  }
+  static _secret_file_identity(file: string): string { return secretFileIdentity(file); }
 
   _secret_identities(): Map<string, string> {
-    const unusable = () => new DeployError('the secret file identity record is unusable; not repaired');
-    let data: unknown;
-    try {
-      const opened = openSecretFile(this._secret_identity_path(), process.geteuid!(), 0o600, SECRET_IDENTITY_LIMIT);
-      if (opened === null) return new Map();
-      data = JSON.parse(opened.bytes.toString('utf8'));
-    } catch { throw unusable(); }
-    if (data === null || typeof data !== 'object' || Array.isArray(data)) throw unusable();
-    const { schema, files, ...rest } = data as Record<string, unknown>;
-    if (schema !== SECRET_IDENTITY_SCHEMA || Object.keys(rest).length || files === null || typeof files !== 'object' || Array.isArray(files)) throw unusable();
-    const result = new Map<string, string>();
-    for (const [name, identity] of Object.entries(files as Record<string, unknown>)) {
-      if (!/^[A-Z_][A-Z0-9_]*$/u.test(name) || typeof identity !== 'string' || !/^\d+:\d+:\d+:\d+$/u.test(identity)) throw unusable();
-      result.set(name, identity);
-    }
-    return result;
+    try { return readSecretIdentities(this._secret_identity_path(), process.geteuid!()); }
+    catch { throw new DeployError('the secret file identity record is unusable; not repaired'); }
   }
 
   _write_secret_identities(identities: ReadonlyMap<string, string>): void {
@@ -1320,7 +1908,7 @@ export class Deployment {
 
   /** deploy.py:941-957 */
   _inspect_secret_files(allowed: ReadonlySet<string>): Map<string, Buffer> {
-    const directory = pathlib.joinPath(this.state, 'secret-files');
+    const directory = this._secret_directory();
     this._safe_parent(pathlib.joinPath(directory, '.path-check'));
     if (!pathio.exists(directory)) return new Map();
     let info = this.host.lstat(directory);
@@ -1356,7 +1944,7 @@ export class Deployment {
   /** deploy.py:959-969 */
   _set_secret_files(content: ReadonlyMap<string, Uint8Array>, allowed: ReadonlySet<string>): void {
     const existing = this._inspect_secret_files(allowed);
-    const directory = pathlib.joinPath(this.state, 'secret-files');
+    const directory = this._secret_directory();
     // Kitchen: the identity record follows each change, so this activation's rollback finds every file it wrote proven.
     const identities = this.kitchen_secrets ? new Map([...this._secret_identities()].filter(([name]) => existing.has(name))) : null;
     if (content.size) make_directory(directory);
@@ -1442,7 +2030,8 @@ export class Deployment {
           || (record.size === 2 && record.has('sha256') && kind === 'file' && hex(record.get('sha256')))
           || (record.size === 1 && kind === 'directory' && pathlib.parent(path) === this.builds && /^[a-f0-9]{64}$/u.test(pathlib.name(path)));
         if (!valid || !pathlib.isAbsolute(path) || path !== pathlib.abspath(path) || this.owned.has(path)
-          || !(path === this.current || pathlib.isRelativeTo(path, this.builds) || pathlib.isRelativeTo(path, this.unit_dir))) throw new PyValueError();
+          || !(path === this.current || pathlib.isRelativeTo(path, this.builds) || pathlib.isRelativeTo(path, this.unit_dir)
+            || (path === this.launcher && kind === 'file'))) throw new PyValueError();
         this.owned.set(path, record);
       }
     } catch (error) {
@@ -1484,6 +2073,25 @@ export class Deployment {
     atomic_write(this.manifest_path, canonical(dict({ version: loads('1'), entries })), 0o600, durable);
   }
 
+  /**
+   * Before a rollback is reported restored: the ownership record on disk is the one held for the files now. A save that
+   * failed after its file was written (_put) leaves the record on disk behind that file, and a later put of the same
+   * bytes is a no-op that saves nothing. Saved durably, then read back: the persisted record must equal the one held,
+   * and every entry must match its file. Anything else throws: the restore is not confirmed.
+   */
+  _persist_ownership(): void {
+    const held = this.owned;
+    let read: Map<string, PyDict>;
+    try {
+      this._save_ownership(true);
+      this._read_ownership();
+      read = this.owned;
+    } finally { this.owned = held; }
+    if (read.size !== held.size || [...held].some(([path, record]) => { const persisted = read.get(path); return persisted === undefined || !eq(persisted, record); }))
+      throw new DeployError('the ownership record read back is not the one held; operator recovery required');
+    this._verify_ownership();
+  }
+
   private owns(path: string, record: PyDict): boolean {
     const held = this.owned.get(path);
     return held !== undefined && eq(held, record) && this._matches(path, record);
@@ -1497,7 +2105,7 @@ export class Deployment {
     if (item(record, 'kind') === 'link') link(path, item(record, 'target') as string);
     else {
       if (content === null) throw new PyTypeError("write() argument must be str, not None");
-      atomic_write(path, content, this.rendered_units.has(path) ? 0o644 : 0o600);
+      atomic_write(path, content, this.rendered_units.has(path) ? 0o644 : path === this.launcher ? 0o700 : 0o600);
     }
     this.owned.set(path, record);
     this._save_ownership();
@@ -1552,18 +2160,25 @@ export class Deployment {
       const additions: Artifacts = this.activation === 'start' ? enable_links : new Map();
       const rendered = this.rendered_units.get(source);
       if (rendered !== undefined) additions.set(source, [Deployment._file_record(rendered), rendered]);
-      additions.set(this._unit_path(name), [Deployment._link_record(source), null]);
+      // stable_launch: the unit file itself is the source (installed once, no link to a build).
+      if (!this.stable) additions.set(this._unit_path(name), [Deployment._link_record(source), null]);
       const config = this._config(build), codexHome = config.get('codex_home');
       const provider = codexHome === undefined ? '' : '\nEnvironment=CODEX_HOME=' + Deployment._systemd_path(codexHome as string)
         + '\nEnvironment=CODEX_BINARY=' + Deployment._systemd_path(dictGet(dictGet(dictGet(config, 'agent_clis'), 'codex'), 'path') as string);
       const body = '[Service]\nEnvironment=DATA_DIR=' + Deployment._systemd_path(item(config, 'state_dir') as string)
         + provider + '\nEnvironmentFile=' + Deployment._systemd_path(this._environment_path(build)) + '\n';
-      additions.set(this._dropin(name), [Deployment._file_record(body), body]);
+      // stable_launch: no drop-in. Its values are the release's; the launcher takes them from the release it resolved.
+      if (!this.stable) additions.set(this._dropin(name), [Deployment._file_record(body), body]);
       for (const [path, artifact] of additions) {
         const present = result.get(path);
         if (present !== undefined && !same(present, artifact)) throw new DeployError('conflicting unit installation paths');
         result.set(path, artifact);
       }
+    }
+    if (this.stable) {
+      const text = asDeployError(() => launcherText(Deployment._systemd_path(this.root)));
+      result.set(this.launcher, [Deployment._file_record(text), text]);
+      this.former_artifacts.set(this.launcher, asDeployError(() => formerLauncherText(Deployment._systemd_path(this.root))));
     }
     return result;
   }
@@ -1580,17 +2195,32 @@ export class Deployment {
     }
   }
 
-  /** deploy.py:1158-1186 */
+  /**
+   * deploy.py:1158-1186. `old_build`: the build `old_units` were installed from (the previous release on the way forward,
+   * the candidate on the way back), the one whose unit a stop of an old unit must show loaded (_recovery_stop).
+   */
   _install(units: ReadonlyMap<string, string>, old_units: ReadonlyMap<string, string>, build: string, planned?: Artifacts,
-    service: 'restart' | 'start' | 'none' = 'restart', afterReload?: () => void): void {
+    service: 'restart' | 'start' | 'none' = 'restart', afterReload?: () => void, old_build: string = build): void {
     // Exclusivity guards starting a unit, not restoring the files of a unit that will stay stopped.
     if (this.activation === 'start' && service !== 'none') this._exclusive_status(true);
     const artifacts = planned ?? this._artifacts(units, build);
     this._preflight(artifacts);
-    for (const name of old_units.keys()) {
+    // stable_launch: the unit is written once; with nothing to write or remove, an update reloads nothing.
+    const reload = !this.stable || [...artifacts].some(([path, [record]]) => !this.owns(path, record))
+      || [...this.owned.keys()].some(path => pathlib.isRelativeTo(path, this.unit_dir) && !artifacts.has(path));
+    for (const [name, source] of old_units) {
       if (units.has(name)) continue;
       // Disable by deleting only our recorded enable links below; systemctl disable may delete additional, unowned aliases.
-      if (this.owned.has(this._unit_path(name)) && this.activation === 'start') this.runner([...this.systemctl, 'stop', name]);
+      if (!this.owned.has(this._unit_path(name)) || this.activation !== 'start') continue;
+      // The file on disk owned proves nothing about what the manager loaded under the name since, so the unit is proven
+      // right before the stop (_recovery_stop). stable_launch: a unit rename is refused, so this stop is only ever a
+      // rollback's (a first install taken back, after the recovery's own stop and its removal of current); the stable
+      // unit file is one per root: neither the source nor the build enters the proof. The build-bound unit (a declared
+      // divergence from the oracle, which stops unproven here): a first install taken back (its only stop), a rollback
+      // that retires the candidate's renamed unit, or an activation that retires the previous release's: the link to
+      // that source, its drop-in and that build's environment file. Not proven: no stop; a failed recovery (on the way
+      // forward, a failed activation, rolled back).
+      this._recovery_stop(name, source, this.stable ? this.build : old_build);
     }
     // Remove only exact manifest-owned unit-dir artifacts, including enable links. Generated unit files in old builds remain tracked and retained.
     for (const path of [...this.owned.keys()]) {
@@ -1602,11 +2232,19 @@ export class Deployment {
     }
     if (artifacts.size) make_directory(this.unit_dir);
     for (const [path, [record, content]] of artifacts) this._put(path, record, content);
-    this.runner([...this.systemctl, 'daemon-reload']);
+    if (reload) this.runner([...this.systemctl, 'daemon-reload']);
     afterReload?.();
     if (this.activation === 'start' && service !== 'none') {
       this._exclusive_status(true);
-      for (const name of units.keys()) this.runner([...this.systemctl, service, name]);
+      // stable_launch: never a start (a no-op on a unit another start made active); a restart through the check, bound
+      // to a fresh nonce written after every change of this activation. The hold (a rollback's, or one a crash left) is
+      // replaced by one armed for that nonce: this start's check takes it (a plain hold) before it runs anything. Armed
+      // is not issued: only a restart sent (or whose call failed with its outcome unknown) counts (_dispatch).
+      if (this.stable && units.size) { service = 'restart'; this._new_nonce(); }
+      for (const name of units.keys()) {
+        if (this.stable) this._dispatch([...this.systemctl, service, name]);
+        else this.runner([...this.systemctl, service, name]);
+      }
     }
   }
 
@@ -1641,29 +2279,395 @@ export class Deployment {
     const previous_lock = previous ? this._lock(previous) : null;
     const previous_units = previous ? this._units(previous, previous_lock!) : new Map<string, string>();
     if (this.activation === 'install_only' && !this.check) this._refuse_active([...units.keys(), ...previous_units.keys()]);
+    if (this.stable) this._stable_preflight(units, previous, previous_units);
     const artifacts = this._artifacts(units, this.build);
     // Include current and generated units before env/pointer/service changes.
     this._preflight(new Map([...artifacts, [this.current, [Deployment._link_record(this.build), null]]]));
     return [lock, units, previous, previous_lock, previous_units, artifacts];
   }
 
-  /** A stopped rollback must never stop a same-name unit loaded from another fragment. */
-  _stop_candidate(units: ReadonlyMap<string, string>, started: ReadonlyMap<string, string | null>,
-    previousBeforeReload?: { build: string; units: ReadonlyMap<string, string> }): void {
-    for (const [name, source] of units) {
-      const state = this._loaded_unit_state(name), link = this._unit_path(name), originalPid = started.get(name);
-      const previous = previousBeforeReload?.units.get(name);
-      // A reload that did not complete may still have loaded the candidate. Skip the stop only with
-      // positive proof of the distinct, still-stopped previous definition, even if disk is ahead.
-      if (state && previousBeforeReload && previous !== undefined && previous !== source &&
-          showsRelease(state, link, previous, this._environment_path(previousBeforeReload.build))) {
-        if (isStopped(state)) continue;
-        throw new DeployError('previous stopped release not confirmed');
+  /**
+   * stable_launch, before any change: the candidate holds this option's launch files, and the way back is a pointer. A
+   * unit still bound to a build (a link into it), or a previous release without launch files, needs a one-time
+   * migration, which the engine does not do (the operator removes the deployment first). A unit rename is refused: a rollback holds and stops
+   * the candidate's unit only, so a start of the old name could race it.
+   */
+  _stable_preflight(units: ReadonlyMap<string, string>, previous: string | null, previous_units: ReadonlyMap<string, string>): void {
+    if (!this._launch_files_match(this.build))
+      throw new DeployError('stable_launch: the build\'s launch files are missing or not this option\'s (another check argv); prepare it again with this stable_launch');
+    const installed = [...this.owned.keys()].filter(path => pathlib.parent(path) === this.unit_dir)
+      .map(path => pathlib.name(path)).filter(name => name.endsWith('.service'));
+    if ([...previous_units.keys(), ...installed].some(name => !units.has(name)))
+      throw new DeployError('stable_launch: the unit name would change (the configured name differs from the deployed unit\'s); a rename is refused while stable_launch is on');
+    for (const name of units.keys()) {
+      const held = this.owned.get(this._unit_path(name));
+      if (held !== undefined && item(held, 'kind') !== 'file')
+        throw new DeployError('stable_launch: the installed unit is bound to a build; migrate it first (not done by the engine)');
+    }
+    if (previous !== null && previous !== this.build && !this._launchable(previous))
+      throw new DeployError('stable_launch: the deployed release has no launch files, so it is no rollback target; migrate it first (not done by the engine)');
+  }
+
+  /** stable_launch: the launch files of a build under this option, from the build's own configuration. */
+  _launch_files(build: string): { check: string; digest: string; env: string } {
+    const config = this._config(build), values = new Map<typeof LAUNCH_NAMES[number], string>([['DATA_DIR', Deployment._systemd_path(item(config, 'state_dir') as string)]]);
+    const codexHome = config.get('codex_home');
+    if (codexHome !== undefined) values.set('CODEX_HOME', Deployment._systemd_path(codexHome as string)).set('CODEX_BINARY',
+      Deployment._systemd_path(dictGet(dictGet(dictGet(config, 'agent_clis'), 'codex'), 'path') as string));
+    const check = asDeployError(() => checkText(this.stable!, build));
+    return { check, digest: sha256(check), env: asDeployError(() => launchEnvText(values)) };
+  }
+
+  /**
+   * The check revision as prepare writes it: `<build>/checks/<digest>`, 0500, created once (a link from a private
+   * temporary, so the name never shows partial bytes) and never rewritten. An existing revision is only verified; one
+   * whose bytes or mode differ is refused, not repaired. Then the pointer `check.sha256` names it, and launch.env.
+   */
+  _write_launch_files(build: string): void {
+    const { check, digest, env } = this._launch_files(build), directory = pathlib.joinPath(build, LAUNCH_CHECKS);
+    make_directory(directory);
+    const held = this.host.lstat(directory);
+    if (!isDirectory(held) || held.uid !== process.geteuid!() || permissions(held) !== 0o700)
+      throw new DeployError('stable_launch: the build\'s check revisions are not a private directory');
+    const revision = pathlib.joinPath(directory, digest);
+    if (!this._revision_holds(revision, check)) {
+      if (pathlib.isSymlink(revision) || pathio.exists(revision))
+        throw new DeployError('stable_launch: a check revision of this build was changed; it is never rewritten (prepare a fresh build)');
+      const temporary = pathio.mkstemp(directory, '.write-');
+      let fd: number | null = temporary.fd;
+      try {
+        fs.fchmodSync(fd, CHECK_MODE);
+        fs.writeFileSync(fd, check);
+        fs.fsyncSync(fd);
+        fs.closeSync(fd); fd = null;
+        try { fs.linkSync(temporary.path, revision); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+      } finally {
+        if (fd !== null) fs.closeSync(fd);
+        if (pathio.osPathExists(temporary.path)) pathio.unlink(temporary.path);
       }
-      if (!state || state.NeedDaemonReload !== 'no' || !/^(?:0|[1-9][0-9]{0,9})$/u.test(state.MainPID) ||
-          !showsRelease(state, link, source, this._environment_path(this.build)) || !releaseLinkMatches(link, source))
-        throw new DeployError('cannot prove the candidate fragment before stop');
-      this.runner([...this.systemctl, 'stop', name], { timeout: 120_000 });
+      // A concurrent prepare may have made the same name first: it holds these bytes, or the build is refused.
+      if (!this._revision_holds(revision, check)) throw new DeployError('stable_launch: a check revision of this build was changed; it is never rewritten (prepare a fresh build)');
+      syncDirectory(directory);
+    }
+    atomic_write(inside(build, LAUNCH_CHECK), digest + '\n', 0o600, true);
+    atomic_write(inside(build, LAUNCH_ENV), env, 0o600);
+  }
+
+  /** A check revision: a regular agent-owned file, 0500, with exactly these bytes (so its name is its digest). */
+  _revision_holds(revision: string, check: string): boolean {
+    try {
+      const info = this.host.lstat(revision);
+      return isRegular(info) && info.uid === process.geteuid!() && permissions(info) === CHECK_MODE
+        && fs.readFileSync(revision, 'utf8') === check;
+    } catch { return false; }
+  }
+
+  /** Each launch file of the build is a regular agent-owned file with exactly this option's bytes and mode. */
+  _launch_files_match(build: string): boolean {
+    const { check, digest, env } = this._launch_files(build);
+    try {
+      for (const [leaf, text] of [[LAUNCH_CHECK, digest + '\n'], [LAUNCH_ENV, env]]) {
+        const file = pathlib.joinPath(build, leaf!), info = this.host.lstat(file);
+        if (!isRegular(info) || info.uid !== process.geteuid!() || permissions(info) !== 0o600 || fs.readFileSync(file, 'utf8') !== text) return false;
+      }
+    } catch { return false; }
+    return this._check_revision(build) === digest && this._revision_holds(pathlib.joinPath(pathlib.joinPath(build, LAUNCH_CHECKS), digest), check);
+  }
+
+  /**
+   * The digest of the check revision the build names (whatever option wrote it), if the pointer is a regular agent-owned
+   * 0600 file naming a revision that is a regular agent-owned 0500 file whose bytes have that digest; else null.
+   */
+  _check_revision(build: string): string | null {
+    try {
+      const pointer = pathlib.joinPath(build, LAUNCH_CHECK), info = this.host.lstat(pointer);
+      if (!isRegular(info) || info.uid !== process.geteuid!() || permissions(info) !== 0o600) return null;
+      const named = /^([0-9a-f]{64})\n$/u.exec(fs.readFileSync(pointer, 'utf8'))?.[1];
+      if (named === undefined) return null;
+      const directory = pathlib.joinPath(build, LAUNCH_CHECKS), revision = pathlib.joinPath(directory, named), held = this.host.lstat(revision);
+      const parent = this.host.lstat(directory);
+      if (!isDirectory(parent) || parent.uid !== process.geteuid!()) return null;
+      if (!isRegular(held) || held.uid !== process.geteuid!() || permissions(held) !== CHECK_MODE) return null;
+      return sha256(fs.readFileSync(revision)) === named ? named : null;
+    } catch { return null; }
+  }
+
+  /** A release the launcher would start: its launch files are regular, agent-owned files (of whatever option). */
+  _launchable(build: string): boolean {
+    if (this._check_revision(build) === null) return false;
+    try {
+      const info = this.host.lstat(pathlib.joinPath(build, LAUNCH_ENV));
+      return isRegular(info) && info.uid === process.geteuid!() && permissions(info) === 0o600;
+    } catch { return false; }
+  }
+
+  /** stable_launch: whether a launch check admitted this release (run.sh may have started) since its marker was removed. */
+  _launched(build: string): boolean {
+    const marker = pathlib.joinPath(build, LAUNCHED);
+    return pathlib.isSymlink(marker) || pathio.exists(marker);
+  }
+
+  /** stable_launch: whether the latest launch check of this release refused it (a later check removes the marker). */
+  _refused(build: string): boolean {
+    const marker = pathlib.joinPath(build, REFUSED);
+    return pathlib.isSymlink(marker) || pathio.exists(marker);
+  }
+
+  /** stable_launch: whether a launch check of this release began since its marker was removed (it may have no verdict). */
+  _checking(build: string): boolean {
+    const marker = pathlib.joinPath(build, CHECKING);
+    return pathlib.isSymlink(marker) || pathio.exists(marker);
+  }
+
+  /** stable_launch: from here, the markers say what a check decided about this release during this activation. */
+  _clear_markers(build: string): void {
+    for (const leaf of [LAUNCHED, REFUSED, CHECKING]) pathio.unlinkMissingOk(pathlib.joinPath(build, leaf));
+  }
+
+  /**
+   * The release `<root>/admitted` names (its first line), whatever check wrote it, or null when there is no such regular
+   * agent-owned record. A launcher's `run` starts exactly that release, so it is the release a start may still use.
+   */
+  _admitted_release(): string | null {
+    try {
+      const record = this.host.lstat(this.admitted);
+      if (!isRegular(record) || record.uid !== process.geteuid!()) return null;
+      const first = fs.readFileSync(this.admitted, 'utf8').split('\n')[0]!;
+      return pathlib.isAbsolute(first) ? first : null;
+    } catch { return null; }
+  }
+
+  /** stable_launch, after the hold and before the stop: the manager's view of the units' state and main process. */
+  _seen_process(units: ReadonlyMap<string, string>): LaunchReconciled['process'] {
+    let seen: LaunchReconciled['process'] = null;
+    for (const name of units.keys()) {
+      const view = showUnitProperties(this.systemctl, name, ['ActiveState', 'SubState', 'MainPID']);
+      if (view === null || !/^(?:0|[1-9][0-9]{0,9})$/u.test(view.MainPID)) return null;
+      // A main process anywhere counts (stable_launch has one unit; a running one is never hidden by a later one).
+      if (seen === null || seen.main_pid === '0') seen = { active_state: view.ActiveState, main_pid: view.MainPID };
+    }
+    return seen;
+  }
+
+  /**
+   * stable_launch, after the hold and the stop: what the engine reads back before it decides anything about a failed
+   * activation that issued a start. The process seen before the stop must be gone (a bounded wait, as _stop_candidate),
+   * and the unit shown stopped must be this root's: loaded from its unit file, or not loaded at all. The state of a
+   * same-name unit from another fragment proves nothing about the candidate's: not shown stopped.
+   */
+  _reconcile(build: string, units: ReadonlyMap<string, string>, seen: LaunchReconciled['process']): LaunchReconciled {
+    let release: string | null = null, matches = false, now: string | null = null;
+    try { now = fs.readFileSync(this.admitted, 'utf8'); } catch { /* no record */ }
+    if (now !== null) {
+      const lines = now.split('\n');
+      if (lines.length === 4 && lines[3] === '') { release = lines[0]!; matches = this.launch_nonce !== null && lines[2] === this.launch_nonce; }
+    }
+    const stopped = () => [...units.keys()].every(name => {
+      const view = showUnitProperties(this.systemctl, name, ['ActiveState', 'SubState', 'MainPID', 'LoadState', 'FragmentPath']);
+      return view !== null && isStopped(view)
+        && (view.FragmentPath === this._unit_path(name) || (view.LoadState === 'not-found' && view.FragmentPath === ''));
+    }) && (seen === null || pidGone(seen.main_pid));
+    let unit_stopped = stopped();
+    for (const until = performance.now() + 2000; !unit_stopped && performance.now() < until; unit_stopped = stopped())
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    return { nonce: this.dispatched_nonce, admitted_release: release, admitted_nonce_matches: matches,
+      admitted_changed: now !== this._admitted_at_nonce, launched: this._launched(build), refused: this._refused(build),
+      checking: this._checking(build), process: seen, unit_stopped };
+  }
+
+  /**
+   * stable_launch: the decision on a failed activation that issued a start, or during which another start began a check
+   * of the candidate, from its reconciliation alone (the unit shown stopped). Something may
+   * have launched (the candidate's `.launched`, an admission carrying this activation's nonce, whichever release it
+   * names, a main process, or a manager that did not answer): ROLLBACK_REFUSED. Else the candidate's latest check
+   * refused it: CHECK_REFUSED. Else a check began (the candidate's `.checking`, or `admitted` changed since the nonce) with no
+   * verdict: CHECK_UNDECIDED. Only with none of these (the start failed before any check began) is it null: the
+   * previous release may be restored and restarted.
+   */
+  static _launch_decision(found: LaunchReconciled): string | null {
+    if (found.launched || found.admitted_nonce_matches || found.process === null || found.process.main_pid !== '0') return ROLLBACK_REFUSED;
+    if (found.refused) return CHECK_REFUSED;
+    if (found.checking || found.admitted_changed) return CHECK_UNDECIDED;
+    return null;
+  }
+
+  /**
+   * stable_launch: the releases other than `build` whose check began since this activation's nonce: the launcher marks
+   * the release it resolved `.checking` before it runs that check. A marker written in the nonce's clock tick counts.
+   * Null when that cannot be read.
+   */
+  _other_checks(build: string): string[] | null {
+    if (this._nonce_mtime === null) return null;
+    try {
+      const out: string[] = [];
+      for (const id of fs.readdirSync(this.builds).sort()) {
+        const other = pathlib.joinPath(this.builds, id);
+        if (other === build) continue;
+        for (const leaf of [CHECKING, LAUNCHED, REFUSED]) {
+          let info: fs.BigIntStats;
+          try { info = fs.lstatSync(pathlib.joinPath(other, leaf), { bigint: true }); }
+          catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error; }
+          if (info.mtimeNs >= this._nonce_mtime || info.ctimeNs >= this._nonce_mtime) { out.push(other); break; }
+        }
+      }
+      return out;
+    } catch { return null; }
+  }
+
+  /**
+   * stable_launch, a failed fresh restart of the active release: the facts, read before anything is changed and without
+   * a stop (FreshReconciled). Only `uncertain` changes anything: the hold, so that nothing starts automatically.
+   */
+  _reconcile_fresh(build: string, units: ReadonlyMap<string, string>): LaunchReconciled {
+    const before = this._seen_process(units);
+    let release: string | null = null, matches = false, now: string | null = null;
+    try { now = fs.readFileSync(this.admitted, 'utf8'); } catch { /* no record */ }
+    if (now !== null) {
+      const lines = now.split('\n');
+      if (lines.length === 4 && lines[3] === '') { release = lines[0]!; matches = this.launch_nonce !== null && lines[2] === this.launch_nonce; }
+    }
+    const launched = this._launched(build), refused = this._refused(build), checking = this._checking(build);
+    let pointer: string | null = null;
+    try { pointer = fs.readlinkSync(this.current); } catch { /* not established */ }
+    const others = this._other_checks(build), after = this._seen_process(units);
+    const named = pointer === build, alone = others !== null && others.length === 0;
+    const running = before !== null && after !== null && before.active_state === 'active' && after.active_state === 'active'
+      && before.main_pid !== '0' && before.main_pid === after.main_pid && !pidGone(before.main_pid);
+    const stopped = before !== null && after !== null && before.main_pid === '0' && after.main_pid === '0'
+      && before.active_state === 'inactive' && after.active_state === 'inactive';
+    const outcome: FreshReconciled['outcome'] = named && alone && running && launched && !refused && matches && release === build ? 'running'
+      : named && alone && stopped && refused && !launched && !matches ? 'not_running' : 'uncertain';
+    // The hold was armed before the restart (and made plain by the check that took it): uncertain sets it (or keeps it,
+    // read back); proven running or refused lifts it, as before. What is reported is what is read back.
+    let held: boolean, hold: 'root' | 'release' | null;
+    if (outcome === 'uncertain') ({ held, hold } = this._hold(pointer === null ? [build] : [build, pathlib.isAbsolute(pointer) ? pointer : pathlib.joinPath(this.root, pointer)]));
+    else {
+      try { pathio.unlinkMissingOk(this.hold); } catch { /* read back below */ }
+      held = this._held(); hold = held ? 'root' : null;
+    }
+    return { nonce: this.dispatched_nonce, admitted_release: release, admitted_nonce_matches: matches, admitted_changed: now !== this._admitted_at_nonce,
+      launched, refused, checking, process: before, unit_stopped: stopped,
+      fresh: { outcome, current_names_release: named, process_after: after, other_checks: others, held, hold } };
+  }
+
+  /**
+   * stable_launch: the last start's check admitted this release, and the revision it ran is the one the release names
+   * now (its digest in the record; the launcher records exactly the digest of the file it ran), so the verdict of an
+   * earlier check revision of the same build never counts. The candidate's revision is this option's (the preflight);
+   * a previous release keeps the one it was prepared with. With a nonce (a start this activation issued), the record must
+   * also carry it: only the verdict of that start's check counts.
+   */
+  _admitted(build: string, nonce: string | null = null): boolean {
+    try {
+      const record = this.host.lstat(this.admitted), revision = this._check_revision(build);
+      if (!isRegular(record) || record.uid !== process.geteuid!() || revision === null) return false;
+      const lines = fs.readFileSync(this.admitted, 'utf8').split('\n');
+      return lines.length === 4 && lines[3] === '' && lines[0] === pathlib.resolve(build) && lines[1] === revision
+        && /^[0-9a-f]{32}$/u.test(lines[2]!) && (nonce === null || lines[2] === nonce);
+    } catch { return false; }
+  }
+
+  /**
+   * stable_launch, read back: whether the launcher refuses every start now because of `launch.hold`: it is there and is
+   * not armed for the nonce `launch.nonce` names (an armed hold lets the one check that reads that nonce through).
+   */
+  _held(): boolean {
+    let text: string;
+    try {
+      const info = fs.lstatSync(this.hold);
+      if (!info.isFile() || info.uid !== process.geteuid!()) return true;
+      text = fs.readFileSync(this.hold, 'utf8');
+    } catch (error) { return (error as NodeJS.ErrnoException).code !== 'ENOENT'; }
+    let nonce: string | null = null;
+    try { nonce = fs.readFileSync(pathlib.joinPath(this.root, NONCE), 'utf8').split('\n')[0]!; } catch { /* none: every start refuses */ }
+    return nonce === null || !/^[0-9a-f]{32}$/u.test(nonce) || !text.startsWith(nonce + '\n');
+  }
+
+  /**
+   * stable_launch: hold every start, and read it back. The root's plain hold; if that cannot be written (and is not
+   * already set: a check took the armed hold), the check pointer of each release a start would read (`builds`: the
+   * candidate and the one current names) is set aside (HELD_CHECK): the launcher refuses a release without one. `held`
+   * false: no hold could be set, and the caller says so.
+   */
+  _hold(builds: readonly string[]): { held: boolean; hold: 'root' | 'release' | null } {
+    try { atomic_write(this.hold, '', 0o600, true); } catch { /* read back below */ }
+    if (this._held()) return { held: true, hold: 'root' };
+    let all = builds.length > 0;
+    for (const build of new Set(builds)) {
+      const pointer = pathlib.joinPath(build, LAUNCH_CHECK);
+      try { fs.renameSync(pointer, pathlib.joinPath(build, HELD_CHECK)); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') all = false; }
+      try { fs.lstatSync(pointer); all = false; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') all = false; }
+    }
+    return all ? { held: true, hold: 'release' } : { held: false, hold: null };
+  }
+
+  /** stable_launch: the bytes of `admitted` now (null: no record). */
+  _admitted_bytes(): string | null {
+    try { return fs.readFileSync(this.admitted, 'utf8'); } catch { return null; }
+  }
+
+  /**
+   * stable_launch: send a start bound to the armed nonce. From the call on it counts as issued (dispatched_nonce), its
+   * outcome unknown if the call fails, unless the runner refused it before sending it (NotDispatched: the manager was
+   * never asked). A check another start began meanwhile, through the armed hold too, leaves its markers all the same.
+   */
+  _dispatch(argv: string[]): void {
+    const before = this.dispatched_nonce;
+    this.dispatched_nonce = this.launch_nonce;
+    try { this.runner(argv); }
+    catch (error) {
+      if (error instanceof NotDispatched) this.dispatched_nonce = before;
+      throw error;
+    }
+  }
+
+  /** stable_launch: the start this activation issued is proven (health) or decided; its hold goes. */
+  _release_hold(): void { if (this.stable) pathio.unlinkMissingOk(this.hold); }
+
+  /**
+   * stable_launch: a fresh activation nonce, written after this activation's changes and just before the restart it
+   * issues. First the hold, armed for that nonce only (before the nonce file, so no start that read an older nonce passes
+   * it): the one check that reads this nonce makes it a plain hold before it reads current, so from then on the hold is
+   * set whatever happens; the engine removes it once the start is proven (_release_hold) or decided.
+   */
+  _new_nonce(): void {
+    this._admitted_at_nonce = this._admitted_bytes();
+    this.launch_nonce = randomBytes(16).toString('hex');
+    atomic_write(this.hold, this.launch_nonce + '\n', 0o600, true);
+    atomic_write(pathlib.joinPath(this.root, NONCE), this.launch_nonce + '\n', 0o600);
+    try { this._nonce_mtime = fs.statSync(pathlib.joinPath(this.root, NONCE), { bigint: true }).mtimeNs; } catch { this._nonce_mtime = null; }
+  }
+
+  /** The manager loaded this release's unit: the build-bound link and environment file, or (stable) the one unit file. */
+  _shows_release(state: Readonly<Record<typeof RELEASE_PROPERTIES[number], string>>, name: string, source: string, build: string): boolean {
+    const link = this._unit_path(name);
+    if (!this.stable) return showsRelease(state, link, source, this._environment_path(build)) && releaseLinkMatches(link, source);
+    const record = this.owned.get(link);
+    return state.LoadState === 'loaded' && state.FragmentPath === link && state.EnvironmentFiles === ''
+      && record !== undefined && item(record, 'kind') === 'file' && this._matches(link, record);
+  }
+
+  /**
+   * A stopped rollback must never stop a same-name unit loaded from another fragment. `sending` is called just before a
+   * stop is sent: a failure before it is a failed proof (no stop was sent), not a stop whose outcome is unknown.
+   */
+  _stop_candidate(units: ReadonlyMap<string, string>, started: ReadonlyMap<string, string | null>,
+    previousBeforeReload?: { build: string; units: ReadonlyMap<string, string> }, sending?: () => void): void {
+    for (const [name, source] of units) {
+      const link = this._unit_path(name), originalPid = started.get(name);
+      const previous = previousBeforeReload?.units.get(name);
+      const state = this._recovery_stop(name, source, this.build, { loaded: true, settled: true, sending,
+        // A reload that did not complete may still have loaded the candidate. Skip the stop only with
+        // positive proof of the distinct, still-stopped previous definition, even if disk is ahead.
+        skip: shown => {
+          if (!previousBeforeReload || previous === undefined || previous === source ||
+              !showsRelease(shown, link, previous, this._environment_path(previousBeforeReload.build))) return false;
+          if (isStopped(shown)) return true;
+          throw new DeployError('previous stopped release not confirmed');
+        } });
+      if (state === null) continue;
       // systemctl stop is synchronous; briefly allow the manager to settle after the job.
       const until = performance.now() + 2000;
       while (!this._is_inactive(name, source, this.build) || !pidGone(state.MainPID) ||
@@ -1674,29 +2678,64 @@ export class Deployment {
     }
   }
 
+  /**
+   * The one way the engine stops a unit, in a recovery, a rollback or _install's retirement of a unit no longer configured,
+   * under stable_launch and the build-bound unit alike (retire.ts has its own proof). Right before the stop, the manager shows what it loaded under the name; a proof made earlier, before
+   * other recovery work, does not count. The stop is sent only if that is this release's unit (_shows_release: under
+   * stable_launch, the root's unit file, its bytes still the owned record's; `settled`: also no reload pending and a main
+   * process read). A unit not loaded at all and stopped needs no stop: none is sent and null is returned (not with
+   * `loaded`, where the unit must be shown loaded). `skip` may decide from the state read that no stop is needed (true),
+   * or throw. Anything else (another fragment, no answer, a proof that throws) sends no stop: a DeployError, a failed
+   * recovery for the caller, never a stop whose outcome is unknown. `sending` is called just before the stop is sent, so
+   * a caller can tell that refusal from a stop that was sent and failed (its reply lost included), which propagates.
+   */
+  _recovery_stop(name: string, source: string, build: string, { loaded = false, settled = false, skip, sending }: {
+    loaded?: boolean; settled?: boolean; skip?: (state: NonNullable<ReturnType<Deployment['_loaded_unit_state']>>) => boolean;
+    sending?: (() => void) | undefined;
+  } = {}): NonNullable<ReturnType<Deployment['_loaded_unit_state']>> | null {
+    const state = this._loaded_unit_state(name);
+    if (state !== null && skip?.(state)) return null;
+    if (!loaded && state !== null && state.LoadState === 'not-found' && state.FragmentPath === '' && isStopped(state)) return null;
+    let shown = false;
+    try {
+      shown = state !== null && (!settled || (state.NeedDaemonReload === 'no' && /^(?:0|[1-9][0-9]{0,9})$/u.test(state.MainPID)))
+        && this._shows_release(state, name, source, build);
+    } catch { /* not shown */ }
+    if (!shown) throw new DeployError('cannot prove the candidate fragment before stop');
+    sending?.();
+    this.runner([...this.systemctl, 'stop', name], { timeout: 120_000 });
+    return state;
+  }
+
   private _loaded_unit_state(name: string) {
     return showUnitProperties(this.systemctl, name, ['ActiveState', 'SubState', 'MainPID', ...RELEASE_PROPERTIES]);
   }
 
   _is_inactive(name: string, source: string, build: string): boolean {
-    const state = this._loaded_unit_state(name), link = this._unit_path(name);
-    return state !== null && state.NeedDaemonReload === 'no' && isStopped(state) &&
-      showsRelease(state, link, source, this._environment_path(build)) &&
-      releaseLinkMatches(link, source);
+    const state = this._loaded_unit_state(name);
+    return state !== null && state.NeedDaemonReload === 'no' && isStopped(state) && this._shows_release(state, name, source, build);
   }
 
-  /** deploy.py:1217-1301 */
-  activate(secrets: PyValue = null, check_activation?: ActivationCheck, {
+  /** deploy.py:1217-1301. The secrets model: the identities of the files this activation created are held until it ends. */
+  activate(secrets: PyValue = null, check_activation?: ActivationCheck, options: { start_inactive?: boolean; restore_inactive?: boolean } = {}): PyDict {
+    this.secrets_undo = null;
+    try { return this._activate(secrets, check_activation, options); }
+    finally { this._release_created(); }
+  }
+
+  _activate(secrets: PyValue, check_activation: ActivationCheck | undefined, {
     start_inactive = false, restore_inactive = false,
-  }: { start_inactive?: boolean; restore_inactive?: boolean } = {}): PyDict {
+  }: { start_inactive?: boolean; restore_inactive?: boolean }): PyDict {
     this.validate_paths();
     this.preflight_activation();
     this._check_secrets_file();
+    this.launch_nonce = null; this.dispatched_nonce = null;
     if (secrets === null) {
       if (this.kitchen_secrets && !this.check) throw new DeployError('kitchen activation requires a bound secret map', 'E_SECRETS_MODE');
       secrets = this.check ? new Map() : this._read_secrets();
     }
     this.rendered_units = new Map();
+    this.former_artifacts = new Map();
     this._load_ownership();
     this._check_build_ownership();
     this._agreed_drift();
@@ -1709,6 +2748,9 @@ export class Deployment {
     const given = values as Map<string, string>;
     const direct = direct_secret_names(this.config);
     if (direct.some(name => given.has(name) && /[\u0000\n\r]/u.test(given.get(name)!))) throw new DeployError('multiline/NUL env secrets are unsupported');
+    // stable_launch: sh reads the unit environment (the launcher), and Kitchen and systemd's rules read it back: one meaning only.
+    if (this.stable && direct.some(name => given.has(name) && shellDiffers(given.get(name)!)))
+      throw new DeployError('stable_launch: a direct secret value with $ or ` is read differently by sh; unsupported');
     if (this.check && !pathlib.isFile(pathlib.joinPath(this.build, '.prepared'))) return dict({ changed: true });
     const [lock, units, previous, previous_lock, previous_units, artifacts] = this._activation_plan();
     const secret_files = iterate(dictGet(this.config, 'secret_files', [])) as PyDict[];
@@ -1726,7 +2768,16 @@ export class Deployment {
       .map(([name, value]) => name + '="' + value.replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"\n').join('');
     const env_path = this._environment_path(this.build);
     let old_env: string | null = null, same_env = false;
-    try {
+    // The secrets model (stable_launch, or a root that has held a stable release): the plan decides, before any change and
+    // in check mode too, which of the release's files are left as they are (exactly what is needed) and which are
+    // created (absent); anything else is refused here. Nothing of them is read for a restore: nothing is ever overwritten, so nothing is restored.
+    // The connector files are the release's own under stable_launch (<build>/secret-files) and the oracle's shared
+    // <state>/secret-files after a switch back: the model holds for both.
+    const modeled = this._modeled(), modeledFiles = modeled;
+    const plan = modeled ? this._secret_plan(env_path, env, secret_files.map(record => item(record, 'env') as string),
+      this.check ? null : file_values) : null;
+    if (plan !== null) same_env = !plan.env;
+    else try {
       const uid = process.geteuid!();
       const policy = this.kitchen_secrets;
       // Secret-file names carry the files' paths, not values: checked as paths, never registered as secrets.
@@ -1739,8 +2790,9 @@ export class Deployment {
         same_env = old_env === env && (opened.mode & 0o777) === 0o600;
       }
     } catch { throw new DeployError('unusable existing unit environment file', 'E_ENVIRONMENT_FILE'); }
-    // After the unit environment's own check: both only read, and a file refused here is left as it is.
-    const [file_snapshot, file_names] = this._secret_file_snapshot(previous, this.config);
+    // After the unit environment's own check: both only read, and a file refused here is left as it is. Under the
+    // secrets model the connector files are decided by the plan above.
+    const [file_snapshot, file_names] = modeledFiles ? [new Map<string, Buffer>(), new Set<string>()] : this._secret_file_snapshot(previous, this.config);
     if (this.kitchen_secrets && !this.check) {
       try {
         // A value the engine writes only to a private file may span lines; a direct one may not (refused above too).
@@ -1751,7 +2803,8 @@ export class Deployment {
     const same_units = [...artifacts].every(([path, [record]]) => this.owns(path, record));
     const retired = [...this.owned.keys()].some(path => pathlib.isRelativeTo(path, this.unit_dir) && !artifacts.has(path));
     const same_activation = this._staged() === (this.activation === 'install_only');
-    const same_files = file_values.size === file_snapshot.size && [...file_values].every(([name, value]) => file_snapshot.get(name)?.equals(value) === true);
+    const same_files = modeledFiles ? !plan!.files.length
+      : file_values.size === file_snapshot.size && [...file_values].every(([name, value]) => file_snapshot.get(name)?.equals(value) === true);
     const unchanged = previous === this.build && same_env && same_units && !retired && same_files && same_activation;
     if (check_activation) {
       const lock_health: [string, readonly string[]][] = [];
@@ -1760,8 +2813,13 @@ export class Deployment {
       if (previous !== null && previous !== this.build && previousHealth) lock_health.push([previous, previousHealth]);
       check_activation({ build: this.build, previous, units, artifacts, unchanged, lock_health });
     }
-    if (this.check) return dict({ changed: previous !== this.build || !same_units || retired || !same_activation });
+    // stable_launch: an unchanged reapply counts only on a verdict of this build's current check. Without one (prepare
+    // rewrote the check: another argv), the unit is (re)started through the check for a fresh verdict.
+    const fresh = this.stable !== null && unchanged && this.activation === 'start' && units.size > 0 && !this._admitted(this.build);
+    if (this.check) return dict({ changed: previous !== this.build || !same_units || retired || !same_activation || fresh });
     this._ensure_state();
+    // A root under the model keeps its record from here on (it is never removed), whatever is pruned later.
+    if (modeled) this._model_mark();
     const startStopped = start_inactive && this.activation === 'start';
     const candidatePids = new Map<string, string | null>();
     const recordPids = () => {
@@ -1771,32 +2829,105 @@ export class Deployment {
       if (file_names.size) this._set_secret_files(file_values, file_names);
       if (startStopped) {
         this.runner([...this.systemctl, 'daemon-reload']);
+        // stable_launch: a restart (never a start, a no-op on a unit another start made active), bound to a fresh nonce.
+        // Arming it may fail (its hold or nonce not written): no restart was sent, and that is reconciled as below.
+        if (this.stable) this._clear_markers(this.build);
         try {
-          for (const name of units.keys()) this.runner([...this.systemctl, 'start', name]);
+          if (this.stable) this._new_nonce();
+          for (const name of units.keys()) {
+            if (this.stable) this._dispatch([...this.systemctl, 'restart', name]);
+            else this.runner([...this.systemctl, fresh ? 'restart' : 'start', name]);
+          }
           recordPids();
           this._health(units, lock, this.build);
+          this._release_hold();
         } catch {
+          // stable_launch: this activation armed a restart, sent or not (the receipt's nonce is only one it sent):
+          // whatever failed, a refusal, a check with no verdict or a restart cut off by a timeout after the Host ran, it
+          // is reconciled first and decided on that alone. Hold, the unit's state and main process, stop (no start
+          // survives it, an automatic restart included), that process gone, then the nonce, admitted and the markers.
+          // A possible launch is ROLLBACK_REFUSED; nothing is started again. Only a start that failed before any check
+          // began, with the unit shown stopped, is back to where it was (stopped, current unchanged): that, and nothing
+          // else, is reported as restored.
+          if (this.stable) {
+            const failed = new DeployError('start or health failed');
+            if (!this._hold([this.build]).held)
+              throw new ActivationFailed('start of stopped unit', new DeployError('start or health failed; ' + HOLD_STATES.none), false);
+            const seen = this._seen_process(units);
+            // Before the stop, as for an upgrade: the manager shows the unit loaded from this root's unit file, or not
+            // loaded at all and stopped (nothing to stop). Anything else (another fragment, no answer) sends no stop: no
+            // lost stop reply but a failed recovery; the hold stays and nothing is read back from that unit.
+            for (const [name, source] of units) {
+              let sent = false;
+              try { this._recovery_stop(name, source, this.build, { sending: () => { sent = true; } }); }
+              catch {
+                if (!sent) throw new ActivationFailed('start of stopped unit', failed, false);
+                // A stop that failed (a lost reply included) may still have taken effect: it is read back all the same.
+              }
+            }
+            const reconciled = this._reconcile(this.build, units, seen), decision = Deployment._launch_decision(reconciled);
+            // Not shown stopped: the hold stays and nothing starts; a failed recovery, no verdict.
+            if (!reconciled.unit_stopped) throw new ActivationFailed('start of stopped unit', failed, false, null, reconciled);
+            pathio.unlinkMissingOk(this.hold);
+            if (decision !== null) throw new ActivationFailed('start of stopped unit', failed, false, decision, reconciled);
+            throw new ActivationFailed('start of stopped unit', failed, restore_inactive, null, reconciled);
+          }
           try { if (restore_inactive) this._stop_candidate(units, candidatePids); }
           catch { throw new ActivationFailed('start of stopped unit', new DeployError('start or health failed'), false); }
           throw new ActivationFailed('start of stopped unit', new DeployError('start or health failed'), restore_inactive);
         }
         return this._status(dict({ changed: true, started: [...units.keys()] }));
       }
+      if (fresh) {
+        // Only a running unit is restarted; a stopped one stays stopped (start_inactive starts it) and fails as before.
+        for (const name of units.keys()) this.runner([...this.systemctl, 'is-active', '--quiet', name]);
+        this._exclusive_status(true);
+        this._clear_markers(this.build);
+        try {
+          this._new_nonce();
+          for (const name of units.keys()) this._dispatch([...this.systemctl, 'restart', name]);
+          this._health(units, lock, this.build);
+          this._release_hold();
+        } catch (error) {
+          // Its release stays current: nothing to roll back to. This activation issued a restart, so the facts are
+          // reconciled before anything is reported or changed (_reconcile_fresh): a release proven running is left
+          // running (no stop for a clean state), a refused one stays skipped; anything unproven is held, nothing starts.
+          const reconciled = this._reconcile_fresh(this.build, units);
+          throw new ActivationFailed('fresh launch check', error instanceof SafeError ? new DeployError(diagnostic(error.code, error.cook_error_code).msg, error.code)
+            : new DeployError('unexpected activation exception (details redacted)'), false, FRESH_CHECK_FAILED, reconciled);
+        }
+        return this._status(dict({ changed: true }));
+      }
       this._health(units, lock, this.build);
       return this._status(dict({ changed: false }));
     }
-    atomic_write(env_path, env);
+    // stable_launch: from here, the markers mean a check admitted (or refused) the candidate during this activation, and
+    // a change of `admitted` means a check began since.
+    if (this.stable) { this._clear_markers(this.build); this._admitted_at_nonce = this._admitted_bytes(); }
+    // The secrets model: the only write is a create (no replace); a file already in place is not written. A name taken meanwhile (by
+    // anyone, at any time since the plan) is SecretFileRefused('exists'), with this activation's own files undone.
+    if (plan === null) this._write_environment(env_path, env);
+    else if (!inPlace(plan)) this._create_secrets(env_path, env, plan, file_values);
     let step = 'secret files', candidateReloaded = false;
     try {
       if (file_names.size) this._set_secret_files(file_values, file_names);
+      // stable_launch: an installed launcher is replaced before current moves (a former one included), so every check of
+      // the candidate once current names it is this launcher's: it removes an earlier check's `.refused` as it begins,
+      // and the markers read back give the verdict of the candidate's latest check.
+      if (this.stable && this.owned.has(this.launcher)) {
+        step = 'unit installation';
+        const [record, content] = artifacts.get(this.launcher)!;
+        this._put(this.launcher, record, content);
+      }
       step = 'release pointer';
       this._put(this.current, Deployment._link_record(this.build));
       step = 'unit installation';
       this._install(units, previous_units, this.build, check_activation ? artifacts : undefined,
-        startStopped ? 'start' : 'restart', () => { candidateReloaded = true; });
+        startStopped ? 'start' : 'restart', () => { candidateReloaded = true; }, previous ?? this.build);
       step = 'health';
       recordPids();
       this._health(units, lock, this.build);
+      if (this.launch_nonce !== null) this._release_hold();
       step = 'activation state';
       if (this.activation === 'install_only') atomic_write(pathlib.joinPath(this.state, 'activation'), 'install_only\n');
       else pathio.unlinkMissingOk(pathlib.joinPath(this.state, 'activation'));
@@ -1806,14 +2937,76 @@ export class Deployment {
       const cause: SafeError = error instanceof UnitVerificationFailed ? error
         : error instanceof SafeError ? new DeployError(diagnostic(error.code, error.cook_error_code).msg, error.code)
           : new DeployError('unexpected activation exception (details redacted)');
+      const stoppedRollback = previous !== null && restore_inactive && this.activation === 'start';
+      // stable_launch: this activation issued a start (sent, or its call failed with its outcome unknown): it may have
+      // launched something. A nonce armed for a restart never sent (its write failed, or the runner refused the restart
+      // before sending it) is no start. The process is read before the stop, everything else after it; nothing is
+      // decided before that.
+      const started = this.stable !== null && this.dispatched_nonce !== null;
+      // stable_launch, no start issued: a start this activation did not issue (an operator's, the manager's) may still
+      // have begun a check of the candidate once current named it. Read after the stop, so the markers are final.
+      const begun = () => this._launched(this.build) || this._refused(this.build) || this._checking(this.build)
+        || (this._admitted_release() === pathlib.resolve(this.build) && this._admitted_bytes() !== this._admitted_at_nonce);
+      let seen: LaunchReconciled['process'] = null, unheld = false, unconfirmed = false, stopping = false;
+      // The secrets model: every failure below reports what the undo of this activation's own files did (or null).
+      const failed = (restored: boolean, refused: string | null = null, reconciled: LaunchReconciled | null = null): ActivationFailed =>
+        Object.assign(new ActivationFailed(step, unheld ? new DeployError(cause.message + '; ' + HOLD_STATES.none, cause.code) : cause,
+          restored, refused, reconciled), { secrets_undo: this.secrets_undo });
       try {
-        const stoppedRollback = previous !== null && restore_inactive && this.activation === 'start';
-        if (stoppedRollback) this._stop_candidate(units, candidatePids, candidateReloaded ? undefined : { build: previous, units: previous_units });
+        // stable_launch, first or update alike: hold, then stop. No start survives the stop and none after it passes the
+        // hold, so the markers read next are final and the pointer restored below races no start. A candidate a check
+        // admitted may have written state: nothing is rolled back (current keeps naming it; the unit stays stopped). A
+        // candidate its check refused is not rolled back either (the operator decides, CHECK_REFUSED).
+        // On any failure here or in the recovery below the hold stays: nothing starts until the operator decides.
+        if (this.stable && !this._hold([this.build]).held) { unheld = true; throw new DeployError('not held'); }
+        if (this.stable) seen = this._seen_process(units);
+        if (stoppedRollback) this._stop_candidate(units, candidatePids, candidateReloaded ? undefined : { build: previous, units: previous_units },
+          () => { stopping = true; });
+        else if (this.stable) for (const [name, source] of units)
+          if (pathlib.isSymlink(this._unit_path(name)) || pathio.exists(this._unit_path(name))) {
+            // The file on disk proves nothing about what the manager loaded under the name. Before the stop, as for a
+            // stopped upgrade: the unit is loaded from this root's unit file; or it is not loaded at all and stopped
+            // (nothing to stop). Anything else (another fragment, no answer) sends no stop: a failed recovery.
+            this._recovery_stop(name, source, this.build, { sending: () => { stopping = true; } });
+          }
+      } catch {
+        // stable_launch, held: a stop that was sent and failed (a lost reply included) may still have taken effect; read
+        // back below. No stop sent, because the unit under the name could not be shown to be the candidate's (another
+        // fragment, a pending reload): that is no lost stop reply but a failed recovery. The hold stays, and nothing is
+        // judged from the state of a unit that may not be the candidate's.
+        if (!this.stable || unheld || !stopping) throw failed(false);
+        unconfirmed = true;
+      }
+      // stable_launch, a start issued, or a check of the candidate begun by another start (its markers, or an admission
+      // of it, since they were cleared): reconcile first (the nonce, admitted, the candidate's markers, the process seen
+      // before the stop and its end), then decide from that alone. Anything that says a check began or something may
+      // have run is not rolled back: no restore and no start, the previous release included; the unit stays stopped and
+      // current is left as it is. A candidate its check refused is not rolled back either (CHECK_REFUSED). The hold is
+      // removed only once the reconciliation shows the unit stopped; otherwise it stays, nothing starts, and that is a
+      // failed recovery (no code): no verdict is claimed about a unit not shown stopped. A failed stop is read back too;
+      // with no start issued and no check of the candidate begun, that only proves the stop (the process was A's).
+      if (started || unconfirmed || (this.stable && begun())) {
+        const reconciled = this._reconcile(this.build, units, seen);
+        if (!reconciled.unit_stopped) throw failed(false, null, reconciled);
+        const decision = started || begun() ? Deployment._launch_decision(reconciled) : null;
+        if (decision !== null) {
+          pathio.unlinkMissingOk(this.hold);
+          throw failed(false, decision, reconciled);
+        }
+      }
+      try {
         if (file_names.size) this._set_secret_files(file_snapshot, file_names);
+        // The secrets model: nothing was overwritten, so nothing is restored; only this activation's own files go.
+        if (modeled) this._undo_secrets();
         if (previous) {
-          if (previous === this.build && old_env !== null) atomic_write(env_path, old_env);
+          if (plan === null && previous === this.build && old_env !== null) this._write_environment(env_path, old_env);
           this._put(this.current, Deployment._link_record(previous));
-          this._install(previous_units, units, previous, undefined, stoppedRollback ? 'none' : 'restart');
+          // stable_launch: the ownership record is persisted and read back before the previous release is restarted
+          // (or, stopped, confirmed): a restore is never reported over a record that does not hold the files. Its
+          // launcher and unit file are the same for every release, so the restore's puts of them save nothing
+          // (_persist_ownership). The oracle's build-bound artifacts differ per build: each put there saves the record.
+          this._install(previous_units, units, previous, undefined, stoppedRollback ? 'none' : 'restart', () => { if (this.stable) this._persist_ownership(); },
+            this.build);
           if (stoppedRollback) {
             for (const [name, source] of previous_units) {
               if (!this._is_inactive(name, source, previous)) throw new DeployError('previous stopped release not confirmed');
@@ -1823,11 +3016,18 @@ export class Deployment {
         } else {
           this._remove(this.current);
           this._install(new Map(), units, this.build);
+          if (this.stable) this._persist_ownership();
         }
+        if (this.stable) pathio.unlinkMissingOk(this.hold);
       } catch {
-        throw new ActivationFailed(step, cause, false);
+        // stable_launch: a failed recovery leaves a hold that refuses every start. The restore may have armed one for
+        // the previous release's restart (_new_nonce), which a later start would pass if that restart was never sent or
+        // failed before its check: it is made a plain hold again (or, the root not writable, the check pointers of the
+        // candidate and the previous release are set aside) and read back; if none holds, the report says so.
+        if (this.stable && !this._hold(previous ? [this.build, previous] : [this.build]).held) unheld = true;
+        throw failed(false);
       }
-      throw new ActivationFailed(step, cause, true);
+      throw failed(true);
     }
     return this._status(dict({ changed: true, build_dir: this.build, build_id: subscript(subscript(lock, 'build'), 'id'),
       ...(startStopped ? { started: [...units.keys()] } : {}) }));

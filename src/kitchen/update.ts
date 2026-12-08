@@ -9,7 +9,7 @@ import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclara
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
 import { TEMPLATE_LIMIT, type VerifiedTemplate } from './inputs.js';
-import { callerFromBytes, cliSkipReceipt, declarationFailure, lockKitchen, plan, prepare, requireExistingState, resolveCaller,
+import { callerFromBytes, cliSkipReceipt, declarationFailure, FORMER_UNIT_DETAIL, formerStableUnit, lockKitchen, plan, prepare, requireExistingState, resolveCaller,
   stoppedBindingGuard, start, switchPreflight, updateTransition, verify, type Caller, type Context, type Outcome, type UpdateActivation } from './ops.js';
 import { canonicalJson, sha256 } from './recipe.js';
 import { fetchCheckpoint, receiptLine, writeAtomic } from './receipt.js';
@@ -143,6 +143,8 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     previousCli = deployed.policy.agent_clis;
     if (!previous || !deployed.templateBytes || previous.source !== layer.extends.source)
       throw new KitchenError('E_DECL', 'update requires the template source of the deployed release');
+    // Neither the no-op at the deployed commit nor a new commit's verify would repair it; start does.
+    if (formerStableUnit(deployed.decl, caller.unit, uid)) throw new KitchenError('E_CHECK', 'update changes nothing: ' + FORMER_UNIT_DETAIL);
     // Register file-based values before any numbered fetch receipt. Each lifecycle
     // step still checks the file normally, and start binds the activation map itself.
     readKitchenSecrets(deployed.decl.paths.secrets_file, uid, secretNames(deployed.decl), caller.scrubber, fileSecretNames(deployed.decl));
@@ -430,7 +432,8 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     const toProfile = profileOf(declaration), fromProfile = deployed.policy.profile;
     const hookNeedsInputs = (bindingSwitch || fromProfile.id === toProfile.id) && fromProfile.sha256 !== toProfile.sha256 &&
       (toProfile.id === null || fromProfile.id !== toProfile.id || fromProfile.version !== toProfile.version) &&
-      declaration.plugin?.capabilities.includes('check');
+      // An opted-in target has no pair gate (its Host admission decides), so no upgrade hook is run.
+      declaration.launch !== 'stable' && declaration.plugin?.capabilities.includes('check');
     let previewStore: string | undefined;
     if (options.planOnly || hookNeedsInputs || (bindingSwitch && declaration.plugin)) {
       step = 'fetch';

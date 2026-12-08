@@ -8,6 +8,11 @@ export function showUnit(systemctl: readonly string[], unit: string, property: s
   return result.status === 0 ? result.stdout.trim() : null;
 }
 
+/** Properties systemd prints as one line per entry and omits, even under --all, when empty (systemd 255:
+ * `show -p EnvironmentFiles --all` prints no line for a unit without one). Entries are joined with a newline,
+ * so several files never equal one expected value. Every other property must appear exactly once. */
+const LIST_PROPERTIES: ReadonlySet<string> = new Set(['EnvironmentFiles']);
+
 /** One manager view: do not assemble stop permission from properties of different invocations. */
 export function showUnitProperties<const P extends string>(
   systemctl: readonly string[], unit: string, properties: readonly P[],
@@ -15,11 +20,25 @@ export function showUnitProperties<const P extends string>(
   const result = spawnSync(systemctl[0]!, [...systemctl.slice(1), 'show', '-p', properties.join(','), '--all', unit],
     { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 64 << 10 });
   if (result.status !== 0) return null;
+  return parseShow(result.stdout, properties);
+}
+
+/** Parse `systemctl show -p A,B --all` output; null unless every requested scalar property appears exactly once. */
+export function parseShow<const P extends string>(stdout: string, properties: readonly P[]): Record<P, string> | null {
   const values = new Map<string, string>();
-  for (const line of result.stdout.trimEnd().split('\n')) {
+  for (const property of properties) if (LIST_PROPERTIES.has(property)) values.set(property, '');
+  const seen = new Set<string>();
+  for (const line of stdout.trim() === '' ? [] : stdout.trimEnd().split('\n')) {
     const cut = line.indexOf('='), key = line.slice(0, cut);
-    if (cut < 0 || values.has(key) || !properties.includes(key as P)) return null;
-    values.set(key, line.slice(cut + 1));
+    if (cut < 0 || !properties.includes(key as P)) return null;
+    if (LIST_PROPERTIES.has(key)) {
+      const value = line.slice(cut + 1);
+      values.set(key, seen.has(key) ? values.get(key) + '\n' + value : value);
+    } else {
+      if (values.has(key)) return null;
+      values.set(key, line.slice(cut + 1));
+    }
+    seen.add(key);
   }
   return values.size === properties.length ? Object.fromEntries(values) as Record<P, string> : null;
 }

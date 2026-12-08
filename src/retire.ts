@@ -100,9 +100,13 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
     build === path.join(dep.builds, path.basename(build));
   const show = () => showUnitProperties(dep.systemctl, unit, PROPERTIES);
   const note = (event: string) => { facts.changes.push(event); };
+  // stable_launch (src/stable-launch.ts): the unit is a file of its own (no link into a build, no drop-in), installed
+  // with the root's launcher. The unit file is then its own source, and the launcher is retired with it. No release is
+  // deleted: builds (the one `admitted` names, its check revisions and its secret files included) are retained.
+  const stableJournal = (j: Journal): boolean => j.engine.some(e => e.path === unitLink && e.kind === 'file');
   const sourceOf = (j: Journal) => {
     const link = j.engine.find(e => e.path === unitLink);
-    return link?.kind === 'link' ? link.target : '';
+    return link?.kind === 'link' ? link.target : link?.kind === 'file' ? unitLink : '';
   };
   const managerFragment = (v: View, j: Journal) => v.FragmentPath === sourceOf(j) || v.FragmentPath === unitLink;
   // A lower-priority same-name unit is not ours. Never grant stop permission from this predicate.
@@ -121,12 +125,13 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
         !Array.isArray(j.engine) || !Array.isArray(j.kitchen) || ![...j.engine, ...j.kitchen].every(validEntry) ||
         new Set([...j.engine, ...j.kitchen].map(e => e.path)).size !== j.engine.length + j.kitchen.length)
       return conflict('invalid retire journal');
-    const source = sourceOf(j);
-    if (source !== path.join(j.build, 'managed-units', unit) && (kitchen || source !== path.join(j.build, unit)))
+    const source = sourceOf(j), stable = stableJournal(j);
+    if (!stable && source !== path.join(j.build, 'managed-units', unit) && (kitchen || source !== path.join(j.build, unit)))
       return conflict('the journal does not name the installed unit source');
     for (const e of j.engine) {
-      if (e.path === envDropin && e.kind === 'file') continue;
+      if (!stable && e.path === envDropin && e.kind === 'file') continue;
       if (e.path === dep.current && e.kind === 'link' && e.target === j.build) continue;
+      if (stable && (e.path === unitLink || e.path === dep.launcher) && e.kind === 'file') continue;
       if (e.kind !== 'link' || e.target !== source) return conflict('invalid retire artifact');
       if (e.path === unitLink) continue;
       const relative = path.relative(dep.unit_dir, e.path);
@@ -134,7 +139,8 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
           !/^(?:[A-Za-z0-9_@-]+\.service|[A-Za-z0-9_@-]+\.(?:target|service)\.(?:wants|requires)\/[A-Za-z0-9_.@-]+\.service)$/u.test(relative) ||
           (relative.includes('/') && path.basename(relative) !== unit)) return conflict('invalid retire unit link');
     }
-    if (!j.engine.some(e => e.path === envDropin && e.kind === 'file') ||
+    if ((stable ? !j.engine.some(e => e.path === dep.launcher && e.kind === 'file') || j.engine.some(e => e.path === envDropin)
+      : !j.engine.some(e => e.path === envDropin && e.kind === 'file')) ||
         j.engine.at(-1)?.path !== dep.current || j.kitchen.some(e => e.kind !== 'file' || !kitchen?.paths.includes(e.path)) ||
         (!running(j.manager) && !isStopped(j.manager)) || (running(j.manager) && !processIdentity(j.manager)) ||
         j.manager.LoadState !== 'loaded' || j.manager.NeedDaemonReload !== 'no' || !managerFragment(j.manager, j) ||
@@ -151,8 +157,10 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
         return conflict('an engine manifest entry outside the verified retirement set is present or invalid');
       }
     }
-    if (!dep.owned.has(j.build) ||
-        !eq(dep.owned.get(j.build)!, dict({ kind: 'directory' })) || dep.owned.get(sourceOf(j))?.get('kind') !== 'file')
+    // A build-bound unit's source stays in the retained build; a stable unit is its own source, a journaled artifact
+    // checked with the others below (and removed with them).
+    if (!dep.owned.has(j.build) || !eq(dep.owned.get(j.build)!, dict({ kind: 'directory' }))
+        || (!stableJournal(j) && dep.owned.get(sourceOf(j))?.get('kind') !== 'file'))
       return conflict('the journaled build or its installed unit source is not owned');
     for (const e of j.engine) {
       dep._safe_parent(e.path);
@@ -178,7 +186,8 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
 
   const beforeStop = (j: Journal, v: View | null): View => {
     if (v === null || v.LoadState !== 'loaded' || v.NeedDaemonReload !== 'no' || v.FragmentPath !== j.manager.FragmentPath ||
-        !managerFragment(v, j) || !onDisk(unitLink) || fs.realpathSync(unitLink) !== sourceOf(j) ||
+        !managerFragment(v, j) || !onDisk(unitLink) || (stableJournal(j)
+          ? !dep._matches(unitLink, pyRecord(j.engine.find(e => e.path === unitLink)!)) : fs.realpathSync(unitLink) !== sourceOf(j)) ||
         JSON.stringify(dropins(v)) !== JSON.stringify(dropins(j.manager)) ||
         !dropins(v).every(file => file === envDropin
           ? onDisk(file) && dep._matches(file, pyRecord(j.engine.find(e => e.path === file)!))
@@ -246,11 +255,16 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
       const units = dep._units(build, dep._lock(build, true));
       if (units.size !== 1 || !units.has(unit)) return conflict('retire requires exactly the named managed unit');
       const installed = new Map([...dep._artifacts(units, build), ...dep._enable_links(unit, units.get(unit)!)]);
-      const engine = [...installed].filter(([file]) => file.startsWith(dep.unit_dir + '/')).flatMap(([file, [record]]) => {
+      const engine = [...installed].filter(([file]) => file.startsWith(dep.unit_dir + '/') || (dep.stable !== null && file === dep.launcher)).flatMap(([file, [record]]) => {
         // An install-only deployment has no enablement links. A present unowned link is not adopted.
         if (!dep.owned.has(file) && !onDisk(file) && file !== envDropin && file !== unitLink) return [];
-        if (!dep.owned.has(file) || !eq(dep.owned.get(file)!, record)) return conflict('an installed artifact has no matching ownership record');
-        return [entryOf(file, record)];
+        // stable_launch: the stable unit (no UnsetEnvironment=) and the root's launcher (no removal of `.refused` as a
+        // check begins) an earlier Kitchen release wrote are the engine's own when the record holds exactly those bytes;
+        // each is retired as recorded, and no other bytes are accepted.
+        const former = dep.former_artifacts.get(file), owned = dep.owned.get(file);
+        const held = owned !== undefined && (eq(owned, record) || (former !== undefined && eq(owned, Deployment._file_record(former))));
+        if (!held) return conflict('an installed artifact has no matching ownership record');
+        return [entryOf(file, owned)];
       });
       engine.push(entryOf(dep.current, held!));
       journal = { version: 1, unit, build, manager: view, engine, kitchen: kitchenPaths.flatMap(file =>
@@ -357,9 +371,10 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
         if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
       }
     }
-    if (kitchen) {
+    if (kitchen && !stableJournal(j)) {
       // Nothing retains authority over the connector secret files' names: the files stay, since nothing proves each is
       // still the one the engine wrote, and their identity record goes. The next start refuses any file it finds there.
+      // stable_launch: the files and their record are the release's own (<build>/secret-files): retained with it.
       const record = dep._secret_identity_path();
       dep._safe_parent(record);
       if (onDisk(record)) {

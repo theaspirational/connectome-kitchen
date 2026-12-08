@@ -240,7 +240,11 @@ test('C137a: concurrent prepares wait on one per-agent flock and only one publis
     held = false;
     const outcomes = await Promise.all(children.map(async child => {
       const [status] = await child.done;
-      return receipt({ ...child, status }, { op: 'prepare' });
+      // Each waited, and said why first: one line naming the held kitchen lock, then the usual rendering.
+      const notice = 'kitchen: another Kitchen operation on this agent (prepare, start, update, remove, login or readback) holds its '
+        + 'kitchen lock; this one waits for it to finish and does nothing until then: ' + file + '\n';
+      assert.ok(child.stderr.startsWith(notice), child.stderr.slice(0, 400));
+      return receipt({ ...child, status, stderr: child.stderr.slice(notice.length) }, { op: 'prepare' });
     }));
     assert.deepEqual(outcomes.map(core => core.changed).sort(), [false, true]);
     assert.equal(outcomes[0].request_id, outcomes[1].request_id);

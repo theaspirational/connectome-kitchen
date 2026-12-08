@@ -9,7 +9,11 @@ import { parseDeclaration } from '../../dist/kitchen/yaml.js';
 import { assertBundleDropin, bindRecipe, git, kitchen, npmArchive, OKFY, putObject, sha256, world } from './world.mjs';
 import { commit, templateRepository, write } from './fetch-world.mjs';
 
-export function releaseWorld({ scratch, cookRepo, chronicle, liveDigest, objectFormat, name, holdHost }) {
+/**
+ * `admission`: the template's plugin also names a Host admission preflight (`host_admission`, as
+ * test/plugins/admission.mjs), and the instance opts in to the stable launcher (`launch: stable`).
+ */
+export function releaseWorld({ scratch, cookRepo, chronicle, liveDigest, objectFormat, name, holdHost, admission = false }) {
   const node = process.execPath;
   const w = world({ scratch, node, account: os.userInfo().username, plain: true, chronicle, cookRepo, liveDigest, name, holdHost });
   bindRecipe(w, true);
@@ -23,14 +27,15 @@ export function releaseWorld({ scratch, cookRepo, chronicle, liveDigest, objectF
         && to.id === 'fixture' && Math.abs(from.version - to.version) === 1, basis: 'fixture_state_format'};
     }
     return result;
-  }\n`;
+  }\n` + (admission ? fs.readFileSync(path.resolve('test/plugins/admission.mjs'), 'utf8') : '');
   const seedInput = 'memory-seed.bundle', seed = fs.readFileSync(path.join(w.work, 'inputs', seedInput));
   putObject(w.inputs, seedInput, seed);
   putObject(w.inputs, input, source);
   write(w.decl, { ...declaration, profile: { id: 'fixture', version: 1 },
     git: { name: 'Fixture Agent', email: 'fixture@example.invalid' },
     state: { cache: { kind: 'empty' }, pack: { kind: 'git', seed: { input: seedInput, sha256: sha256(seed), commit: w.seedCommit } } },
-    plugin: { input, sha256: sha256(source), capabilities: ['check'] } });
+    plugin: { input, sha256: sha256(source), capabilities: admission ? ['check', 'host_admission'] : ['check'], ...(admission ? { config: {} } : {}) },
+    ...(admission ? { launch: 'stable' } : {}) });
   const a = templateRepository(w, undefined, objectFormat);
 
   const t2 = structuredClone(a.template);

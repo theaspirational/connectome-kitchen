@@ -73,6 +73,7 @@ kitchen install --decl <absolute agent.yaml> [--answers <file>] [--secrets-fd <n
 kitchen fetch|plan|prepare|verify|readback|remove --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
 kitchen verify --local --locator <absolute unit-locator> [--receipt <absolute path>] [--human]
 kitchen verify --local --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
+kitchen launch-check --locator <absolute unit-locator> <absolute build directory>
 kitchen start --decl <absolute agent.yaml> [--secrets-fd <n>] [--receipt <absolute path>] [--human]
 kitchen login --decl <absolute agent.yaml> [--human]
 kitchen update --decl <absolute agent.yaml> [--to <commit-or-build-id>] [--model <id>] [--binding <id>] [--plan-only] [--interactive] [--secrets-fd <n>] [--receipt <absolute path>] [--human]
@@ -86,6 +87,16 @@ kitchen version
   that accept it. Install and login always use stderr for questions, progress and resume hints.
 - `verify --local --locator` is the unit's pre-start check. The manual `--local --decl` form uses the validated
   declaration to find the root and locator, not as the source of the deployed policy.
+- `launch-check` is the per-build check of the stable launcher (the unit's `ExecCondition`, for an agent with
+  `launch: stable`; see [The stable launcher](#the-stable-launcher-launch-stable)): the checks of `verify --local` on
+  the given build rather than `current`, then the build's Host admission, the check its own pinned plugin declares
+  (run from the build's own Host app; no pin is required). A build without one (no `launch: stable`) gets the build verify only (`host_admission: none`,
+  which is not a check of state compatibility); an opted-in build without one is refused. It starts no Kitchen
+  command; `verify --local` starts no check. Exit 0 or 3.
+- **One operation per agent.** `prepare`, `start` (activate, reapply), `update` (switch, rollback), `remove`, `login`
+  (and `readback`, once the lock exists) hold the agent's kitchen lock (`<root>/kitchen/.state-lock`) for the whole
+  operation. A second one that finds it held writes on stderr that another Kitchen operation on this agent holds it,
+  with the lock's path, then waits; it does nothing until the first one ends. `launch-check` takes no lock.
 - **Exit status:** 0 done (for `verify` and `readback`: every check is green); 1 refused or failed (a kitchen code, or
   `E_ENGINE` with the engine's own receipt inside); 2 unusable invocation or declaration (`E_CONTRACT`, `E_DECL`), or
   an unusable secrets source (`E_SECRETS`) or failed non-interactive linger enablement (`E_SUDO`); a missing `git.name` or `git.email` is `E_DECL`;
@@ -411,6 +422,7 @@ keys are accepted. The resolved form after merging an instance and template must
 | `inputs` | `{dir}`: absolute store directory |
 | `git?` | `{name, email}`: plain Git identity, required if any resource is `git`. Otherwise it is unused |
 | `settings?`, `agreed?` | Map from declared parameter to value, and from declared state key to a SHA-256 digest, respectively |
+| `launch?` | Instance only: `stable` opts this agent in to [the stable launcher](#the-stable-launcher-launch-stable). Absent (the default): the build-bound unit and its local check, unchanged (its rollback stop is proven first: [A first start that failed](#operations)) |
 | `build?` | `{network?}`: `public` (default) or `none` (isolation policy, not a guarantee of an offline install) |
 | `profile?` | `{id, version}`: one profile, ID is a word and version a positive safe integer |
 | `parameters?` | `{<name>: {kind, default?}}`; name matches `^[a-z][a-z0-9_]{0,31}$`, kind is `word`, `text`, or `sha256`; default, when supplied, follows that kind |
@@ -703,9 +715,17 @@ plugin:
   milestone: reviewed
 ```
 
-`capabilities` is a nonempty subset of `check`, `state`, `milestone` and
-`switch_preflight`; omit `plugin` if none apply. The last is used only for
-[stopped binding switches](#switching-a-running-agents-binding). A state or milestone
+`capabilities` is a nonempty subset of `check`, `state`, `milestone`,
+`switch_preflight` and `host_admission`; omit `plugin` if none apply. `switch_preflight` is used only for
+[stopped binding switches](#switching-a-running-agents-binding). `host_admission` (request
+`{protocol, hook, config, host: {commit}}`, result `{protocol, hook, preflight}`) declares which check runs: the
+Host's admission CLI as a plain relative path inside the Host app and its closed verdict schema (`facts`, the
+codes of the `recipe` and `host-isolation` checks with the facts each carries, the CLI's own `errors`), or `null`:
+Kitchen's core names no strategy. The Host commit in the request is information only: the pin fixes which release is
+checked, never whether a check is named, and Kitchen keys nothing on it. The shipped bundle-memory plugin names
+`scripts/pilot/preflight-bundle-memory.ts` (with the verdict schema as at connectome-host a7e82f56) for every Host
+commit; a release whose Host app lacks that script is refused at prepare (`script-missing`), and one whose CLI answers
+outside the schema is refused too. A state or milestone
 hook needs a nonempty list of declared resource keys or `data_dir` in `readback`. A milestone hook also
 needs a name. Optional `config` is a data mapping, not a place for credentials or live state paths.
 
@@ -746,6 +766,167 @@ A red prepare hook gives `E_STATE_CHECK` before publishing any of the staged sta
 resources to private scratches and names them in `fresh`. On a stack digest change, `start` also calls the
 target plugin with `phase: upgrade` and the deployed and target profiles in `transition`. It requires an
 affirmative `compatibility` result naming both requested digests and a basis, with no red checks.
+
+## The stable launcher (`launch: stable`)
+
+Opt-in per agent: the instance declaration says `launch: stable`. Absent, nothing changes (the build-bound unit, its drop-in and `50-kitchen-local-check.conf`); its stops are proven as the stable unit's are (*A first start that failed*, below).
+
+- **Opt-in.** Refused (`E_DECL`, `launch: stable is refused: ...`, before anything is written, by `plan`, `prepare`,
+  `verify` and `start` alike) unless the agent's plugin has the `host_admission` capability and declares a check
+  (script and verdict schema). No pin and no version pair is required for the opt-in: the target release's own Host
+  app carries the script, or its prepare refuses it (`script-missing`, not activatable). An agent without one keeps the build verify only, which Kitchen does not call a check of
+  state compatibility. Every engine call of an opted-in agent passes `stable_launch: {check: [node, kitchen,
+  launch-check, --locator, <root>/kitchen/unit-locator]}`. Kitchen does not migrate an agent deployed with the
+  build-bound unit in place, nor take a stable one back. Adding `launch: stable` to such an agent: `prepare` is refused by
+  the engine (`E_ENGINE`, `engine_error_code: E_DEPLOY_FAILED`, its message redacted), `verify` reports `unit.launch`
+  red (the deployed unit is bound to a build), and `start` changes nothing (`E_NOT_PREPARED`; `E_UNIT` if it finds a
+  prepared stable build). The way to opt in is remove first: `kitchen remove` (it retires the unit, its links and
+  drop-ins and `current`; builds, state, data and secrets stay: [Retiring a deployed unit](#retiring-a-deployed-unit)), then `prepare` and `start`.
+  Leaving the stable launcher is the same: removing `launch: stable` from a deployed stable agent makes `start` refuse
+  (`E_UNIT`, nothing changed); `kitchen remove` it first, then `prepare` and `start` without the opt-in.
+- **No pair gate.** An update of an opted-in agent to another stack (a new exact Host pin, say)
+  asks no plugin to approve the version pair: an unknown pair does not on its own block it, and the plugin's `upgrade`
+  hook is not run. The Host admission check of the exact target release decides: at prepare (red: not activatable),
+  in verify and start (`host.admission` must be green, or nothing starts; `start` reports `template.compatibility`
+  and `compatibility: {basis: host_admission, decided: true}`), and in the launch check of the start itself. A target
+  that cannot run its check (`script-missing`) or whose check does not admit the actual state starts nothing. The
+  other transition rules stay (`profile.id` may not change, a changed stack under the same profile version is
+  `E_DECL`, a binding switch keeps its `switch_preflight`). An agent that has not opted in keeps the plugin
+  compatibility check as before (`the target has no compatibility check` without one; `not_assessed` is a refusal).
+- **Unit.** One unit file per root, `<unit_dir>/<unit>` (a file, no link into a build, no drop-in):
+  `ExecCondition=<root>/launch check`, `ExecStart=<root>/launch run --headless` (Cook's run.sh argument, as the build-bound unit passes it), `TimeoutStartSec=90s`,
+  `UnsetEnvironment=MCPL_AGENT_OVERLAY_FILE BASH_ENV SHELLOPTS BASHOPTS PS4` (so the service
+  manager's environment gives none of them to the check, the launcher, run.sh's bash or the Host).
+  A stable unit an earlier Kitchen release wrote without that line (exactly those bytes, recorded as owned) is the engine's own file: verify and
+  readback report `unit.launch` red and name `kitchen start`, which rewrites it, reloads and restarts the service. `update`
+  does not repair it: at the deployed commit or any other it refuses at its first step (`E_CHECK`, failed_step `deployed`,
+  nothing changed) and names start; run start, then update. `remove` retires that unit as it is (no start first); any other
+  bytes at the unit path are still `E_UNIT_CONFLICT`. The root's launcher an earlier Kitchen release wrote (its check
+  does not remove an earlier check's `.refused` as it begins; exactly those bytes, recorded as owned) is the engine's own
+  file too: verify and readback report `unit.launch` red (not the bytes the engine writes), the next activation replaces
+  it before `current` moves, and `remove` retires it as it is, with either unit; any other bytes at the launcher path are
+  `E_UNIT_CONFLICT`. The launcher (`check`)
+  resolves `current` once and runs that release's check revision, `kitchen launch-check`; admitted, it records the
+  release in `<root>/admitted`, and `run` starts exactly that release's `run.sh`.
+- **prepare B** builds B with its check revision and `launch.env`, then runs B's Host admission (B's Bun, B's Host app,
+  B's runtime recipe, in `DATA_DIR`, with B's environment as far as prepare has it: the secrets file's direct values
+  and B's own secret-file paths). It is recorded (`<root>/kitchen/admissions/<id>.json`: the verdict only) and
+  reported as `launch.host_admission` (`preliminary: true`). Red: exit 3, `E_CHECK`, `release <id> is prepared, and its
+  Host admission refused (<reason>: <codes>): not activatable`; `script-missing` adds that the build's Host has no
+  supported preflight. prepare touches nothing of the live release: no `current` move, no unit write, no manager call.
+- **verify** reports `host.admission` from B's recorded verdict (red, or none recorded: not activatable, and `start`
+  refuses before any change) and `unit.launch` in place of `unit.local_check`; the receipt's `launch` says what
+  `current` and `admitted` name and whether a hold is set. **start** (and so `update`) activates through the engine:
+  `current` moves, the unit is restarted, and the start's own check runs a fresh admission of B against `DATA_DIR`;
+  it alone decides. Success is confirmed when `current` and `admitted` name B and the unit is active.
+- **Not rolled back by design** (no automatic restart of A), each named in the message as
+  `release <id>: <CODE>: ...` and in `launch.refusal` (`update`'s `activation` is the code in lower case):
+  `CHECK_REFUSED` (B's latest check refused it before `run.sh`: the unit is skipped and stays stopped, `current` names
+  B; a check of B removes an earlier check's `.refused` as it begins, while `.checking` and `.launched` stay, and an
+  activation installs that launcher, replacing a former one, before `current` names B, so every check of B is one that
+  does so);
+  `CHECK_UNDECIDED` (B's latest check began and gave no verdict: killed at the unit's 90 s start bound, or stopped; the engine
+  holds every start, stops the unit, reads back the nonce, `admitted` and the markers into `launch.reconciled`, then
+  starts nothing); `ROLLBACK_REFUSED` (a start may have launched a release: B's `run.sh` started, or `admitted` carries
+  the nonce the activation wrote for its own start, for whichever release, or the unit had a main process before the
+  stop, or the manager did not answer; then the activation failed, a timeout included); `FRESH_CHECK_FAILED` (the active release, its
+  check changed or with no admission of it, was restarted for a fresh verdict and that failed). `FRESH_CHECK_FAILED` is
+  reconciled too, without a stop, and the message says which of three it is (`launch.reconciled.fresh.outcome`):
+  `running` (this restart's check admitted the release, its main process ran through both reads, `current` names it
+  and no other release's check began since the nonce: it is left running, no hold); `not_running` (its check refused
+  it and the unit is stopped: left as it is); `uncertain` (anything else: nothing is stopped or started; the operator
+  decides). The message and `launch.reconciled.fresh.held`/`.hold` say what the engine read back about the hold:
+  `the launch hold is set` (in the root, or, when the root cannot be written, by the release's check pointer set aside
+  as `check.sha256.held`: `kitchen prepare` writes it again), or plainly `the launch hold is NOT set` when nothing could
+  be written: then a later start (Restart=, an operator's) is not refused, and this is not fail-closed.
+- **The hold.** Before every restart it issues, the engine writes `launch.hold` armed for that restart's nonce; the
+  launcher's check passes it only with that nonce and first makes it a plain hold (or refuses). So once a check began,
+  the hold is already set whatever happens next (the root becoming unwritable included); the engine lifts it only once
+  the start is proven or decided. A failed recovery leaves a plain hold: when the restore of A fails (its restart
+  never sent, say, or failed before A's check took the hold armed for it), the engine writes the plain hold again (or,
+  the root not writable, sets aside the check pointers of B and A) and reads it back; if neither holds, the message
+  says the hold is NOT set. `verify`'s `launch.hold` is true while any hold is there.
+- **Reconciliation before any decision.** Once an activation has issued its restart, a failure (a timeout of the
+  restart included) is decided only after the engine has held every start, read the unit's state and main process,
+  stopped it, confirmed that process gone, and read back the nonce, `admitted` (and whether it changed since the
+  nonce) and B's markers. The same holds when the activation failed before its own restart but another start (an
+  operator's, the manager's) began a check of B once `current` named it: B's `.checking`, `.launched` or `.refused`,
+  or an `admitted` record of B written during the activation, after the stop. That start may still be under way, so
+  the failure is reconciled (with no nonce) and decided as above (`CHECK_UNDECIDED`, `CHECK_REFUSED` or
+  `ROLLBACK_REFUSED`); A is not restored or restarted. `launch.reconciled` reports all of it (never a value). The
+  fresh restart of the active release (`FRESH_CHECK_FAILED`) is the exception: it is reconciled without a stop, a
+  release proven running is left running, and an `uncertain` outcome is held only if one of the two hold mechanisms
+  succeeds (otherwise the message says the hold is NOT set). A is never restarted automatically after a possible
+  launch: a start that failed before any check of B began (no marker, `admitted` unchanged, and, for a restart the
+  activation issued, no main process) is the only one undone by pointer and restart, as before. A nonce armed is not a
+  restart issued: a restart is the activation's own only once it was sent (or its call failed with the outcome
+  unknown). A restart that Kitchen's gate refused before sending it (`service-manager gate refused`), or one never
+  sent because its nonce or hold could not be written, is no restart issued: with no check of B begun, A is restored
+  and restarted, and `launch.reconciled.nonce` is null whenever no restart was sent. A stop that was sent and failed
+  (its reply lost included) is read back the same way. Before every recovery or rollback stop, of a running or a
+  stopped unit, an upgrade, a cold start of the deployed release or a first install alike, the engine shows what the
+  manager loaded under the name, right before that stop (the unit file on disk proves nothing about that, and neither
+  does a proof made before other recovery work): the root's unit file, or (except for a stopped upgrade) nothing
+  loaded and stopped, which needs no stop. This includes the second stop of a first install taken back, sent once
+  `current` is removed: shown loaded from another fragment by then, no stop is sent to it, and the rollback is not
+  confirmed. A stop not
+  sent, because the unit under the name could not be shown to be the candidate's (the manager shows it loaded from
+  another fragment, or does not answer), is no lost reply: the hold stays, nothing starts, and it is a failed recovery
+  with no code and no `launch.reconciled`. The readback counts the unit stopped only when the manager shows it loaded
+  from the root's unit file (or not loaded at all): the state of another fragment under the name is not the
+  candidate's. If the unit cannot be confirmed stopped, the hold stays and nothing starts, and this is a failed
+  recovery, not a check verdict: no code (`launch.refusal` null), and `launch.reconciled` with `unit_stopped` false.
+  The start of a stopped unit of the deployed release (a cold start, same release) is reconciled the same way,
+  whatever failed: a restart cut off after the Host ran is `ROLLBACK_REFUSED`, never "previous deployment restored";
+  only a start that failed before any check began, with the unit shown stopped, is reported as back where it was
+  (stopped, `current` unchanged). A restore by pointer is reported as such only once the engine's ownership record is
+  saved and read back as the files are: a save of the record that failed after its file was written (the new launcher
+  replacing a former one, say) leaves the record behind that file, and the restore writes it again. If the record
+  cannot be saved or read back so, A is not restarted: a failed recovery, the hold stays.
+- **Time.** The unit gives one start 90 s (`TimeoutStartSec=90s`, systemd's default, written out). `launch-check`
+  gives the Host admission 75 s of it (the Host CLI's own limit on its check child is 120 s): a Host check that does
+  not answer by then is a refusal (`timeout`, `CHECK_REFUSED`). Only a check that outlasts the unit's bound otherwise
+  is killed by systemd (`CHECK_UNDECIDED`). A start the engine issues waits for that verdict.
+- **Secrets.** Secret files are the release's own, `<build>/secret-files/<env>`, and so are the paths in its
+  `secrets.env` ([`connector_secrets`](#connector-secrets): each child's `*_FILE` names the admitted release's file; a websocket token
+  stays a direct value). Nothing of an opted-in agent reads `state/secret-files`.
+- **The secrets model.** Kitchen and the engine write a release's secret files (`secrets.env`,
+  `secret-files/<env>`) only by creating a new file of their own (a private temporary linked to the name: nothing is
+  ever replaced). They never overwrite, and never delete, a file they did not create in the same operation, and an
+  existing file of unknown origin is a refusal, decided before any change, never "check, then replace". At start (and
+  at prepare's plan) each of the release's files is compared with what the start needs: one there with exactly those
+  bytes is used as it is (not written: re-selecting a release with the same secrets), but only if it is of known
+  origin: `<root>/state/secrets-model.json` names it with the inode the engine created (device, inode, ctime,
+  size), and it is still that inode. An absent one is created; any other, a byte-identical copy of unknown origin
+  included (prepare's plan refuses that one already: it knows the origin without the values), is refused (`an existing secret file of the release ... does not hold exactly what this
+  activation needs`, with the release's secret file paths), nothing changes and the unit is not touched. That covers
+  an operator's file at the name (even one that appears during the final manager show: the create fails), a replaced
+  connector file, and a **secret rotation** of a release whose files exist: inspect them, delete that release's
+  `secrets.env` and `secret-files/` yourself, then start again (new files are created; until then a restart of the
+  unit is refused by the launcher, which needs `secrets.env`). A start that fails and is undone by pointer removes only
+  the files it created, each only while it is still that file; anything else at the name is kept
+  (`rollback.secrets_env`: `removed`, `kept` or `not_created`; `rollback.secret_files_undo`). A `secret-files/`
+  directory the start made is removed only while empty: one that now holds a file the start did not create (or is no
+  longer that directory) is left in place and named in `secret_files_undo.left` and the message, for separate cleanup.
+  `state/secrets-model.json` (0600, schema `connectome.secrets-model/v1`, paths and identities only, never a value) is
+  written before the first secret file of the model and never removed by Kitchen or the engine (`remove` keeps it); it
+  only ever allows a file to be left as it is. Do not delete it: without it (and with every build's launch metadata
+  gone) the root falls back to the oracle's behaviour, and existing files of a stable release are refused as unknown.
+- **Superseded releases.** After a confirmed start, Kitchen deletes no secret file of another release (an earlier
+  operation wrote them): they are listed, paths only, in `secrets_cleanup.left` for the operator to inspect and delete
+  (`secrets_cleanup.removed` is always empty). prepare never discards an unprepared build holding a secret file (a
+  doubtful tree): it refuses, leaves the tree in place and names it for separate cleanup. The
+  model holds for the whole root once it has held a stable release, after the stable launcher was removed too, and
+  after its launch metadata was pruned and `state/secret-files` cleared (the record says so): an
+  opt-off start there creates its files (its `secrets.env` and the shared `state/secret-files`) only as new files,
+  uses ones that hold exactly what it needs, refuses any other, lists the superseded files in `secrets_cleanup.left`
+  instead of sweeping them, and its rollback deletes only what it created. prepare never discards the release `admitted`
+  names. `remove` stops the unit and removes the unit file, its wants link, the launcher and `current`; it keeps every
+  release (the admitted one, its checks and secrets included) and `admitted`, `launch.nonce` and `launch.hold`
+  (`retained.launch`).
+- **Readers.** `verify`, `readback` (`unit.launch`, `unit.admitted`, `running.launch`), `start`'s gates and
+  confirmation, the stopped-unit guard of a binding switch, and `remove` learn `current`/`admitted` and the unit file;
+  none of them expects a unit link, a drop-in or an `EnvironmentFile`.
 
 ## Retiring a deployed unit
 
@@ -922,8 +1103,13 @@ again by then. The node, CLI and root paths must be plain (`E_HOST_PREREQ` other
 
 *A first start that failed.* When the activation of a first start fails (the gate refused the engine's restart, or
 the engine failed), the engine **attempts** a rollback: it removes `current`, then stops the unit and removes its
-links. That attempt can itself fail (the manager refuses the stop, say), and the engine then reports "rollback
-recovery also failed". So a missing `current` is no evidence that the unit is gone. Kitchen **confirms** the
+links. Right before that stop, the engine shows what the manager loaded under the name (the link on disk proves
+nothing about it): the stop is sent only to the candidate's unit, loaded from its link, `90-connectome-env.conf` and
+the candidate's `secrets.env`; a unit not loaded and stopped needs no stop. A unit loaded from another fragment by
+then (or a manager that does not answer) gets no stop, and its links are left in place: the rollback failed and is
+not confirmed. This proof, and the same proof before the stop of a unit renamed between releases, is the engine's on
+purpose: the oracle's unit stops it unproven (a declared divergence, `CONTRACT.md`, `stable_launch`). That attempt
+can itself fail (the manager refuses the stop, say), and the engine then reports "rollback recovery also failed". So a missing `current` is no evidence that the unit is gone. Kitchen **confirms** the
 retirement itself: no `current`, no unit link `<unit_dir>/<unit>`, no `<unit_dir>/default.target.wants/<unit>` (a
 dangling link counts as there), and the manager confirms positive inactivity (`inactive` or `failed`, dead or failed
 substate, and PID 0). Only a confirmed retirement removes kitchen's drop-in and the failed candidate's `secrets.env` (in either delivery mode,
@@ -1347,7 +1533,15 @@ Declare logical environment names on each model binding (or in `agent.secrets`
 for standalone and legacy templates).
 Names are uppercase environment identifiers, excluding the process, loader, systemd and Kitchen namespaces
 and the names forwarded in the unit environment (for example `PATH`, `HOME`, `NODE_OPTIONS`,
-`LD_PRELOAD`, `XDG_RUNTIME_DIR` and `DATA_DIR`). Reserved names are `E_DECL`; `agent.mode` and
+`LD_PRELOAD`, `XDG_RUNTIME_DIR` and `DATA_DIR`), and the five names the stable unit unsets
+(`MCPL_AGENT_OVERLAY_FILE`, `BASH_ENV`, `SHELLOPTS`, `BASHOPTS`, `PS4`: the launcher sources `secrets.env`
+after systemd removed them, so a secret under one would give it back to run.sh's bash and the Host). This holds for
+every agent secret, connector token, and secret file name and environment name, so a release prepared before the
+rule is refused at its next prepare, start, update or verify before its `secrets.env` is read. Under stable_launch the engine
+refuses such a direct or file environment name too, before it plans, writes or reads `secrets.env`.
+`remove` alone still reads such a declaration (one an earlier Kitchen release accepted), so a deployment that already
+holds one is retired with its unchanged declaration; the reservation refuses activation, never retirement.
+Reserved names are `E_DECL`; `agent.mode` and
 `--mock` are not accepted.
 
 The effective secrets path (`paths.secrets_file`, with `.binding-<id>` appended
@@ -1805,6 +1999,31 @@ new targets. Keep the backup private (it can include `secrets.env`). A drop-in l
 that resets the blocking local check still prevents activation.
 
 ## Known limits in 0.1.0
+
+- **Secrets model: the scan-to-unlink window**. Kitchen and the engine never delete a doubtful tree
+  or file they can see: prepare's discard refuses a build holding any secret file (left in place, named), and a
+  rollback's undo deletes a file only while it is the inode it created, and its `secret-files/` directory only while
+  empty. Nothing closes the window between that look and the unlink: a secret file that arrives in an unprepared build
+  between prepare's scan and its recursive discard (src/deploy.ts, `prepare`, the `rmtree` after `releaseSecretFiles`)
+  is deleted with the tree, and a file put at the undo's aside name between its inode check and its unlink
+  (`removeCreatedFile`) is deleted instead of the engine's own. Both need another writer in the agent's own
+  `builds/<id>` while Kitchen holds the agent's lock.
+- **Credential overwrites outside the secrets model** (operator-commanded writes to input files, not release files).
+  `kitchen update` with a binding switch (an explicit different `--model` and a declared target binding) replaces an
+  existing `paths.secrets_file` with the fresh credentials it collected (src/kitchen/update.ts, `replaceDeclaration`
+  of the secrets file: an exchange checked against the bytes it read; the displaced file is then deleted). `kitchen login --import <file>` (and the import choice of
+  install's or a binding switch's interactive Codex login) replaces the agent's `CODEX_HOME/auth.json`
+  (src/kitchen/login.ts, `atomic_write`). Neither is reached by a stable migration (adding `launch: stable`, then
+  prepare and start or update without `--model`) or by the qualification run (fetch, plan, prepare, verify, readback,
+  start, update to B and back, start with `--secrets-fd`, remove): none of them switches the binding or imports a login.
+- **Secrets model: the record's size**. `state/secrets-model.json` only grows: an entry stays after
+  its file is gone. Its reader accepts at most 1 MiB, and an activation that would write past that is refused before the
+  record is written (`SecretFileRefused('record')`), its own new files undone. The operator then deletes the entries for
+  files that no longer exist (never the record itself) and starts again. An entry is a path and its identity, about
+  100 to 200 bytes.
+- **The launch hold, when it cannot be written**. After a refusal or a failed recovery that honestly
+  reports the hold NOT set (the root could not be written), the next manager restart, once write access returns, starts
+  the Host once.
 
 - **Bundle-memory milestone readback is `unsupported`.** The shipped plugin can parse
   `records.log` read-only from a verified stopped copy. That does not prove the latest logged

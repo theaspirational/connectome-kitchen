@@ -5,7 +5,7 @@ import { DeployError, run, syncDirectory } from '../deploy.js';
 import { dispatch } from '../engine.js';
 import { onDisk, retirementBytes, type RetireOptions } from '../retire.js';
 import { canonical, dict } from '../pylike/pydump.js';
-import { lockKitchen, type Caller, type Outcome } from './ops.js';
+import { lockKitchen, readAdmitted, stableLaunchArgv, type Caller, type Outcome } from './ops.js';
 import { guardArgv } from './guard.js';
 import { boundary } from './run-boundary.js';
 import { sha256 } from './recipe.js';
@@ -72,10 +72,17 @@ export function remove(caller: Caller): Outcome {
       syncDirectory(path.dirname(file));
     },
   };
+  // A stable unit (a file of its own, no link into a build) is retired with the root's launcher. Remove deletes
+  // no release: every build stays, the one `admitted` names with its check revisions and its own secret files included,
+  // and so do `admitted`, `launch.nonce` and a `launch.hold`. A start remove stops cannot use anything else.
+  const unitFile = path.join(paths.unit_dir, unit);
+  const stable = (() => { try { return fs.lstatSync(unitFile).isFile(); } catch { return false; } })();
+  const admitted = stable ? readAdmitted(paths.root, caller.uid) : null;
   const retained = {
     builds: path.join(paths.root, 'builds'), engine_state: path.join(paths.root, 'state'),
     // Connector secret files are kept (never deleted without proof they are the engine's); the next start refuses them.
-    secret_files: path.join(paths.root, 'state', 'secret-files'),
+    secret_files: stable ? path.join(paths.root, 'builds', '<id>', 'secret-files') : path.join(paths.root, 'state', 'secret-files'),
+    ...(stable ? { launch: { admitted: admitted?.release ?? null, records: ['admitted', 'launch.nonce', 'launch.hold'].map(leaf => path.join(paths.root, leaf)) } } : {}),
     data_dir: paths.data_dir, state: paths.state,
     resources: 'extends' in layer ? [] : stateTargets(layer).filter(target => target.kind !== 'data_dir').map(target => target.path),
     secrets_file: paths.secrets_file, store: layer.inputs.dir,
@@ -96,6 +103,7 @@ export function remove(caller: Caller): Outcome {
     const [receipt, status] = dispatch(dict({ contract: 'connectome.kitchen/v1', command: 'retire', request }), null, {
       ...(caller.host ? { host: caller.host } : {}),
       kitchen_secrets: { register: caller.scrubber.register },
+      ...(stable ? { stable_launch: { check: stableLaunchArgv(keep) } } : {}),
       retire: { kitchen, ...(caller.retireCheckpoint ? { checkpoint: caller.retireCheckpoint } : {}) },
       run: boundary({ guard }, run),
     });

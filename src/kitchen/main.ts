@@ -25,10 +25,11 @@ import { update, type UpdateOptions } from './update.js';
 import { login } from './login.js';
 import { install, type InstallArgs } from './install.js';
 import { openKitchenUI, type KitchenUI } from './prompt.js';
+import { launchCheck, launcherEnvironment } from './launch-check.js';
 
 export { CLI_CONTRACT };
 
-interface Args { op: Op | 'new' | 'install' | 'login' | 'version'; decl: string | null; locator: string | null; receipt: string | null; human: boolean; secretsFd: number | null; localOnly: boolean; newArgs?: NewArgs; installArgs?: InstallArgs; to?: string; model?: string; binding?: string; planOnly?: boolean; interactive?: boolean; }
+interface Args { op: Op | 'new' | 'install' | 'login' | 'version' | 'launch-check'; build?: string; decl: string | null; locator: string | null; receipt: string | null; human: boolean; secretsFd: number | null; localOnly: boolean; newArgs?: NewArgs; installArgs?: InstallArgs; to?: string; model?: string; binding?: string; planOnly?: boolean; interactive?: boolean; }
 
 function parseSecretFd(word: string | undefined): number {
   if (word === undefined || !/^\d+$/u.test(word)) throw new KitchenError('E_SECRETS', 'descriptor');
@@ -38,6 +39,13 @@ function parseSecretFd(word: string | undefined): number {
 function parse(argv: readonly string[]): Args {
   const [op, ...rest] = argv;
   if (op === 'version' && rest.length === 0) return { op, decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
+  // The stable launcher's per-build check (src/kitchen/launch-check.ts); written by the engine, not typed by an operator.
+  if (op === 'launch-check') {
+    const [flag, locator, build] = rest;
+    if (rest.length !== 3 || flag !== '--locator' || !path.isAbsolute(locator!) || !path.isAbsolute(build!))
+      throw new KitchenError('E_CONTRACT', 'launch-check takes --locator <absolute file> <absolute build directory>');
+    return { op, build: build!, decl: null, locator: locator!, receipt: null, human: false, secretsFd: null, localOnly: false };
+  }
   if (op !== 'new' && op !== 'install' && op !== 'login' && !OPS.includes(op as Op)) throw new KitchenError('E_CONTRACT', 'the first word must be one of new, install, login, ' + OPS.join(', ') + ', or version');
   const args: Args = { op: op as Op | 'new' | 'install' | 'login', decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
   if (op === 'install') {
@@ -142,6 +150,8 @@ export async function main(argv: readonly string[], options: MainOptions = {}): 
   const noColor = Object.hasOwn(process.env, 'NO_COLOR');
   const scrubber = new SecretScrubber();
   const fetchFacts: FetchFacts = { scratch_not_owned: [], template: null };
+  // launch-check: the launcher's environment (the unit's and the release's secrets.env), before Kitchen resets its own.
+  const launcherEnv = argv[0] === 'launch-check' ? launcherEnvironment() : undefined;
   try {
     // Refuse before touching fd 0 or reading any descriptor. Merely clearing NODE_OPTIONS here
     // is too late: Node may already be opening files on its system-CA worker.
@@ -171,6 +181,7 @@ export async function main(argv: readonly string[], options: MainOptions = {}): 
     else if (args.op === 'new') outcome = await newDeclaration(args.newArgs!, options.newSeams, options.fetchSeams?.transport, ui);
     else if (args.op === 'install') outcome = await install(args.installArgs!, { callerOptions: options, scrubber, ui: ui!,
       ...(options.fetchSeams && { fetchSeams: options.fetchSeams }), ...(descriptor && { descriptor }) });
+    else if (args.op === 'launch-check') outcome = launchCheck(args.locator!, args.build!, options.host, scrubber, { env: launcherEnv ?? {} });
     else if (args.locator !== null) outcome = verifyLocal(args.locator, options.host, scrubber);
     else if (args.op === 'update') {
       const original = snapshotDeclaration(args.decl!);
@@ -181,7 +192,7 @@ export async function main(argv: readonly string[], options: MainOptions = {}): 
         ...(options.fetchSeams ? { fetchSeams: options.fetchSeams } : {}),
         ...(options.updateCheckpoint ? { checkpoint: options.updateCheckpoint } : {}) });
     } else {
-      caller = loadCaller(args.decl!, withScrubber);
+      caller = loadCaller(args.decl!, withScrubber, args.op === 'remove');
       if (args.localOnly) outcome = verifyLocal(locatorPath(caller.keep), caller.host, scrubber);
       else if (args.op === 'readback') outcome = await readback(caller);
       else if (args.op === 'login') outcome = await login(caller, ui!);

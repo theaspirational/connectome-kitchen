@@ -17,6 +17,26 @@ import ts_port
 SCRATCH = ROOT / '.cache/takeover-test'
 GUARD = ROOT / 'scripts/takeover/systemctl-guard'
 NODE = os.environ.get('KITCHEN_NODE') or shutil.which('node')
+# `systemctl show -p A,B,... --all UNIT` as systemd answers it for a unit installed as the engine installs a build-bound one
+# (a link, its drop-ins), loaded as it is on disk: argv is the unit directory, the oracle fake's state file, then the call.
+SHOW = """import json, sys
+from pathlib import Path
+units, states, args = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]
+unit, props = args[-1], args[args.index('-p') + 1].split(',')
+link, dropins = units / unit, units / (unit + '.d')
+confs = sorted(dropins.glob('*.conf')) if dropins.is_dir() else []
+state = json.loads(states.read_text()).get('user:' + unit, 'inactive') if states.exists() else 'inactive'
+loaded = link.exists() or link.is_symlink()
+values = {'ActiveState': state, 'SubState': 'running' if state == 'active' else 'dead', 'MainPID': '0', 'NeedDaemonReload': 'no',
+          'LoadState': 'loaded' if loaded else 'not-found', 'FragmentPath': str(link) if loaded else '',
+          'DropInPaths': ' '.join(str(conf) for conf in confs)}
+for prop in props:
+    if prop == 'EnvironmentFiles':
+        for conf in confs:
+            for line in conf.read_text().splitlines():
+                if line.startswith('EnvironmentFile='): print('EnvironmentFiles=' + line[len('EnvironmentFile='):] + ' (ignore_errors=no)')
+    else: print(prop + '=' + values[prop])
+"""
 MODES = ('check', 'prepare', 'verify', 'start')
 
 
@@ -93,8 +113,16 @@ class Takeover(unittest.TestCase):
         self.assertFalse(root.exists() or Path(world.unit_dir).exists())  # the premise
         self.unit = 'connectome-%s.service' % world.effective['name']
         process = sandbox / 'fake-systemctl-process'
-        corpus.write(process, '#!/bin/sh\ncase "$*" in *MainPID*|*NRestarts*) %s %s %s "$@" >/dev/null || exit\n'
-                     '  case "$*" in *MainPID*) echo 0;; *) echo 0;; esac; exit 0;; esac\nexec %s %s %s "$@"\n' % (tuple(world.systemctl) * 2), 0o755)
+        # The engine shows what the manager loaded under the name right before it stops a unit (a declared divergence from
+        # the oracle, docs/port-notes.md): one `show -p A,B,... --all`, which the oracle's fake does not answer. It is
+        # answered here, behind the fake (which still logs the call), as systemd would for the unit installed on disk.
+        show = sandbox / 'fake-systemctl-show'
+        corpus.write(show, SHOW, 0o755)
+        corpus.write(process, '#!/bin/sh\ncase "$*" in *" show -p "*,*) %s %s %s "$@" >/dev/null || exit\n'
+                     '  exec /usr/bin/python3 -I %s %s %s "$@";; esac\n'
+                     'case "$*" in *MainPID*|*NRestarts*) %s %s %s "$@" >/dev/null || exit\n'
+                     '  case "$*" in *MainPID*) echo 0;; *) echo 0;; esac; exit 0;; esac\nexec %s %s %s "$@"\n'
+                     % (*world.systemctl, show, world.unit_dir, Path(world.root).parent / 'unit-states.json', *(tuple(world.systemctl) * 2)), 0o755)
         fake = sandbox / 'fake-systemctl'
         # The oracle's fake writes down what it was asked under the deployment root, which is not there yet: the calls are
         # written down here, beside it.
@@ -289,6 +317,8 @@ class Takeover(unittest.TestCase):
         self.assertEqual([entry['kind'] for entry in log if entry['step'] == 'tool started'], ['daemon-reload', 'restart', 'stop', 'daemon-reload'])
         self.assertEqual([entry for entry in log if entry['step'] == 'tool refused'], [])
         self.assertEqual((verbs.count('restart'), verbs.count('stop'), verbs.count('daemon-reload')), (1, 1, 2))
+        # Right before that stop, the engine showed what the manager loaded under the name (the unit's link and drop-in).
+        self.assertEqual(verbs[verbs.index('stop') - 1], 'show')
         # Nothing is installed: no pointer, no unit link, no enable link, no drop-in, no secret file. The build stays.
         self.assertEqual((self.installed(world), (root / 'state/secret-files').exists(), (build / '.prepared').is_file()), ([False] * 4, False, True))
         self.assertNotEqual(json.loads((root.parent / 'unit-states.json').read_text()).get('user:' + self.unit), 'active')

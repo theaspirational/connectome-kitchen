@@ -1,4 +1,4 @@
-import { DeployError, type Run, type RunOptions } from '../deploy.js';
+import { DeployError, NotDispatched, type Run, type RunOptions } from '../deploy.js';
 import { guardVerb, sameWords } from './guard.js';
 
 export interface RunPermit {
@@ -25,7 +25,13 @@ export function boundary(permit: RunPermit, run: Run, gate?: (verb: string, star
   return (argv, options = {}) => {
     const call = admitRun(argv, options, permit);
     const invoke = () => run(argv, { ...options, stdin: 'ignore', env: { ...process.env } as Record<string, string> });
-    if (gate && call.kind === 'guard') gate(call.verb, invoke);
-    else invoke();
+    if (!gate || call.kind !== 'guard') return invoke();
+    let sent = false;
+    try { gate(call.verb, () => { sent = true; invoke(); }); }
+    catch (error) {
+      // The gate refused before it sent the command: the engine learns that the manager was never asked.
+      if (!sent && error instanceof DeployError && !(error instanceof NotDispatched)) throw new NotDispatched(error.message, error.code);
+      throw error;
+    }
   };
 }

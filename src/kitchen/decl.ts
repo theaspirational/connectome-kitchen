@@ -4,6 +4,7 @@ import path from 'node:path';
 import { credential_shaped, external_name, repository } from '../lock.js';
 import { DeclSyntaxError, parseDeclaration, type Json } from './yaml.js';
 import type { ValueRules } from '../io/secret-environment.js';
+import { UNSET_NAMES } from '../stable-launch.js';
 
 export const DECL_SCHEMA = 'connectome.kitchen-agent/v1';
 
@@ -65,7 +66,7 @@ function credentialFree(value: Json, at: string, keyAt: (at: string, key: string
 }
 type Layer = NonNullable<DeclError['layer']>;
 const INSTANCE_REQUIRED = ['name', 'user', 'home', 'paths', 'inputs'] as const;
-const INSTANCE_OPTIONAL = ['tools', 'git', 'settings', 'agreed', 'cli_pins'] as const;
+const INSTANCE_OPTIONAL = ['tools', 'git', 'settings', 'agreed', 'cli_pins', 'launch'] as const;
 const TEMPLATE_REQUIRED = ['pins'] as const;
 const TEMPLATE_OPTIONAL = ['profile', 'build', 'externals', 'connector_secrets', 'parameters', 'state', 'plugin', 'agent_clis'] as const;
 const TEMPLATE_AGENT_FIXED = ['provider', 'recipe', 'secrets', 'bindings', 'model_bindings', 'params'] as const;
@@ -82,6 +83,15 @@ const RESERVED_SECRET = new Set([
   'NOTIFY_SOCKET', 'CREDENTIALS_DIRECTORY', 'RUNTIME_DIRECTORY', 'STATE_DIRECTORY', 'CACHE_DIRECTORY',
   'LOGS_DIRECTORY', 'CONFIGURATION_DIRECTORY',
 ]);
+/**
+ * The names the stable unit unsets (UnsetEnvironment=): secrets.env is sourced with `set -a` after systemd's filter, so
+ * a secret under one of them would give it back to the launcher, run.sh's bash and the Host. Reserved for
+ * activation only: a declaration an earlier Kitchen release accepted with one is still read to retire its deployment
+ * (`kitchen remove`, `readCallerDeclaration(text, { retiring: true })`); every other op refuses it (E_DECL), and the
+ * engine refuses it under stable_launch before secrets.env.
+ */
+const UNSET_RESERVED: ReadonlySet<string> = new Set(UNSET_NAMES);
+let retiring = false;
 const RESERVED_SECRET_PREFIX = /^(?:LC|XDG|DBUS|SYSTEMD|LISTEN|WATCHDOG|NODE|BUN|NPM|LD|GIT|SSH|CONNECTOME|KITCHEN)_/u;
 /**
  * Names a connector token or a secret file's environment name may not take, beyond the reserved ones above. A token
@@ -415,7 +425,7 @@ function binding(value: Json, at: string) {
 }
 function secretName(value: Json, at: string) {
   const name = string(value, at, SECRET_NAME, 'a logical secret name matching ' + SECRET_NAME.source);
-  if (RESERVED_SECRET.has(name) || RESERVED_SECRET_PREFIX.test(name)) throw new DeclError(at, 'reserved secret name');
+  if (RESERVED_SECRET.has(name) || (!retiring && UNSET_RESERVED.has(name)) || RESERVED_SECRET_PREFIX.test(name)) throw new DeclError(at, 'reserved secret name');
   return name;
 }
 /**
@@ -522,7 +532,7 @@ export function secretValueRules(decl: ValueRoutes): ValueRules {
 function pluginRecord(value: Json, resources: Record<string, unknown>, at = 'plugin') {
   const record = closed(value, at, [...PIN_FIELDS, 'capabilities'], ['url', 'config', 'readback', 'milestone']);
   const capabilities = unique(list(record.capabilities, join(at, 'capabilities'),
-    (entry, pointer) => choices(entry, pointer, ['check', 'state', 'milestone', 'switch_preflight'])), join(at, 'capabilities'));
+    (entry, pointer) => choices(entry, pointer, ['check', 'state', 'milestone', 'switch_preflight', 'host_admission'])), join(at, 'capabilities'));
   if (capabilities.length === 0) throw new DeclError(join(at, 'capabilities'), 'must not be empty');
   const readsState = capabilities.includes('state') || capabilities.includes('milestone');
   if (!readsState && record.readback !== undefined) throw new DeclError(join(at, 'readback'), 'requires state or milestone capability');
@@ -595,8 +605,11 @@ function instanceFields(top: Obj) {
     stateKey(key, pointer);
     return sha256(entry, pointer);
   }));
+  // The per-agent opt-in to the stable launcher (src/stable-launch.ts). Absent (the default): the
+  // build-bound unit, as before. Kitchen accepts it only for an agent whose plugin names a Host admission preflight.
+  const launch = optional(top.launch, 'launch', (value, at) => choices(value, at, ['stable']));
   return { name, user, home, paths, tools: { ...tools, ...cliTools }, inputs, ...(git === undefined ? {} : { git }),
-    ...(settings === undefined ? {} : { settings }), ...(agreed === undefined ? {} : { agreed }) };
+    ...(settings === undefined ? {} : { settings }), ...(agreed === undefined ? {} : { agreed }), ...(launch === undefined ? {} : { launch }) };
 }
 
 function profileRecord(value: Json, at: string) {
@@ -1024,10 +1037,13 @@ export const readInstanceDeclaration = (text: string): InstanceDeclaration => re
 export const readTemplateDeclaration = (text: string): TemplateDeclaration => readLayer(text, 'template', validateTemplateDeclaration);
 export const readStandaloneDeclaration = (text: string): ResolvedDeclaration => readLayer(text, 'resolved', validateResolvedDeclaration);
 
-export function readCallerDeclaration(text: string): InstanceDeclaration | ResolvedDeclaration {
+export function readCallerDeclaration(text: string, options: { retiring?: boolean } = {}): InstanceDeclaration | ResolvedDeclaration {
   const data = inLayer('resolved', () => parseDeclaration(text));
-  return data !== null && typeof data === 'object' && Object.hasOwn(data, 'extends')
-    ? validateInstanceDeclaration(data) : validateResolvedDeclaration(data);
+  retiring = options.retiring === true;
+  try {
+    return data !== null && typeof data === 'object' && Object.hasOwn(data, 'extends')
+      ? validateInstanceDeclaration(data) : validateResolvedDeclaration(data);
+  } finally { retiring = false; }
 }
 
 export const readOpsDeclaration = readStandaloneDeclaration;

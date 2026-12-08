@@ -877,3 +877,53 @@ export function state(request: StateRequest) {
 
 // No milestone export: persisted version 3 has no request/policy binding. A matching DNA digest or a logged
 // boundary cannot show which release recorded it. Never promote this diagnostic to a milestone.
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Host admission: the Host CLI that checks a build's runtime recipe and DATA_DIR before a start
+// (connectome-host's `--admission-only` mode). Kitchen's core names no strategy: this plugin declares which check
+// runs (the script inside the Host app and its closed verdict schema), and Kitchen runs it (src/kitchen/host-admission.ts)
+// from the target release's own Host app. The answer depends on no Host commit: the pin fixes which release is checked,
+// never whether a check is named. A release whose Host app lacks the script is refused (`script-missing`: not
+// activatable), and one whose CLI answers outside this schema is refused too (`unparsable`); no pin is a key here.
+
+const HOST_ADMISSION_SCRIPT = 'scripts/pilot/preflight-bundle-memory.ts';
+const NO_FACTS: [string[], string[]] = [[], []];
+const codeTable = (list: string[], facts: Record<string, [string[], string[]]> = {}) =>
+  Object.fromEntries(list.map(code => [code, facts[code] ?? NO_FACTS]));
+/**
+ * The verdict schema of that CLI, as at connectome-host a7e82f562e0ae68e7e43766d29ae53e6abdde195: the fixed codes each
+ * admission-only check can report (scripts/pilot/preflight-bundle-memory-report.ts CODE_TEXT, by the check in
+ * preflight-bundle-memory-check.ts runPreflight that raises them), the facts each carries, the fact order and types
+ * (FACT_TYPES) and the CLI's own refusals (RUN_FAILURE_TEXT). The same table test/unit/kitchen-host-admission.test.js
+ * holds against the real Host.
+ */
+const SCHEMA_A7E82F56 = {
+  facts: [['extensions', 'count'], ['migrationPending', 'boolean'], ['sessionIds', 'count'], ['notOptedIn', 'count'],
+    ['memoryConnectors', 'count'], ['connectors', 'count']],
+  codes: {
+    recipe: codeTable(['ok', 'recipe-url', 'recipe-not-found', 'recipe-not-regular', 'recipe-unreadable', 'recipe-invalid-json',
+      'recipe-env-unset', 'recipe-guidance-env-reference', 'recipe-invalid', 'recipe-strategy', 'recipe-system-prompt',
+      'recipe-context-unfit', 'recipe-extensions', 'recipe-extension-kind', 'recipe-extension-path', 'build-extension-missing'],
+    { 'recipe-extensions': [['extensions'], []] }),
+    'host-isolation': codeTable(['ok', 'bundle-memory-config-invalid', 'legacy-store', 'session-index-not-regular',
+      'session-index-unreadable', 'session-id-not-plain', 'sessions-symlink', 'sessions-not-directory', 'sessions-outside',
+      'sessions-symlink-inside', 'sessions-special-file', 'sessions-mount-point', 'sessions-changed', 'server-file-not-regular',
+      'overlay-not-regular', 'server-files-invalid', 'extension-no-tool-isolation', 'layout-changed', 'recipe-changed',
+      'server-files-changed', 'build-changed', 'admission-refused', 'admission-error', 'companion-extensions',
+      'workspace-module-enabled', 'tool-presentation', 'module-not-supported', 'incompatible-features', 'connector-set',
+      'connector-embedded-id', 'duplicate-connector-id', 'memory-launcher', 'memory-bundle-mismatch', 'bundle-not-standalone',
+      'store-bundle-overlap', 'memory-enabled-tools', 'duplicate-tool-prefix', 'connector-refused', 'connector-unsupported-fields',
+      'connector-tool-prefix', 'connector-launcher', 'connector-enabled-tools', 'connector-protected-path', 'shell-frontend-args',
+      'shell-frontend-package', 'shell-env', 'shell-daemon-address', 'zulip-upload-roots', 'zulip-relative-state-path',
+      'zulip-session-id'],
+    { ok: [['connectors'], []], 'legacy-store': [['migrationPending'], []], 'session-id-not-plain': [['sessionIds'], []],
+      'connector-set': [['notOptedIn'], ['memoryConnectors']] }),
+  },
+  errors: ['preflight-timeout', 'preflight-child-failed', 'preflight-no-report', 'preflight-report-too-large',
+    'preflight-report-invalid', 'preflight-error'],
+};
+type HostAdmissionRequest = { config: unknown; host: { commit: string } };
+/** The check this strategy runs, the same for every Host commit: the target release's Host app carries it, or is refused. */
+export function host_admission(_request: HostAdmissionRequest) {
+  return { protocol: PROTOCOL, hook: 'host_admission', preflight: { script: HOST_ADMISSION_SCRIPT, schema: SCHEMA_A7E82F56 } };
+}

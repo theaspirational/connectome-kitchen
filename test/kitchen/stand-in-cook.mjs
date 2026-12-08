@@ -14,6 +14,8 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 
 const MOCK_HOST = '__KITCHEN_MOCK_HOST__';
+/** The world's tools directory (<tools>/host-app-scripts.json, the scripts this stand-in Host app carries). */
+const TOOLS = '__KITCHEN_TOOLS__';
 const sha256 = data => createHash('sha256').update(data).digest('hex');
 
 const argv = process.argv.slice(2);
@@ -60,6 +62,14 @@ const node = options['--node-path'][0];
 const app = path.join(build, 'app');
 fs.mkdirSync(path.join(app, 'node_modules'), { recursive: true });
 fs.writeFileSync(path.join(app, 'package.json'), JSON.stringify({ name: 'connectome-host-stand-in', private: true, type: 'module' }) + '\n');
+// A Host that carries a script (the Host admission CLI, for one) has it in its app; by default the
+// stand-in Host app carries none. Only its presence matters: the stand-in Bun runs test/kitchen/admission-stand-in.mjs.
+let hostScripts = [];
+try { hostScripts = JSON.parse(fs.readFileSync(path.join(TOOLS, 'host-app-scripts.json'), 'utf8')); } catch { /* none */ }
+for (const script of hostScripts) {
+  fs.mkdirSync(path.dirname(path.join(app, script)), { recursive: true });
+  fs.writeFileSync(path.join(app, script), '// stand-in: ' + script + '\n');
+}
 const dependencies = [];
 for (const value of options['--host-dependency'] ?? []) {
   const cut = value.indexOf('=');
@@ -82,12 +92,18 @@ for (const value of options['--host-dependency'] ?? []) {
 }
 
 fs.writeFileSync(path.join(build, 'mock-host.mjs'), MOCK_HOST);
+// As the pinned Cook (33ca463 src/host-unit.ts:38): the unit runs `/bin/bash "<build>/run.sh" --headless`, and run.sh
+// passes its arguments on to the Host (here the stand-in, which records them).
+// As the pinned Cook: the runtime recipe under the layout's config directory, which the Host admission CLI reads
+// (<root>/cook-config/<id>/recipes/cook-recipe.json).
+fs.mkdirSync(path.join(layout.config, 'recipes'), { recursive: true, mode: 0o700 });
+fs.writeFileSync(path.join(layout.config, 'recipes', 'cook-recipe.json'), recipeBytes, { mode: 0o600 });
 fs.writeFileSync(path.join(build, 'run.sh'), '#!/bin/sh\n# stand-in launcher: one mock turn of the stand-in host, then exit\nset -eu\numask 077\n' +
   'export DATA_DIR=\'' + layout.state + '\'\nexport WORKSPACE_DIR=\'' + layout.workspace + '\'\ncd \'' + layout.state + '\'\n' +
-  'exec \'' + node + '\' \'' + path.join(build, 'mock-host.mjs') + '\' \'' + recipePath + '\'\n');
+  'exec \'' + node + '\' \'' + path.join(build, 'mock-host.mjs') + '\' \'' + recipePath + '\' "$@"\n');
 fs.chmodSync(path.join(build, 'run.sh'), 0o755);
 fs.writeFileSync(path.join(build, unit), '[Unit]\nDescription=Connectome agent (stand-in cook)\n[Service]\nType=simple\nWorkingDirectory=' + layout.state +
-  '\nExecStart=' + path.join(build, 'run.sh') + '\nRestart=on-failure\n[Install]\nWantedBy=default.target\n');
+  '\nExecStart=/bin/bash "' + path.join(build, 'run.sh') + '" --headless\nRestart=on-failure\n[Install]\nWantedBy=default.target\n');
 // The pinned cook's name inventory (33ca463 src/lockfile.ts:163-174 `credentialNames`), from the walked recipes alone and
 // never from the engine request. The walk (src/walker.ts:49-87): the parent, then each local `modules.fleet.children[]
 // .recipe` (relative to the recipe naming it), depth-first, each path once. Over all walks: every `${NAME}` /

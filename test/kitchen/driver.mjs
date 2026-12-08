@@ -127,6 +127,17 @@ if (denied) {
 // Import the same file the launcher executes, after installing the fixture's builtin probes.
 const { main, canonical, Deployment, realHost, parents } = await import('../../dist/kitchen-0.1.0.mjs');
 if (capture) Deployment.prototype._read_secrets = () => { throw new Error('engine tried to reopen secrets file'); };
+// The origin record's write fails once this activation created its secret-files directory and files;
+// first an operator puts a file of their own into that directory (its undo must leave the directory and say so).
+if (process.env.KITCHEN_TEST_MODEL_WRITE_FAULT) {
+  const write = Deployment.prototype._model_write;
+  Deployment.prototype._model_write = function (files) {
+    const made = this._created_directories.at(-1);
+    if (!this._created_files.length || !made) return write.call(this, files);
+    fs.writeFileSync(path.join(made.path, 'OPERATOR_NOTE'), 'operator\n', { mode: 0o600 });
+    throw new Error('injected record write failure');
+  };
+}
 const above = new Set(parents(sandbox));
 const host = {
   ...realHost,

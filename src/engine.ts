@@ -13,6 +13,7 @@ import { merge_layers } from './config.js';
 import { adapterContract } from './cook.js';
 import { Deployment, DeployError, make_directory } from './deploy.js';
 import type { ActivationCheck, Run } from './deploy.js';
+import type { StableLaunch } from './stable-launch.js';
 import { SafeError, diagnostic } from './errors.js';
 import { onDisk, retire, retireFacts, type RetireOptions } from './retire.js';
 import type { Host } from './io/host.js';
@@ -67,6 +68,11 @@ export interface EngineOptions {
    * prepare or activate anything, and `prepare` in the receipt says what was agreed (`agreed_drift`).
    */
   agreed_drift?: PyValue;
+  /**
+   * Not a request field and not in the oracle (src/stable-launch.ts): a unit written once that starts the fixed launcher
+   * `<root>/launch`, and a launch check per build running this argv and the build directory. Absent: nothing changes.
+   */
+  stable_launch?: StableLaunch | null;
   /** In-process retirement policy and test checkpoints, never fields of the wire request. */
   retire?: RetireOptions;
   /** Told of a failure that is not a `SafeError`, before it becomes the generic refusal. For tests; nothing is returned. */
@@ -125,6 +131,7 @@ export function dispatch(data: PyValue, secrets: PyValue = null, options: Engine
       ...(options.kitchen_secrets === undefined ? {} : { kitchen_secrets: options.kitchen_secrets }),
       ...(options.release_policy === undefined ? {} : { release_policy: options.release_policy }),
       ...(options.agreed_drift !== undefined && options.agreed_drift !== null ? { agreed_drift: options.agreed_drift } : {}),
+      ...(options.stable_launch ? { stable_launch: options.stable_launch } : {}),
     });
     if (command === 'retire') return dispatchRetire(dep, options);
     let fd: number | null = null;

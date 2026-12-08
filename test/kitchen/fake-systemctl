@@ -14,9 +14,20 @@
 # `show`). A failing ExecStartPre= without `-` fails the start before ExecStart. The unit is left `active`
 # if all exited 0 and `failed` otherwise; `stop UNIT` leaves it `inactive`; `is-active` and `show -p P --value` answer
 # from the state, `DropInPaths`, `ExecStartPre` (systemd's `{ path=... ; argv[]=... ; ... }` form) and
-# `NeedDaemonReload` from the loaded definition. A successful start assigns a new `InvocationID` and synthetic MainPID. A file `fail-daemon-reload` in the state directory makes daemon-reload
+# `NeedDaemonReload` from the loaded definition. A successful start assigns a new `InvocationID` and synthetic MainPID.
+# After the ExecStartPre= lines, each loaded ExecCondition= of the unit file runs to its end (the stable
+# launcher's check): exit 0 goes on; 1-254 skips the unit, as systemd does (left `inactive`, the start job succeeds, the
+# unit is not restarted); anything else fails the start (`failed`, exit 1). A file `fail-daemon-reload` in the state directory makes daemon-reload
 # fail and load nothing (a manager that keeps its prior definition); a file `fail-start` makes every start fail before
 # anything runs. A file `zero-stop-timestamp` simulates the manager having no saved stop timestamp.
+# A file `timeout-after-start` (removed when used) lets one start or restart run to its end and then fail the call
+# (exit 1), as a `systemctl restart` cut off by a timeout after the unit ran (stable launcher: reconciled, never restored).
+# A file `replace-then-fail` (removed when used) names a file: the next start or restart replaces it (a new inode, as an
+# operator's copy) and then fails before anything runs (stable launcher: a confirmed rollback keeps a replaced secrets.env).
+# A file `fail-show-when` (removed when used) names a path: the first `show` once that path exists fails (exit 1), as a
+# manager that did not answer (stable launcher: Kitchen's gate before the restart refuses, and no restart is sent).
+# A file `foreign-fragment-when` names a path: once it exists, `show` gives FragmentPath as another fragment of the
+# same name (`<state>/elsewhere/<unit>`), as a unit of higher priority would be (stable launcher: no stop without proof).
 # The processes get what a user manager gives a
 # unit: HOME, USER, LOGNAME, PATH, XDG_RUNTIME_DIR. Every call is appended to the calls log.
 set -eu
@@ -100,6 +111,11 @@ case "$verb" in
     me=$(id -un)
     [ -d "$loaded/$unit" ] || load "$unit"
     if [ -e "$state_dir/fail-start" ]; then echo failed >"$state_dir/$unit.state"; exit 1; fi
+    if [ -f "$state_dir/replace-then-fail" ]; then
+      target=$(cat "$state_dir/replace-then-fail"); rm -f "$state_dir/replace-then-fail"
+      rm -f "$target"; (umask 077; printf 'OPERATOR_COPY="kept"\n' >"$target")
+      echo failed >"$state_dir/$unit.state"; exit 1
+    fi
     env_file=$(loaded_env "$unit")
     unset CODEX_HOME CODEX_BINARY
     for conf in "$loaded/$unit/d"/*.conf; do
@@ -112,7 +128,8 @@ case "$verb" in
     if [ "$observe" = yes ]; then export KITCHEN_FIXTURE_PRESTART="$state_dir/prestart.jsonl"; fi
     run_unit() { USER="$me" LOGNAME="$me" "$node" "$unit_child" "$env_file" "$@" >>"$state_dir/$unit.journal" 2>&1; }
     pre=$(loaded_pre "$unit")
-    exec_start=$(sed -n 's/^ExecStart=//p' "$loaded/$unit/unit" 2>/dev/null | head -n 1)
+    # Double quotes around a plain word are systemd's quoting (Cook's unit quotes run.sh's path): dropped, as systemd does.
+    exec_start=$(sed -n 's/^ExecStart=//p' "$loaded/$unit/unit" 2>/dev/null | head -n 1 | tr -d '"')
     ok=yes
     for_each_pre=$(printf '%s\n' "$pre")
     old_ifs=$IFS
@@ -129,6 +146,19 @@ case "$verb" in
       esac
     done
     IFS=$old_ifs
+    if [ "$ok" = yes ]; then
+      conditions=$(sed -n 's/^ExecCondition=//p' "$loaded/$unit/unit" 2>/dev/null || true)
+      IFS='
+'
+      for line in $conditions; do
+        IFS=$old_ifs
+        # shellcheck disable=SC2086
+        if run_unit $line; then continue; else status=$?; fi
+        if [ "$status" -ge 1 ] && [ "$status" -le 254 ]; then echo inactive >"$state_dir/$unit.state"; exit 0; fi
+        echo failed >"$state_dir/$unit.state"; exit 1
+      done
+      IFS=$old_ifs
+    fi
     # shellcheck disable=SC2086
     pidfile=$state_dir/$unit.pid
     if [ "$ok" = yes ] && [ -f "$state_dir/hold-fragment" ] &&
@@ -140,7 +170,9 @@ case "$verb" in
       started; exit 0
     fi
     if [ "$ok" = yes ] && run_unit $exec_start; then
-      started; exit 0
+      started
+      if [ -e "$state_dir/timeout-after-start" ]; then rm -f "$state_dir/timeout-after-start"; exit 1; fi
+      exit 0
     else
       echo failed >"$state_dir/$unit.state"; exit 1
     fi ;;
@@ -163,6 +195,7 @@ case "$verb" in
     [ "$quiet" = yes ] || echo "$s"
     [ "$s" = active ] ;;
   show)
+    if [ -f "$state_dir/fail-show-when" ] && [ -e "$(cat "$state_dir/fail-show-when")" ]; then rm -f "$state_dir/fail-show-when"; exit 1; fi
     [ -n "$unit" ] && [ ! -d "$loaded/$unit" ] && load "$unit"
     s=$(state_of "$unit")
     show_property() {
@@ -174,7 +207,8 @@ case "$verb" in
       FragmentPath) shape=fragment
         # Only the pre-fix bundle fixture needs the previous fake's shape.
         [ ! -f "$state_dir/report-resolved-fragment" ] || shape=target
-        if [ -f "$loaded/$unit/$shape" ]; then cat "$loaded/$unit/$shape"; else echo; fi ;;
+        if [ -f "$state_dir/foreign-fragment-when" ] && [ -e "$(cat "$state_dir/foreign-fragment-when")" ]; then echo "$state_dir/elsewhere/$unit"
+        elif [ -f "$loaded/$unit/$shape" ]; then cat "$loaded/$unit/$shape"; else echo; fi ;;
       SourcePath) echo ;;
       ControlPID) echo 0 ;;
       Job) if [ -f "$state_dir/$unit.job" ]; then cat "$state_dir/$unit.job"; else echo; fi ;;
@@ -231,6 +265,8 @@ case "$verb" in
       properties=$(printf '%s' "$property" | tr , ' ')
       for property in $properties; do
         value=$(show_property) || exit 1
+        # systemd 255: an empty EnvironmentFiles list prints no line, even under --all.
+        [ "$property" = EnvironmentFiles ] && [ -z "$value" ] && continue
         printf '%s=%s\n' "$property" "$value"
       done
     fi ;;

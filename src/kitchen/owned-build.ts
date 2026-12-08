@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { releaseSecretFiles } from '../deploy.js';
 import { openParent } from '../io/fs-safe.js';
 import type { Host } from '../io/host.js';
 import { openedBytes, RELEASE_RECORD_LIMIT } from './release.js';
@@ -95,5 +96,26 @@ export function sweepBuildEnvironments(root: string, current: string, uid: numbe
       if (status !== 'absent') result[status].push(id);
     }
   } finally { fs.closeSync(fd); }
+  return result;
+}
+
+/**
+ * The secrets model, after a confirmed activation of `current` on the stable
+ * launcher, or in a root that has held a stable release (after a stable → opt-off switch): Kitchen deletes no secret file
+ * of a superseded release. An earlier operation wrote them, and nothing deletes a file it did not create in the same
+ * operation; they are listed (`left`, paths only, never read) for the operator to inspect and delete. `removed` stays
+ * empty. The oracle's sweep (sweepBuildEnvironments) runs only for a root that never held a stable release.
+ */
+export function releaseSecretsLeft(root: string, current: string, uid: number) {
+  const result = { removed: [] as string[], left: [] as string[], kept: [current] };
+  const builds = path.join(root, 'builds');
+  const fd = openParent(path.join(builds, '.scan')).fd;
+  let ids: string[];
+  try {
+    if (fs.fstatSync(fd).uid !== uid) throw new Error('build directory not owned');
+    ids = fs.readdirSync('/proc/self/fd/' + fd).sort();
+  } finally { fs.closeSync(fd); }
+  for (const id of ids) if (id !== current && /^[0-9a-f]{64}$/u.test(id)) result.left.push(...releaseSecretFiles(path.join(builds, id)));
+  result.left.sort();
   return result;
 }

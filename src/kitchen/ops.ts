@@ -12,7 +12,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { adapterContract, COOK_COMMIT } from '../cook.js';
 import { verifyStandaloneRuntime } from '../standalone-stdio.js';
-import { ActivationFailed, DeployError, Deployment, SecretFileRefused, cook_argv, check_external_command, check_external_data_arg, external_paths, make_directory } from '../deploy.js';
+import { ActivationFailed, DeployError, Deployment, freshOutcome, LAUNCH_REFUSALS, releaseSecretFiles, SecretFileRefused, stableRoot, cook_argv, check_external_command, check_external_data_arg, external_paths, make_directory } from '../deploy.js';
 import { SafeError } from '../errors.js';
 import { item } from '../pylike/py.js';
 import type { ActivationCheck, Run, RunOptions } from '../deploy.js';
@@ -29,7 +29,7 @@ import { cliChecks, codexHome, provisionAgentClis, resolveAgentClis, type CliFac
 import { DeclError, chosenBinding, directSecretNames, fileSecretNames, implicitBinding, secretValueRules, offersCodexLogin, readCallerDeclaration, readTemplateDeclaration, resolveDeclarations, secretFiles, secretNames, unitName } from './decl.js';
 import type { Declaration } from './decl.js';
 import { KitchenError, REVERSE_ADOPTION_HINT } from './errors.js';
-import { removeOwnedBuildEnvironment, sweepBuildEnvironments } from './owned-build.js';
+import { releaseSecretsLeft, removeOwnedBuildEnvironment, sweepBuildEnvironments } from './owned-build.js';
 import { observationView } from './observation.js';
 import { isAccountHome } from './process.js';
 import { CLI_PATH, guardArgv, type GuardMode } from './guard.js';
@@ -42,6 +42,9 @@ import { checkInputs, inputPath, inputView, readRecipeObject, readPluginObject, 
 import { git, checkStore, journaledScratch, occupied, prepareState, recoverScratch, renameNoReplace, requireAncestors,
   stateChecks, stateTargets, statePreflight, readbackResources, writePrivate, treeInventory, snapshot, copyIsPrivate, type Check, type StateSeams } from './state.js';
 import { credential_shaped } from '../lock.js';
+import { runHostAdmission, runtimeRecipePath } from './host-admission.js';
+import type { HostAdmissionRequest, HostAdmissionSchema, HostAdmissionVerdict } from './host-admission.js';
+import { ADMITTED, COOK_RUN_ARGS, formerUnitText, HOLD, launcherText, unitText, type StableLaunch } from '../stable-launch.js';
 import { parseJson } from './yaml.js';
 import type { Json } from './yaml.js';
 import { canonicalJson, isObj, renderRecipe, sha256, type Obj } from './recipe.js';
@@ -104,6 +107,11 @@ export interface Context {
   /** Test-only prepare transaction boundaries; never set by CLI or environment. */
   stateSeams?: StateSeams;
   retireCheckpoint?: NonNullable<RetireOptions['checkpoint']>;
+  /**
+   * The engine's `stable_launch` option for this op, once `stableLaunchOf` has resolved the declaration's
+   * `launch: stable` opt-in (undefined: not yet; null: off). Every engine call of the op passes it.
+   */
+  stable?: StableLaunch | null;
 }
 
 export type Caller = Omit<Context, 'decl' | 'release' | 'template'> & { layer: ReturnType<typeof readCallerDeclaration> };
@@ -121,8 +129,11 @@ export function declarationFailure(error: unknown, utf8: string, extra: Record<s
   throw error;
 }
 
-/** Locate the agent without needing the template object. Deployed-only paths can stop here. */
-export function loadCaller(declPath: string, options: OpOptions = {}): Caller {
+/**
+ * Locate the agent without needing the template object. Deployed-only paths can stop here. `retiring` (`kitchen remove`
+ * only) reads a declaration that names a stable-unit unset name, so a deployment that already holds one can be retired.
+ */
+export function loadCaller(declPath: string, options: OpOptions = {}, retiring = false): Caller {
   if (!path.isAbsolute(declPath)) throw new KitchenError('E_CONTRACT', '--decl must be an absolute path');
   let bytes: Buffer;
   try {
@@ -130,14 +141,14 @@ export function loadCaller(declPath: string, options: OpOptions = {}): Caller {
     if (!info.isFile() || info.size > DECL_LIMIT) throw new Error('size');
     bytes = fs.readFileSync(declPath);
   } catch { throw new KitchenError('E_DECL', 'the declaration cannot be read as a file of at most 1 MiB'); }
-  return callerFromBytes(bytes, options);
+  return callerFromBytes(bytes, options, retiring);
 }
 
-export function callerFromBytes(bytes: Buffer, options: OpOptions = {}): Caller {
+export function callerFromBytes(bytes: Buffer, options: OpOptions = {}, retiring = false): Caller {
   let layer: Caller['layer'];
   try {
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-    layer = readCallerDeclaration(text);
+    layer = readCallerDeclaration(text, { retiring });
   } catch (error) { declarationFailure(error, 'the declaration is not UTF-8'); }
   const uid = process.geteuid!();
   if (uid === 0) throw new KitchenError('E_HOST_PREREQ', 'kitchen never runs as root: run it as the agent\'s own account');
@@ -622,7 +633,8 @@ export function nameBuild(ctx: Context, body: Map<string, PyValue>): { request_i
     const words = cook_words(item(item(body, 'engines') as PyDict, 'cook') as PyDict);
     const cook_identity = [adapterContract(item(body, 'config')), ...words] as string[];
     const dep = new Deployment({ root: item(body, 'root') as string, unit_dir: item(body, 'unit_dir') as string, config: item(body, 'config'), versions: item(body, 'versions'),
-      cook_command: words, cook_identity, ...releaseOptions(ctx), kitchen_secrets: ctx.scrubber, check: true, base: item(body, 'base') as string, host: ctx.host ?? realHost });
+      cook_command: words, cook_identity, ...releaseOptions(ctx), kitchen_secrets: ctx.scrubber, check: true, base: item(body, 'base') as string, host: ctx.host ?? realHost,
+      ...(ctx.stable ? { stable_launch: ctx.stable } : {}) });
     if (Buffer.byteLength(canonical(dep.spec)) > RELEASE_RECORD_LIMIT)
       throw new KitchenError('E_RECIPE', 'the normalized deployment spec exceeds the release record limit');
     return { request_id: dep.request_id, cook_identity };
@@ -632,11 +644,18 @@ export function nameBuild(ctx: Context, body: Map<string, PyValue>): { request_i
   }
 }
 
-interface EngineCall { status: number; core: PyDict; receipt: PyDict; activationFailure?: ActivationFailed; secretFileRefusal?: string; }
+type SecretsUndo = NonNullable<ActivationFailed['secrets_undo']>;
+interface EngineCall { status: number; core: PyDict; receipt: PyDict; activationFailure?: ActivationFailed; secretFileRefusal?: string;
+  /** What the engine's undo of its own secret files did when the activation failed before its rollback began. */
+  secretsUndo?: SecretsUndo; }
 
 function callEngine(ctx: Context, command: 'plan' | 'apply', body: Map<string, PyValue>, options: Pick<EngineOptions, 'start_inactive' | 'restore_inactive' | 'check_activation'> & { preparationOnly?: boolean; secrets?: Map<string, string>; run?: Run; adapterBuild?: string; health?: RunPermit['health'];
     gate?: (verb: string, invoke: () => void) => void; log?: (line: Record<string, unknown>) => void } = {}): EngineCall {
-  let activationFailure: ActivationFailed | undefined, secretFileRefusal: string | undefined;
+  let activationFailure: ActivationFailed | undefined, secretFileRefusal: string | undefined, secretsUndo: SecretsUndo | undefined;
+  const undoOf = (error: unknown) => {
+    const undo = (error as { secrets_undo?: SecretsUndo | null } | null)?.secrets_undo;
+    if (undo) secretsUndo = undo;
+  };
   const request = dict({ contract: 'connectome.kitchen/v1', command, request: body });
   const adapter = ctx.adapter ?? [process.execPath, CLI_PATH] as const;
   const guard = item(body, 'systemctl') as string[];
@@ -654,17 +673,20 @@ function callEngine(ctx: Context, command: 'plan' | 'apply', body: Map<string, P
     ...(options.start_inactive ? { start_inactive: true } : {}),
     ...(options.restore_inactive ? { restore_inactive: true } : {}),
     ...(options.check_activation ? { check_activation: options.check_activation } : {}),
+    // An opted-in agent's every engine call (plan, prepare, activate) holds the same stable_launch option.
+    ...(ctx.stable ? { stable_launch: ctx.stable } : {}),
     // The engine's own words for a refusal go to the account's private log only; the receipt keeps the closed code.
     refused: error => {
       if (error instanceof ActivationFailed) activationFailure = error;
+      undoOf(error);
       // A fixed, value-free message the operator needs to act on (a kept or replaced connector secret file).
       if (error instanceof SecretFileRefused) secretFileRefusal = error.message;
       options.log?.({ engine_refused: error.code ?? null, reason: error.message });
     },
-    unexpected: error => { options.log?.({ engine_unexpected: String((error as Error)?.message ?? error) }); },
+    unexpected: error => { undoOf(error); options.log?.({ engine_unexpected: String((error as Error)?.message ?? error) }); },
   });
   return { status, core: receipt.get('core') as PyDict, receipt, ...(activationFailure ? { activationFailure } : {}),
-    ...(secretFileRefusal ? { secretFileRefusal } : {}) };
+    ...(secretFileRefusal ? { secretFileRefusal } : {}), ...(secretsUndo ? { secretsUndo } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -682,15 +704,30 @@ export function ensureKeep(ctx: Pick<Context, 'uid' | 'keep' | 'changes'> & { de
   }
   if ((fs.lstatSync(ctx.keep).mode & 0o7777) !== 0o700) throw new KitchenError('E_HOST_PREREQ', 'the kitchen directory under the root must be mode 0700');
 }
-/** The kitchen lock under the root, held for a whole mutating op. The engine takes its own, separate root lock. */
+/** What a Kitchen operation that finds this agent's kitchen lock held says (stderr) before it waits for it. */
+export const LOCK_WAIT = 'kitchen: another Kitchen operation on this agent (prepare, start, update, remove, login or readback) '
+  + 'holds its kitchen lock; this one waits for it to finish and does nothing until then: ';
+
+/**
+ * The kitchen lock under the root: one per agent, held for a whole mutating op (prepare, start: activate and reapply,
+ * update: switch and rollback, remove, login), so no two of them run on one agent at once. The engine takes its own,
+ * separate root lock. A held lock is not waited on silently: the second op says why it waits (LOCK_WAIT), then waits.
+ */
 export function lockKitchen(ctx: Pick<Context, 'keep' | 'uid'>, existing = false): number {
   let fd: number | undefined;
+  const file = path.join(ctx.keep, STATE_LOCK);
   try {
-    fd = fs.openSync(path.join(ctx.keep, STATE_LOCK), (existing ? 0 : fs.constants.O_CREAT) |
+    fd = fs.openSync(file, (existing ? 0 : fs.constants.O_CREAT) |
       fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o600);
     const info = fs.fstatSync(fd);
     if (!info.isFile() || info.uid !== ctx.uid || info.nlink !== 1 || (info.mode & 0o7777) !== 0o600) throw new Error('not a private lock file');
-    realHost.lock(fd);
+    // One try without waiting (util-linux: 1 when the lock is held elsewhere), so a wait is never silent.
+    const tried = spawnSync(FLOCK, ['--nonblock', '--exclusive', '3'], { stdio: ['ignore', 'ignore', 'ignore', fd] });
+    if (tried.error || (tried.status !== 0 && tried.status !== 1)) throw new Error('flock failed');
+    if (tried.status === 1) {
+      process.stderr.write(LOCK_WAIT + file + '\n');
+      realHost.lock(fd);
+    }
   } catch { if (fd !== undefined) fs.closeSync(fd); throw new KitchenError('E_HOST_PREREQ', 'the kitchen lock cannot be taken'); }
   return fd;
 }
@@ -741,8 +778,13 @@ function secretsCheck(file: SecretFile): Check & { values: SecretFile['values'] 
     detail: file.values === 'invalid' ? file.reason : file.values };
 }
 
-/** The engine's own path for a secret file: `<root>/state/secret-files/<env>` (deploy.ts `_secret_file_path`). */
-const secretFilePath = (decl: Declaration, env: string): string => path.join(decl.paths.root, 'state', 'secret-files', env);
+/**
+ * The engine's own path for a secret file (deploy.ts `_secret_file_path`): `<root>/state/secret-files/<env>`, or, for an
+ * agent on the stable launcher (`launch: stable`), the release's own `<build>/secret-files/<env>`: a start of that
+ * release reads only its own files, and nothing of an opted-in agent reads `state/secret-files`.
+ */
+const secretFilePath = (decl: Declaration, env: string, build: string): string =>
+  decl.launch === 'stable' ? path.join(build, 'secret-files', env) : path.join(decl.paths.root, 'state', 'secret-files', env);
 
 /**
  * The installed environment holds exactly the declared names, each file-bound name exactly the engine's path for its
@@ -754,16 +796,16 @@ function environmentCheck(ctx: Context, build: string): Check[] {
   let ok = false;
   try {
     ok = readSecretEnvironment(path.join(build, 'secrets.env'), ctx.uid, directSecretNames(ctx.decl), ctx.scrubber,
-      new Map(files.map(file => [file.env, secretFilePath(ctx.decl, file.env)])), secretValueRules(ctx.decl)) !== null;
+      new Map(files.map(file => [file.env, secretFilePath(ctx.decl, file.env, build)])), secretValueRules(ctx.decl)) !== null;
   } catch { /* a fixed, value-free diagnostic below */ }
   const checks: Check[] = [{ name: 'secrets.env', ok, detail: ok ? 'environment names match' : 'unusable installed environment file' }];
   if (files.length) {
     let private_ = false;
     try {
-      const directory = fs.lstatSync(path.dirname(secretFilePath(ctx.decl, files[0]!.env)));
+      const directory = fs.lstatSync(path.dirname(secretFilePath(ctx.decl, files[0]!.env, build)));
       private_ = directory.isDirectory() && directory.uid === ctx.uid && (directory.mode & 0o7777) === 0o700 &&
         files.every(({ env }) => {
-          const info = fs.lstatSync(secretFilePath(ctx.decl, env));
+          const info = fs.lstatSync(secretFilePath(ctx.decl, env, build));
           return info.isFile() && info.nlink === 1 && info.uid === ctx.uid && (info.mode & 0o7777) === 0o600;
         });
     } catch { /* missing: red below */ }
@@ -792,6 +834,182 @@ function preparePreflight(ctx: Context): ReturnType<typeof statePreflight> {
 }
 
 const pointer = (ctx: Pick<Context, 'decl'>): string | null => { try { return fs.readlinkSync(path.join(ctx.decl.paths.root, 'current')); } catch { return null; } };
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The stable launcher (opt-in per agent: `launch: stable`; src/stable-launch.ts)
+
+/** What the agent's plugin names for a Host with a supported admission preflight (the core names no strategy). */
+export interface HostPreflight { readonly script: string; readonly schema: HostAdmissionSchema; }
+
+/** The argv Kitchen hands the engine as `stable_launch.check`; the engine appends the build. Not `verify --local`. */
+export const stableLaunchArgv = (keep: string): string[] => [process.execPath, CLI_PATH, 'launch-check', '--locator', locatorPath(keep)];
+
+/**
+ * The Host admission check the agent's plugin declares (hook `host_admission`: the script inside the Host app and its
+ * verdict schema), or null when the plugin has no such capability or names none. The request carries the pinned Host
+ * commit as information only; Kitchen requires no particular pin or pair. Throws when the plugin cannot answer.
+ */
+export function namedPreflight(decl: Declaration, bytes: Buffer | null): HostPreflight | null {
+  const pin = decl.plugin;
+  if (!pin?.capabilities.includes('host_admission')) return null;
+  if (bytes === null) throw new Error('the plugin bytes are not the pinned ones');
+  if (!pinnedNode(decl)) throw new Error('the pinned Node is not this one');
+  const answer = runPlugin(process.execPath, bytes, pin.sha256,
+    { protocol: PROTOCOL, hook: 'host_admission', config: pin.config ?? {}, host: { commit: decl.pins.host.commit } });
+  if ('failure' in answer) throw new Error('the plugin answer failed protocol validation: ' + answer.failure);
+  return answer.result.preflight;
+}
+
+/** The fixed refusal of the opt-in; nothing has been written when it is raised. */
+export const OPT_IN_REFUSED = 'launch: stable is refused: ';
+
+/**
+ * Resolves the declaration's `launch: stable` opt-in for this op (once) and returns the engine option, or null when the
+ * agent has not opted in (today's agents: nothing changes, not a byte). The opt-in is refused (E_DECL, before anything
+ * is written) unless the agent's plugin names a Host admission check (`host_admission`, which the memory strategy's
+ * plugin answers, for any Host commit). An agent without one gets the build verify only, which Kitchen does not
+ * call a check of state compatibility, and keeps the build-bound unit.
+ */
+export function stableLaunchOf(ctx: Context, pluginBytes: Buffer | null): StableLaunch | null {
+  if (ctx.stable !== undefined) return ctx.stable;
+  if (ctx.decl.launch !== 'stable') return ctx.stable = null;
+  const refuse = (detail: string): never => { throw new KitchenError('E_DECL', OPT_IN_REFUSED + detail, { launch: { opt_in: 'refused', detail } }); };
+  if (!ctx.decl.plugin?.capabilities.includes('host_admission'))
+    refuse('the agent\'s plugin names no Host admission preflight (capability host_admission); without one an agent has the build verify only, which is not a check of state compatibility');
+  let preflight: HostPreflight | null = null;
+  try { preflight = namedPreflight(ctx.decl, pluginBytes); }
+  catch { refuse('the agent\'s plugin could not name the Host admission preflight'); }
+  // Which check runs is the plugin's (script and verdict schema), never a list of pins: the target release's own Host
+  // app then carries that script or is refused at prepare (script-missing: not activatable), at any pin.
+  if (preflight === null) refuse('the agent\'s plugin names no Host admission check (script and verdict schema) for this release');
+  return ctx.stable = { check: stableLaunchArgv(ctx.keep) };
+}
+
+/** The stable unit file and the root's launcher, as the engine writes them. */
+const stableFiles = (decl: Declaration, unit: string) => {
+  const launcher = path.join(decl.paths.root, 'launch');
+  return { unit: path.join(decl.paths.unit_dir, unit), unitText: unitText(launcher, COOK_RUN_ARGS), formerUnitText: formerUnitText(launcher, COOK_RUN_ARGS),
+    launcher, launcherText: launcherText(decl.paths.root) };
+};
+/** What `start` alone repairs: the stable unit is exactly the one an earlier Kitchen release wrote, without UnsetEnvironment=. */
+export const FORMER_UNIT_DETAIL = 'the stable unit is the one an earlier Kitchen release wrote, without UnsetEnvironment= (the manager\'s environment still '
+  + 'reaches the launcher, run.sh and the Host): run kitchen start, which rewrites it, reloads and restarts the service; '
+  + 'update and verify do not rewrite it, and remove retires it as it is';
+/** A stable agent whose unit file is exactly the former text (no UnsetEnvironment=), owned by this account. */
+export function formerStableUnit(decl: Declaration, unit: string, uid: number): boolean {
+  if (decl.launch !== 'stable') return false;
+  const files = stableFiles(decl, unit);
+  return holds(files.unit, files.formerUnitText, uid, 0o644);
+}
+const holds = (file: string, text: string, uid: number, mode: number): boolean => {
+  try {
+    const info = fs.lstatSync(file);
+    return info.isFile() && info.uid === uid && (info.mode & 0o7777) === mode && fs.readFileSync(file, 'utf8') === text;
+  } catch { return false; }
+};
+
+/**
+ * The manager loaded the stable unit: the root's unit file, with no drop-in and no environment file,
+ * and nothing pending. It names no release: `current` (the check) and `admitted` (the run) do.
+ */
+function stableFragment(ctx: Pick<Context, 'decl' | 'unit'>, state: Readonly<Record<typeof RELEASE_PROPERTIES[number], string>>): boolean {
+  const { unit } = stableFiles(ctx.decl, ctx.unit);
+  return state.LoadState === 'loaded' && state.FragmentPath === unit && state.DropInPaths.trim() === '' && state.EnvironmentFiles === '';
+}
+
+/** Readers of a deployed unit: the build-bound link and drop-in, or (stable) the unit file of the root. */
+function fragmentShows(ctx: Pick<Context, 'decl' | 'unit'>, build: string, state: Readonly<Record<typeof RELEASE_PROPERTIES[number], string>>): boolean {
+  return ctx.decl.launch === 'stable' ? stableFragment(ctx, state) && pointer(ctx) !== null : releaseFragment(ctx, build, state);
+}
+
+/** `<root>/admitted`: the release the last launch check admitted (the one a `run` starts), its check revision and nonce. */
+export function readAdmitted(root: string, uid: number): { release: string; check_sha256: string; nonce: string } | null {
+  try {
+    const file = path.join(root, ADMITTED), info = fs.lstatSync(file);
+    if (!info.isFile() || info.uid !== uid) return null;
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    if (lines.length !== 4 || lines[3] !== '' || !path.isAbsolute(lines[0]!) || !/^[0-9a-f]{64}$/u.test(lines[1]!) || !/^[0-9a-f]{32}$/u.test(lines[2]!)) return null;
+    return { release: lines[0]!, check_sha256: lines[1]!, nonce: lines[2]! };
+  } catch { return null; }
+}
+
+/** What verify, start and readback report of a stable unit: the unit file and launcher on disk and loaded, as written. */
+function stableUnitReport(ctx: Context): Check {
+  const name = 'unit.launch', files = stableFiles(ctx.decl, ctx.unit);
+  let link = false;
+  try { link = fs.lstatSync(files.unit).isSymbolicLink(); } catch { /* absent */ }
+  if (link) return { name, ok: false, detail: 'the deployed unit is bound to a build (a link and drop-ins): launch: stable needs the one-time migration, which Kitchen does not do' };
+  if (holds(files.unit, files.formerUnitText, ctx.uid, 0o644)) return { name, ok: false, detail: FORMER_UNIT_DETAIL };
+  if (!holds(files.unit, files.unitText, ctx.uid, 0o644) || !holds(files.launcher, files.launcherText, ctx.uid, 0o700))
+    return { name, ok: false, detail: 'the stable unit file or the root\'s launcher is missing or not the bytes the engine writes' };
+  const state = showUnitProperties(guardArgv(ctx.unit, ctx.decl.tools.systemctl, 'readonly', '/dev/null'), ctx.unit, [...RELEASE_PROPERTIES]);
+  if (!state || state.NeedDaemonReload !== 'no' || !stableFragment(ctx, state))
+    return { name, ok: false, detail: 'the service manager has not loaded the stable unit as written (fragment, no drop-in, no environment file, no pending reload)' };
+  return { name, ok: true, detail: 'the unit runs the launch check of the release current names before every start (ExecCondition), and the release that check admitted' };
+}
+
+/** What an opted-in agent's receipts say of its launcher: which release current names, and which one the last check admitted. */
+function launchView(ctx: Pick<Context, 'decl' | 'uid'>) {
+  const root = ctx.decl.paths.root;
+  return { stable: true, current: pointer(ctx), admitted: readAdmitted(root, ctx.uid), hold: occupied(path.join(root, HOLD)) };
+}
+
+/** Kitchen's record of a release's Host admission at prepare: `<keep>/admissions/<id>.json` (the verdict only). */
+const admissionRecordPath = (keep: string, id: string): string => path.join(keep, 'admissions', id + '.json');
+export interface AdmissionRecord {
+  schema: 'connectome.kitchen-host-admission/v1'; request_id: string; phase: 'prepare'; preliminary: true; script: string;
+  host_commit: string; ok: boolean; reason: string | null; codes: readonly string[]; checks: HostAdmissionVerdict['checks']; made_at: string;
+}
+export function readAdmissionRecord(keep: string, id: string): AdmissionRecord | null {
+  try {
+    const data = JSON.parse(openedBytes(admissionRecordPath(keep, id), process.geteuid!(), 0o600, 1 << 20).toString('utf8')) as AdmissionRecord;
+    return data.schema === 'connectome.kitchen-host-admission/v1' && data.request_id === id && typeof data.ok === 'boolean' ? data : null;
+  } catch { return null; }
+}
+/** The fixed words of a verdict: green, or the reason and the schema's codes. */
+const admissionWords = (verdict: Pick<AdmissionRecord, 'ok' | 'reason' | 'codes'>): string => verdict.ok ? 'admitted'
+  : 'refused (' + verdict.reason + (verdict.codes.length ? ': ' + verdict.codes.join(', ') : '') + ')';
+
+/** verify: a release of an opted-in agent is activatable only on a green recorded Host admission of its prepare. */
+function admissionCheck(ctx: Context, id: string): Check {
+  const record = readAdmissionRecord(ctx.keep, id);
+  if (record === null) return { name: 'host.admission', ok: false, detail: 'release ' + id + ': no Host admission recorded at prepare: run prepare (not activatable)' };
+  return { name: 'host.admission', ok: record.ok, detail: 'release ' + id + ': the Host admission at prepare ' + admissionWords(record)
+    + (record.ok ? '; preliminary: every start runs a fresh one against DATA_DIR (the launch check)' : ': not activatable') };
+}
+
+/**
+ * prepare, opted in: the Host admission of the prepared release B, before anything activates it. It reads only (its
+ * runtime recipe, DATA_DIR, the Host app of B) and touches no live release: no current move, no unit write, no start.
+ * Its environment is B's as the launcher will give it, from what prepare has: the unit's names, B's launch.env values,
+ * the operator secrets file's direct values and B's own secret-file paths. It is preliminary: the delivered secrets and
+ * DATA_DIR may change before the start, whose launch check runs a fresh admission of B; that one decides.
+ */
+function prepareAdmission(ctx: Context, id: string, build: string, pluginBytes: Buffer | null, values: ReadonlyMap<string, string>): AdmissionRecord {
+  const { decl } = ctx;
+  let preflight: HostPreflight | null = null;
+  try { preflight = namedPreflight(decl, pluginBytes); } catch { /* refused below */ }
+  let verdict: HostAdmissionVerdict;
+  if (preflight === null) verdict = { ok: false, reason: 'script-missing', status: null, codes: [], checks: [] };
+  else {
+    const env: Record<string, string> = { HOME: decl.home, USER: decl.user, LOGNAME: decl.user, PATH: UNIT_PATH, DATA_DIR: decl.paths.data_dir };
+    if (offersCodexLogin(decl)) env['CODEX_HOME'] = codexHome(decl);
+    const codex = ctx.agentClis?.['codex']?.path;
+    if (offersCodexLogin(decl) && codex !== undefined) env['CODEX_BINARY'] = codex;
+    for (const name of directSecretNames(decl)) { const value = values.get(name); if (value !== undefined) env[name] = value; }
+    for (const file of secretFiles(decl)) env[file.env] = secretFilePath(decl, file.env, build);
+    try {
+      verdict = runHostAdmission({ bun: inputPath(decl, decl.pins.bun), app: hostAppDir(build, readLock(build, ctx.uid), ctx.uid),
+        script: preflight.script, schema: preflight.schema, dataDir: decl.paths.data_dir, recipe: runtimeRecipePath(decl.paths.root, id), env });
+    } catch { verdict = { ok: false, reason: 'start-failed', status: null, codes: [], checks: [] }; }
+  }
+  const record: AdmissionRecord = { schema: 'connectome.kitchen-host-admission/v1', request_id: id, phase: 'prepare', preliminary: true,
+    script: preflight?.script ?? '', host_commit: decl.pins.host.commit, ok: verdict.ok, reason: verdict.ok ? null : verdict.reason,
+    codes: verdict.ok ? [] : verdict.codes, checks: verdict.checks, made_at: new Date().toISOString() };
+  writePrivate(admissionRecordPath(ctx.keep, id), JSON.stringify(record, null, 2) + '\n');
+  ctx.changes.push('host admission record ' + id);
+  return record;
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The local check of every start
@@ -1050,6 +1268,7 @@ export async function plan(ctx: Context, previewStore?: string): Promise<Outcome
   const inputs = requireInputs(inputDecl, ctx.uid, plugin?.row);
   const recipe = checkRecipe(inputDecl);
   const clis = await selectClis(ctx, inputDecl);
+  stableLaunchOf(ctx, plugin?.bytes ?? null);
   const host = hostChecks(ctx, true);
   const body = engineRequest(ctx, recipe, 'readonly', '/dev/null');
   const named = nameBuild(ctx, body);
@@ -1071,6 +1290,7 @@ export async function plan(ctx: Context, previewStore?: string): Promise<Outcome
     would_prepare: prepare ? prepare['changed'] === true || resources.some(resource => resource.would === 'create') : true, secrets_file: secret ?? { values: 'invalid', detail: 'absent: prepare creates {}' },
     ...(Object.keys(clis).length ? { agent_clis: clis } : {}),
     ...cliSkipReceipt(ctx),
+    ...(ctx.stable ? { launch: { stable: true, check: ctx.stable.check } } : {}),
     engine: { plan: engine }, inputs: inputs.map(inputView), host, state: resources, network: networkOf(ctx, named.request_id),
     linger: lingerPlan(decl),
     cook: { checkout: cookCheckout(decl), commit: decl.pins.cook.commit, reviewed_tree_of: COOK_COMMIT } };
@@ -1168,6 +1388,8 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
     { checks: [pluginFailure('digest')], inputs: inputs.map(inputView) });
   const bytes = plugin?.bytes ?? null;
   const recipe = checkRecipe(decl);
+  // An opt-in to the stable launcher is refused here, before anything is written, unless it can hold.
+  stableLaunchOf(ctx, bytes);
   const host = hostChecks(ctx, false);
   const badHost = host.find(check => !check.ok);
   if (badHost) throw new KitchenError('E_HOST_PREREQ', badHost.detail, { host });
@@ -1210,10 +1432,10 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
     const cook = layOutCook(ctx, log);
     const secrets = ensureSecretsFile(ctx);
     if (secrets === 'created') ctx.changes.push('secrets file ' + decl.paths.secrets_file);
-    const secret = secretsCheck(secretsFile(ctx));
+    const secretSource = secretsFile(ctx), secret = secretsCheck(secretSource);
     if (!secret.ok) throw new KitchenError('E_SECRETS', secret.detail, { secrets_file: secret });
     const planned = callEngine(ctx, 'plan', engineRequest(ctx, recipe, 'readonly', '/dev/null'), { log });
-    if (planned.status !== 0) throw new KitchenError('E_ENGINE', 'the engine refused the plan', { engine: { plan: plain(planned.core) } });
+    if (planned.status !== 0) throw new KitchenError('E_ENGINE', planned.secretFileRefusal ?? 'the engine refused the plan', { engine: { plan: plain(planned.core) } });
     // What the build's network was, observed: every adapter call (the one that runs cook) is counted, and those wrapped in a namespace.
     const observed = { adapter: 0, isolated: 0 };
     const run: Run = (argv: readonly string[], options: RunOptions = {}) => {
@@ -1249,12 +1471,25 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
     if (applied.status !== 0 && engineCode === 'E_LOCK_INVALID' && observed.adapter > 0
       && lockOmitsAny(path.join(buildPath, 'connectome.lock'), ctx.uid, recipe.childTreeUndeclared))
       return { core: { ...core, error_code: 'E_RECIPE', msg: CHILD_TREE_REFUSAL, engine_error_code: engineCode }, status: 1 };
-    if (applied.status !== 0) return { core: { ...core, error_code: 'E_ENGINE', msg: 'the engine refused or failed in prepare', engine_error_code: engineCode }, status: 1 };
+    // A doubtful tree prepare would discard is left in place; the engine's fixed message names it for cleanup.
+    if (applied.status !== 0) return { core: { ...core, error_code: 'E_ENGINE', msg: applied.secretFileRefusal ?? 'the engine refused or failed in prepare', engine_error_code: engineCode }, status: 1 };
     if (cacheHitRefused) return { core: { ...core, error_code: 'E_OFFLINE', msg: 'build.network is none, and the engine found this build already made, without a record of being made offline: it is not an offline build' }, status: 1 };
     const cli = cliChecks(decl, clis, ctx.uid);
     if (cli.some(check => !check.ok)) return { core: { ...core, checks: [...core.checks, ...cli], error_code: 'E_CHECK',
       msg: 'the agent CLI changed during prepare' }, status: 3 };
     if (!store.ok) return { core: { ...core, error_code: 'E_DATA_DIR', msg: store.detail }, status: 1 };
+    if (ctx.stable && requestId !== null) {
+      // B's Host admission, after its build and before anything can activate it. Red: not activatable.
+      const values = secretSource.values === 'invalid' ? new Map<string, string>() : secretSource.map;
+      const admission = prepareAdmission(ctx, requestId, String(prepared!['build_dir']), bytes, values);
+      const launch = { stable: true, check: ctx.stable.check, host_admission: { phase: 'prepare', preliminary: true, ok: admission.ok,
+        reason: admission.reason, codes: admission.codes, script: admission.script, record: admissionRecordPath(ctx.keep, requestId) } };
+      const done = { ...core, changed: ctx.changes.length > 0, changes: ctx.changes, launch };
+      if (!admission.ok) return { core: { ...done, error_code: 'E_CHECK', msg: 'release ' + requestId + ' is prepared, and its Host admission '
+        + admissionWords(admission) + (admission.reason === 'script-missing' ? ': the build\'s Host has no supported admission preflight' : '')
+        + ': not activatable' }, status: 3 };
+      return { core: done, status: 0 };
+    }
     return { core, status: 0 };
   } finally {
     if (fd !== null) fs.closeSync(fd);
@@ -1387,6 +1622,8 @@ async function verification(ctx: Context, source?: ValidSecretFile, log?: Return
     : source.map.size === names.length && names.every(name => source.map.has(name)) ? source : { values: 'invalid', reason: 'names' };
   const checks: Check[] = [];
   const plugin = readPluginObject(decl, ctx.uid, PLUGIN_LIMIT);
+  // The opt-in resolves before any engine call, so each holds the same stable_launch option.
+  stableLaunchOf(ctx, plugin?.bytes ?? null);
   const inputs = checkInputs(decl, ctx.uid, plugin?.row);
   for (const row of inputs) checks.push({ name: 'input.' + row.key, ok: row.ok, detail: row.ok ? 'the pinned bytes' : row.why! });
   let recipe: RecipeFacts | null = null;
@@ -1446,7 +1683,9 @@ async function verification(ctx: Context, source?: ValidSecretFile, log?: Return
   }
   if (recipe === null && deployed?.policy.agent_clis) checks.push(...cliChecks(deployed.decl, deployed.policy.agent_clis, ctx.uid));
   checks.push(...localChecks(ctx, recipe, secret), ...checkPlugin(ctx, plugin?.bytes ?? null, recipe, 'verify'));
-  if (currentPresent) checks.push(localCheckReport(ctx));
+  // A stable unit has no local-check drop-in: its ExecCondition runs the release's launch check on every start.
+  if (currentPresent) checks.push(ctx.stable ? stableUnitReport(ctx) : localCheckReport(ctx));
+  if (ctx.stable && prepared && requestId !== null) checks.push(admissionCheck(ctx, requestId));
   if (requestId !== null) {
     const record = readBuildRecord(ctx, requestId);
     const ok = decl.build.network === 'public' || record?.isolated === true;
@@ -1462,7 +1701,8 @@ export async function verify(ctx: Context): Promise<Outcome> {
   if (!ctx.bindingSwitch) preventDirectSwitch(ctx);
   const v = await verification(ctx);
   const ok = v.checks.every(check => check.ok);
-  const core = { ...(ctx.agentClis && Object.keys(ctx.agentClis).length ? { agent_clis: ctx.agentClis } : {}), externals: externalsReceipt(ctx, v.checks), secrets_file: v.checks.find(check => check.name === 'secrets_file'), changed: false, ok, request_id: v.requestId, build_dir: v.buildDir, checks: v.checks, network: networkOf(ctx, v.requestId) };
+  const core = { ...(ctx.agentClis && Object.keys(ctx.agentClis).length ? { agent_clis: ctx.agentClis } : {}), externals: externalsReceipt(ctx, v.checks), secrets_file: v.checks.find(check => check.name === 'secrets_file'), changed: false, ok, request_id: v.requestId, build_dir: v.buildDir, checks: v.checks, network: networkOf(ctx, v.requestId),
+    ...(ctx.stable ? { launch: launchView(ctx) } : {}) };
   return ok ? { core, status: 0 } : { core: { ...core, error_code: 'E_CHECK', msg: 'not every check is green: ' + v.checks.filter(check => !check.ok).map(check => check.name).join(', ') }, status: 3 };
 }
 
@@ -1479,9 +1719,17 @@ export function verifyLocal(locator: string, host: Host = realHost, scrubber = n
     return { core: { changed: false, ok: false, local_only: true, error_code: 'E_CHECK', msg: home ?? 'the deployed release binding is not valid',
       checks: [{ name: 'unit.release', ok: false, detail: home ?? 'current, unit locator, release record or build spec do not match' }] }, status: 3 };
   }
+  return releaseLocalCheck(release, uid, host, scrubber, 'current names a prepared build bound to this release policy');
+}
+
+/**
+ * The local build verify of one prepared release: `verify --local` on the build `current` names, and the launch check
+ * (src/kitchen/launch-check.ts) on the build its launcher resolved. Reads only; starts nothing (no check, no verify).
+ */
+export function releaseLocalCheck(release: ReturnType<typeof readCurrentRelease>, uid: number, host: Host, scrubber: SecretScrubber, bound: string): Outcome {
   const { decl, keep, build: current, id, policy } = release;
   const ctx: Context = { decl, keep, unit: unitName(decl), uid, host, scrubber, changes: [], declSha256: sha256(canonicalJson(decl)) };
-  const checks: Check[] = [{ name: 'unit.release', ok: true, detail: 'current names a prepared build bound to this release policy' }];
+  const checks: Check[] = [{ name: 'unit.release', ok: true, detail: bound }];
   let recipe: RecipeFacts | null = null;
   try {
     const bytes = openedBytes(path.join(current, 'cook-recipe.json'), uid, 0o600, RECIPE_LIMIT);
@@ -1547,7 +1795,7 @@ export function stoppedBindingGuard(ctx: Pick<Context, 'decl' | 'unit'>, deploye
     if (!state || !isStopped(state) || state.ActiveState !== 'inactive' || state.ControlPID !== '0' ||
         state.Result !== 'success' || state.KillMode !== 'control-group' || (state.Job !== '' && state.Job !== '0') ||
         !/^(?:0|[1-9][0-9]*)$/u.test(state.InactiveEnterTimestampMonotonic) ||
-        !releaseFragment(ctx, deployed.build, state) || pointer(ctx) !== deployed.build)
+        !fragmentShows({ ...ctx, decl: deployed.decl }, deployed.build, state) || pointer(ctx) !== deployed.build)
       throw new KitchenError('E_UNIT', 'Kitchen could not confirm the deployed unit is cleanly stopped with no pending manager job' + STOP_OPERATOR);
     if (state.InactiveEnterTimestampMonotonic === '0')
       throw new KitchenError('E_UNIT', 'Kitchen could not confirm a stop interval: the deployed unit must stay enabled ' +
@@ -1561,8 +1809,13 @@ export function stoppedBindingGuard(ctx: Pick<Context, 'decl' | 'unit'>, deploye
   };
 }
 
-/** What update may conclude about the deployed release if start fails. */
-export interface UpdateActivation { state: 'not_started' | 'uncertain' | 'active' | 'rolled_back'; }
+/**
+ * What update may conclude about the deployed release if start fails. On the stable launcher an
+ * activation that is not rolled back by design says why (the engine's refusal code, lower case): `check_refused` (B's
+ * launch check refused it; nothing of B ran; current names B, the unit is stopped), `check_undecided` (B's check began
+ * and gave no verdict, e.g. the start timeout), `rollback_refused` (a start it issued may have launched a release: reconciled), `fresh_check_failed`.
+ */
+export interface UpdateActivation { state: 'not_started' | 'uncertain' | 'active' | 'rolled_back' | 'check_refused' | 'check_undecided' | 'rollback_refused' | 'fresh_check_failed'; }
 
 /** Binds the values once, then verifies and activates the prepared release under the kitchen lock. */
 export async function start(ctx: Context, descriptor?: ReadonlyMap<string, unknown>, update?: UpdateActivation): Promise<Outcome> {
@@ -1606,7 +1859,8 @@ function agreementChanges(from: Declaration, to: Declaration): AgreementChanges 
   }));
 }
 
-function checkTransition(ctx: Context, v: Pick<Verified, 'checks' | 'pluginBytes' | 'recipe'>, from: Profile, to: Profile): Record<string, unknown> {
+function checkTransition(ctx: Context, v: Pick<Verified, 'checks' | 'pluginBytes' | 'recipe'>, from: Profile, to: Profile,
+  admission: 'required' | 'deferred'): Record<string, unknown> {
   if (from.id !== to.id && !ctx.bindingSwitch)
     throw new KitchenError('E_CHECK', 'profile.id changed: an upgrade cannot change agent type',
       { checks: [...v.checks, { name: 'profile.change', ok: false, detail: 'profile.id differs from the deployed release' }] });
@@ -1617,6 +1871,14 @@ function checkTransition(ctx: Context, v: Pick<Verified, 'checks' | 'pluginBytes
     throw new KitchenError('E_CHECK', detail, { compatibility,
       checks: [...v.checks, ...checks, { name: 'template.compatibility', ok: false, detail }] });
   };
+  // An opted-in agent has no pair gate. No plugin is asked to approve the pair (an unknown pair does
+  // not on its own block an update); the Host admission check of the exact target release decides, against the actual
+  // recipe and state: at prepare (recorded; red = not activatable), in verify and start (`host.admission`, green or
+  // nothing starts), and in the launch check of every start (refused or undecided = run.sh never starts). This is no
+  // allow: a target that cannot run its check, or whose check does not admit, starts nothing. Before activation
+  // (`admission`) the recorded admission of the target must be green here too; an update's transition step, before
+  // the target is prepared, only names what decides.
+  if (ctx.decl.launch === 'stable') return admissionDecides(ctx, v, from, to, admission);
   const pin = ctx.decl.plugin;
   if (!pin?.capabilities.includes('check')) return refused('the target has no compatibility check', [], 'unsupported');
   if (v.pluginBytes === null || !pinnedNode(ctx.decl)) return refused('the upgrade plugin or pinned Node is not usable');
@@ -1629,6 +1891,26 @@ function checkTransition(ctx: Context, v: Pick<Verified, 'checks' | 'pluginBytes
   if (checks.some(check => !check.ok)) return refused('the upgrade check returned a red check', checks, proof);
   v.checks.push(...checks, { name: 'template.compatibility', ok: true, detail: 'compatibility confirmed: ' + proof.basis });
   return { compatibility: proof };
+}
+
+/**
+ * `launch: stable`: the transition is decided by the target release's own Host admission check, not by
+ * a pair approval. `required` (start, before anything is activated): the opt-in resolved (the plugin names the check)
+ * and a green `host.admission` of this exact release is among the verified checks; otherwise refused, nothing starts.
+ * `deferred` (update's transition step, before the target is prepared): nothing is approved here; prepare, verify and
+ * start check the admission, and the launch check of the start decides.
+ */
+function admissionDecides(ctx: Context, v: Pick<Verified, 'checks'>, from: Profile, to: Profile, admission: 'required' | 'deferred'): Record<string, unknown> {
+  const basis = { from: from.sha256, to: to.sha256, basis: 'host_admission' as const };
+  if (admission === 'deferred')
+    return { compatibility: { ...basis, decided: false, detail: 'no pair gate: the Host admission check of the target release decides at prepare, verify and start' } };
+  const green = ctx.stable != null && v.checks.some(check => check.name === 'host.admission' && check.ok);
+  const detail = green ? 'no pair gate: the Host admission of the target release admitted it at prepare; its launch check decides at start'
+    : 'no pair gate, and no green Host admission of the target release: nothing starts';
+  if (!green) throw new KitchenError('E_CHECK', detail, { compatibility: { ...basis, decided: false },
+    checks: [...v.checks, { name: 'template.compatibility', ok: false, detail }] });
+  v.checks.push({ name: 'template.compatibility', ok: true, detail });
+  return { compatibility: { ...basis, decided: true, detail } };
 }
 
 /** Only the pinned plugin(s) of the two routes can approve use of their
@@ -1675,7 +1957,7 @@ export function updateTransition(ctx: Context, deployed: Deployed, previewStore?
     v.recipe = checkRecipe(read);
     v.pluginBytes = readPluginObject(read, ctx.uid, PLUGIN_LIMIT)?.bytes ?? null;
   }
-  return checkTransition(ctx, v, from, to);
+  return checkTransition(ctx, v, from, to, 'deferred');
 }
 
 /** An update verifies resources already owned by this deployment; it cannot initialize them. */
@@ -1689,8 +1971,10 @@ export function requireExistingState(ctx: Context, entries: readonly { present: 
 function startVerified(ctx: Context, v: Verified, externals: Record<string, unknown>, log: (line: Record<string, unknown>) => void, secrets: Map<string, string>, update?: UpdateActivation): Outcome {
   const { decl } = ctx, root = decl.paths.root, host = ctx.host ?? realHost;
   const secret = v.checks.find(check => check.name === 'secrets_file');
-  // Start owns the uptake gate. For an upgrade it may reload the existing drop-in, never replace it.
-  const red = v.checks.filter(check => !check.ok && check.name !== 'unit.local_check');
+  // Start owns the uptake gate. For an upgrade it may reload the existing drop-in, never replace it. A stable unit's
+  // load (unit.launch) is the engine's to (re)write; a build-bound one under launch: stable is refused below.
+  const stable = ctx.stable ?? null;
+  const red = v.checks.filter(check => !check.ok && check.name !== 'unit.local_check' && check.name !== 'unit.launch');
   if (!v.engineRefused && red.some(check => check.name === 'engine.prepared'))
     throw new KitchenError('E_NOT_PREPARED', 'the build is not prepared: run prepare first. Nothing was changed', { checks: v.checks });
   if (red.length) {
@@ -1700,13 +1984,18 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
   const build = v.buildDir!, previous = v.deployed?.build ?? null;
   const first = previous === null, upgrade = !first && previous !== build;
   const activation = first ? 'first' : upgrade ? 'upgrade' : 'same_release';
+  if (!first && (stable !== null) !== (v.deployed!.decl.launch === 'stable'))
+    throw new KitchenError('E_UNIT', stable ? 'launch: stable: the deployed release ' + path.basename(previous!) + ' runs the build-bound unit (a link and '
+      + 'drop-ins); the one-time migration to the stable launcher is not done by Kitchen. Nothing was changed'
+      : 'the deployed release ' + path.basename(previous!) + ' runs the stable launcher; leaving it (launch: stable removed) is not done by Kitchen. Nothing was changed',
+    { checks: v.checks });
   const activationView = () => showUnitProperties(guardArgv(ctx.unit, decl.tools.systemctl, 'readonly', '/dev/null'),
     ctx.unit, ['ActiveState', 'SubState', 'MainPID', 'UnitFileState', ...RELEASE_PROPERTIES]);
   const unitBefore = first ? null : activationView();
   const stopped = unitBefore !== null && isStopped(unitBefore);
   const fragment = (target: string) => path.join(target, 'managed-units', ctx.unit);
   const beforeMatches = (unit: ReturnType<typeof activationView>) => unit !== null &&
-    previous !== null && releaseFragment(ctx, previous, unit) &&
+    previous !== null && fragmentShows(ctx, previous, unit) &&
     (stopped ? isStopped(unit) : unit.ActiveState === 'active');
   if (!first && !beforeMatches(unitBefore)) {
     // Keep the existing unit diagnostic shape; release evidence is internal to activation.
@@ -1714,13 +2003,13 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
     throw new KitchenError('E_UNIT', 'the manager must show the deployed fragment and a unit that is active or positively stopped', { unit });
   }
   ctx.bindingSwitch?.recheck();
-  const transition = upgrade ? checkTransition(ctx, v, v.deployed!.policy.profile, ctx.release!.policy.profile) : {};
+  const transition = upgrade ? checkTransition(ctx, v, v.deployed!.policy.profile, ctx.release!.policy.profile, 'required') : {};
   const agreements = upgrade ? agreementChanges(v.deployed!.decl, decl) : {};
   const agreement = Object.keys(agreements).length ? { agreement_changed: agreements } : {};
   if (Object.keys(agreements).length && !stopped)
     throw new KitchenError('E_UNIT', 'stop the deployed unit before changing agreed; nothing was started', { ...agreement, unit: unitBefore });
 
-  const mode = first ? 'first-start' : stopped ? 'stopped-upgrade' : 'start';
+  const mode = first ? 'first-start' : stopped ? 'stopped-upgrade' : stable ? 'stable-start' : 'start';
   let serviceStart: { asked: string; ok: boolean } | undefined;
   let installationFailure: unknown, policyRefusal: string | undefined;
   let passedEnvironmentRead = false, localCheckInstalled = false;
@@ -1731,23 +2020,31 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
   const checkActivation: ActivationCheck = plan => {
     passedEnvironmentRead = true;
     unchanged = plan.unchanged;
-    const expected = [fragment(build), path.join(decl.paths.unit_dir, ctx.unit),
-      path.join(decl.paths.unit_dir, 'default.target.wants', ctx.unit),
-      path.join(decl.paths.unit_dir, ctx.unit + '.d', '90-connectome-env.conf')];
+    // stable_launch: the root's unit file (no link into the build, no drop-in) and launcher; the check is the release's.
+    const unitSource = stable ? stableFiles(decl, ctx.unit).unit : fragment(build);
+    const expected = stable ? [unitSource, path.join(decl.paths.unit_dir, 'default.target.wants', ctx.unit), stableFiles(decl, ctx.unit).launcher]
+      : [fragment(build), path.join(decl.paths.unit_dir, ctx.unit),
+        path.join(decl.paths.unit_dir, 'default.target.wants', ctx.unit),
+        path.join(decl.paths.unit_dir, ctx.unit + '.d', '90-connectome-env.conf')];
     if (plan.build !== build || plan.previous !== previous) refusePlan('activation build or previous pointer no longer matches verification');
     for (const [target, argv] of plan.lock_health) health.set(target, [...argv]);
-    if (plan.units.size !== 1 || plan.units.get(ctx.unit) !== fragment(build)) refusePlan('activation requires exactly its named unit in managed-units');
+    if (plan.units.size !== 1 || plan.units.get(ctx.unit) !== unitSource) refusePlan(stable ? 'activation requires exactly its named stable unit'
+      : 'activation requires exactly its named unit in managed-units');
     if (plan.artifacts.size !== expected.length || !expected.every(file => plan.artifacts.has(file)))
       refusePlan('activation requires only WantedBy=default.target for boot activation');
     if (!first && !beforeMatches(activationView())) refuseUnit('the manager no longer shows the verified previous unit and state');
-    if (!upgrade) {
+    if (stable) {
+      // The launch check locates the agent through the locator (it names no strategy, no release): publish it, or hold.
+      try { publishLocator(ctx.keep, decl, ctx.uid, change => ctx.changes.push(change)); }
+      catch (error) { installationFailure = error; throw new DeployError('locator installation failed'); }
+    } else if (!upgrade) {
       try { installLocalCheck(ctx); localCheckInstalled = true; }
       catch (error) { installationFailure = error; throw new DeployError('local check installation failed'); }
     }
-    if (upgrade && !localCheckOnDisk(ctx))
+    if (!stable && upgrade && !localCheckOnDisk(ctx))
       refuseUnit('the existing drop-in and locator must match; kitchen does not replace them during an upgrade');
     // A stopped identical apply reloads inside the engine. An unchanged running apply does not.
-    if (upgrade || (!first && unchanged && !stopped)) {
+    if (!stable && (upgrade || (!first && unchanged && !stopped))) {
       let uptake = localCheckLoaded(ctx);
       if (!uptake.loaded) {
         const done = guard(ctx, mode, 'daemon-reload');
@@ -1777,14 +2074,17 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
     } else if (verb === 'restart' || verb === 'start') {
       const target = pointer(ctx);
       if (stopped && upgrade && target === previous) refuseUnit('cannot start the previous release of a stopped upgrade');
-      const uptake = localCheckLoaded(ctx);
-      if (!reloaded) refuseUnit('no daemon-reload of this activation preceded the start');
-      if (!uptake.loaded || !localCheckOnDisk(ctx)) refuseUnit(uptake.detail);
+      if (!stable) {
+        // stable_launch: no drop-in to take up; an update that writes no unit reloads nothing (NeedDaemonReload says).
+        const uptake = localCheckLoaded(ctx);
+        if (!reloaded) refuseUnit('no daemon-reload of this activation preceded the start');
+        if (!uptake.loaded || !localCheckOnDisk(ctx)) refuseUnit(uptake.detail);
+      }
       const state = activationView();
       if (target === null || (target !== build && target !== previous) ||
-          !state || state.NeedDaemonReload !== 'no' || !releaseFragment(ctx, target, state))
+          !state || state.NeedDaemonReload !== 'no' || !fragmentShows(ctx, target, state))
         refuseUnit('the manager has not loaded the expected fragment for this start');
-      log({ op: 'start', step: 'gate before unit start', loaded: true });
+      log({ op: 'start', step: 'gate before unit start', loaded: true, ...(stable ? { launch: 'stable', release: path.basename(target ?? '') } : {}) });
       serviceStart = { asked: verb + ' ' + ctx.unit, ok: false };
       ctx.changes.push('unit ' + verb + ' requested');
       invoke();
@@ -1811,11 +2111,23 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
   const envRefused = engine['error_code'] === 'E_ENVIRONMENT_FILE' && !passedEnvironmentRead;
   if (!envRefused) log({ op: 'start', step: 'activate', activation, request_id: v.requestId, status: applied.status });
   if (engine['changed'] === true) ctx.changes.push('deployment');
-  if (applied.activationFailure && !unchanged) ctx.changes.push('candidate secrets.env written during activation');
+  // The secrets model (stable_launch, or a root that has held a stable release): what was created and undone is the
+  // engine's to say (rollback.secret_files_undo); nothing is ever written over a file there.
+  const modeled = stable !== null || stableRoot(root);
+  if (applied.activationFailure && !unchanged && !modeled) ctx.changes.push('candidate secrets.env written during activation');
 
   const inspect = 'systemctl --user status ' + ctx.unit + '; readlink ' + path.join(root, 'current') +
     '; inspect the unit fragment and the environment files of the affected builds';
   const confirm = (target: string, inactive: boolean) => {
+    if (stable) {
+      // The stable unit names no release: current (what a check reads) and admitted (what its run started) do.
+      const state = activationView(), admitted = readAdmitted(root, ctx.uid);
+      const confirmed = pointer(ctx) === target && state !== null && state.NeedDaemonReload === 'no' && stableFragment(ctx, state) &&
+        (inactive ? isStopped(state) : state.ActiveState === 'active' && admitted?.release === target);
+      return { confirmed, detail: confirmed ? 'current, the stable unit, its state and the admitted release confirmed'
+        : 'current, the stable unit, its expected state or the admitted release could not be confirmed', inspect,
+        uptake: { loaded: confirmed, detail: 'stable launcher: the unit runs the release\'s launch check (ExecCondition) before every start' } };
+    }
     const state = activationView(), uptake = localCheckLoaded(ctx);
     const confirmed = pointer(ctx) === target && state !== null && state.NeedDaemonReload === 'no' &&
       releaseFragment(ctx, target, state) && (inactive ? isStopped(state) : state.ActiveState === 'active') &&
@@ -1825,7 +2137,12 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
   };
 
   let rollback: { confirmed: boolean; detail: string; inspect: string } | null = null;
-  if (applied.activationFailure?.restored || (first && localCheckInstalled && applied.status !== 0)) {
+  // stable_launch: no rollback by design (the engine's refusal code says why); current names the candidate.
+  const refusal = applied.activationFailure?.refusal ?? null;
+  if (refusal !== null) {
+    rollback = { confirmed: false, detail: refusal + ': ' + LAUNCH_REFUSALS[refusal], inspect };
+    if (update) update.state = refusal.toLowerCase() as UpdateActivation['state'];
+  } else if (applied.activationFailure?.restored || (first && localCheckInstalled && applied.status !== 0)) {
     if (first) {
       const retired = retirement(ctx);
       rollback = applied.activationFailure?.restored === false ? { ...retired, confirmed: false, detail: 'engine rollback failed; ' + retired.detail } : retired;
@@ -1840,10 +2157,18 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
       detail: rollback.detail + '; Kitchen cannot restore the previous system CLI: it has changed' };
   }
   if (update && rollback?.confirmed) update.state = 'rolled_back';
-  let envCleanup: ReturnType<typeof removeOwnedBuildEnvironment> | 'kept_unconfirmed' | 'kept_current' = 'kept_unconfirmed';
+  // The secrets model (stable_launch, or a root that has held a stable release): Kitchen deletes no secret file. The engine's
+  // undo removed only the files its activation created (still those inodes) and kept anything else; Kitchen reports it.
+  // Also a failure before the rollback began (the origin record's write): its undo may have left a directory.
+  const undo = applied.activationFailure?.secrets_undo ?? applied.secretsUndo ?? null;
+  const envFile = path.join(build, 'secrets.env');
+  let envCleanup: ReturnType<typeof removeOwnedBuildEnvironment> | 'kept_unconfirmed' | 'kept_current' | 'kept' | 'not_created' = 'kept_unconfirmed';
   if (rollback?.confirmed) {
-    envCleanup = pointer(ctx) === build ? 'kept_current' : removeOwnedBuildEnvironment(root, v.requestId!, ctx.uid, host,
-      () => ctx.changes.push('candidate secrets.env removed after confirmed rollback'));
+    const onUnlink = () => ctx.changes.push('candidate secrets.env removed after confirmed rollback');
+    if (modeled) {
+      envCleanup = undo?.removed.includes(envFile) ? 'removed' : undo?.kept.length ? 'kept' : 'not_created';
+      if (undo?.removed.length) ctx.changes.push('the engine removed the secret files its activation created');
+    } else envCleanup = pointer(ctx) === build ? 'kept_current' : removeOwnedBuildEnvironment(root, v.requestId!, ctx.uid, host, onUnlink);
     if (first) {
       const removed = removeLocalCheck(ctx);
       if (removed !== null) ctx.changes.push(removed);
@@ -1852,32 +2177,50 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
 
   const success = applied.status === 0 ? confirm(build, false) : null;
   if (update && success?.confirmed) update.state = 'active';
-  const cleanup = success?.confirmed ? sweepBuildEnvironments(root, v.requestId!, ctx.uid, host,
-    id => ctx.changes.push('superseded secrets.env removed from ' + id)) : null;
+  // The secrets model: on the stable launcher, and in a root that has held a stable release (a start after the switch
+  // back), no superseded release's secret file is deleted (an earlier operation wrote it): they are listed for the
+  // operator. Otherwise: the oracle's sweep, as before.
+  const cleanup = success?.confirmed ? (modeled ? releaseSecretsLeft(root, v.requestId!, ctx.uid)
+    : sweepBuildEnvironments(root, v.requestId!, ctx.uid, host,
+      id => ctx.changes.push('superseded secrets.env removed from ' + id))) : null;
+  const launch = stable ? { stable: true, release: v.requestId, unit: stableFiles(decl, ctx.unit).unit, launcher: stableFiles(decl, ctx.unit).launcher,
+    current: pointer(ctx), admitted: readAdmitted(root, ctx.uid), refusal, ...(applied.activationFailure?.reconciled ? { reconciled: applied.activationFailure.reconciled } : {}) } : null;
 
   const core = { externals, changed: ctx.changes.length > 0, changes: ctx.changes, request_id: v.requestId, build_dir: build,
     first_start: first, activation, previous, ...transition, ...agreement, engine: { apply: engine },
     started: (engine['activate'] as Record<string, unknown> | undefined)?.['started'] ?? [],
-    service_manager_start: serviceStart ?? null, local_check: { file: localCheckDropin(ctx).file, loaded: success?.uptake.loaded ?? false,
-      detail: success?.uptake.detail ?? gate, kept: first && rollback !== null ? !rollback.confirmed : null },
+    service_manager_start: serviceStart ?? null, ...(launch ? { local_check: null, launch } : { local_check: { file: localCheckDropin(ctx).file, loaded: success?.uptake.loaded ?? false,
+      detail: success?.uptake.detail ?? gate, kept: first && rollback !== null ? !rollback.confirmed : null } }),
     ...(rollback === null ? {} : { rollback: { attempted: applied.activationFailure !== undefined, confirmed: rollback.confirmed,
-      detail: rollback.detail, inspect: rollback.confirmed ? null : rollback.inspect, secrets_env: envCleanup } }),
+      detail: rollback.detail, inspect: rollback.confirmed ? null : rollback.inspect, secrets_env: envCleanup,
+      ...(modeled && undo ? { secret_files_undo: undo } : {}) } }),
     ...(cleanup === null ? {} : { secrets_cleanup: cleanup }), secrets_file: secret, checks: v.checks, network: networkOf(ctx, v.requestId) };
+  if (applied.status !== 0 && refusal !== null) {
+    // The release and the refusal code, first: the operator decides (docs/kitchen-cli.md, "The stable launcher").
+    // FRESH_CHECK_FAILED: what the reconciliation proved (the release left running, refused, or uncertain and held).
+    const fresh = applied.activationFailure?.reconciled?.fresh;
+    return { core: { ...core, error_code: 'E_ENGINE', msg: 'release ' + v.requestId + ': ' + refusal + ': ' + LAUNCH_REFUSALS[refusal]
+      + (fresh ? '; ' + freshOutcome(fresh) : '') + '. Inspect: ' + inspect, engine_error_code: engine['error_code'] ?? null }, status: 1 };
+  }
   if (applied.status !== 0) {
     const back = rollback === null ? '' : rollback.confirmed
       ? '; kitchen confirmed ' + (first ? 'the unit retired' : 'the previous deployment restored') + '; secrets.env: ' + envCleanup
+        + (envCleanup === 'kept' && undo ? ' (not created by this activation, kept: ' + undo.kept.join(', ') + ')' : '')
       : '; kitchen could NOT confirm ' + (first ? 'the unit retired' : 'rollback') + ' (' + rollback.detail + '); secrets.env kept. ' +
         (first ? 'Inspect the remaining unit: ' : 'Inspect: ') + rollback.inspect;
     const code = envRefused ? 'E_ENVIRONMENT_FILE' : gate !== null || (unchanged && stopped) ? 'E_UNIT' : 'E_ENGINE';
     const msg = gate !== null ? 'service-manager gate refused: ' + gate +
       (serviceStart === undefined ? '; the unit was not started (no Host turn)' : '') : envRefused ? 'unusable existing unit environment file'
-      : policyRefusal ?? applied.secretFileRefusal ?? 'the engine refused or failed in activate';
-    return { core: { ...core, error_code: code, msg: msg + back, engine_error_code: engine['error_code'] ?? null }, status: 1 };
+      : policyRefusal ?? (applied.secretFileRefusal !== undefined && modeled
+        ? applied.secretFileRefusal + ' (the release\'s secret files now: ' + (releaseSecretFiles(build).join(', ') || 'none') + ')'
+        : applied.secretFileRefusal) ?? 'the engine refused or failed in activate';
+    const left = undo?.left.length ? '; left in place for separate cleanup (holds files this activation did not create): ' + undo.left.join(', ') : '';
+    return { core: { ...core, error_code: code, msg: msg + back + left, engine_error_code: engine['error_code'] ?? null }, status: 1 };
   }
   if (!success?.confirmed)
     return { core: { ...core, error_code: 'E_UNIT', msg: 'activation could not be confirmed: ' + success?.detail +
       '; secrets.env kept. Inspect: ' + inspect }, status: 1 };
-  if (cleanup?.cleanup_failed.length)
+  if (cleanup !== null && 'cleanup_failed' in cleanup && cleanup.cleanup_failed.length)
     return { core: { ...core, error_code: 'E_ENGINE', msg: 'the release is active, but environment cleanup could not be completed durably' }, status: 1 };
   return { core, status: 0 };
 }
@@ -1927,6 +2270,18 @@ type MilestoneSection = { status: SectionStatus | MilestoneResult['status']; nam
     resource: string; release: ReadFields['release']; record: MilestoneResult['record'];
   }) | null };
 
+/**
+ * The Host admission of a prepared release: its pinned Bun, its own Host app, the agent's data directory and
+ * the build's runtime recipe, for the script and verdict schema the agent's plugin names. Throws if the build's lock or
+ * app is not usable.
+ */
+export function hostAdmissionRequest(release: ReturnType<typeof readCurrentRelease>, uid: number, script: string,
+  schema: HostAdmissionSchema): Omit<HostAdmissionRequest, 'env'> {
+  const { decl, build, id } = release;
+  return { bun: inputPath(decl, decl.pins.bun), app: hostAppDir(build, readLock(build, uid), uid), script, schema,
+    dataDir: decl.paths.data_dir, recipe: runtimeRecipePath(decl.paths.root, id) };
+}
+
 function readLock(build: string, uid: number): Obj {
   const file = path.join(build, 'connectome.lock'), mode = fs.lstatSync(file).mode & 0o7777;
   if (![0o400, 0o600, 0o644].includes(mode)) throw new Error('unsafe lock mode');
@@ -1950,7 +2305,7 @@ function lockFacts(lock: Obj | null) {
   };
 }
 
-function hostAppDir(build: string, lock: Obj, uid: number): string {
+export function hostAppDir(build: string, lock: Obj, uid: number): string {
   const host = lock['connectomeHost'], pinned = isObj(host) ? host['path'] : undefined;
   const app = pinned === undefined ? path.join(build, 'app') : pinned;
   if (typeof app !== 'string' || path.resolve(app) !== app || (app !== build && !app.startsWith(build + '/')))
@@ -2028,10 +2383,21 @@ async function readbackLocked(caller: Caller): Promise<Outcome> {
   checks.push({ name: 'unit.answered', ok: answered, detail: answered ? 'the manager returned the unit state' : 'the manager did not return the unit state' });
   if (answered && !running && !stopped) checks.push({ name: 'unit.state', ok: false, detail: 'the unit is neither running nor positively stopped' });
   const current = deployed?.build ?? null;
-  let linkOk = false;
-  try { linkOk = current !== null && fs.readlinkSync(path.join(decl.paths.unit_dir, ctx.unit)) === path.join(current, 'managed-units', ctx.unit); } catch { /* no link */ }
-  checks.push({ name: 'unit.link', ok: linkOk, detail: linkOk ? 'the unit link names the deployed managed unit' : 'the unit link is missing or names something else' });
-  const local = deployed ? localCheckReport(ctx) : null;
+  const stableUnit = decl.launch === 'stable';
+  if (stableUnit) {
+    // The stable unit names no release. What runs is the release `admitted` names (its check admitted it),
+    // what the next start checks is the one `current` names; a running unit must be running the current release.
+    checks.push(stableUnitReport(ctx));
+    const admitted = readAdmitted(decl.paths.root, uid);
+    const admittedOk = current !== null && (!running || admitted?.release === current);
+    checks.push({ name: 'unit.admitted', ok: admittedOk, detail: admittedOk ? (running ? 'the running start was admitted for the release current names' : 'not running')
+      : 'the running start was admitted for another release than current names, or none is recorded' });
+  } else {
+    let linkOk = false;
+    try { linkOk = current !== null && fs.readlinkSync(path.join(decl.paths.unit_dir, ctx.unit)) === path.join(current, 'managed-units', ctx.unit); } catch { /* no link */ }
+    checks.push({ name: 'unit.link', ok: linkOk, detail: linkOk ? 'the unit link names the deployed managed unit' : 'the unit link is missing or names something else' });
+  }
+  const local = deployed && !stableUnit ? localCheckReport(ctx) : null;
   if (local) checks.push(local);
   checks.push(...externalChecks(ctx, null));
 
@@ -2090,7 +2456,8 @@ async function readbackLocked(caller: Caller): Promise<Outcome> {
     pins: deployed?.pins ?? null, lock: lockFacts(lock), caller: comparison,
     ...(deployed?.policy.agent_clis && { agent_clis: deployed.policy.agent_clis }) };
   const readback = { config, state, running: { status: running ? 'running' : stopped ? 'stopped' : 'other',
-    ActiveState: unit['ActiveState'], SubState: unit['SubState'], MainPID: unit['MainPID'], local_check_taken_up: local?.ok ?? false }, milestone };
+    ActiveState: unit['ActiveState'], SubState: unit['SubState'], MainPID: unit['MainPID'], local_check_taken_up: local?.ok ?? false,
+    ...(decl.launch === 'stable' ? { launch: launchView(ctx) } : {}) }, milestone };
   const ok = checks.every(check => check.ok);
   const core = { externals: externalsReceipt(ctx, checks), ...gitUsage(decl), binding: chosenBinding(decl.agent), template, changed: false, ok, current, secrets_file: secret, readback, checks, receipts };
   return ok ? { core, status: 0 } : { core: { ...core, error_code: 'E_CHECK', msg: 'not every readback check is green: ' + checks.filter(check => !check.ok).map(check => check.name).join(', ') }, status: 3 };

@@ -8,7 +8,10 @@ const moduleFile = fileURLToPath(import.meta.url);
 export const CLI_PATH = path.extname(moduleFile) === '.mjs' ? moduleFile : fileURLToPath(new URL('../cli.js', import.meta.url));
 
 export const GUARD_MODE = '__guard';
-const modes = ['readonly', 'start', 'first-start', 'stopped-upgrade', 'remove'] as const;
+// stable-start: a running unit on the stable launcher. As start (restart only, never start), plus stop of
+// this unit: on a failed activation the engine holds every start and stops the unit before it reads what the launch
+// check decided, and then restores or starts nothing unless no check began (src/deploy.ts). Takeover never uses it.
+const modes = ['readonly', 'start', 'first-start', 'stopped-upgrade', 'remove', 'stable-start'] as const;
 export type GuardMode = typeof modes[number];
 const guardEntry = () => [process.execPath, CLI_PATH, GUARD_MODE] as const;
 export const guardArgv = (unit: string, systemctl: string, mode: GuardMode, log: string) =>
@@ -45,7 +48,7 @@ function allowedVerb(mode: string, unit: string, args: readonly string[]): strin
   } else if (mode !== 'readonly') {
     if (verb === 'daemon-reload' && operands.length === 0) return verb;
     if (operands.length === 1 && operands[0] === unit &&
-        (verb === 'restart' || (mode !== 'start' && (verb === 'start' || verb === 'stop')))) return verb;
+        (verb === 'restart' || (mode === 'stable-start' ? verb === 'stop' : mode !== 'start' && (verb === 'start' || verb === 'stop')))) return verb;
   }
   return undefined;
 }

@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { OKFY, bindRecipe, kitchen, repinRecipe, sha256, sha256File, world } from './world.mjs';
+import { OKFY, bindRecipe, kitchen, putObject, repinRecipe, sha256, sha256File, world } from './world.mjs';
 import { DISCORD_BASELINE_NAME, passedByDefault } from './host-child-env.mjs';
 
 export const ref = name => '${' + name + '}';
@@ -54,17 +54,21 @@ export function connectorFixtures(root) {
    * `secrets` maps further agent secret names to dummy values; `inventory` lists the further names the stand-in Host
    * checks arrive with their values (the stand-in Cook lists names from the recipe alone, as the pinned Cook does). Every agent value belongs
    * to no stdio connector.
+   * `stable` opts the agent in to the stable launcher (`launch: stable`) with the test plugin
+   * test/plugins/admission.mjs (capability host_admission; `{ plugin: false }` pins none, `{ config }` is its config). A
+   * secret file then lives in its release (`<build>/secret-files/<env>`, `w.pathOf(env, build)`), so the stand-in Host
+   * is not told the paths in advance; the connectors' digests are checked against the release's afterwards.
    */
-  function fixture(label, { names = NAMES, servers = recipeServers(names), extra = {}, agent = null, inventory = [] } = {}) {
+  function fixture(label, { names = NAMES, servers = recipeServers(names), extra = {}, agent = null, inventory = [], stable = null } = {}) {
     const scratch = path.join(root, label);
     const name = 'kitchen-e2e', rootDir = path.join(scratch, 'home/.local/share/connectome', name);
-    const pathOf = env => path.join(rootDir, 'state', 'secret-files', env);
+    const pathOf = (env, build = null) => stable ? path.join(build, 'secret-files', env) : path.join(rootDir, 'state', 'secret-files', env);
     // Which server may hold which value: each file's path its own server; the token, the file contents and every agent
     // value no stdio one.
     const owners = { [sha256(VALUES.mcpl)]: null };
-    for (const server of STDIO) { owners[sha256(pathOf(names[server].env))] = server; owners[sha256(VALUES[server])] = null; }
+    for (const server of STDIO) { if (!stable) owners[sha256(pathOf(names[server].env))] = server; owners[sha256(VALUES[server])] = null; }
     const extraSlotDigests = { [names.mcpl]: sha256(VALUES.mcpl) };
-    for (const server of STDIO) extraSlotDigests[names[server].env] = sha256(pathOf(names[server].env));
+    if (!stable) for (const server of STDIO) extraSlotDigests[names[server].env] = sha256(pathOf(names[server].env));
     const gate = agent?.provider === 'openai-codex';
     const agentValues = agent ? { ...(!gate && { [agent.provider === 'openai-responses' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY']: agent.key }), ...agent.secrets } : {};
     for (const value of Object.values(agentValues)) owners[sha256(value)] = null;
@@ -88,6 +92,22 @@ export function connectorFixtures(root) {
       'connector_secrets:',
       ...STDIO.map(server => '  ' + server + ': {files: [{secret: ' + names[server].secret + ', env: ' + names[server].env + '}]}'),
       '  mcpl: {token: ' + names.mcpl + '}', ''].join('\n'));
+    if (stable) {
+      const lines = ['launch: stable'];
+      if (stable.plugin !== false) {
+        // `plugin: 'bundle-memory'`: the memory strategy's own plugin (dist/plugins/bundle-memory.mjs), host_admission only.
+        const leaf = stable.plugin === 'bundle-memory' ? 'bundle-memory.mjs' : 'admission.mjs';
+        const bytes = fs.readFileSync(path.resolve(stable.plugin === 'bundle-memory' ? 'dist/plugins/bundle-memory.mjs' : 'test/plugins/admission.mjs'));
+        putObject(w.inputs, leaf, bytes);
+        const config = Object.entries(stable.config ?? {}).map(([key, value]) => key + ': ' + value).join(', ');
+        lines.push('plugin: {input: ' + leaf + ', sha256: ' + sha256(bytes) + ', capabilities: [host_admission], config: {' + config + '}}');
+      }
+      // `hostScripts`: the scripts the world's stand-in Host app carries (test/kitchen/stand-in-cook.mjs); default none.
+      if (stable.hostScripts) fs.writeFileSync(path.join(w.tools, 'host-app-scripts.json'), JSON.stringify(stable.hostScripts));
+      fs.appendFileSync(w.decl, lines.join('\n') + '\n');
+      // What the admission stand-in checks each secret-file name's file holds (it records only whether it does).
+      fs.writeFileSync(path.join(w.tools, 'expected-secrets.json'), JSON.stringify(Object.fromEntries(STDIO.map(server => [names[server].env, VALUES[server]]))));
+    }
     assert.equal(w.root, rootDir);
     w.names = names;
     w.pathOf = pathOf;
@@ -108,7 +128,7 @@ export function connectorFixtures(root) {
    * Every started stdio connector got only the Host's default names, its own declared env, AGENT_TIMEZONE and the
    * framework's reaction baseline; no value of another server's or of the agent's; and its own path's exact value.
    */
-  function assertIsolated(w, recipe = recipeServers(w.names)) {
+  function assertIsolated(w, recipe = recipeServers(w.names), build = null) {
     const seen = reports(w);
     assert.deepEqual(seen.map(report => report.server).sort(), [...STDIO].sort(), 'each stdio connector stand-in started once');
     for (const { server, names, foreign, digests } of seen) {
@@ -118,7 +138,7 @@ export function connectorFixtures(root) {
         assert.ok(passedByDefault(name) || own.includes(name) || name === 'AGENT_TIMEZONE' || name === DISCORD_BASELINE_NAME, server + ' got ' + name);
       }
       const ownEnv = w.names[server].env;
-      assert.equal(digests[ownEnv], sha256(w.pathOf(ownEnv)), server + ' got the value of its own file path');
+      assert.equal(digests[ownEnv], sha256(w.pathOf(ownEnv, build)), server + ' got the value of its own file path');
       for (const name of Object.keys(w.agentValues)) assert.equal(digests[name], undefined, server + ' got the agent slot ' + name);
     }
     return seen;

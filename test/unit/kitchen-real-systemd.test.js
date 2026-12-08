@@ -56,7 +56,7 @@ test('real user systemd: first start, restart, stop, second start, update', {
     // visibly disposable. The checked-in/built product keeps its normal connectome- prefix.
     const bundle = fs.readFileSync(BUNDLE_CLI, 'utf8');
     const unitNames = /'connectome-' (?=[^\n]*\+ '\.service')/gu;
-    assert.equal([...bundle.matchAll(unitNames)].length, 5, 'review the fixed unit name sites before running');
+    assert.equal([...bundle.matchAll(unitNames)].length, 6, 'review the fixed unit name sites before running (deploy.ts: the stable unit path is the sixth)');
     fs.writeFileSync(cli, bundle.replace(unitNames, "'kitchen-repro-' "), { flag: 'wx', mode: 0o600 });
     const { w, a, b } = releaseWorld({ scratch, cookRepo, chronicle: process.env.KITCHEN_TEST_CHRONICLE, name, holdHost: true });
     // Independently restrict the real systemctl forwarding to the single disposable name.
