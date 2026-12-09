@@ -45,7 +45,7 @@ import { credential_shaped } from '../lock.js';
 import { runHostAdmission, runtimeRecipePath } from './host-admission.js';
 import type { HostAdmissionRequest, HostAdmissionSchema, HostAdmissionVerdict } from './host-admission.js';
 import { ADMITTED, COOK_RUN_ARGS, formerUnitText, HOLD, launcherText, unitText, type StableLaunch } from '../stable-launch.js';
-import { parseJson } from './yaml.js';
+import { parseJson, UNSAFE_INTEGER } from './yaml.js';
 import type { Json } from './yaml.js';
 import { canonicalJson, isObj, renderRecipe, sha256, type Obj } from './recipe.js';
 import { existingRecipe, existingRelease, locatorMatches, locatorPath, openedBytes, profileOf, publishLocator, publishRecipe, publishRelease,
@@ -215,10 +215,22 @@ export function checkRecipe(decl: Declaration): RecipeFacts {
   return effectiveFacts(decl, recipe, effective, sha256(effective));
 }
 
+/**
+ * The recipe is strict JSON that admits any finite number (agent options such as a temperature are fractions); every
+ * other Kitchen document stays integer-only. The pin is checked over the original bytes before this runs. The effective
+ * recipe is re-serialized from the parsed value, so a number keeps its value but takes the canonical spelling: `1.250`
+ * is written `1.25`, `1e-3` `0.001`, an integral value written with a fraction or an exponent (`1.0`, `2e3`) as
+ * the integer (`1`, `2000`), and `-0` as `0`. An integral value beyond ±(2^53−1) is refused however it is spelled
+ * (`1e20`), so the effective recipe always reads back with the same values.
+ */
 function parseRecipe(bytes: Buffer): Obj {
   let recipe: Json;
-  try { recipe = parseJson(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)); }
-  catch { throw new KitchenError('E_RECIPE', 'the recipe is not strict JSON'); }
+  try { recipe = parseJson(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes), { numbers: 'finite' }); }
+  catch (error) {
+    // Only this fixed reason is shown: other parse messages may quote the recipe's own keys.
+    const detail = error instanceof Error && error.message === UNSAFE_INTEGER ? ': ' + UNSAFE_INTEGER : '';
+    throw new KitchenError('E_RECIPE', 'the recipe is not strict JSON' + detail);
+  }
   if (!isObj(recipe)) throw new KitchenError('E_RECIPE', 'the recipe must be a JSON object');
   return recipe;
 }

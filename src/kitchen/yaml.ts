@@ -15,7 +15,7 @@
  */
 import { loads } from '../pylike/pyjson.js';
 import type { Pair } from '../pylike/pyjson.js';
-import { isDict, isInt, isList } from '../pylike/py.js';
+import { Float, isDict, isInt, isList } from '../pylike/py.js';
 import type { PyValue } from '../pylike/py.js';
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -51,8 +51,19 @@ export function isJsonDeclaration(text: string): boolean {
   return /^\s*\{/u.test(text);
 }
 
+/**
+ * Which JSON numbers a reader accepts. `integer` (the default): integers in the safe range only; every declaration,
+ * lock, record and registry document is read this way. `finite`: also any finite number with a fraction or an exponent
+ * (`0.7`, `1.25`, `1e-3`), for the operator recipe only, whose agent options (a temperature, a top-p) are fractions.
+ * Both refuse `NaN`, `Infinity`, `-Infinity`, a literal that overflows to an infinity (`1e400`), and any number whose
+ * value is an integer outside the safe range, however it is spelled (`9007199254740993`, `9007199254740993.0`, `1e20`):
+ * such a value has no exact JavaScript number, and once written in canonical spelling it would read back as an unsafe
+ * integer. So every accepted value survives `JSON.stringify` and a reread unchanged (`-0` is written, and read back, as `0`).
+ */
+export type JsonNumbers = 'integer' | 'finite';
+
 /** Strict JSON (the engine's reader), with duplicate keys refused. */
-export function parseJson(text: string): Json {
+export function parseJson(text: string, { numbers = 'integer' }: { numbers?: JsonNumbers } = {}): Json {
   let value: PyValue;
   try {
     value = loads(text, {
@@ -70,18 +81,28 @@ export function parseJson(text: string): Json {
     if (error instanceof DeclSyntaxError) throw error;
     throw new DeclSyntaxError(0, 'not valid JSON');
   }
-  return plain(value);
+  return plain(value, numbers);
 }
 
-function plain(value: PyValue): Json {
-  if (isDict(value)) return Object.fromEntries([...value].map(([key, entry]) => [key, plain(entry)]));
-  if (isList(value)) return [...value as PyValue[]].map(plain);
+/** The refusal for an integral value with no exact JavaScript number; the recipe reader shows it to the operator. */
+export const UNSAFE_INTEGER = 'an integer outside the safe range (beyond ±(2^53−1)) is not accepted: quote it or use a smaller value';
+
+function plain(value: PyValue, numbers: JsonNumbers): Json {
+  if (isDict(value)) return Object.fromEntries([...value].map(([key, entry]) => [key, plain(entry, numbers)]));
+  if (isList(value)) return [...value as PyValue[]].map(entry => plain(entry, numbers));
   if (value === null || typeof value === 'boolean' || typeof value === 'string') return value;
   if (isInt(value)) {
     const number = Number(value.value);
     if (Number.isSafeInteger(number)) return number;
+    throw new DeclSyntaxError(0, UNSAFE_INTEGER);
   }
-  throw new DeclSyntaxError(0, 'only integers in the safe range are accepted as numbers');
+  // A Float is always finite: the reader makes NaN, the infinities and an overflowing literal a NonFinite instead.
+  if (numbers === 'finite' && value instanceof Float && Number.isFinite(value.value)) {
+    // An integral value beyond the safe range (`1e20`, `9007199254740993.0`) is refused like the integer literal.
+    if (Number.isInteger(value.value) && !Number.isSafeInteger(value.value)) throw new DeclSyntaxError(0, UNSAFE_INTEGER);
+    return value.value;
+  }
+  throw new DeclSyntaxError(0, numbers === 'finite' ? 'only finite numbers are accepted' : 'only integers in the safe range are accepted as numbers');
 }
 
 interface Line { no: number; indent: number; text: string; }

@@ -540,7 +540,16 @@ A plain agent may omit `state`, `git`, `externals`, and `plugin`; it does not us
 
 ### Effective recipe and externals
 
-The pinned recipe is strict JSON. Leave `agent.provider` and `agent.model` absent or `null`: kitchen fills both
+The pinned recipe is strict JSON: no duplicate keys, no `__proto__`, `constructor` or `prototype` key, and no
+`NaN` or infinities. Unlike the declaration and Kitchen's own records, which accept integers only, a recipe may hold
+any finite number, with a fraction or an exponent (`0.7`, `1.25`, `1e-3`). A literal that overflows (`1e400`) is
+refused, and so is any number whose value is an integer beyond ±(2^53−1) (9007199254740991), however it is spelled:
+`9007199254740993`, `9007199254740993.0`, `1e20` and `1e21` are all `E_RECIPE`; quote such a value or use a smaller
+one. The pin is the digest of your original bytes. The effective recipe Kitchen publishes is written from the parsed
+value, so the spelling is normalized: `1.250` becomes `1.25`, `1e-3` becomes `0.001`, an integral value written with a
+fraction or an exponent (`1.0`, `2e3`, `1e15`) becomes the integer (`1`, `2000`, `1000000000000000`), and `-0`
+becomes `0`. Every other value is kept exactly, so the effective recipe reads back with the values you wrote.
+Leave `agent.provider` and `agent.model` absent or `null`: kitchen fills both
 from the declaration. In `agent.bindings`, each other `{at, value}` sets one existing JSON `null` slot at the
 JSON pointer `at` (including array indices). A missing, non-null, or duplicate slot is `E_RECIPE`. Sources are
 `name`, `agent.provider`, `agent.model`, `paths.data_dir`, a declared `state.<key>` (its path),
@@ -608,7 +617,8 @@ be absent. Store ancestors must be real directories of the account or root, not 
   relative paths. Missing pins with no source are reported together (`E_INPUT_MISSING`).
 - Inputs are limited to 1 GiB, the template to 1 MiB, and the parsed recipe to 8 MiB. Kitchen verifies the
   pinned digest on the opened descriptor and checks content for the declared role, even on cache hits.
-  In particular, a pinned recipe must be strict JSON without credential-shaped content, credential bindings
+  In particular, a pinned recipe must be strict JSON (finite numbers allowed, see
+  [Effective recipe and externals](#effective-recipe-and-externals)) without credential-shaped content, credential bindings
   or interpolation. The effective-recipe checks run separately at `plan`. Git failures are `E_TEMPLATE`;
   download failures are `E_FETCH`; wrong bytes are `E_INPUT_DIGEST`; unsafe store layout, changed inodes and
   conflicting observation records are `E_INPUT_STORE`.
