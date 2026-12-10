@@ -27,7 +27,8 @@ import { standaloneNames, verifyStandaloneRuntime } from './standalone-stdio.js'
 import { LockError, read_lock } from './lock.js';
 import { agreed_drift } from './drift.js';
 import type { AgreedDrift } from './drift.js';
-import { SafeError, adapter_diagnostic, diagnostic } from './errors.js';
+import { SafeError, adapter_envelope, cook_exit, diagnostic } from './errors.js';
+import * as failure from './cook-failure.js';
 import type { Diagnostic } from './errors.js';
 import {
   dependency_inputs, dependency_provenance, FRAMEWORK, framework_provenance, provenance_record, records_metadata, validate_provenance,
@@ -837,8 +838,15 @@ export function run(argv: readonly string[], { cwd = null, adapter = false, unit
   if (result.returncode) {
     if (unit_verify) throw new UnitVerificationFailed(result.returncode);
     if (adapter) {
-      const safe = adapter_diagnostic(result.stderr.subarray(0, 65537));
-      throw new DeployError(safe.msg, safe.error_code, safe.cook_error_code ?? null, safe.cook_step);
+      const safe = adapter_envelope(result.stderr.subarray(0, 65537));
+      if (safe === null) {
+        // Not in the oracle. The adapter itself ended without its envelope (killed, out of memory, an error of the
+        // runtime): the end of what it wrote is kept in the build as a failed cook's is, and the receipt says how the
+        // process ended. The public words are the fallback's, as before.
+        if (cwd !== null) failure.keep(cwd, result.stderr);
+        throw new DeployError(diagnostic('E_COOK_FAILED').msg, 'E_COOK_FAILED', null, 'adapter', cook_exit(result.returncode));
+      }
+      throw new DeployError(safe.msg, safe.error_code, safe.cook_error_code ?? null, safe.cook_step, safe.cook_exit ?? null);
     }
     throw new DeployError('command failed (output redacted)');
   }

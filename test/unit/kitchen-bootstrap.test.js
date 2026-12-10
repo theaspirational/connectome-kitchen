@@ -91,6 +91,9 @@ test('offline bootstrap installs and reuses only matching bytes and records the 
   assert.equal(mode(bundle), 0o444);
   assert.equal(mode(path.join(w.nodeTarget, 'bin/node')), 0o555);
   assert.deepEqual(JSON.parse(fs.readFileSync(w.record)), { path: w.launcher, sha256: sha256File(w.launcher) });
+  // The launcher gives Kitchen the heap its archive reader requires, whatever the host's memory makes Node's default.
+  assert.equal(fs.readFileSync(w.launcher, 'utf8'),
+    '#!/bin/sh\nexec ' + path.join(w.nodeTarget, 'bin/node') + ' --max-old-space-size=2048 ' + bundle + ' "$@"\n');
   const old = fs.statSync(bundle).ino;
   const used = spawnSync(w.launcher, ['version'], { env: w.env, encoding: 'utf8' });
   assert.equal(used.status, 0, used.stderr);

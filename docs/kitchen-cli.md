@@ -43,6 +43,15 @@ and prints the installed executable's digest for `pins.node.sha256`.
 A new installation path changes the drop-in: keep the old installation until
 you follow **Updating the local check** below.
 
+The launcher starts Node with `--max-old-space-size=2048`: Kitchen's archive
+reader requires a V8 heap limit of 2,048 MiB, and on a host with less than
+4 GiB of memory Node's default is below that. The Cook adapter, which Kitchen
+starts as a Node process of its own, gets the same flag from Kitchen. Whoever
+starts the bundle without the launcher on such a host passes the flag
+themselves; `prepare` then names it before anything is built (`E_ENGINE`,
+*the V8 heap limit is below the 2048 MiB the tar reader is sized for; start
+Node with --max-old-space-size=2048*) in place of a bare engine refusal.
+
 **Recovering an interrupted bootstrap.** Do this as the installation account,
 with no bootstrap running. If an interrupted process left
 `<base>/.kitchen/.bootstrap-lock`, confirm the process is gone before removing
@@ -153,6 +162,16 @@ The table lists the kitchen codes in [slice-2 §2.18](plans/slice-2.md#218-codes
 it is also an engine diagnostic. Use the exit status and code, not the message text, for automation.
 `E_STATE_EXISTS`, `E_STATE_SEED`, `E_STATE_CHECK` and `E_DATA_DIR` replace the slice-1 memory
 ownership, source, check and store errors respectively.
+
+**When Cook fails in `prepare`.** The receipt is `E_ENGINE` with `engine_error_code: E_COOK_FAILED`, and the engine's
+part (`engine.apply`) says where and how: `cook_step` (`verify-checkout`, `install`, `isolation-check`, or `adapter`
+where the adapter process itself ended without a diagnostic) and `cook_exit` (the exit status, or the negative number
+of the signal that ended the command). Where the command ran in the build, `cook_log` names a file in the failed
+build, `cook-failure.log` (mode 0600): the last 64 KiB of what Cook wrote to stderr, with the userinfo of URLs withheld.
+Read it there, as the account; its content is never in a receipt, in `kitchen.log` or in `--human` text. The file is
+made only where the build is a directory of the account with no symbolic link on its path and nothing has the name
+yet; a link left at the name is not followed, and then the receipt names no file. The next `prepare` of the same
+request discards the incomplete build with it.
 
 ## Install and update a friend's template
 

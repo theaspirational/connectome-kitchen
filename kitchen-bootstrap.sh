@@ -97,7 +97,8 @@ owned_launcher() {
     digest_now=$(digest "$launcher") && record_json "$digest_now" | cmp -s -- "$record" -
 }
 launcher_tmp=$(mktemp "$bindir/.kitchen.XXXXXX")
-printf '#!/bin/sh\nexec %s %s "$@"\n' "$node" "$script" >"$launcher_tmp"
+# The heap Kitchen's archive reader requires (HEAP_LIMIT_REQUIRED_MIB, src/pylike/tarfile.ts), on any size of host.
+printf '#!/bin/sh\nexec %s --max-old-space-size=2048 %s "$@"\n' "$node" "$script" >"$launcher_tmp"
 chmod 0755 "$launcher_tmp"
 launcher_sha=$(digest "$launcher_tmp")
 record_json "$launcher_sha" >"$scratch/launcher.json"

@@ -316,11 +316,20 @@ export const BUDGETS: Budgets = Object.freeze({
  */
 export const HEAP_LIMIT_REQUIRED_MIB = 2048;
 
+/** The word on Node's command line that gives a process this heap. Kitchen's launcher and the adapter it starts carry it. */
+export const HEAP_FLAG = '--max-old-space-size=' + String(HEAP_LIMIT_REQUIRED_MIB);
+const HEAP_REFUSAL = 'the V8 heap limit is below the ' + String(HEAP_LIMIT_REQUIRED_MIB) + ' MiB the tar reader is sized for; start Node with ' + HEAP_FLAG;
+
 /** The heap this process may grow to is the one the budgets were measured under, or more. */
 function sizedHeap(): void {
   if (v8.getHeapStatistics().heap_size_limit < HEAP_LIMIT_REQUIRED_MIB * 1024 * 1024) {
-    throw new UnsupportedRuntime('the V8 heap limit is below the ' + String(HEAP_LIMIT_REQUIRED_MIB) + ' MiB the tar reader is sized for; start Node with --max-old-space-size=' + String(HEAP_LIMIT_REQUIRED_MIB));
+    throw new UnsupportedRuntime(HEAP_REFUSAL);
   }
+}
+
+/** The fixed words of the heap refusal when `error` is that refusal, and null for anything else. They name the remedy and no value. */
+export function heapRefusal(error: unknown): string | null {
+  return error instanceof UnsupportedRuntime && error.message === 'unsupported runtime: ' + HEAP_REFUSAL ? HEAP_REFUSAL : null;
 }
 
 function enter(frame: number): void {

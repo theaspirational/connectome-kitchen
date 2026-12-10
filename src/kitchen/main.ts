@@ -131,7 +131,7 @@ function parse(argv: readonly string[]): Args {
 
 /** What tests hand in: the adapter started in place of this install's own (see `Context.adapter`). Never set by the CLI. */
 export interface MainOptions {
-  adapter?: readonly [string, string];
+  adapter?: readonly string[];
   host?: Host;
   stateSeams?: StateSeams;
   fetchSeams?: FetchSeams;

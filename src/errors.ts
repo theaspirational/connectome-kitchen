@@ -2,7 +2,7 @@
  * Closed, value-free diagnostics crossing subprocess and wrapper boundaries.
  * Port of `oracle/module_utils/connectome_errors.py` (a49b5dc), one to one.
  */
-import { PyAttributeError, PyRecursionError, PyTypeError, PyValueError, eq, get, isDict } from './pylike/py.js';
+import { Int, PyAttributeError, PyRecursionError, PyTypeError, PyValueError, eq, get, isDict } from './pylike/py.js';
 import type { PyValue } from './pylike/py.js';
 import { loads } from './pylike/pyjson.js';
 
@@ -52,11 +52,21 @@ export const COOK_CODES: ReadonlySet<string> = new Set([
   'E_HOST_ENGINE_VERSION',
 ]);
 
-const COOK_STEPS = ['verify-checkout', 'install', 'isolation-check'] as const;
+// `adapter` is the adapter process itself, where it ended without its envelope; the others are operations inside it.
+const COOK_STEPS = ['verify-checkout', 'install', 'isolation-check', 'adapter'] as const;
 export type CookStep = typeof COOK_STEPS[number];
 
 /** The closed error `core` of contract section 2.4. Key order is the oracle's insertion order. */
-export interface Diagnostic { error_code: string; msg: string; cook_error_code?: string; cook_step?: CookStep; }
+export interface Diagnostic { error_code: string; msg: string; cook_error_code?: string; cook_step?: CookStep; cook_exit?: Int; }
+
+/**
+ * How the command of a cook step ended, for `cook_exit`: its exit status (1..255), or the negative number of the signal
+ * that ended it, as `subprocess.run` reports it. Null for anything else. A number, never a word of the command's output.
+ */
+export function cook_exit(returncode: PyValue | number): Int | null {
+  const value = typeof returncode === 'number' && Number.isInteger(returncode) ? BigInt(returncode) : returncode instanceof Int ? returncode.value : null;
+  return value !== null && value !== 0n && value >= -64n && value <= 255n ? new Int(value) : null;
+}
 
 /** What `cook_code_from_stream` needs of a binary stream: `seek(0)` and `read(size)`. */
 export interface ByteStream { seek(position: number): unknown; read(size: number): Uint8Array; }
@@ -95,7 +105,7 @@ export function cook_code_from_stream(stream: ByteStream): string | null {
 }
 
 /** errors.py:68-74 */
-export function diagnostic(code: PyValue, upstream: PyValue = null, step: PyValue = null): Diagnostic {
+export function diagnostic(code: PyValue, upstream: PyValue = null, step: PyValue = null, exit: PyValue = null): Diagnostic {
   // row 28 errors.closed: an unknown code collapses. errors.py:69
   const known = typeof code === 'string' && Object.hasOwn(MESSAGES, code) ? code : 'E_DEPLOY_FAILED';
   const result: Diagnostic = { error_code: known, msg: known + ': ' + MESSAGES[known]! };
@@ -106,6 +116,9 @@ export function diagnostic(code: PyValue, upstream: PyValue = null, step: PyValu
   } else if (known === 'E_COOK_FAILED') {
     const knownStep = COOK_STEPS.find(value => value === step);
     if (knownStep) result.cook_step = knownStep;
+    // Kitchen-only, as the step is, and only beside it: how the command of that step ended.
+    const ended = knownStep ? cook_exit(exit) : null;
+    if (ended) result.cook_exit = ended;
   }
   return result;
 }
@@ -114,29 +127,39 @@ export function diagnostic(code: PyValue, upstream: PyValue = null, step: PyValu
 export class SafeError extends PyValueError {
   declare code: PyValue;
   declare cook_error_code: PyValue;
-  constructor(message: string, code: PyValue = 'E_DEPLOY_FAILED', cook_error_code: PyValue = null, private readonly cook_step: CookStep | null = null) {
+  constructor(message: string, code: PyValue = 'E_DEPLOY_FAILED', cook_error_code: PyValue = null, private readonly cook_step: CookStep | null = null,
+    private readonly cook_exit: Int | null = null) {
     super(message);
     this.code = code; this.cook_error_code = cook_error_code;
   }
   override get pyName(): string { return 'SafeError'; }
-  public(): Diagnostic { return diagnostic(this.code, this.cook_error_code, this.cook_step); }
+  public(): Diagnostic { return diagnostic(this.code, this.cook_error_code, this.cook_step, this.cook_exit); }
 }
 
 /** Accept only an exact closed diagnostic envelope; discard every raw byte. errors.py:87-97 */
 export function adapter_diagnostic(output: unknown): Diagnostic {
-  const fallback = diagnostic('E_COOK_FAILED');
+  return adapter_envelope(output) ?? diagnostic('E_COOK_FAILED');
+}
+
+/**
+ * The same, with null where `adapter_diagnostic` answers with its fallback: the output is not an envelope of the adapter's.
+ * The engine then knows that the adapter itself ended without one (`cook_step: adapter`). Not in the oracle.
+ */
+export function adapter_envelope(output: unknown): Diagnostic | null {
   // `json.loads` raises TypeError for anything but text or bytes; the oracle maps that to the fallback too.
-  if (typeof output !== 'string' && !(output instanceof Uint8Array)) return fallback;
+  if (typeof output !== 'string' && !(output instanceof Uint8Array)) return null;
   let data: PyValue;
   try {
     data = loads(output);
   } catch (error) {
     // errors.py:96: ValueError (JSON and Unicode errors included) and RecursionError.
-    if (error instanceof PyValueError || error instanceof PyRecursionError) return fallback;
+    if (error instanceof PyValueError || error instanceof PyRecursionError) return null;
     throw error;
   }
-  if (!isDict(data)) return fallback;
-  const safe = diagnostic(get(data, 'error_code'), get(data, 'cook_error_code'), get(data, 'cook_step'));
+  if (!isDict(data)) return null;
+  const sent = get(data, 'cook_exit');
+  // An integer only: a boolean or a float that equals one is not the closed literal.
+  const safe = diagnostic(get(data, 'error_code'), get(data, 'cook_error_code'), get(data, 'cook_step'), sent instanceof Int ? sent : null);
   // row 28 errors.closed: the envelope must equal the closed literal exactly. errors.py:95
-  return eq(data, new Map(Object.entries(safe))) ? safe : fallback;
+  return eq(data, new Map(Object.entries(safe))) ? safe : null;
 }

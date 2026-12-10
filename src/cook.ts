@@ -12,7 +12,8 @@
 import * as inputs from './inputs.js';
 import { environment_names, resolve_pins, validate_config } from './deploy.js';
 import { LockError, credential_shaped, read_lock, repository, text } from './lock.js';
-import { SafeError, cook_code_from_stream, diagnostic } from './errors.js';
+import { SafeError, cook_code_from_stream, cook_exit, diagnostic } from './errors.js';
+import * as failure from './cook-failure.js';
 import type { CookStep, Diagnostic } from './errors.js';
 import { ArchiveError, FRAMEWORK, dependency_provenance, framework_provenance, records_metadata } from './archive.js';
 import * as pathio from './pylike/pathio.js';
@@ -108,7 +109,10 @@ export function command(argv: readonly string[], { cwd = null, env = null, captu
   }
   if (result.returncode) {
     const upstream = capture ? null : cook_code_from_stream(new BytesIO(result.stderr));
-    throw new AdapterError('cook adapter command failed (output redacted)', 'E_COOK_FAILED', upstream, step);
+    // Not in the oracle. The command that ran in the build (cook itself) leaves the end of what it wrote there, in a
+    // private file (`cook-failure.ts`), and the envelope says how the command ended. No byte of the output is in it.
+    if (!capture && cwd !== null) failure.keep(cwd, result.stderr);
+    throw new AdapterError('cook adapter command failed (output redacted)', 'E_COOK_FAILED', upstream, step, cook_exit(result.returncode));
   }
   return capture ? result.stdout : null;
 }

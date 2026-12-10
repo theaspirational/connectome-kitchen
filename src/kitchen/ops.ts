@@ -14,6 +14,8 @@ import { adapterContract, COOK_COMMIT } from '../cook.js';
 import { verifyStandaloneRuntime } from '../standalone-stdio.js';
 import { ActivationFailed, DeployError, Deployment, freshOutcome, LAUNCH_REFUSALS, releaseSecretFiles, SecretFileRefused, stableRoot, cook_argv, check_external_command, check_external_data_arg, external_paths, make_directory } from '../deploy.js';
 import { SafeError } from '../errors.js';
+import * as cookFailure from '../cook-failure.js';
+import { HEAP_FLAG, heapRefusal } from '../pylike/tarfile.js';
 import { item } from '../pylike/py.js';
 import type { ActivationCheck, Run, RunOptions } from '../deploy.js';
 import type { RetireOptions } from '../retire.js';
@@ -101,7 +103,7 @@ export interface Context {
    * In-process tests only (test/unit/kitchen-*.test.js): the adapter started in place of this install's own, as the
    * deploy corpus does (test/corpus/adapter_seam.mjs). Not reachable from the CLI. It is no part of the build's name.
    */
-  adapter?: readonly [string, string];
+  adapter?: readonly string[];
   /** In-process tests only: the engine's host model, as test/corpus/takeover_driver.mjs hands it in. Default: the host. */
   host?: Host;
   /** Test-only prepare transaction boundaries; never set by CLI or environment. */
@@ -656,20 +658,30 @@ export function nameBuild(ctx: Context, body: Map<string, PyValue>): { request_i
   }
 }
 
+/**
+ * The first words of the cook command the CLI starts: this Node, the heap the adapter's archive reader requires, and this
+ * install. The adapter is a Node of its own and inherits no flag, so it gets the heap on its command line whatever this
+ * process runs under. No part of the build's name (ruling D5).
+ */
+export const ownAdapter = (): readonly string[] => [process.execPath, HEAP_FLAG, CLI_PATH];
+
 type SecretsUndo = NonNullable<ActivationFailed['secrets_undo']>;
 interface EngineCall { status: number; core: PyDict; receipt: PyDict; activationFailure?: ActivationFailed; secretFileRefusal?: string;
+  /** The fixed words of a refusal that is the host's to lift, not the engine's verdict: this Node's heap limit is below what the archive reader requires. */
+  hostRefusal?: string;
   /** What the engine's undo of its own secret files did when the activation failed before its rollback began. */
   secretsUndo?: SecretsUndo; }
 
 function callEngine(ctx: Context, command: 'plan' | 'apply', body: Map<string, PyValue>, options: Pick<EngineOptions, 'start_inactive' | 'restore_inactive' | 'check_activation'> & { preparationOnly?: boolean; secrets?: Map<string, string>; run?: Run; adapterBuild?: string; health?: RunPermit['health'];
     gate?: (verb: string, invoke: () => void) => void; log?: (line: Record<string, unknown>) => void } = {}): EngineCall {
   let activationFailure: ActivationFailed | undefined, secretFileRefusal: string | undefined, secretsUndo: SecretsUndo | undefined;
+  let hostRefusal: string | undefined;
   const undoOf = (error: unknown) => {
     const undo = (error as { secrets_undo?: SecretsUndo | null } | null)?.secrets_undo;
     if (undo) secretsUndo = undo;
   };
   const request = dict({ contract: 'connectome.kitchen/v1', command, request: body });
-  const adapter = ctx.adapter ?? [process.execPath, CLI_PATH] as const;
+  const adapter = ctx.adapter ?? ownAdapter();
   const guard = item(body, 'systemctl') as string[];
   const build = options.adapterBuild;
   const permit: RunPermit = { guard, ...(options.health ? { health: options.health } : {}),
@@ -695,10 +707,27 @@ function callEngine(ctx: Context, command: 'plan' | 'apply', body: Map<string, P
       if (error instanceof SecretFileRefused) secretFileRefusal = error.message;
       options.log?.({ engine_refused: error.code ?? null, reason: error.message });
     },
-    unexpected: error => { undoOf(error); options.log?.({ engine_unexpected: String((error as Error)?.message ?? error) }); },
+    unexpected: error => {
+      undoOf(error);
+      hostRefusal = heapRefusal(error) ?? hostRefusal;
+      options.log?.({ engine_unexpected: String((error as Error)?.message ?? error) });
+    },
   });
   return { status, core: receipt.get('core') as PyDict, receipt, ...(activationFailure ? { activationFailure } : {}),
-    ...(secretFileRefusal ? { secretFileRefusal } : {}), ...(secretsUndo ? { secretsUndo } : {}) };
+    ...(secretFileRefusal ? { secretFileRefusal } : {}), ...(hostRefusal ? { hostRefusal } : {}), ...(secretsUndo ? { secretsUndo } : {}) };
+}
+
+/**
+ * A failed cook step of prepare in fixed words: the step, how its command ended, and where the end of what it wrote is
+ * kept (`cook-failure.ts`). The path is the only thing of that file a receipt holds.
+ */
+function cookFailed(apply: Record<string, unknown>, build: string, uid: number): { msg: string; cook_log?: string } | null {
+  if (apply['error_code'] !== 'E_COOK_FAILED') return null;
+  const step = apply['cook_step'], exit = apply['cook_exit'], log = cookFailure.kept(build, uid);
+  const where = step === 'adapter' ? 'the cook adapter ended without a diagnostic' : 'cook failed' + (typeof step === 'string' ? ' at ' + step : '');
+  const ended = typeof exit !== 'number' ? '' : exit < 0 ? ' (ended by signal ' + String(-exit) + ')' : ' (exit status ' + String(exit) + ')';
+  return { msg: 'the engine failed in prepare: ' + where + ended + (log === null ? '' : '; the end of its output is kept in ' + log),
+    ...(log === null ? {} : { cook_log: log }) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1447,7 +1476,7 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
     const secretSource = secretsFile(ctx), secret = secretsCheck(secretSource);
     if (!secret.ok) throw new KitchenError('E_SECRETS', secret.detail, { secrets_file: secret });
     const planned = callEngine(ctx, 'plan', engineRequest(ctx, recipe, 'readonly', '/dev/null'), { log });
-    if (planned.status !== 0) throw new KitchenError('E_ENGINE', planned.secretFileRefusal ?? 'the engine refused the plan', { engine: { plan: plain(planned.core) } });
+    if (planned.status !== 0) throw new KitchenError('E_ENGINE', planned.secretFileRefusal ?? planned.hostRefusal ?? 'the engine refused the plan', { engine: { plan: plain(planned.core) } });
     // What the build's network was, observed: every adapter call (the one that runs cook) is counted, and those wrapped in a namespace.
     const observed = { adapter: 0, isolated: 0 };
     const run: Run = (argv: readonly string[], options: RunOptions = {}) => {
@@ -1484,7 +1513,12 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
       && lockOmitsAny(path.join(buildPath, 'connectome.lock'), ctx.uid, recipe.childTreeUndeclared))
       return { core: { ...core, error_code: 'E_RECIPE', msg: CHILD_TREE_REFUSAL, engine_error_code: engineCode }, status: 1 };
     // A doubtful tree prepare would discard is left in place; the engine's fixed message names it for cleanup.
-    if (applied.status !== 0) return { core: { ...core, error_code: 'E_ENGINE', msg: applied.secretFileRefusal ?? 'the engine refused or failed in prepare', engine_error_code: engineCode }, status: 1 };
+    if (applied.status !== 0) {
+      // Where cook ran in this prepare and failed, the receipt says at which step and how, and names the private file.
+      const cook = observed.adapter > 0 ? cookFailed(engine.apply as Record<string, unknown>, buildPath, ctx.uid) : null;
+      return { core: { ...core, error_code: 'E_ENGINE', msg: applied.secretFileRefusal ?? applied.hostRefusal ?? cook?.msg ?? 'the engine refused or failed in prepare',
+        engine_error_code: engineCode, ...(cook?.cook_log ? { cook_log: cook.cook_log } : {}) }, status: 1 };
+    }
     if (cacheHitRefused) return { core: { ...core, error_code: 'E_OFFLINE', msg: 'build.network is none, and the engine found this build already made, without a record of being made offline: it is not an offline build' }, status: 1 };
     const cli = cliChecks(decl, clis, ctx.uid);
     if (cli.some(check => !check.ok)) return { core: { ...core, checks: [...core.checks, ...cli], error_code: 'E_CHECK',

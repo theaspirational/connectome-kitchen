@@ -131,7 +131,7 @@ kitchen ownership callbacks and retirement checkpoints; `unexpected` and
 | activate, done | `changed:true`, `build_dir`, `build_id` + status keys | `deploy.py:1301` |
 | status keys | `external_data_args`; for install-only: `activation`, `unit_state`, `exclusive_with[].state` | `deploy.py:678-685` |
 | `[S]` additions | `activation:'prepare_only'`, `prestaged`; `cutover` on success | `[S] deploy.py:1461-1472`, `:1733`† |
-| error | `error_code`, `msg`; optional `cook_error_code`, `cook_step`, `unit`+`scope`, `ancestor_path`, `external_server` | `errors.py:68-74`, `deploy.py:42-100`; `cook_step` is Kitchen-only |
+| error | `error_code`, `msg`; optional `cook_error_code`, `cook_step`, `cook_exit`, `unit`+`scope`, `ancestor_path`, `external_server` | `errors.py:68-74`, `deploy.py:42-100`; `cook_step` and `cook_exit` are Kitchen-only |
 | spawn validate | `valid`, `templateHash`, `instanceHash`, `catalogResolved` | `spawn/cli.py:50-51` |
 | spawn plan | `plan`, `planHash`, `idempotenceKey`; `dry-run` adds `wouldWrite` | `spawn/planner.py:186-210`, `spawn/cli.py:59-60` |
 | spawn status | persisted state + `recovery[]`, `identityNotice` | `spawn/lifecycle.py:99-115` |
@@ -211,7 +211,21 @@ Documents the engine writes, which are also compared byte for byte:
 For an uncoded failure inside Kitchen's Cook adapter, `E_COOK_FAILED` can
 carry `cook_step` instead: `verify-checkout`, `install`, or
 `isolation-check`. It identifies the adapter operation, not an inferred
-upstream cause. It is never derived from Cook's output.
+upstream cause. It is never derived from Cook's output. A fourth value,
+`adapter`, is set by the engine where the adapter process itself ended
+without its envelope (killed, out of memory, an error of the runtime).
+
+Beside `cook_step`, and only there, `cook_exit` says how the command of
+that step ended: an integer, the exit status (1 to 255) or the negative
+number of the signal that ended it (-1 to -64). It is the number the
+operating system reported, never a word of the command's output. Where
+the command ran in the build (Cook's own run, or the adapter), the last
+64 KiB of what it wrote to stderr are kept in the failed build as
+`cook-failure.log`, mode 0600, made with `O_EXCL` and `O_NOFOLLOW` in a
+directory of the account whose path holds no symbolic link. No byte of
+that file is in the envelope or in a receipt; the Kitchen CLI's receipt
+names its path (`cook_log`). The next prepare of the same request
+discards the incomplete build, the file with it.
 
 Kitchen (not the frozen Python oracle) also accepts a standalone external
 stdio launcher binding in `external_data_args`: `launcher_sha256` pins the

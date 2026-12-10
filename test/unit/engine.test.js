@@ -5,7 +5,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import * as cook from '../../dist/cook.js';
 import * as deploy from '../../dist/deploy.js';
-import {adapter_diagnostic,diagnostic} from '../../dist/errors.js';
+import {adapter_diagnostic,adapter_envelope,cook_exit,diagnostic} from '../../dist/errors.js';
 import {ContractError,dispatch} from '../../dist/engine.js';
 import {realHost} from '../../dist/io/host.js';
 import {dict,dumps,canonical,indented} from '../../dist/pylike/pydump.js';
@@ -60,6 +60,8 @@ test('verify_cook asks git as the oracle does: a checkout at another commit, and
   assert.notEqual(port,null);
   const expected=JSON.parse(oracle.stdout);
   if(expected[1].error_code==='E_COOK_FAILED')expected[1].cook_step='verify-checkout';
+  // Kitchen-only, beside the step: how Git ended where the check failed at a Git command.
+  if('cook_exit' in port[1]){assert.ok(port[1].cook_exit.value>0n&&port[1].cook_exit.value<256n);expected[1].cook_exit=port[1].cook_exit;}
   assert.deepEqual(port,expected,pin);
  }
 });
@@ -74,10 +76,11 @@ try {
   command(['/bin/sh', '-c', 'printf "%s\\\\n" "$1" >&2; exit 1', 'sh',
     ${JSON.stringify(sentinel)} + (coded ? ' E_HOST_LAYOUT' : '')], {flag_indices: [1], step: 'install'});
 } catch (error) {
-  process.stderr.write(JSON.stringify(error.public()));
+  const {dumps} = await import(${JSON.stringify(new URL('../../dist/pylike/pydump.js',import.meta.url).href)});
+  process.stderr.write(dumps(new Map(Object.entries(error.public()))));
   process.exitCode = 1;
 }`);
- for(const [mode,expected] of [['uncoded',diagnostic('E_COOK_FAILED',null,'install')],['coded',diagnostic('E_COOK_FAILED','E_HOST_LAYOUT')]]){
+ for(const [mode,expected] of [['uncoded',diagnostic('E_COOK_FAILED',null,'install',cook_exit(1))],['coded',diagnostic('E_COOK_FAILED','E_HOST_LAYOUT')]]){
   assert.throws(()=>deploy.run([process.execPath,adapter,mode],{adapter:true}),error=>{
    assert.deepEqual(error.public(),expected);
    assert.ok(!error.message.includes(sentinel));
@@ -92,6 +95,26 @@ try {
   {...diagnostic('E_COOK_FAILED','E_HOST_LAYOUT'),cook_step:'install'},
   {...diagnostic('E_DEPLOY_FAILED'),cook_step:'install'},
  ])assert.deepEqual(adapter_diagnostic(JSON.stringify(forged)),fallback);
+ // How the step's command ended: an integer beside a step, an exit status or the negative number of a signal.
+ for(const exit of [1,7,255,-1,-9,-64]){
+  const sent={...fallback,cook_step:'install',cook_exit:exit};
+  assert.equal(adapter_diagnostic(JSON.stringify(sent)).cook_exit.value,BigInt(exit));
+  assert.deepEqual(adapter_envelope(JSON.stringify(sent)),diagnostic('E_COOK_FAILED',null,'install',cook_exit(exit)));
+ }
+ for(const forged of [
+  {...fallback,cook_step:'install',cook_exit:0}, {...fallback,cook_step:'install',cook_exit:256}, {...fallback,cook_step:'install',cook_exit:-65},
+  {...fallback,cook_step:'install',cook_exit:1.5}, {...fallback,cook_step:'install',cook_exit:'1'}, {...fallback,cook_step:'install',cook_exit:true},
+  {...fallback,cook_step:'install',cook_exit:sentinel}, {...fallback,cook_step:'install',cook_exit:[1]},
+  {...fallback,cook_exit:1}, {...diagnostic('E_COOK_FAILED','E_HOST_LAYOUT'),cook_exit:1}, {...diagnostic('E_DEPLOY_FAILED'),cook_exit:1},
+ ]){
+  assert.deepEqual(adapter_diagnostic(JSON.stringify(forged)),fallback);
+  assert.equal(adapter_envelope(JSON.stringify(forged)),null);
+ }
+ // A float that equals an integer is not the closed literal either (JSON.stringify would write it as an integer).
+ assert.equal(adapter_envelope(JSON.stringify({...fallback,cook_step:'install'}).replace(/\}$/u,',"cook_exit":1.0}')),null);
+ assert.equal(adapter_envelope('not an envelope'),null);
+ assert.deepEqual(adapter_envelope(JSON.stringify(fallback)),fallback);
+ assert.deepEqual([0,256,-65,1.5,'1',true,null].map(value=>cook_exit(value)),[null,null,null,null,null,null,null]);
 });
 
 test('the host lock is the lock another process meets, and it ends when the descriptor is closed',()=>{

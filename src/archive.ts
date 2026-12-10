@@ -19,7 +19,7 @@ import {
   PyOSError, PyTypeError, PyValueError,
   dictGet, eq, get, isDict, isList, isStr, item, iterate, keysEqual, keysInclude, keysWithin, strIn, subscript, truthy, typeName,
 } from './pylike/py.js';
-import type { PyDict, PyValue } from './pylike/py.js';
+import type { Int, PyDict, PyValue } from './pylike/py.js';
 import { loads } from './pylike/pyjson.js';
 import { S } from './pylike/regex.js';
 import * as tarfile from './pylike/tarfile.js';
@@ -31,8 +31,8 @@ export const REGISTRY_COMPARISON = 'bytes were not compared against the registry
 
 /** archive.py:22-24 */
 export class ArchiveError extends SafeError {
-  constructor(message: string, code: PyValue = 'E_ADAPTER_INPUT', cook_error_code: PyValue = null, cook_step?: CookStep) {
-    super(message, code, cook_error_code, cook_step);
+  constructor(message: string, code: PyValue = 'E_ADAPTER_INPUT', cook_error_code: PyValue = null, cook_step?: CookStep, cook_exit: Int | null = null) {
+    super(message, code, cook_error_code, cook_step, cook_exit);
   }
   override get pyName(): string { return 'ArchiveError'; }
 }

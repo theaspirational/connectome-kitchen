@@ -37,10 +37,10 @@ export class ContractError extends Error {}
 export interface EngineOptions {
   host?: Host;
   /**
-   * The first two words of the cook command, `[interpreter, adapter script]`: what is started. Default: this Node and
-   * `cook-adapter.js` beside this file. They are no part of the request identity (ruling D5).
+   * The first words of the cook command, `[interpreter, ...its options, adapter script]`: what is started. Default: this
+   * Node and `cook-adapter.js` beside this file. They are no part of the request identity (ruling D5).
    */
-  adapter?: readonly [string, string];
+  adapter?: readonly string[];
   /**
    * The words that stand for the adapter in the request identity. Kitchen selects its adapter contract from the config.
    * The deploy corpus hands in the two words of the oracle's shim for one of its runs, so that the
@@ -163,7 +163,7 @@ function dispatchRetire(dep: Deployment, options: EngineOptions): [PyDict, numbe
   const unit = 'connectome-' + (dep.config.get('name') ?? 'example') + '.service';
   const facts = retireFacts(unit);
   let fd: number | null = null;
-  let error: Record<string, string> | undefined;
+  let error: Record<string, PyValue> | undefined;
   try {
     const lock = dep.lock_path();
     dep._safe_parent(lock);
