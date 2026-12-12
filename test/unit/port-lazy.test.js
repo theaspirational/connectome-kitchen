@@ -7,7 +7,7 @@ import * as inputs from '../../dist/inputs.js';
 import * as lock from '../../dist/lock.js';
 // The lazy imports of lock.py:149-152, :256-258 and :282-284, as the compiled port keeps them.
 const imports = file => [...fs.readFileSync(file, 'utf8').matchAll(/^import .* from '([^']+)';$/gmu)].map(match => match[1]);
-test('lock has no static edge to inputs or archive; archive imports lock statically, as in the oracle', () => {
+test('lock has no static edge to inputs or archive; archive imports lock statically', () => {
  const edges = imports('dist/lock.js');
  assert.ok(edges.length > 4);
  assert.ok(!edges.some(name => /inputs|archive/u.test(name)));

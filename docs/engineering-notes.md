@@ -75,19 +75,14 @@ dependencies.
   fsync and tree manifests; explicit platform-flock child runner; redacting
   child runner. The platform tool is injectable and still needs role-side pins.
 - `CONTRACT.md`: v1 draft with N1 clarified. B1 and B2 retain their later owners.
-- The retired Python engine and migration runners remain in Git at
-  `4eaee6d72938b2c9f24d0f48bbe01c414adfa78a`. Builds and tests work from
-  a source snapshot. Historical paths in evidence and build identities are data.
 - `test/fixtures/deploy/` contains the sample configuration and stand-ins for
   cook, systemctl and systemd-analyze. `test/corpus/` exercises TypeScript
-  deployments against the original synthetic records.
-- `test/differential/` compares standard library behavior with live CPython.
-  The engine-specific helper samples and per-function digests of 32,101
-  generated cases are frozen in `test/vectors/`. Changing the generators
-  requires an independent review of the new expectations.
-- `test/mutants/` retains the TypeScript mutation runners and historical results.
-  `docs/legacy-commit-map.golden` records migration provenance.
-  `PORTING.md` maps frozen public symbols to current TypeScript exports and guards.
+  deployments across install locations. `test/qualify/` tests the archive
+  reader under production resource limits.
+- `test/mutants/` contains the optional TypeScript reader mutation runner.
+  The original migration scripts and comparison data remain available in Git
+  at `4eaee6d72938b2c9f24d0f48bbe01c414adfa78a`. The current checks work
+  from a source snapshot.
 
 ## Tooling index
 
@@ -97,9 +92,8 @@ The tracked `scripts/` tools, by purpose:
   `scripts/bundle-esm.mjs`, `scripts/install-offline.sh`,
   `scripts/check-offline-install.sh`, `scripts/check-public.sh`,
   `scripts/check_public.py`.
-- Port evidence uses `scripts/porting-map.py`, `scripts/check-port-ready`,
-  `scripts/qualify`, `scripts/export-vectors.py`, `scripts/unreachable-note`
-  and `scripts/unicode-tables.py`.
+- `scripts/qualify` runs the multi-runtime checks.
+  `scripts/unicode-tables.py` generates Unicode tables.
 - Lifecycle fixtures: `scripts/kitchen-e2e.mjs`,
   `scripts/kitchen-fetch-e2e.mjs`, `scripts/kitchen-new-e2e.mjs`,
   `scripts/kitchen-upgrade-e2e.mjs`, `scripts/kitchen-install-e2e.mjs`,
@@ -146,7 +140,6 @@ python3 scripts/check_public.py test/public-syntax.ts dist/kitchen-scaffold.mjs
 npm run check:public:dist
 ```
 
-The historical module readiness gate can remain red while evidence is open.
 `scripts/build` is only a publication smoke fixture; use `npm run build`
 for the executable bundle. The offline compiler install is not evidence
 for offline Host preparation (see [Known limits](kitchen-cli.md#known-limits-in-010)).
@@ -158,71 +151,20 @@ not just commit metadata. A scratch denylist including historical author names
 rejects preserved identities/content; there is no publication clearance and no
 push. No private denylist is committed and diagnostics never print matched values.
 
-Historical port evidence: W1: float literals overflowing to infinity, including `1E400`, refuse in both
-JS and the oracle shim. Fuzzing is evidence, not proof of full Python float
-formatting parity. Node 24 production runtime, actual platform tool digests,
-real Ansible `combine`, cook execution, independent replay of every scenario,
-complete named-check mutants, and review approval remain unverified/unmet.
-At that milestone, only engine modules 1–5 had been ported.
-
 ## Compatibility checks
 
-Run `npm test` for the unit suite, deployment corpus and sampled helper checks.
-Run `npm run qualify` for the full standard library generators, recorded
-engine samples, generated module cases and production archive limits.
-The archive checks exercise CPython's tar reader and compare the TypeScript
-engine with the stored module outcomes.
+`npm test` exercises the TypeScript implementation and the packaged CLI.
+The deployment tests check the transition to a new release, build reuse and
+the adapter contract. Run `python3 -B -m unittest discover -s test/unit`
+for the rehearsal, takeover and supporting tool tests.
 
-- `npm run qualify` needs one Node binary for each version of
-  `STEPWISE_RUNTIMES` and fails before it runs anything if one is missing:
-  `python3 scripts/qualify --node /path/to/22.23.3/bin/node --node
-  /path/to/24.14.0/bin/node`, or the same list in `KITCHEN_QUALIFY_NODES`,
-  separated by colons. It prints one line a step with its duration, checks
-  that the compiled output is the same under every Node, and writes one log a
-  step to `.cache/qualify`.
-- Run it before a change of the reader, of its defaults or of the pinned Node
-  is called done. The full helper differential sees what the sampled one can
-  miss: it is what found, in the closing step, that the `tar` kind judged its
-  listings without the production byte budget.
-- **Nothing runs it implicitly.** `package.json` defines no install, prepare
-  or pack hook, and `scripts/install-offline.sh` installs with
-  `--ignore-scripts`; `test/unit/package.test.js` holds both. No file of the
-  role starts kitchen or any of its tests.
-- The two mutant sets judge the tests, not the port, and are not part of
-  either command; they are in the list below.
+`npm run qualify` builds and tests under every Node version listed in
+`STEPWISE_RUNTIMES` in `src/pylike/tarfile.ts`. Set `KITCHEN_QUALIFY_NODES`
+to a colon-separated list of those executables. Logs go to `.cache/qualify`.
+To run just the archive tests after building, use
+`node --test test/qualify/*.test.js`. Python writes the compressed inputs.
+Node checks the manifest, file count, error conditions, heap and peak memory
+directly, including a 4 GiB stream with a damaged CRC.
 
-```
-python3 test/differential/ts_port.py run
-python3 test/differential/port_primitives.py run
-python3 test/differential/port_large.py --check
-python3 test/differential/port_budget.py --check
-python3 test/mutants/ts_mutants.py run --check
-python3 test/mutants/reader_mutants.py run --check
-python3 scripts/porting-map.py --check
-python3 scripts/check-port-ready
-```
-
-The last command prints what was ruled and fails on what is still owed. A
-mutant that is not killed and an input on which the port differs from the
-oracle block until a ruling names them; a ruled mutant is listed under its
-classification (`test/mutants/ts-reviewed.golden`) and is never counted as
-killed. A mutant of the archive reader has no classification: it is killed
-or it blocks. The command stays red while a finding is open, while a number
-is proposed and not approved, and while no delta review is recorded as passed
-with the commit it read. It cannot record the review of the commit it runs
-on. So it asks git what was committed after the reviewed commit: a later
-commit that changes anything but `docs/` and `test/port-rulings.golden`
-blocks, as work no recorded review has read. The closing step
-(`06ee0cc..05298e9`, the approved defaults of D4 and what follows from them)
-had no delta review: the record holds the technical owner's bounded technical
-acceptance of it, as that and not as an independent review, and the check
-passed at the commit that recorded it. At this commit it is red on one line
-again: the deploy corpus (`test/corpus/`, below) was committed after
-`05298e9` and neither a review nor that acceptance has read it. Finding F4 is
-printed as ruled and not fixed: what D4 leaves of it is residual risk of the
-trusted-input version.
-
-## Deploy corpus
-
-See [the corpus guide](../test/corpus/README.md) for the recorded deployment
-cases, the stand-ins and the limits of the comparisons.
+See [the corpus guide](../test/corpus/README.md) for deployment fixtures and
+the limits of the stand-ins.

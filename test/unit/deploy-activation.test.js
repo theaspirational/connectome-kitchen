@@ -7,11 +7,7 @@ import {Deployment} from '../../dist/deploy.js';
 import {realHost} from '../../dist/io/host.js';
 import {dumps} from '../../dist/pylike/pydump.js';
 import {loads} from '../../dist/pylike/pyjson.js';
-// The oracle's own tests of a switch of activation on one build, on the TS engine's class:
-//   oracle/tests/test_deploy.py:122  test_install_only_then_start_reuses_release_and_lock
-//   oracle/tests/test_deploy.py:140  test_install_only_then_start_without_install_section
-// and the way back, which the oracle has no test of. The fixtures are the oracle's (its example configuration, its cook
-// stub, its fake service manager and its verifier double), and so are the assertions, line for line where there is one.
+// Switch from install-only to start and back on the same build.
 // What decides here is `same_activation` in `Deployment.activate` (src/deploy.ts; deploy.py:1251): with a unit that has
 // an `[Install]` section the enable links differ between the two activations and force the change by themselves; with
 // a unit that has none, the marker `state/activation` is all that does.
@@ -35,7 +31,7 @@ function fixture(label){
  const systemctl=[example.python,path.join(fixtures, 'systemctl.py'),root];
  const analyze=[example.python,path.join(fixtures, 'analyze.py')];
  const provider={EXAMPLE_SECRET:'synthetic-value',UNUSED_SECRET:'never-requested'};
- // `safe_ancestors` of oracle/tests/deploy_fixtures.py: only the directories above the fixture are shown as root's, 0755.
+ // Only the directories above the fixture are shown as root's, 0755.
  const above=new Set();for(let current=path.dirname(tmp);;current=path.dirname(current)){above.add(current);if(current==='/')break;}
  const host={...realHost,lstat:target=>above.has(target)?{mode:fs.constants.S_IFDIR|0o755,uid:0,gid:0}:realHost.lstat(target)};
  const deployment=(activation,check=false,additional={})=>new Deployment({root,unit_dir:units,config:loads(JSON.stringify({...settings,activation,...additional.config})),versions:loads(JSON.stringify(example.versions)),

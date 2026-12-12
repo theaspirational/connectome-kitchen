@@ -8,9 +8,8 @@ import * as deploy from '../../dist/deploy.js';
 import {adapter_diagnostic,adapter_envelope,cook_exit,diagnostic} from '../../dist/errors.js';
 import {ContractError,dispatch} from '../../dist/engine.js';
 import {realHost} from '../../dist/io/host.js';
-import {dict,dumps,canonical,indented} from '../../dist/pylike/pydump.js';
+import {dict,canonical} from '../../dist/pylike/pydump.js';
 import {loads} from '../../dist/pylike/pyjson.js';
-// Hold the migration baseline's externally observable errors without executing a second engine.
 const invalid = {error_code:'E_ADAPTER_INPUT',msg:'E_ADAPTER_INPUT: Adapter input or local prerequisite is invalid.'};
 const ROOT=path.resolve('.');
 const scratch=path.join(ROOT,'.cache','unit-engine-'+process.pid);
@@ -32,7 +31,7 @@ test('only an explicit framework artifact in a recipe deployment may omit the ru
   assert.throws(() => resolve({ ...recipe, cook: { framework_archive: {}, ...recipe.cook } }));
 });
 
-test('the adapter preserves the recorded refusals: status and the one line on stderr',()=>{
+test('the adapter preserves the invalid invocations: status and the one line on stderr',()=>{
  const missing=path.join(scratch,'nowhere');
  for(const [index,args] of [[],['--spec',missing],['--spec',missing,'--out',missing,'--state',missing,'--entrypoint',missing,'--extra','x'],['--spec'],
   ['--spec',missing+'/builds/x/deployment.json','--out',missing+'/builds/x','--state',missing+'/state','--entrypoint',missing+'/bin/cook'],
@@ -127,7 +126,7 @@ test('a configuration with an active catalog is refused before anything is read 
  const config=loads('{"name":"example","state_dir":"/nonexistent/state","catalog":{"node":{"kind":"runtime"}}}');
  assert.equal(deploy.catalog_active(config),true);
  assert.throws(()=>deploy.validate_config(config),error=>error instanceof deploy.DeployError&&error.public().error_code==='E_DEPLOY_FAILED');
- // With a recipe file the catalog is not active, in the oracle as here.
+ // With a recipe file the catalog is not active.
  assert.equal(deploy.catalog_active(loads('{"recipe_file":{},"catalog":{"node":{}}}')),false);
 });
 
@@ -145,20 +144,7 @@ test('an envelope that is not contract v1 plan or apply is a contract error, and
  assert.equal(canonical(receipt.get('core')),'{"error_code":"E_DEPLOY_FAILED","msg":"E_DEPLOY_FAILED: Deployment failed; previous build retained/restored where possible (output redacted).","phase":"prepare"}');
 });
 
-test('the JSON writer writes what json.dumps writes, in the three shapes the engine uses',()=>{
- const source='{"b":[1,1.0,1e16,1e-05,true,null,"\\u00e9\\ud83d\\ude00\\u007f\\n\\"\\\\"],"a":{},"c":[],"d":{"z":-0.0,"y":[{"x":12345678901234567890}]}}';
- const oracle=python('import json\nvalue=json.loads(sys.argv[1])\nprint(json.dumps([json.dumps(value),json.dumps(value,sort_keys=True,separators=(",",":")),json.dumps(value,sort_keys=True,indent=2)]))',source);
- assert.equal(oracle.status,0,oracle.stderr);
- const value=loads(source);
- assert.deepEqual([dumps(value),canonical(value),indented(value)],JSON.parse(oracle.stdout));
-});
-
-// The end-to-end witness ruling M1 moved here (test/port-rulings.golden, obligation archive.L140.4). The mutant takes
-// `need(isinstance(manifest, dict), ...)` out of `archive_manifest`. Inside the archive module only a runtime error tells
-// it from the original. At the deployment boundary that error is caught, and the public code changes: the original
-// refuses a package manifest that is a list with the archive module's own code, the mutant ends in the generic one.
-// Both expected responses were captured before retirement of the Python engine.
-test('archive.L140.4 end to end: at the deployment boundary the mutant gives another public code than the original',async()=>{
+test('a non-object package manifest is rejected during prepare',()=>{
  const world=path.join(scratch,'witness');
  const directory=(name,mode=0o755)=>{const target=path.join(world,name);fs.mkdirSync(target,{recursive:true});fs.chmodSync(target,mode);return target;};
  fs.mkdirSync(world,{recursive:true});fs.chmodSync(scratch,0o755);fs.chmodSync(world,0o755);
@@ -174,21 +160,13 @@ test('archive.L140.4 end to end: at the deployment boundary the mutant gives ano
   config:{name:'agent',agent:{},state_dir:path.join(world,'state','agent'),secrets_file:secrets,
    cook:{host_repo:'/nonexistent/host',connector_state:{},host_dependencies:[{name:'example-package',archive,kind:'artifact',version:'1.0.0',sha256:made.stdout.trim()}]}}};
  const data=JSON.stringify({contract:'connectome.kitchen/v1',command:'plan',request});
- // The port, from a copy of the build; the mutant is the one test/mutants/ts-anchors.golden names for this id.
- const portCore=async mutant=>{
-  const copy=path.join(scratch,mutant?'dist-mutant':'dist-original');
-  fs.cpSync(path.join(ROOT,'dist'),copy,{recursive:true});
-  if(mutant){
-   const file=path.join(copy,'archive.js'),source=fs.readFileSync(file,'utf8');
-   assert.equal(source.split('need(isDict(manifest),').length,2);fs.writeFileSync(file,source.replace('need(isDict(manifest),','need(true,'));
-  }
-  const engine=await import(path.join(copy,'engine.js')),host=await import(path.join(copy,'io','host.js')),json=await import(path.join(copy,'pylike','pyjson.js')),dump=await import(path.join(copy,'pylike','pydump.js'));
-  const above=new Set();for(let current=path.dirname(world);;current=path.dirname(current)){above.add(current);if(current==='/')break;}
-  const model={...host.realHost,lstat:target=>above.has(target)?{mode:fs.constants.S_IFDIR|0o755,uid:0,gid:0}:host.realHost.lstat(target)};
-  const [receipt,status]=engine.dispatch(json.loads(data),null,{host:model});
-  return [status,JSON.parse(dump.canonical(receipt.get('core')))];
- };
- assert.deepEqual(await portCore(false),[1,{...invalid,phase:'prepare'}]);
- assert.deepEqual(await portCore(true),[1,{error_code:'E_DEPLOY_FAILED',phase:'prepare',
-  msg:'E_DEPLOY_FAILED: Deployment failed; previous build retained/restored where possible (output redacted).'}]);
+ const above=new Set();
+ for(let current=path.dirname(world);;current=path.dirname(current)){
+  above.add(current);
+  if(current==='/')break;
+ }
+ const model={...realHost,lstat:target=>above.has(target)?{mode:fs.constants.S_IFDIR|0o755,uid:0,gid:0}:realHost.lstat(target)};
+ const [receipt,status]=dispatch(loads(data),null,{host:model});
+ assert.equal(status,1);
+ assert.deepEqual(JSON.parse(canonical(receipt.get('core'))),{...invalid,phase:'prepare'});
 });

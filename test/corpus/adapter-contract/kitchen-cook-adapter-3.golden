@@ -348,13 +348,13 @@
  },
  "contract": "kitchen-cook-adapter/3",
  "fixtures": {
-  "test/corpus/adapter_contract.py": "b13623f8d0e04bfe19be5b2a102b3919a75fe549bc7fd7d39487653456af8a21",
+  "test/corpus/adapter_contract.py": "d6bc778801642cc83d4c50d63c7a73bda56f7023a77340dd2a4bef28eeb14cba",
   "test/corpus/adapter_seam.mjs": "8911146454c934d978455fdae2217efd1bfe40cd4897138b8d9ed77828c0fb57",
-  "test/corpus/corpus.py": "48e37aebd829a4bfda4a1b68bf25e283bd089ab2811e3e0a0d445d12f6ed4c88",
+  "test/corpus/corpus.py": "334a92b0380cbd9ed167b697facde5f75d97606d4694e7d0f7a9faa8c36f3c6a",
   "test/corpus/model.mjs": "42b34353535d2615635a0f3111a83df70164a6927c3ba25b1aeba97637db4ecf",
-  "test/corpus/replay_cook.py": "220af6901d2ab98472817500f764d78bac452fb7855e5d653d15aa658c411174",
-  "test/corpus/stand_in_cook.py": "bee0ec00c841ee2c147f2bc1a672ec74ab9aeb9f7fa7e09484a4930475dd1f18",
-  "test/corpus/synthetic.py": "8c024898374997e3400cd240f0e366eeec6e583e57f794e734a295a026e8e046",
+  "test/corpus/replay_cook.py": "83f1809e47a027bef7aabab4473f40106381c50ad23f302dedacfb10bb14f686",
+  "test/corpus/stand_in_cook.py": "f289dda644c845cfd6b04b8a9ef3a9d180100b9574afef8213412afef5cfb588",
+  "test/corpus/synthetic.py": "2fae4381e9c577f523bcc52618232f4bc452ae6134ffdb5611b4517f323dc0e4",
   "test/fixtures/deploy/catalog.json": "ee1a37387a380c934777c0eaa00afee03053b5762ab98860965a815bf6aca808",
   "test/fixtures/deploy/example.json": "0d85e2d71bc2be4df153b125487c6c34acc92bb73b89410590e5c9eb9566c363"
  }

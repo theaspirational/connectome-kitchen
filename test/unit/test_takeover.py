@@ -1,8 +1,8 @@
 """scripts/takeover.mjs: a running deployment the role made, taken over by a kitchen in two steps, on a sandbox of the deploy corpus.
 
-The case is the public `example` (`activation: start`). The role's own apply through the Python engine makes the build
+The case is the public `example` (`activation: start`). The role's own apply through the TypeScript engine makes the build
 that runs; then the runner: `check`, `prepare`, `verify`, `start`, `verify`. Cook is the corpus stand-in, and the service
-manager is the oracle's fake behind scripts/takeover/systemctl-guard. What is shown is the runner: that `prepare` builds
+manager is the fake manager behind scripts/takeover/systemctl-guard. What is shown is the runner: that `prepare` builds
 beside the running deployment and touches nothing of it, that `start` is one restart, what each mode refuses, and that
 no secret value reaches the log.
 """
@@ -10,15 +10,14 @@ import copy, hashlib, json, os, shutil, subprocess, sys, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
-sys.path[:0] = [str(ROOT / 'test/corpus'), str(ROOT / 'test/differential')]
+sys.path.insert(0, str(ROOT / 'test/corpus'))
 import corpus
-import ts_port
 
 SCRATCH = ROOT / '.cache/takeover-test'
 GUARD = ROOT / 'scripts/takeover/systemctl-guard'
 NODE = os.environ.get('KITCHEN_NODE') or shutil.which('node')
 # `systemctl show -p A,B,... --all UNIT` as systemd answers it for a unit installed as the engine installs a build-bound one
-# (a link, its drop-ins), loaded as it is on disk: argv is the unit directory, the oracle fake's state file, then the call.
+# (a link, its drop-ins), loaded as it is on disk: argv is the unit directory, the fake manager's state file, then the call.
 SHOW = """import json, sys
 from pathlib import Path
 units, states, args = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]
@@ -43,13 +42,13 @@ MODES = ('check', 'prepare', 'verify', 'start')
 class Takeover(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        ts_port.remove(SCRATCH)
+        corpus.remove(SCRATCH)
         SCRATCH.mkdir(parents=True)
         cls.case = next(case for case in corpus.cases(corpus.located('synthetic', SCRATCH)) if case.name == 'example')
 
     @classmethod
     def tearDownClass(cls):
-        ts_port.remove(SCRATCH)
+        corpus.remove(SCRATCH)
 
     def build_inputs(self, label, activation, recipe):
         case = copy.copy(self.case)
@@ -73,7 +72,7 @@ class Takeover(unittest.TestCase):
         self.role = world.role_apply(world.operator_files())
         sandbox, root = world.sandbox, Path(world.root)
         self.unit = 'connectome-%s.service' % world.effective['name']
-        # The oracle's fake has no process: it answers `show` of every property but ActiveState with one line that is not
+        # The fake manager has no process: it answers `show` of every property but ActiveState with one line that is not
         # a number. The two properties that are numbers get one here, behind the fake (which still logs the call): a main
         # process, and no restart: 0 is a value. A test puts its own answers in front of `exec` in `fake-systemctl`.
         process = sandbox / 'fake-systemctl-process'
@@ -86,7 +85,7 @@ class Takeover(unittest.TestCase):
         recipe = world.raw_layers['agent']['recipe_file']['path']
         # The recipe's bytes where the running build has them: the configured path need not be readable by the account.
         self.live = root / 'builds' / self.role['request_id']
-        world.node, world.own_name = NODE, True
+        world.node = NODE
         self.name = world.request_id()
         self.input = sandbox / 'takeover.json'
         # The configured recipe path is the controller's and is not there for the account, as on a host where it lies in
@@ -111,7 +110,7 @@ class Takeover(unittest.TestCase):
         self.unit = 'connectome-%s.service' % world.effective['name']
         process = sandbox / 'fake-systemctl-process'
         # The engine shows what the manager loaded under the name right before it stops a unit (a declared divergence from
-        # the oracle, docs/port-notes.md): one `show -p A,B,... --all`, which the oracle's fake does not answer. It is
+        # the oracle, docs/port-notes.md): one `show -p A,B,... --all`, which the fake manager does not answer. It is
         # answered here, behind the fake (which still logs the call), as systemd would for the unit installed on disk.
         show = sandbox / 'fake-systemctl-show'
         corpus.write(show, SHOW, 0o755)
@@ -121,14 +120,14 @@ class Takeover(unittest.TestCase):
                      '  case "$*" in *MainPID*) echo 0;; *) echo 0;; esac; exit 0;; esac\nexec %s %s %s "$@"\n'
                      % (*world.systemctl, show, world.unit_dir, Path(world.root).parent / 'unit-states.json', *(tuple(world.systemctl) * 2)), 0o755)
         fake = sandbox / 'fake-systemctl'
-        # The oracle's fake writes down what it was asked under the deployment root, which is not there yet: the calls are
+        # The fake manager writes down what it was asked under the deployment root, which is not there yet: the calls are
         # written down here, beside it.
         self.calls = sandbox / 'first-systemctl-calls'
         corpus.write(fake, '#!/bin/sh\n/usr/bin/python3 -I -c \'import json, sys; print(json.dumps(sys.argv[1:]))\' "$@" >>%s\nexec %s "$@"\n' % (self.calls, process), 0o755)
         request = dict(copy.deepcopy(world.request))
         del request['systemctl']
         recipe = world.raw_layers['agent']['recipe_file']['path']
-        world.node, world.own_name = NODE, True
+        world.node = NODE
         self.name = world.request_id()
         self.input = sandbox / 'takeover.json'
         pinned = next(str(path) for path in sorted(Path(world.sandbox / 'srv').rglob('*')) if path.is_file())

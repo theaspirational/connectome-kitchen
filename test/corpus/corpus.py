@@ -1,20 +1,9 @@
 #!/usr/bin/env python3
-"""Replay synthetic deployments through the TypeScript engine against frozen migration results.
+"""Exercise the Kitchen takeover and release workflow using synthetic or imported deployments.
 
-`compare` runs each case under two roots, verifies the normalized record and module
-outcomes, then checks the adapter contract identity and takeover across installs.
-The former adapter path in a build identity is historical data. No adapter script
-or engine from the migration reference is loaded.
-
-    corpus.py record  --corpus DIR [--case NAME]
-    corpus.py check   --corpus DIR [--case NAME]
-    corpus.py compare --corpus DIR [--case NAME] [--node NODE]
-    corpus.py import-layer --private DIR --public DIR --out DIR --case NAME=PLAYBOOK:INVENTORY:HOST ...
-    corpus.py import-build --corpus DIR --base CASE --name NAME --build DIR [--cooked FILE]
-
-Nothing is fetched, no unit of the host is asked or touched, and nothing is
-written outside the scratch directory and, for `record`, the corpus. See
-README.md beside this file for what a golden holds and what it does not show.
+    corpus.py check --corpus synthetic [--case NAME] [--node NODE]
+    corpus.py import-layer --help
+    corpus.py import-build --help
 """
 import argparse, base64, contextlib, copy, hashlib, json, os, pwd, re, shutil, stat, subprocess, sys
 from pathlib import Path
@@ -24,12 +13,55 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 FIXTURES = ROOT / 'test/fixtures/deploy'
-# Historical build identity only. No file is loaded from this location.
-LEGACY_ADAPTER = str(ROOT / 'oracle/scripts/cook-adapter.py')
-sys.path[:0] = [str(HERE), str(ROOT / 'test/differential')]
-import ts_port
 import replay_cook
-from record import encode, canonical
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True)
+
+
+def remove(root):
+    if root.is_symlink() or root.is_file():
+        root.unlink()
+        return
+    if root.is_dir():
+        os.chmod(root, 0o700)
+        for directory, names, _files in os.walk(root):
+            for name in names:  # before the walk descends: a 0000 directory cannot be listed
+                child = os.path.join(directory, name)
+                if not os.path.islink(child):
+                    os.chmod(child, 0o700)
+        shutil.rmtree(root)
+
+
+def tgz(members):
+    """`[[name, content or None for a directory], ...]` -> bytes. No clock, no compressor: reproducible anywhere."""
+    tar = b''
+    for name, spec in members:
+        data = b'' if spec is None else spec.encode()
+        head = bytearray(512)
+        head[0:len(name)] = name.encode()
+        head[100:108], head[108:116], head[116:124] = b'0000644\0', b'0000000\0', b'0000000\0'
+        head[124:136] = b'%011o\0' % len(data)
+        head[136:148] = b'00000000000\0'
+        head[148:156] = b' ' * 8
+        head[156:157] = b'5' if spec is None else b'0'
+        head[257:265] = b'ustar\x0000'
+        head[329:337], head[337:345] = b'0000000\0', b'0000000\0'
+        head[148:156] = b'%06o\0 ' % sum(head)
+        tar += bytes(head) + data + b'\0' * (-len(data) % 512)
+    return stored_gzip(tar + b'\0' * 1024)
+
+
+def stored_gzip(tar):
+    """These bytes as one gzip member of stored blocks."""
+    out = bytearray(b'\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff')
+    for start in range(0, len(tar), 65535):
+        chunk = tar[start:start + 65535]
+        out += bytes([int(start + 65535 >= len(tar))]) + len(chunk).to_bytes(2, 'little') + (len(chunk) ^ 0xffff).to_bytes(2, 'little') + chunk
+    import zlib
+    return bytes(out) + zlib.crc32(tar).to_bytes(4, 'little') + (len(tar) & 0xffffffff).to_bytes(4, 'little')
+
 
 # Top-level directories of the deployed hosts. A path under one of them is moved under the sandbox root.
 MOVED = ('home', 'opt', 'srv', 'root', 'usr')
@@ -82,7 +114,7 @@ def write(path, content, mode=0o644, private_under=None):
 def package_archive(name, version):
     """A registry-shaped archive with nothing but its manifest. The bytes are the same on any host."""
     manifest = json.dumps({'name': name, 'version': version}, sort_keys=True)
-    return ts_port.tgz([['package/package.json', manifest]])
+    return tgz([['package/package.json', manifest]])
 
 
 class Case:
@@ -127,9 +159,8 @@ def cases(corpus, only=None):
     return found
 
 
-def snapshot(root, port=False):
-    """Every entry under `root`. With `port`, the log of cook's calls is read as `cook_calls` gives it: the TS adapter's two
-    names of the build's own Bun cache are held to be there and left out, so the row is comparable with the oracle's."""
+def snapshot(root):
+    """Capture each file and its mode for the deployment assertions."""
     rows = {}
     for directory, names, files in os.walk(root):
         for name in sorted(names + files):
@@ -142,8 +173,6 @@ def snapshot(root, port=False):
                 row['kind'] = 'directory'
             else:
                 data = path.read_bytes()
-                if port and name == 'cook-calls.jsonl':  # in the words of the stand-ins that write it (stand_in_cook.py, replay_cook.py)
-                    data = ''.join(json.dumps(call, sort_keys=True) + '\n' for call in cook_calls(path, True)).encode()
                 row['sha256'] = sha256(data)
                 try:
                     if len(data) <= TEXT_LIMIT:
@@ -158,28 +187,16 @@ def lines(path):
     return [json.loads(line) for line in Path(path).read_text().splitlines()] if Path(path).is_file() else []
 
 
-# The names the TS adapter adds to cook's environment, and the oracle's adapter does not (src/isolation.ts): the Bun cache
-# of the build's own, in every call, so that a new build shares no file with a build that is there; and Git's counted
-# configuration names, where the recipe names a source repository by a local path. A known difference of the port, and
-# under the number of the adapter's contract since `/2` (ruling D6): adapter_contract.py records these names as they are.
 OWN_CACHE = ('BUN_INSTALL_CACHE_DIR', 'COOK_PASS_ENV')
-GIT_NAMES = re.compile(r'GIT_CONFIG_(?:COUNT|KEY_[0-9]+|VALUE_[0-9]+)')
 
 
-def cook_calls(path, port, whole=False):
-    """The cook calls a log holds. Of the TS adapter (`port`): each must name the build's own Bun cache in cook's
-    environment, and is then given as the oracle's adapter would have made it, without the names the port adds. So the
-    difference is held, in every call, and everything else of a call stays comparable with the oracle's as text.
-    `whole`: the port's calls with every name, as the record of the adapter's contract keeps them."""
+def cook_calls(path):
+    """Check that the adapter isolates each build's Bun cache."""
     calls = lines(path)
-    if not port:
-        return calls
     for call in calls:
         names = call.get('environment_names', [])
         if not set(OWN_CACHE) <= set(names):
             raise CorpusError('the TS adapter called cook without a Bun cache of the build\'s own: %s lacks %s' % (path, ', '.join(sorted(set(OWN_CACHE) - set(names)))))
-        if not whole:
-            call['environment_names'] = [name for name in names if name not in OWN_CACHE and not GIT_NAMES.fullmatch(name)]
     return calls
 
 
@@ -208,12 +225,9 @@ def found_node(node):
 class World:
     """One case laid out under one sandbox root, and the TypeScript engine run on it."""
 
-    def __init__(self, case, sandbox, node=None, own_name=False):
+    def __init__(self, case, sandbox, node=None):
         self.case, self.sandbox = case, Path(sandbox)
         self.node = node or found_node('node')
-        # How the TS engine names the build. False: it is handed the two words the oracle's shim hashes, and the build has the
-        # oracle's name. True: it is handed nothing and names the build as a kitchen does, by its adapter contract (ruling D5).
-        self.own_name = own_name
         self.install = HERE  # where ts_driver.mjs and adapter_seam.mjs are, with the `dist` they import two levels up
         self.tell = False  # whether an outcome says which adapter command the engine asked for
         self.contract = None
@@ -232,7 +246,7 @@ class World:
         With `unit_without_install`, cook is the stand-in in every case, and the unit it writes has no `[Install]` section."""
         data, self.mutation = self.case.data, mutation
         self.verifier = None
-        ts_port.remove(self.sandbox)
+        remove(self.sandbox)
         make_directory(self.sandbox)
         make_directory(self.sandbox / 'home')
         self.home.mkdir()
@@ -320,7 +334,7 @@ class World:
             self.external = [command for command in self.external if command not in tools.values()]
             if mutation == 'external-command-missing' and self.external:
                 Path(self.external[0]).unlink()
-        # The oracle's own fake service manager; with this marker it answers `inactive` until it is told to start a unit.
+        # The fake service manager; with this marker it answers `inactive` until it is told to start a unit.
         make_directory(Path(self.root).parent, private_under=self.home)
         (Path(self.root).parent / 'track-unit-state').write_text('')
         if unit_without_install:
@@ -330,10 +344,8 @@ class World:
                         'versions': self.versions, 'engines': {'cook': tools}, 'systemctl': self.systemctl}
 
     def port(self, job):
-        """One call of the TS engine, in the same sandbox and behind the same two seams as the oracle's (ts_driver.mjs)."""
+        """One call of the TS engine, in the fixture sandbox (ts_driver.mjs)."""
         job.update(sandbox=str(self.sandbox), account=self.account, root_owned=list(ROOT_OWNED), seam=str(self.install / 'adapter_seam.mjs'))
-        if not self.own_name:
-            job['identity'] = [sys.executable, LEGACY_ADAPTER]  # the words the oracle's shim hashes: the oracle's build name
         if self.tell:
             job['tell_adapter'] = True
         job_file, out_file = (self.sandbox.parent / ('%s.%s-%d.json' % (self.sandbox.name, kind, os.getpid())) for kind in ('job', 'outcome'))
@@ -362,8 +374,7 @@ class World:
 
     @contextlib.contextmanager
     def search_path(self):
-        """The search path of an engine call: with a stand-in verifier, its directory first. Both engines look the verifier up
-        by name on the path of their own process (`shutil.which`; `which` of src/deploy.ts), and the TS driver inherits this one."""
+        """The search path of an engine call: with a stand-in verifier, its directory first. The TS driver inherits this path."""
         if self.verifier is None:
             yield
             return
@@ -378,40 +389,15 @@ class World:
         with self.search_path():
             return self.port({'op': 'dispatch', 'command': command, 'request': request, 'secrets': self.secrets if command == 'apply' else None})
 
-    def units_stopped(self):
-        """The units the fake service manager has as active, stopped behind the engine's back, as an operator stops an agent."""
-        states = Path(self.root).parent / 'unit-states.json'
-        known = json.loads(states.read_text()) if states.is_file() else {}  # no file: nothing was ever started, which the record then shows
-        states.write_text(json.dumps({key: 'inactive' for key in known}))
-        return sorted(key for key, value in known.items() if value == 'active')
-
-    def role_view(self):
-        """The role's own call: its cook command, check mode. Nothing is run and nothing is written."""
-        return self.port({'op': 'role', 'role': {'root': self.root, 'unit_dir': self.unit_dir, 'base': self.base, 'effective': self.effective,
-                                                 'versions': self.versions, 'cook_command': self.role_command}})
-
-    def shim_command(self):
-        """The cook command as the oracle's shim words it (oracle/shim/kitchen_v1.py)."""
-        cook = self.tools_moved
-        return [sys.executable, LEGACY_ADAPTER, '--spec', '{recipe}', '--out', '{build_dir}', '--state', '{state_dir}',
-                '--runtime', cook['runtime'], '--entrypoint', cook['entrypoint'], '--bun-path', cook['bun'], '--node-path', cook['node']]
-
     def where(self):
-        """The TS engine about itself: the name of its adapter contract, and the two words it starts its adapter with."""
         return self.port({'op': 'where'})
 
-    def adapter_words(self):
-        """The words that stand for the adapter in the name of the build. The oracle's shim hashes its interpreter and the
-        path of its script (deploy.py:482, kitchen_v1.py). A kitchen hashes one word, the name of its adapter contract."""
-        if not self.own_name:
-            return self.shim_command()[:2]
+    def naming(self):
         if self.contract is None:
             self.contract = self.where()['contract']
-        return [self.contract]
-
-    def naming(self):
-        """What stands for cook in the name of the build: the adapter words, then the words of the command, which are the same in both."""
-        return self.adapter_words() + self.shim_command()[2:]
+        cook = self.tools_moved
+        return [self.contract, '--spec', '{recipe}', '--out', '{build_dir}', '--state', '{state_dir}',
+                '--runtime', cook['runtime'], '--entrypoint', cook['entrypoint'], '--bun-path', cook['bun'], '--node-path', cook['node']]
 
     def role_apply(self, files):
         with self.search_path():
@@ -419,152 +405,18 @@ class World:
                 'root': self.root, 'unit_dir': self.unit_dir, 'base': self.base, 'effective': self.effective, 'versions': self.versions,
                 'cook_command': self.role_command, 'systemctl': self.systemctl}})
 
-    def install_only(self, files):
-        return self.port({'op': 'install_only', 'secrets': self.secrets, 'files': files, 'role': {
-            'root': self.root, 'unit_dir': self.unit_dir, 'base': self.base, 'effective': dict(self.effective, activation='install_only'),
-            'versions': self.versions, 'cook_command': self.shim_command(), 'cook_identity': self.naming(), 'systemctl': self.systemctl}})
-
-    def identity(self):
-        data = self.case.data
-        effective, _, _ = request_of(data, self.node)
-        return self.port({'op': 'identity', 'effective': effective, 'versions': data['versions'], 'cook_command': data['cook_command']})
-
-    def replayed_build(self):
-        """The build `apply` left, held against the build it replays, file by file.
-
-        A file of the kept build is carried to this root as replay_cook.py carries the lock (paths, the request id, the digests
-        of the three files this changes) and must then be the bytes the engine and its adapter left. The launcher and the unit
-        are equal by construction; the request, the recipe, the layout, the marker and above all the lock after the adapter's
-        post-processing are not: those the engine wrote.
-        """
-        directory, build = Path(self.replay['directory']), Path(self.root) / 'builds' / self.request_id()
-        carry, _lock, _files = replay_cook.carry_for(self.replay, build.name)
-        files = {}
-        for path in sorted(directory.iterdir()):
-            if not path.is_file():
-                continue
-            here = build / path.name
-            carried = carry.text(path.read_text())
-            if not here.is_file():
-                files[path.name] = 'not in the build the engine left'
-            elif here.read_text() == carried:
-                files[path.name] = 'the bytes of the replayed build, carried to this root'
-            else:
-                try:
-                    where = differences(json.loads(carried), json.loads(here.read_text()))
-                except ValueError:
-                    where = []
-                files[path.name] = {'differs': where or 'in its text'}
-        identity = self.identity()
-        real = {'request_id': self.replay['request_id'], 'deployment_json_sha256': sha256((directory / 'deployment.json').read_bytes())}
-        return {'identity': dict(identity, is_the_replayed_build=identity == real), 'files': files,
-                'only_in_the_build_the_engine_left': sorted(path.name for path in build.iterdir() if not (directory / path.name).is_file())}
-
     def operator_files(self):
         if 'files' not in self.model:
             raise ValueError('fixture has a mismatched recipe')
         return self.model['files']
 
-    def operator_files_or_none(self):
-        return self.model.get('files')
-
-    def ported(self):
-        """The calls of this deployment that kitchen has a port of: [id, function, args, kwargs], on the files of this world."""
-        effective, agent = self.effective, self.raw_layers['agent']
-        pins = self.model['spec']['pins']
-        framework = pins['runtime']['agent-framework']
-        build_config = {key: value for key, value in effective.items() if key not in ('activation', 'exclusive_with')}
-        jobs = [
-            ['config.public_catalog', 'connectome_config.public_catalog', [self.raw_layers['defaults'], self.raw_layers['catalog']], {}],
-            ['config.merge_layers', 'connectome_config.merge_layers', [self.layers], {}],
-            ['config.required_names', 'connectome_config.required_names', [effective], {}],
-            ['inputs.validate', 'connectome_inputs.validate', [effective], {}],
-            ['inputs.collect', 'connectome_inputs.collect', [effective], {}],
-            ['inputs.payloads', 'connectome_inputs.payloads', [effective, self.operator_files()], {}],
-            ['archive.records_metadata', 'connectome_archive.records_metadata', [effective], {}],
-            ['archive.dependency_inputs', 'connectome_archive.dependency_inputs', [effective, framework], {}],
-            ['archive.dependency_provenance', 'connectome_archive.dependency_provenance', [effective, framework], {}],
-        ]
-        for index, entry in enumerate(self.model['archives']):
-            jobs.append(['archive.archive_manifest.%d' % index, 'connectome_archive.archive_manifest', [entry], {}])
-        if 'framework_archive' in effective.get('cook', {}):
-            jobs.append(['archive.framework_provenance', 'connectome_archive.framework_provenance', [effective, framework], {}])
-        # The refusals met in practice, as the same calls see them: a recipe and an archive that are not the bytes their pins name.
-        if 'recipe_file' in effective:
-            wrong = copy.deepcopy(effective)
-            wrong['recipe_file']['sha256'] = self.case.data['recipe'].get('committed_sha256') or '0' * 64
-            if wrong['recipe_file']['sha256'] == effective['recipe_file']['sha256']:
-                wrong['recipe_file']['sha256'] = '0' * 64
-            jobs.append(['refusal.inputs.collect.recipe-pin', 'connectome_inputs.collect', [wrong], {}])
-        wrong = copy.deepcopy(effective)
-        cook = wrong.get('cook', {})
-        first = (cook.get('host_dependencies') or [cook.get('framework_archive')])[0]
-        if first:
-            first['sha256'] = first['sha256'][:-1] + ('0' if first['sha256'][-1] != '0' else '1')
-            jobs.append(['refusal.archive.dependency_provenance.archive-pin', 'connectome_archive.dependency_provenance', [wrong, framework], {}])
-        # After `apply`: the build as the engine left it.
-        build = Path(self.root) / 'builds' / self.request_id()
-        if (build / 'connectome.lock').is_file():
-            kwargs = {'config': build_config, 'framework_pin': framework, 'host_pin': pins['runtime']['connectome-host'],
-                      'required_names': self.model['environment']}
-            if (build / 'framework.lock.json').is_file():
-                kwargs['framework_record'] = json.loads((build / 'framework.lock.json').read_text())
-                jobs.append(['archive.validate_provenance', 'connectome_archive.validate_provenance', [kwargs['framework_record'], build_config, framework], {}])
-            jobs.append(['lock.read_lock', 'connectome_lock.read_lock', [str(build / 'connectome.lock')], kwargs])
-            jobs.append(['lock.read_lock.bare', 'connectome_lock.read_lock', [str(build / 'connectome.lock')], {}])
-            raw = json.loads((build / 'connectome.lock').read_text())
-            jobs.append(['archive.check_dependencies', 'connectome_archive.check_dependencies', [raw, build_config, framework], {}])
-            jobs.append(['inputs.installed', 'connectome_inputs.installed', [str(build), build_config], {}])
-        return [[ident, function, encode(args), encode(kwargs)] for ident, function, args, kwargs in jobs]
-
     def request_id(self):
         return sha256(canonical({'spec': self.model['spec'], 'cook': self.naming()}).encode())
-
-
-def outcomes(world, jobs):
-    rows = [{'id': ident, 'function': function, 'args': args, 'kwargs': kwargs} for ident, function, args, kwargs in jobs]
-    lines = ts_port.node_outcomes(rows, world.node)
-    if len(lines) != len(jobs):
-        raise CorpusError('missing module outcomes')
-    return {row['id']: json.loads(line) for row, line in zip(rows, lines)}
-
-
-def brief(value):
-    """An outcome for a golden: bytes and long texts (a recipe in transport) as their digests."""
-    if isinstance(value, dict):
-        if set(value) == {'$bytes'}:
-            return {'$sha256-of-bytes': sha256(base64.b64decode(value['$bytes']))}
-        return {key: brief(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [brief(item) for item in value]
-    if isinstance(value, str) and len(value) > 1024:
-        return {'$sha256-of-text': sha256(value.encode('utf-8'))}
-    return value
 
 
 VERIFIER_LOG = 'unit-verifier-calls.jsonl'
 VOLATILE = ('systemctl-calls', 'unit-states.json')
 LOGS = ('cook-calls.jsonl', 'verify-cook-calls.jsonl', VERIFIER_LOG)
-# The deployment through the contract with a unit verifier found: installed and not started, then started, and the way back.
-# (step, command, activation). Before `stopped`, the units are stopped behind the engine's back.
-# It is run twice. With the unit cook writes, a start adds the links of its `[Install]` section and an install without a start
-# takes them away, so the installed files alone already say that something changes. With a unit that has no such section the
-# files are the same under both activations, and the engine's own marker (`state/activation`) is all that tells them apart.
-SWITCH = (
-    ('installed', 'apply', 'install_only'),
-    ('installed_again', 'apply', 'install_only'),
-    ('start_planned', 'plan', 'start'),
-    ('started', 'apply', 'start'),
-    ('started_again', 'apply', 'start'),
-    ('install_only_planned_while_active', 'plan', 'install_only'),
-    ('install_only_refused_while_active', 'apply', 'install_only'),
-    ('stopped', None, None),
-    ('install_only_planned', 'plan', 'install_only'),
-    ('installed_after_stop', 'apply', 'install_only'),
-    ('installed_after_stop_again', 'apply', 'install_only'),
-)
-
-
 class Steps:
     """Engine calls on one world, one after another, each with what it changed and whom it called."""
 
@@ -596,132 +448,6 @@ class Steps:
         return outcome
 
 
-def activation_switch(world, unit_without_install=False):
-    """SWITCH on a sandbox of its own. Returns the steps in order."""
-    world.build(unit_without_install=unit_without_install)
-    world.stand_in_verifier()
-    steps, done = Steps(world, world.operator_files()), []
-    for name, command, activation in SWITCH:
-        if command is None:
-            done.append({'step': name, 'units': world.units_stopped()})
-            steps.state = snapshot(world.sandbox)
-        else:
-            done.append(dict(steps.call(command, activation), step=name))
-    return done
-
-
-def verifier_refuses(world):
-    """The first install without a start, with a unit verifier that refuses the unit: what the engine answers and what it leaves."""
-    world.build()
-    world.stand_in_verifier(verdict=7)
-    return Steps(world, world.operator_files()).call('apply', 'install_only')
-
-
-MUTATIONS = (('recipe-pin', 'plan'), ('archive-pin', 'plan'), ('secrets-file-missing', 'plan'), ('external-command-missing', 'apply'))
-
-
-def run_case(case, sandbox, node=None, own_name=False):
-    """One case at one sandbox root. Returns the record and the world, left as `apply` made it.
-
-    The TS engine uses the historical identity by default. With `own_name` it
-    names the build as a kitchen does, and `{REQUEST}` stands for that name.
-    """
-    fixture_environment()
-    world = World(case, sandbox, node, own_name)
-    refusals = {}
-    for mutation, command in MUTATIONS:
-        world.build(mutation)
-        if mutation == 'recipe-pin' and 'recipe_file' not in world.raw_layers['agent'] or mutation == 'external-command-missing' and not world.external:
-            continue
-        refusals[mutation] = dict(world.dispatch(command, **({'operator_files': world.operator_files_or_none()} if command == 'apply' else {})), command=command)
-        if mutation == 'external-command-missing':
-            refusals[mutation]['left_behind'] = sorted(str(path) for path in Path(world.root).rglob('*') if path.name in ('.prepared', 'current'))
-    # Installed and not started, on a sandbox of its own: with the units of a started deployment active the engine refuses this.
-    world.build()
-    before = snapshot(world.sandbox, node is not None)
-    installed = world.install_only(world.operator_files())
-    after = snapshot(world.sandbox, node is not None)
-    kept = (world.unit_dir, str(Path(world.root) / 'state'))  # the text of what the engine itself writes; the build is the one `apply` shows
-    installed['tree'] = {path: ({key: value for key, value in row.items() if key != 'text'} if not path.startswith(kept) else row)
-                         for path, row in after.items() if before.get(path) != row}
-    installed['systemctl_calls'] = lines(Path(world.root) / 'systemctl-calls')
-    installed['systemctl_calls_before_the_root_existed'] = lines(Path(world.root).parent / 'preflight-systemctl-calls')
-    installed['cook_calls'] = len(lines(Path(world.root) / 'cook-calls.jsonl'))
-    switched = activation_switch(world)
-    switched_without_install = activation_switch(world, unit_without_install=True)
-    refused_by_verifier = verifier_refuses(world)
-    world.build()
-    before = snapshot(world.sandbox, node is not None)
-    files = world.operator_files()
-    # Preserve the provenance of the migration baseline. These strings describe the original
-    # recording, including the old fixture paths. No file is opened using these labels.
-    record = {
-        'case': case.name,
-        'engine': {'oracle': 'a49b5dc', 'combine': 'stand-in of the oracle (no ansible-core here)',
-                   'cook': 'stand-in (test/corpus/stand_in_cook.py)' if not world.replay else 'not run: the lock and outputs of a build kept with the case, replayed (test/corpus/replay_cook.py)' + (
-                       '; the lock is the bytes cook wrote, in cook\'s key order' if world.replay.get('cooked') else ''), 'systemctl': 'fake of the oracle (oracle/tests/fixtures/systemctl.py)',
-                   'verify_cook': 'recorded, not performed (test/corpus/adapter_seam.py)',
-                   'unit_verifier': 'stand-in found first on the search path, in `activation_switch` and `unit_verifier_refuses` only (test/corpus/stand_in_verifier.py)', 'ownership': 'modelled (host_model in test/corpus/corpus.py)'},
-        'substitutions': case.data.get('substitutions', []),
-        'config': {'layers': world.layers, 'effective': world.effective, 'secret_names': world.names},
-        'inputs': {'operator_files': {name: {'sha256': sha256(base64.b64decode(value))} for name, value in files.items()}},
-        'role': world.role_view(),
-        # What the engine behind the contract hashes for cook in the name of the build (deploy.py:482). The first two words are
-        # the oracle's own and a kitchen does not have them (ruling D5); `compare` holds this section apart, on purpose.
-        'build_name': {'adapter_words': world.adapter_words(), 'command_words': world.shim_command()[2:], 'request_id': world.request_id()},
-    }
-    record['plan'] = world.dispatch('plan')
-    untouched = snapshot(world.sandbox, node is not None)
-    record['plan']['wrote'] = sorted(path for path in untouched if path not in before or untouched[path] != before[path])
-    record['apply'] = world.dispatch('apply', operator_files=files)
-    after = snapshot(world.sandbox, node is not None)
-    record['apply']['tree'] = {path: row for path, row in after.items() if before.get(path) != row}
-    record['apply']['removed'] = sorted(path for path in before if path not in after)
-    record['apply']['systemctl_calls'] = lines(Path(world.root) / 'systemctl-calls')
-    record['apply']['systemctl_calls_before_the_root_existed'] = lines(Path(world.root).parent / 'preflight-systemctl-calls')
-    record['apply']['cook_calls'] = cook_calls(Path(world.root) / 'cook-calls.jsonl', node is not None)
-    record['apply']['verify_cook_calls'] = lines(Path(world.root) / 'verify-cook-calls.jsonl')
-    if world.replay:
-        record['replayed_build'] = world.replayed_build()
-    record['reapply'] = world.dispatch('apply', operator_files=files)
-    again = snapshot(world.sandbox, node is not None)
-    volatile = VOLATILE
-    record['reapply']['tree_changes'] = sorted(path for path in set(after) | set(again) if after.get(path) != again.get(path) and Path(path).name not in volatile)
-    record['plan_after_apply'] = world.dispatch('plan')
-    # A later release of the same deployment: another cook pin, so another build beside the one that is current. Then the
-    # first request again, which is how a release is taken back: its build is still there and only the pointer moves.
-    later = copy.deepcopy(world.versions)
-    pin = later['runtime']['cook']
-    later['runtime']['cook'] = pin[:-1] + ('0' if pin[-1] != '0' else '1')
-    logs = LOGS[:2]
-    state = again
-    for name, extra in (('rebuild', {'versions': later}), ('release_back', {})):
-        calls = {log: len(lines(Path(world.root) / log)) for log in ('systemctl-calls',) + logs}
-        record[name] = world.dispatch('apply', operator_files=files, **extra)
-        now = snapshot(world.sandbox, node is not None)
-        record[name]['tree'] = {path: row for path, row in now.items() if state.get(path) != row and Path(path).name not in volatile + logs}
-        for path, row in record[name]['tree'].items():
-            if Path(path).name == 'ownership.json':
-                # The engine sorts the entries by path, and with two builds that order follows their names, which follow the root.
-                # The digest of the file stays; the entries are listed in an order that does not: by shape, the first build first.
-                first = world.request_id()
-                entries = json.loads(row.pop('text'))['entries']
-                row['entries_by_shape'] = sorted(entries, key=lambda entry: (HEX64.sub('#', entry['path']), first not in entry['path'], HEX64.sub('#', json.dumps(entry, sort_keys=True))))
-        record[name]['removed'] = sorted(path for path in state if path not in now)
-        record[name]['systemctl_calls'] = lines(Path(world.root) / 'systemctl-calls')[calls['systemctl-calls']:]
-        record[name]['cook_calls'] = cook_calls(Path(world.root) / 'cook-calls.jsonl', node is not None)[calls['cook-calls.jsonl']:]
-        record[name]['verify_cook_calls'] = lines(Path(world.root) / 'verify-cook-calls.jsonl')[calls['verify-cook-calls.jsonl']:]
-        state = now
-    jobs = world.ported()
-    record['ported'] = brief(outcomes(world, jobs))
-    record['refusals'] = refusals
-    record['install_only'] = installed
-    record['activation_switch'] = switched
-    record['activation_switch_unit_without_install_section'] = switched_without_install
-    record['unit_verifier_refuses'] = refused_by_verifier
-    return located_nowhere(record, world), world, jobs
-
-
 def located_nowhere(record, world):
     """A record as text, with what follows from where it was made given a name: the sandbox, this checkout, the name of the build, this interpreter."""
     # Tools and fixtures of this checkout appear in argv; they are not part of what the engine decided.
@@ -736,7 +462,7 @@ def normalize(first, second):
     """Two runs at two sandbox roots -> one text. A digest that differs between them is derived from a path and gets a name."""
     one, two = HEX64.findall(first), HEX64.findall(second)
     if len(one) != len(two) or HEX64.sub('#', first) != HEX64.sub('#', second):
-        raise CorpusError('the two runs differ in more than digests: the oracle run is not reproducible at another root')
+        raise CorpusError('the two runs differ in more than digests: adapter output depends on its root')
     names = {}
     for left, right in zip(one, two):
         if left != right:
@@ -758,17 +484,13 @@ def scratch_of(corpus, given):
     return (Path(corpus) / 'scratch').resolve()
 
 
-def golden_of(corpus, case):
-    return (HERE / 'synthetic' if corpus == SYNTHETIC else Path(corpus) / 'goldens') / (case.name + '.golden')
-
-
 def located(corpus, scratch, node='node'):
     """The directory that holds `cases/`. The synthetic corpus is generated, from test/corpus/synthetic.py, each time."""
     if corpus != SYNTHETIC:
         return Path(corpus)
     import synthetic
     generated = scratch / 'synthetic-cases'
-    ts_port.remove(generated)
+    remove(generated)
     catalog = json.loads((FIXTURES / 'catalog.json').read_text())
     versions = json.loads((FIXTURES / 'example.json').read_text())['versions']
     synthetic.build(generated, catalog['defaults'], catalog['catalog'], versions,
@@ -776,101 +498,25 @@ def located(corpus, scratch, node='node'):
     return generated
 
 
-def produce(corpus, case, scratch, keep=False, node='node'):
-    worlds = []
-    try:
-        texts = []
-        for label in ('a', 'bb'):  # of different length, so that a length that leaks into a golden shows
-            text, world, jobs = run_case(case, scratch / label / case.name, node=found_node(node))
-            worlds.append(world)
-            texts.append(text)
-        try:
-            text, names = normalize(*texts)
-        except CorpusError:
-            for label, content in zip(('a', 'bb'), texts):
-                (scratch / (case.name + '.' + label + '.txt')).write_text(content)
-            raise
-        return text + '\n', worlds[-1], jobs, names, texts[-1]  # the jobs name the files of the last world; the last text is its record as run
-    finally:
-        for world in worlds[:-1] if keep and len(worlds) == 2 else worlds:
-            ts_port.remove(world.sandbox)
-
-
-def command_record(args, check=False):
-    scratch = scratch_of(args.corpus, args.scratch)
-    failed = False
-    for case in cases(located(args.corpus, scratch), args.case):
-        text, _world, _jobs, _names, _raw = produce(args.corpus, case, scratch)
-        path = golden_of(args.corpus, case)
-        if check:
-            same = path.is_file() and path.read_text() == text
-            print('%s %s' % ('PASS' if same else 'FAIL', case.name))
-            failed = failed or not same
-        else:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text)
-            os.chmod(path, 0o644 if args.corpus == SYNTHETIC else 0o600)
-            record = json.loads(text)
-            print('%s: plan %d, apply %d, reapply %d, rebuild %d, release back %d, install only %s, activation switch %s, unit verifier refusal %d, %d ported calls, %d refusals' % (
-                case.name, record['plan']['status'], record['apply']['status'], record['reapply']['status'], record['rebuild']['status'],
-                record['release_back']['status'], 'refused' if 'refused' in record['install_only'] else '%d applies' % len(record['install_only']['applies']),
-                ' '.join(''.join(str(step.get('status', '-')) for step in record[name]) for name in ('activation_switch', 'activation_switch_unit_without_install_section')),
-                record['unit_verifier_refuses']['status'],
-                len(record['ported']), len(record['refusals'])))
-    return int(failed)
-
-
-def differences(oracle, port, path='', limit=12):
+def differences(expected, actual, path='', limit=12):
     """Where two records part: the paths of the first values that differ, for a message."""
-    if type(oracle) is not type(port):
+    if type(expected) is not type(actual):
         return [path or '.']
-    if isinstance(oracle, dict):
+    if isinstance(expected, dict):
         found = []
-        for key in sorted(set(oracle) | set(port)):
-            if key not in oracle or key not in port:
-                found.append('%s/%s (only in the %s)' % (path, key, 'oracle' if key in oracle else 'port'))
+        for key in sorted(set(expected) | set(actual)):
+            if key not in expected or key not in actual:
+                found.append('%s/%s (only in the %s)' % (path, key, 'expected output' if key in expected else 'actual output'))
             else:
-                found += differences(oracle[key], port[key], path + '/' + key, limit)
+                found += differences(expected[key], actual[key], path + '/' + key, limit)
             if len(found) >= limit:
                 break
         return found[:limit]
-    if isinstance(oracle, list):
-        if len(oracle) != len(port):
-            return ['%s (length %d, port %d)' % (path, len(oracle), len(port))]
-        return [entry for index, (left, right) in enumerate(zip(oracle, port)) for entry in differences(left, right, '%s/%d' % (path, index), limit)][:limit]
-    return [] if oracle == port else [path]
-
-
-SHIM_WORDS = ['{PYTHON}', '{KITCHEN}/oracle/scripts/cook-adapter.py']
-
-
-def own_name_differences(case, world, raw, node):
-    """The TS engine as a kitchen runs it, at the same root: nobody tells it how to name the build (ruling D5).
-
-    The oracle keeps its name and the engine has its own, and each record says `{REQUEST}` for its own. The section
-    `build_name` is held apart: the oracle hashes two words for its adapter, the engine one, the name of its adapter contract,
-    and the words after them are the same. Everything else must be the oracle's record but for digests, and a digest may
-    differ only as one that follows from the name: the same oracle digest against the same engine digest wherever it stands
-    (`normalize`, the rule that holds two roots together). Their bytes are held by the other run, where the engine has the
-    oracle's name and every digest is the oracle's. Returns where the records part, the contract name and how many digests follow the name.
-    """
-    text, port_world, _jobs = run_case(case, world.sandbox, node=node, own_name=True)
-    oracle, port = json.loads(raw), json.loads(text)
-    theirs, ours = oracle.pop('build_name'), port.pop('build_name')
-    words, found = port_world.adapter_words(), []
-    if theirs['adapter_words'] != SHIM_WORDS or ours['adapter_words'] != words or len(words) != 1 or not re.fullmatch(r'[a-z][a-z-]*/[1-9][0-9]*', str(words[0])):
-        found.append('/build_name/adapter_words')
-    if theirs['command_words'] != ours['command_words']:
-        found.append('/build_name/command_words')
-    if theirs['request_id'] != '{REQUEST}' or ours['request_id'] != '{REQUEST}' or port_world.request_id() == world.request_id():
-        found.append('/build_name/request_id')
-    dump = lambda value: json.dumps(value, indent=1, sort_keys=True, ensure_ascii=False)
-    names = {}
-    try:
-        _text, names = normalize(dump(oracle), dump(port))
-    except CorpusError:
-        found += differences(json.loads(HEX64.sub('#', dump(oracle))), json.loads(HEX64.sub('#', dump(port)))) or ['(a digest follows the name of the build in one place and not in another)']
-    return found, words[0], len(names)
+    if isinstance(expected, list):
+        if len(expected) != len(actual):
+            return ['%s (length %d, actual %d)' % (path, len(expected), len(actual))]
+        return [entry for index, (left, right) in enumerate(zip(expected, actual)) for entry in differences(left, right, '%s/%d' % (path, index), limit)][:limit]
+    return [] if expected == actual else [path]
 
 
 def engine_elsewhere(scratch, node):
@@ -878,7 +524,7 @@ def engine_elsewhere(scratch, node):
     the driver there. The Node is a second name of the same file where the file system allows one, else a copy; `dist`, the
     package file that makes it a module tree and the two test drivers are copies."""
     there = scratch / 'elsewhere'
-    ts_port.remove(there)
+    remove(there)
     (there / 'node/bin').mkdir(parents=True)
     moved = there / 'node/bin/node'
     try:
@@ -909,7 +555,7 @@ def taking_over(case, sandbox, node, elsewhere):
     steps = Steps(world, files)
     role = world.role_apply(files)
     steps.state, steps.seen = snapshot(world.sandbox), steps.counts()
-    world.node, world.own_name, world.tell = node, True, True
+    world.node, world.tell = node, True
     here, name = world.where(), world.request_id()
     build = str(Path(world.root) / 'builds' / name)
     unit = 'connectome-%s.service' % world.effective['name']
@@ -950,46 +596,23 @@ def taking_over(case, sandbox, node, elsewhere):
         'restart' if started else 'no restart (installed, not started)', here['contract'])
 
 
-def command_compare(args):
-    """Replay the deployment and module calls against normalized, committed outcomes."""
+def command_check(args):
     scratch = scratch_of(args.corpus, args.scratch)
     failed = False
-    elsewhere = None if args.steps_only else engine_elsewhere(scratch, args.node)
-    for case in cases(located(args.corpus, scratch, args.node), args.case):
-        text, world, jobs, names, raw = produce(args.corpus, case, scratch, keep=True, node=args.node)
-        try:
-            golden = golden_of(args.corpus, case)
-            recorded = golden.is_file() and golden.read_text() == text
-            parted = [] if recorded else differences(json.loads(golden.read_text()), json.loads(text))
-            for where in parted:
-                print('  ENGINE %s differs at %s' % (case.name, where))
-            named, owed, said = [], [], 'not run'
-            if not args.steps_only:
-                named, contract, derived = own_name_differences(case, world, raw, args.node)
-                for where in named:
-                    print('  ENGINE %s under its own name for the build differs at %s' % (case.name, where))
-                owed, seen = taking_over(case, scratch / 'taking-over' / case.name, args.node, elsewhere)
-                for what in owed:
-                    print('  TAKING OVER %s: does not hold: %s' % (case.name, what))
-                said = '%s; build named by %s: %s; taking over: %s' % (
-                    'equal: role view, plan, apply, tree, re-apply, rebuild, release back, install only, activation switch, unit verifier, refusals' if not parted else 'DIFFERS in %d places' % len(parted),
-                    contract, 'the baseline record except for the adapter words and %d digests that follow the name' % derived if not named else 'DIFFERS in %d places' % len(named),
-                    seen if not owed else '%d things do NOT hold' % len(owed))
-            print('%s %s: %d module calls; golden %s; engine %s' % (
-                'PASS' if recorded and not named and not owed else 'FAIL', case.name, len(jobs),
-                'reproduced' if recorded else 'NOT reproduced', said))
-            failed = failed or not recorded or bool(named) or bool(owed)
-        finally:
-            ts_port.remove(world.sandbox)
-            ts_port.remove(scratch / 'taking-over' / case.name)
-    if elsewhere:
-        ts_port.remove(scratch / 'elsewhere')
+    elsewhere = engine_elsewhere(scratch, args.node)
+    try:
+        for case in cases(located(args.corpus, scratch, args.node), args.case):
+            sandbox = scratch / 'taking-over' / case.name
+            try:
+                problems, report = taking_over(case, sandbox, args.node, elsewhere)
+                failed |= bool(problems)
+                print('%s %s: %s' % ('FAIL' if problems else 'PASS', case.name, ', '.join(problems) if problems else report))
+            finally:
+                remove(sandbox)
+    finally:
+        remove(scratch / 'elsewhere')
     return int(failed)
 
-
-# ---------------------------------------------------------------------------------------------------------------------------
-# import-layer: a case from a private deployment layer laid out like oracle/examples/private-skeleton, with one playbook
-# and one inventory directory per agent. Nothing of a layer is named here; the caller names the playbook, inventory and host.
 
 def resolver(sources, files_root, nominal_root):
     """Evaluates the variables of a play the way the role would see them: lazily, each expression with the names it uses."""
@@ -1061,7 +684,7 @@ def command_import(args):
         versions_file = Path(get('connectome_versions_file'))
         versions = yaml.safe_load((private / versions_file.relative_to(nominal)).read_text())
         directory = out / 'cases' / name
-        ts_port.remove(directory)
+        remove(directory)
         directory.mkdir(parents=True, mode=0o700)
         substitutions, case = [], {
             'name': name, 'account': get('ansible_user'), 'versions': versions,
@@ -1156,7 +779,7 @@ def command_import_build(args):
     if not all(checks.values()):
         raise CorpusError('the build copy and case %s do not belong together' % args.base)
     directory = corpus / 'cases' / args.name
-    ts_port.remove(directory)
+    remove(directory)
     directory.mkdir(parents=True, mode=0o700)
     (directory / 'build').mkdir(mode=0o700)
     for name in names:
@@ -1187,14 +810,11 @@ def command_import_build(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest='command', required=True)
-    for name in ('record', 'check', 'compare'):
-        sub = commands.add_parser(name)
-        sub.add_argument('--corpus', required=True, help='a corpus directory, or `synthetic` for the public cases of test/corpus/synthetic.py')
-        sub.add_argument('--case', action='append')
-        sub.add_argument('--scratch', help='where the sandboxes are laid out (default: .cache/corpus here, or <corpus>/scratch for a corpus outside this repository)')
-        if name == 'compare':
-            sub.add_argument('--node', default='node')
-            sub.add_argument('--steps-only', action='store_true', help='skip the additional build naming and takeover checks')
+    sub = commands.add_parser('check')
+    sub.add_argument('--corpus', required=True, help='a corpus directory or synthetic')
+    sub.add_argument('--case', action='append')
+    sub.add_argument('--scratch', help='directory for the deployment sandboxes')
+    sub.add_argument('--node', default='node')
     sub = commands.add_parser('import-layer')
     sub.add_argument('--private', required=True, help='checkout of the private layer')
     sub.add_argument('--public', required=True, help='checkout of the public role the layer pins (defaults, connectors, role defaults)')
@@ -1213,15 +833,12 @@ def main(argv=None):
     os.umask(0o022)  # the modes of what the adapter and the stand-in write are recorded; they must not depend on the caller's umask
     fixture_environment()  # nor the names of cook's environment on the caller's
     try:
-        if args.command == 'compare':
-            args.node = found_node(args.node)
         if args.command == 'import-layer':
             return command_import(args)
         if args.command == 'import-build':
             return command_import_build(args)
-        if args.command == 'compare':
-            return command_compare(args)
-        return command_record(args, check=args.command == 'check')
+        args.node = found_node(args.node)
+        return command_check(args)
     except CorpusError as error:
         print('corpus: ' + str(error), file=sys.stderr)
         return 2

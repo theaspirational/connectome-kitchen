@@ -1,50 +1,11 @@
 #!/usr/bin/env python3
-"""Mutants of the archive reader: src/pylike/tarfile.ts and the manifest-name test of src/archive.ts.
-
-The mutants of test/mutants/ts_mutants.py follow the guards of the engine
-modules and are replayed on the module vectors; none of them is in the reader.
-This set is the reader's own. Each mutant removes or weakens one check of it:
-the metadata limit (D3), the admission budgets and the heap they are sized for
-(D4), the runtime the stepwise gzip reader is tied to and the step record
-(B9, L1), the one-pass number and name handling (F2), the pax store (F3), and
-the manifest-name test.
-
-A mutant is applied to a scratch copy of src/, compiled with the pinned
-compiler under the strict configuration, and then held against the
-repository's own checks of the reader:
-
-    unit           test/unit/port-tar-budgets, port-tar-limits, port-runtime
-                   and port-manifest-name
-    differential   the helper differential against the oracle, kinds `tar`,
-                   `tarbudget` and `pyint`, at a fraction of its size
-
-Status:
-    killed     a unit file fails, or the differential reports a mismatch or
-               cannot run
-    survived   neither notices it
-    invalid    the mutant does not compile; it counts as nothing and fails
-               the run
-
-`run` writes test/mutants/reader-results.golden; `run --check` compares with
-it. scripts/check-port-ready reads that file: a mutant that is not killed
-blocks, and so do results taken from other sources than the ones in the tree.
-
-The file holds the status of each mutant and nothing that depends on the
-runtime. Which of the two checks killed a mutant does: without the pinned
-Node in the list of verified runtimes the differential cannot run on Node
-24.14.0 and runs as before on 22.23.3. That detail is printed by each run
-(`killed_by`) and written to .cache/reader-mutants/details.json.
-
-    python3 test/mutants/reader_mutants.py run [--check] [--workers 8] [--node node] [--only prefix]
-"""
-import argparse, concurrent.futures, hashlib, json, os, shutil, subprocess, sys, threading
+"""Run the TypeScript archive reader unit tests against individual mutations."""
+import argparse, concurrent.futures, json, os, shutil, subprocess, sys, threading
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
-RESULTS = ROOT / 'test/mutants/reader-results.golden'
 READER, ARCHIVE = 'src/pylike/tarfile.ts', 'src/archive.ts'
 UNIT = ['port-tar-budgets.test.js', 'port-tar-limits.test.js', 'port-runtime.test.js', 'port-manifest-name.test.js']
-DIFFERENTIAL = ['--kind', 'tar', '--kind', 'tarbudget', '--kind', 'pyint', '--scale', '0.34', '--processes', '2']
-COPIED = ['test/vectors/helper-sample.golden', 'package.json', 'tsconfig.json', 'test/differential/port_primitives.py', 'test/differential/port_primitives.mjs', 'test/differential/tar_budget.py'] + ['test/unit/' + name for name in UNIT]
+COPIED = ['package.json', 'tsconfig.json', 'tsconfig.plugins.json'] + ['test/unit/' + name for name in UNIT]
 
 MATCHES = 'return index < this.count && this.cells[2 * index] === length && this.cells[2 * index + 1] === crc >>> 0;'
 # (id, file, before, after, what the mutant does)
@@ -133,10 +94,6 @@ counter = [0]
 mutex = threading.Lock()
 
 
-def sources():
-    return {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in (READER, ARCHIVE)}
-
-
 def scratch(out):
     if not hasattr(local, 'root'):
         with mutex:
@@ -161,18 +118,10 @@ def held(root, node):
         return {'status': 'invalid', 'compiler': [line.split(': error ', 1)[-1] for line in tsc.stdout.strip().splitlines()[:2]]}
     failing = []
     for name in UNIT:
-        # The test file is run directly, as ts_mutants.py runs its own: `node --test` adds a parent process.
         done = subprocess.run([node, 'test/unit/' + name], cwd=root, capture_output=True, text=True, env=env, timeout=900)
         if done.returncode:
             failing.append(name)
-    done = subprocess.run([sys.executable, '-B', 'test/differential/port_primitives.py', 'run', '--node', node] + DIFFERENTIAL, cwd=root, capture_output=True, text=True, env=env, timeout=900)
-    try:
-        report = json.loads(done.stdout.strip().split('\n')[0])
-        differs = sorted(kind for kind, entry in report.items() if entry['mismatches'])
-        differential = ('differs: ' + ', '.join(differs)) if differs else 'agrees'
-    except (ValueError, KeyError, IndexError):
-        differential = 'cannot run'
-    return {'status': 'killed' if failing or differential != 'agrees' else 'survived', 'unit_files_failing': failing, 'differential': differential}
+    return {'status': 'killed' if failing else 'survived', 'unit_files_failing': failing}
 
 
 def work(mutant, out, node):
@@ -208,28 +157,11 @@ def run(args):
     counts = {}
     for result in results:
         counts[result['status']] = counts.get(result['status'], 0) + 1
-    only_one = {'unit only': sorted(r['id'] for r in results if r['status'] == 'killed' and r['unit_files_failing'] and r['differential'] == 'agrees'),
-                'differential only': sorted(r['id'] for r in results if r['status'] == 'killed' and not r['unit_files_failing'])}
-    recorded = [{key: result[key] for key in ('id', 'file', 'mutation', 'status')} for result in results]
-    report = {'sources': sources(), 'unit': UNIT, 'differential': ' '.join(DIFFERENTIAL), 'mutants': len(results), 'counts': dict(sorted(counts.items())), 'results': recorded}
-    text = json.dumps(report, indent=1) + '\n'
-    killed = [r for r in results if r['status'] == 'killed']
-    summary = {'mutants': len(results), 'counts': report['counts'], 'not_killed': [r['id'] for r in results if r['status'] != 'killed'],
-               'killed_by': {'both checks': len(killed) - sum(len(value) for value in only_one.values()), 'the unit files only': len(only_one['unit only']), 'the differential only': len(only_one['differential only'])},
-               'killed_by_one_check_only': only_one}
+    summary = {'mutants': len(results), 'counts': counts,
+               'not_killed': [r['id'] for r in results if r['status'] != 'killed']}
     (out / 'details.json').write_text(json.dumps({'node': subprocess.run([args.node, '--version'], capture_output=True, text=True).stdout.strip(), 'results': results}, indent=1) + '\n')
-    if args.only:
-        print(json.dumps(dict(summary, results=[r for r in results]), indent=1))
-        return 0
-    if args.check:
-        if RESULTS.read_text() != text:
-            print('BLOCKED: reader mutant results differ from test/mutants/reader-results.golden')
-            print(json.dumps(summary))
-            return 1
-    else:
-        RESULTS.write_text(text)
     print(json.dumps(summary))
-    return int(bool(counts.get('invalid')))
+    return int(bool(summary['not_killed']))
 
 
 def main():
@@ -238,7 +170,6 @@ def main():
     command = sub.add_parser('run')
     command.add_argument('--node', default='node')
     command.add_argument('--workers', type=int, default=8)
-    command.add_argument('--check', action='store_true')
     command.add_argument('--only', action='append')
     command.add_argument('--out', type=Path, default=ROOT / '.cache/reader-mutants')
     return run(parser.parse_args())

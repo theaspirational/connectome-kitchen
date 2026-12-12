@@ -1,16 +1,15 @@
 """scripts/rehearse.mjs: a deployment installed and not started, through contract v1, on a sandbox of the deploy corpus.
 
 The case is the public `example` with `activation: install_only`. Cook is the corpus stand-in, started through
-scripts/rehearse/cook-keep; the service manager is the oracle's fake behind scripts/rehearse/systemctl-readonly. What is
+scripts/rehearse/cook-keep; the service manager is the fake manager behind scripts/rehearse/systemctl-readonly. What is
 shown is the runner: its log, its refusals, what it lets the engine start, and what it keeps of cook's lock.
 """
 import copy, hashlib, json, os, shutil, subprocess, sys, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
-sys.path[:0] = [str(ROOT / 'test/corpus'), str(ROOT / 'test/differential')]
+sys.path.insert(0, str(ROOT / 'test/corpus'))
 import corpus
-import ts_port
 
 SCRATCH = ROOT / '.cache/rehearse-test'
 KEEP = ROOT / 'scripts/rehearse/cook-keep'
@@ -21,14 +20,14 @@ NODE = os.environ.get('KITCHEN_NODE') or shutil.which('node')
 class Rehearsal(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        ts_port.remove(SCRATCH)
+        corpus.remove(SCRATCH)
         SCRATCH.mkdir(parents=True)
         case = next(case for case in corpus.cases(corpus.located('synthetic', SCRATCH)) if case.name == 'example')
         cls.case = case
 
     @classmethod
     def tearDownClass(cls):
-        ts_port.remove(SCRATCH)
+        corpus.remove(SCRATCH)
 
     environment = {}
 

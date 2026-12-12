@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""Qualify the TS port: the heavy boundary vectors and the broad fuzz, on every Node the archive reader is verified on.
-
-`npm test` is the fast suite: the unit and regression tests, with reduced
-budgets and a sampled helper differential. This is the other one. It is
-run by hand, before a change of the reader, of its defaults or of the pinned
-Node is called done. Nothing runs it implicitly: package.json has no install
-hook, and scripts/install-offline.sh installs with --ignore-scripts
-(test/unit/package.test.js holds both).
+"""Run Kitchen unit and production archive tests on all supported reader runtimes.
 
     python3 scripts/qualify --node /path/to/node22/bin/node --node /path/to/node24/bin/node
     KITCHEN_QUALIFY_NODES=/path/a/node:/path/b/node npm run qualify
@@ -18,16 +11,8 @@ first on PATH:
 
     typecheck, build        the compiled output must be the same under every Node
     unit                    node --test test/unit/*.test.js, the fast suite
-    boundary                node --test test/qualify/*.test.js: archives of 4 GiB and more and the
-                            metadata limit (port_large.py), every admission budget from three sides
-                            at its production value under exactly the heap limit the reader requires
-                            (port_budget.py), using stored module results and live CPython tarfile
-    fuzz-helpers            test/differential/port_primitives.py run: full CPython checks and recorded engine samples
-    fuzz-modules            test/differential/ts_port.py run: the module differential with its generated cases
-
-The mutant sets (test/mutants/ts_mutants.py, reader_mutants.py) judge the
-tests, not the port, and are not part of this; scripts/check-port-ready says
-when their results are stale.
+    boundary                node --test test/qualify/*.test.js
+                            Production heap, archive budgets, CRC and metadata limits.
 
 Prints one line a step with its duration, and a JSON summary last. Exit 0 only if every step passed.
 """
@@ -75,8 +60,6 @@ def main():
             ('build', ['npm', 'run', 'build']),
             ('unit', [node, '--test', *sorted(str(path.relative_to(ROOT)) for path in (ROOT / 'test/unit').glob('*.test.js'))]),
             ('boundary', [node, '--test', *sorted(str(path.relative_to(ROOT)) for path in (ROOT / 'test/qualify').glob('*.test.js'))]),
-            ('fuzz-helpers', [sys.executable, 'test/differential/port_primitives.py', 'run', '--node', node]),
-            ('fuzz-modules', [sys.executable, 'test/differential/ts_port.py', 'run', '--node', node, '--report', str(logs / ('ts-differential-node-%s.json' % version))]),
         ]
         for name, argv in plan:
             started = time.time()

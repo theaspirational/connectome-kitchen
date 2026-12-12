@@ -5,7 +5,7 @@ import * as errors from '../../dist/errors.js';
 import * as inputs from '../../dist/inputs.js';
 import * as lock from '../../dist/lock.js';
 import { loads } from '../../dist/pylike/pyjson.js';
-// A caller that is not type-checked (plain JavaScript, a decoded JSON value) must get the oracle's answer for a
+// A caller that is not type-checked (plain JavaScript, a decoded JSON value) must get a modelled error for a
 // wrong argument type, a modelled TypeError, never a JavaScript runtime error and never a judgement of coerced data.
 const outcome = call => { try { call(); return 'returned'; } catch (error) { return (error?.pyName ?? 'JS ' + error?.constructor?.name) + ': ' + error?.message; } };
 const document = loads('{"version":2,"backend":"host"}');
@@ -16,7 +16,7 @@ test('a path parameter that is not a string', () => {
   assert.equal(outcome(() => lock.map_lock(document, build)), 'TypeError: expected str, bytes or os.PathLike object');
   assert.equal(outcome(() => inputs.read_file(build, new Map())), 'TypeError: expected str, bytes or os.PathLike object');
   assert.equal(outcome(() => inputs.installed(build, config)), 'TypeError: expected str, bytes or os.PathLike object');
-  // read_lock names TypeError in its handler, so there it is the generic refusal, as in the oracle.
+  // read_lock names TypeError in its handler, so there it is the generic refusal.
   assert.equal(outcome(() => lock.read_lock(build)), 'LockError: malformed or unreadable cook lock v2');
  }
  assert.equal(outcome(() => inputs.installed(null, new Map())), 'returned'); // no recipe file: the path is never looked at
@@ -30,6 +30,6 @@ test('cook output and streams of the wrong type', () => {
  for (const output of ['E_HOST_UNIT', null, 5]) assert.equal(outcome(() => errors.cook_code(output)), 'TypeError: cannot use a bytes pattern on a string-like object');
  for (const stream of [null, 'E_HOST_UNIT', Buffer.from('E_HOST_UNIT'), {}]) assert.equal(outcome(() => errors.cook_code_from_stream(stream)), "AttributeError: object has no attribute 'seek'");
 });
-test('required names that cannot be iterated are a TypeError where the oracle reaches them', () => {
+test('required names that cannot be iterated are a TypeError', () => {
  assert.equal(outcome(() => lock.map_lock(document, '/fixture/build', { required_names: 5 })), 'LockError: lock missing required v2 fields'); // an earlier refusal wins
 });

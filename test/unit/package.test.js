@@ -40,9 +40,9 @@ test('npm test is the fast suite; the qualification run is explicit, and no inst
  assert.equal(scripts.test,'node --test test/unit/*.test.js test/kitchen/claims.test.js');
  assert.equal(scripts.qualify,'python3 scripts/qualify');
  assert.deepEqual(fs.readdirSync('test/qualify').filter(name=>name.endsWith('.test.js')).sort(),['port-budget.test.js','port-large.test.js']);
- // No unit file starts the two heavy differentials or the qualification run: none holds their path as an argument.
+ // No unit file starts the heavy archive tests or the qualification run: none holds their path as an argument.
  for(const name of fs.readdirSync('test/unit').filter(name=>name.endsWith('.test.js')&&name!=='package.test.js')){
-  assert.doesNotMatch(fs.readFileSync('test/unit/'+name,'utf8'),/['"`](?:test\/differential\/port_(?:budget|large)\.py|scripts\/qualify)['"`]|test\/qualify\//u,name);
+  assert.doesNotMatch(fs.readFileSync('test/unit/'+name,'utf8'),/['"`]scripts\/qualify['"`]|test\/qualify\//u,name);
  }
  // npm runs these names by itself on install, pack or publish: none is defined, so no install can start a test.
  for(const hook of ['preinstall','install','postinstall','prepare','prepublish','prepublishOnly','prepack','postpack','dependencies']){

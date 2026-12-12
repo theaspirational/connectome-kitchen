@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stand-in for the cook binary that replays a build a real cook made. Test only: it builds and fetches nothing.
 
-Where stand_in_cook.py writes a lock in the shape of the oracle's fixtures, this
+Where stand_in_cook.py writes a lock in the shape of the public fixtures, this
 script writes the lock of a real build, from a copy of that build's files kept
 with the case (`cook_build` in case.json). It is started in the place of the
 runtime, with the adapter's own argv, and it refuses a call the copied build

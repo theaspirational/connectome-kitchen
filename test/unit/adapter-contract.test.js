@@ -25,7 +25,7 @@ const changed=(name,change)=>{
 const CHANGES={
  'the mode of the layout':["fs.chmodSync(path.join(build,'cook-layout.json'),0o600);",'/cook-layout.json/mode'],
  'the bytes of the lock, with what it says left as it is':["const lock=path.join(build,'connectome.lock');fs.writeFileSync(lock,JSON.stringify(JSON.parse(fs.readFileSync(lock,'utf8'))));",'/connectome.lock/text'],
- 'one more file in the build':["fs.writeFileSync(path.join(build,'more.json'),'{}');",'/more.json (only in the port)'],
+ 'one more file in the build':["fs.writeFileSync(path.join(build,'more.json'),'{}');",'/more.json (only in the actual output)'],
 };
 
 test('the name of the adapter contract is one word with a number, and the record under it is of this adapter',()=>{

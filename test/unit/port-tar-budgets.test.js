@@ -10,7 +10,7 @@ import {spawnSync} from 'node:child_process';
 import * as tarfile from '../../dist/pylike/tarfile.js';
 import * as archive from '../../dist/archive.js';
 // The admission budgets of the tar reader (divergence D4) on bare tar streams, with budgets small enough to meet from
-// both sides in a few blocks. The production values are met by test/differential/port_budget.py, against the oracle;
+// both sides in a few blocks. The qualification suite exercises production budgets.
 // the last tests here hold that archive_manifest really reads under them, and under the heap they are sized for.
 const header=(name,size=0,type='0',patch=[])=>{
  const block=Buffer.alloc(512);block.write(name,0,'latin1');

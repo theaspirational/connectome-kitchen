@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
 """Stand-in for the cook binary. Test only: it builds nothing and fetches nothing.
 
-The adapter of the oracle calls its runtime as
+The Kitchen adapter calls its runtime as
 
     <runtime> <entrypoint> install <recipe> --out <build> ... --layout <file>
         --host-dependency <name>=<archive>#sha256=<digest> ... --user-unit <name>
 
 and then reads the lock cook leaves in the build. This script takes the place
 of <runtime>: it records how it was called and writes a launcher, a user unit
-and a version 2 host lock. The lock has the shape of the oracle's own fixtures
-(oracle/tests/fixtures/locks/v2.json, oracle/tests/fixtures/cook.py and the
-`materialize` fake of oracle/tests/test_cook.py). It is not what the pinned
-cook writes for the same recipe: the unit text, the build id, the snapshot
-names and the cook version are made up here, and say so. With the marker
+and a version 2 host lock. The fixture supplies the unit text, build id, snapshot
+names and Cook version. With the marker
 `unit-without-install-section` beside the root, the unit has no `[Install]`
 section.
 """

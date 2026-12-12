@@ -108,7 +108,7 @@ def replayed_build(case, content, tools):
 
 
 def build(directory, defaults, catalog, versions, replay=None):
-    """Writes the cases under `directory`/cases. `defaults`, `catalog` and `versions` are the oracle's own public files.
+    """Writes the cases under `directory`/cases. `defaults`, `catalog` and `versions` come from the public fixtures.
 
     `replay` holds three steps of corpus.py (`archive`, `request_of`, `canonical`); with it the third case is written too."""
     directory = Path(directory)

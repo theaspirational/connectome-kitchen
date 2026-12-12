@@ -7,7 +7,7 @@ name first on the search path of both engines; the script runs this file with tw
     CALLS    where each call is written down, one JSON line of its arguments;
     VERDICT  a file that, when present, holds the exit status to give instead of looking at the units.
 
-Without a verdict it answers as the oracle's own double does (oracle/tests/fixtures/analyze.py): the call must be
+Without a verdict the call must be
 `--user verify` with at least one unit, and each unit must be a readable file with a `[Service]` section.
 """
 import json, sys

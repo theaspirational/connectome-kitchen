@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as tarfile from '../../dist/pylike/tarfile.js';
 // The metadata limit of the tar reader (divergence D3) on a bare tar stream, and the cost of what stays below it.
-// The archives that really hold a block at the limit are built by test/differential/port_large.py.
+// The archives that really hold a block at the limit are built by the qualification suite.
 // The limit is a bound on one block and lies above the byte budget of D4 (2**24), which the reader charges right after it.
 // So its two sides show only under a byte budget raised to the limit (RAISED), which is a test option; under the production
 // budgets a block of exactly the limit is refused by the budget, and one byte more by the limit.
@@ -69,7 +69,7 @@ test('a header of another type may state any size',()=>{
  assert.deepEqual(members.map(member=>[member.name,member.size]),[['package/package.json',2n],['package/dir',BigInt(LIMIT)+1n]]);
 });
 
-test('what the oracle refuses about the header itself still comes first',()=>{
+test('header errors take precedence over a metadata limit',()=>{
  // A negative size (base 256) is "invalid offset" in tarfile before any read; as the first member that is a ReadError.
  const negative=header('meta',0,'L');
  negative.fill(0xff,124,136);negative.fill(0x20,148,156);
