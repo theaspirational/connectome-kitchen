@@ -92,6 +92,8 @@ The tracked `scripts/` tools, by purpose:
   `scripts/bundle-esm.mjs`, `scripts/install-offline.sh`,
   `scripts/check-offline-install.sh`, `scripts/check-public.sh`,
   `scripts/check_public.py`.
+- `src/kitchen-store.ts` builds into `dist/kitchen-store.mjs` for packaging
+  and installation. `scripts/kitchen-store` is the administrator launcher.
 - `scripts/qualify` runs the multi-runtime checks.
   `scripts/unicode-tables.py` generates Unicode tables.
 - Lifecycle fixtures: `scripts/kitchen-e2e.mjs`,

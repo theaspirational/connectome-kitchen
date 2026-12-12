@@ -1,12 +1,11 @@
 /** Safe snapshot and compare-and-replace for an installer or update declaration edit. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { atomicRename } from './atomic.js';
 import { realHost } from '../io/host.js';
 import { KitchenError } from './errors.js';
 import { readBoundedFd } from './inputs.js';
 import { DECL_LIMIT } from './ops.js';
-import { sha256 } from './recipe.js';
 import { requireAncestors } from './state.js';
 
 type Info = fs.BigIntStats;
@@ -63,50 +62,17 @@ export function distinctReceipt(file: string, receipt: string | null): void {
 // displaced entry: a last-moment racing name is put back if the candidate is still ours.
 // No ordinary kitchen writer can race this (we hold the kitchen lock); a non-cooperating
 // same-account writer must not work on either path during the exchange/confirmation.
-const EXCHANGE = `
-import ctypes, hashlib, os, sys
-
-stage, decl = sys.argv[1:3]
-expected = tuple(map(int, sys.argv[3:]))
-digest = sys.stdin.read()
-def fields(s):
-    return (s.st_dev, s.st_ino, s.st_mode, s.st_uid, s.st_gid, s.st_nlink, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
-
-def matches(name, exchanged=False):
-    try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, 'rb') as f:
-            before = fields(os.fstat(fd))
-            if (before[:-1] != expected[:-1] or (not exchanged and before != expected)):
-                return False
-            data = f.read((1 << 20) + 1)
-            return hashlib.sha256(data).hexdigest() == digest and fields(os.lstat(name)) == before
-    except OSError:
-        return False
-
-def exchange():
-    return rename(-100, os.fsencode(stage), -100, os.fsencode(decl), 2) == 0
-
-if not matches(decl):
-    sys.exit(2)
-rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
-if rename is None:
-    sys.exit(1)
-candidate = fields(os.lstat(stage))[:2]
-if not exchange():
-    sys.exit(2 if ctypes.get_errno() == 2 else 1)
-if matches(stage, exchanged=True):
-    sys.exit(0)
-try:
-    if fields(os.lstat(decl))[:2] == candidate and exchange():
-        sys.exit(2)
-except OSError:
-    pass
-sys.exit(3)
-`;
+function displacedMatches(staged: string, previous: DeclarationSnapshot): boolean {
+  try {
+    const displaced = snapshotDeclaration(staged);
+    // Exchange updates ctime. All other fields and the entire contents must match.
+    const expected = fields(previous.info).slice(0, -1), actual = fields(displaced.info);
+    return expected.every((value, i) => value === actual[i]) && displaced.bytes.equals(previous.bytes);
+  } catch { return false; }
+}
 
 /** The new bytes and metadata are complete before touching the live entry. */
-export function replaceDeclaration(previous: DeclarationSnapshot, bytes: Buffer, python: string): DeclarationSnapshot {
+export function replaceDeclaration(previous: DeclarationSnapshot, bytes: Buffer, bun: string): DeclarationSnapshot {
   if (bytes.length > DECL_LIMIT) throw new KitchenError('E_DECL', 'the candidate declaration exceeds 1 MiB');
   const { file, info } = previous, parent = path.dirname(file);
   assertDeclaration(previous);
@@ -122,17 +88,28 @@ export function replaceDeclaration(previous: DeclarationSnapshot, bytes: Buffer,
       fs.fchmodSync(fd, Number(info.mode & 0o7777n));
       fs.fsyncSync(fd);
     } finally { fs.closeSync(fd); }
-    const swap = spawnSync(python, ['-I', '-S', '-c', EXCHANGE, staged, file, ...fields(info).map(String)],
-      { env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' }, input: sha256(previous.bytes), stdio: ['pipe', 'ignore', 'ignore'] });
-    if (swap.status === 2) throw changed();
-    if (swap.status !== 0) {
-      // Unknown child outcome: do not remove a possibly displaced declaration.
-      retain = swap.status !== 1;
-      throw new KitchenError('E_DECL', retain ? 'declaration replacement could not be confirmed; inspect ' + scratch
-        : 'the atomic declaration replacement is unavailable (requires Linux renameat2 exchange)');
+    const candidate = fs.lstatSync(staged, {bigint: true});
+    assertDeclaration(previous);
+    retain = true;
+    const swap = atomicRename(bun, staged, file, 'exchange');
+    if (swap !== 'renamed') {
+      retain = swap === 'unknown';
+      if (swap === 'missing') throw changed();
+      throw new KitchenError('E_DECL', retain ? 'declaration replacement could not be confirmed, inspect ' + scratch
+        : 'atomic declaration replacement requires Bun and Linux renameat2 exchange');
+    }
+    if (!displacedMatches(staged, previous)) {
+      const current = fs.lstatSync(file, {bigint: true, throwIfNoEntry: false});
+      if (current?.dev === candidate.dev && current.ino === candidate.ino && atomicRename(bun, staged, file, 'exchange') === 'renamed') {
+        retain = false;
+        throw changed();
+      }
+      throw new KitchenError('E_DECL', 'declaration changed during exchange, inspect ' + scratch);
     }
     const published = snapshotDeclaration(file);
-    if (!published.bytes.equals(bytes)) throw changed();
+    if (published.info.dev !== candidate.dev || published.info.ino !== candidate.ino || !published.bytes.equals(bytes))
+      throw new KitchenError('E_DECL', 'declaration changed after exchange, inspect ' + scratch);
+    retain = false;
     return published;
   } finally {
     if (!retain) {

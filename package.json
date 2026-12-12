@@ -11,7 +11,7 @@
     "./contract": {"types": "./dist/contract.d.ts", "default": "./dist/contract.js"}
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.json && tsc -p tsconfig.plugins.json && mv dist/plugins/bundle-memory.js dist/plugins/bundle-memory.mjs && node --experimental-vm-modules --disable-warning=ExperimentalWarning scripts/bundle-esm.mjs",
+    "build": "rm -rf dist && tsc -p tsconfig.json && tsc -p tsconfig.plugins.json && mv dist/plugins/bundle-memory.js dist/plugins/bundle-memory.mjs && node --experimental-vm-modules --disable-warning=ExperimentalWarning scripts/bundle-esm.mjs && node --experimental-vm-modules --disable-warning=ExperimentalWarning scripts/bundle-esm.mjs dist kitchen-store.js dist/kitchen-store.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.plugins.json --noEmit",
     "pretest": "npm run build",
     "test": "node --test test/unit/*.test.js test/kitchen/claims.test.js",

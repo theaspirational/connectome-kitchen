@@ -1,3 +1,4 @@
+import { atomicRename } from './atomic.js';
 /** Generic kitchen-owned state and filesystem helpers. */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -62,26 +63,13 @@ function mkdirOwned(directory: string, made: string[] = []): string[] {
   return made;
 }
 
-/**
- * rename(2) with RENAME_NOREPLACE (renameat2, Linux 3.15; ext4, xfs, btrfs, tmpfs): the kernel refuses when anything is
- * at `to`, an empty directory or a dangling link included. Node has no binding, so a few lines of python3 make the one
- * call through ctypes; nothing else runs. No fallback to plain rename: where the call is not supported, publication
- * refuses.
- */
-const RENAME_NOREPLACE = [
-  'import ctypes, os, sys',
-  'libc = ctypes.CDLL(None, use_errno=True)',
-  'src, dst = os.fsencode(sys.argv[1]), os.fsencode(sys.argv[2])',
-  'call = getattr(libc, "renameat2", None)',
-  'result = call(-100, src, -100, dst, 1) if call is not None else libc.syscall(316, -100, src, -100, dst, 1)',
-  'if result != 0: sys.exit(min(ctypes.get_errno() or 125, 125))',
-  'print("renamed")',
-].join('\n');
-export function renameNoReplace(python: string, from: string, to: string): 'renamed' | 'exists' {
-  const done = spawnSync(python, ['-I', '-S', '-c', RENAME_NOREPLACE, from, to], { env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30000 });
-  if (done.status === 0 && done.stdout.trim() === 'renamed') return 'renamed';
-  if (done.status === 17 || done.status === 39) return 'exists';
-  throw new KitchenError('E_HOST_PREREQ', 'a no-replace rename (renameat2 RENAME_NOREPLACE through tools.python3) is not available here; nothing was published');
+// Even an empty directory or a dangling link must win the race at the destination.
+export function renameNoReplace(bun: string, from: string, to: string): 'renamed' | 'exists' {
+  const result = atomicRename(bun, from, to, 'publish');
+  if (result === 'renamed' || result === 'exists') return result;
+  throw new KitchenError('E_HOST_PREREQ', result === 'unknown'
+    ? 'atomic publication could not be confirmed, inspect the destination before retrying'
+    : 'atomic publication requires Bun with bun:ffi and Linux renameat2 RENAME_NOREPLACE');
 }
 
 /**
@@ -696,7 +684,7 @@ export function prepareState(
         notes.note('state.' + t.key + ' ' + t.path);
       };
       try {
-        if (renameNoReplace(decl.tools.python3, s.root, t.path) === 'exists')
+        if (renameNoReplace(decl.tools.bun, s.root, t.path) === 'exists')
           throw new KitchenError('E_STATE_EXISTS', 'state.' + t.key + ': something arrived at the target; not replaced');
         published();
       } catch (error) {

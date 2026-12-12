@@ -52,7 +52,7 @@ function pinView(decl: Declaration, template: VerifiedTemplate) {
   return {
     host, runtime: { node, bun, cook }, host_packages: packages,
     connectors: Object.fromEntries(Object.entries(decl.externals ?? {}).map(([name, v]) =>
-      [name, { source: 'external', command: v.command, ...(v.script === undefined ? {} : { script: v.script }), commit: v.commit, sha256: v.sha256 }])),
+      [name, { source: 'external', command: v.command, ...(v.script === undefined ? {} : { script: v.script }), commit: v.commit, sha256: v.sha256, ...(v.package && { package: v.package }) }])),
     plugin: plugin ? { input: plugin.input, sha256: plugin.sha256, capabilities: plugin.capabilities, readback: plugin.readback ?? [], ...(plugin.url ? { url: plugin.url } : {}) } : null,
     ...(decl.agent_clis && { agent_clis: decl.agent_clis }),
     profile: profileOf(decl),
@@ -396,7 +396,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
         done({ status: 0, core: { changed: false } });
         return original;
       }
-      const published = replaceDeclaration(original, bytes, layer.tools.python3);
+      const published = replaceDeclaration(original, bytes, layer.tools.bun);
       edited = published;
       location = 'target';
       changes.push(alreadyDeployed ? 'declaration realigned to the deployed release' : 'declaration pinned to target');
@@ -500,8 +500,8 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
       if (occupied(file)) {
         if (readKitchenSecrets(file, uid, names, caller.scrubber, multiline, rules).values === 'invalid')
           throw new KitchenError('E_SECRETS', 'the target binding credential file is not a usable private file; relocate it before retrying');
-        replaceDeclaration(snapshotDeclaration(file), Buffer.from(creds.content), layer.tools.python3);
-      } else if (!publishNewFile(file, creds.content, '.kitchen-secrets-')) {
+        replaceDeclaration(snapshotDeclaration(file), Buffer.from(creds.content), layer.tools.bun);
+      } else if (!publishNewFile(file, creds.content, '.kitchen-secrets-', layer.tools.bun)) {
         throw new KitchenError('E_SECRETS', 'a target credential file appeared; retry');
       }
       changes.push('fresh credential source for binding ' + targetBinding);
@@ -581,7 +581,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     if (edited && (activation.state === 'not_started' || activation.state === 'rolled_back')) {
       try {
         enter('restore');
-        replaceDeclaration(edited, original.bytes, layer.tools.python3);
+        replaceDeclaration(edited, original.bytes, layer.tools.bun);
         location = 'original';
         changes.push('original declaration restored');
         syncDeclarationDirectory(original.file);

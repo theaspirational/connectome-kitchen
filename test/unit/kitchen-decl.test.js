@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseDeclaration, DeclSyntaxError } from '../../dist/kitchen/yaml.js';
+import { defaultBun } from '../../dist/kitchen/atomic.js';
 import { readOpsDeclaration, DeclError } from '../../dist/kitchen/decl.js';
 
 const validateDeclaration = data => readOpsDeclaration(JSON.stringify(data));
@@ -77,7 +78,7 @@ test('the YAML subset and JSON read the same declaration, and it validates with 
   const decl = validateDeclaration(fromYaml);
   assert.equal(decl.agent.provider, 'mock');
   assert.equal(decl.build.network, 'public');
-  assert.deepEqual(decl.tools, { systemctl: '/usr/bin/systemctl', loginctl: '/usr/bin/loginctl', git: '/usr/bin/git', sudo: '/usr/bin/sudo', python3: '/usr/bin/python3', env: '/usr/bin/env' });
+  assert.deepEqual(decl.tools, { systemctl: '/usr/bin/systemctl', loginctl: '/usr/bin/loginctl', git: '/usr/bin/git', sudo: '/usr/bin/sudo', bun: defaultBun(), env: '/usr/bin/env' });
   // The identity is declared, never defaulted.
   assert.deepEqual(decl.git, { name: 'Example Agent', email: '12345678+example-agent@users.noreply.github.com' });
   assert.equal(decl.pins.packages.chronicle.commit, undefined);

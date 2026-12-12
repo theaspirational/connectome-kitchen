@@ -453,7 +453,7 @@ keys are accepted. The resolved form after merging an instance and template must
 | `agent_clis?` | An optional `codex` policy for a local Codex subscription; see [Agent CLIs](#agent-clis-and-codex-login). A standalone declaration uses exact pins. |
 | `agent` | `{provider, model, recipe, secrets?, bindings?, params?, binding?, auth?, legacy_storage?}`; resolved `auth: api-key` records the explicit Codex-template alternative; provider/model are words, recipe is `{input, sha256, url?}`, secrets is a list of distinct logical names, bindings is a list of `{at, value}` |
 | `state?` | `{<key>: {kind: git, seed, frozen?}}` or `{<key>: {kind: empty, frozen?}}`, mixed kinds allowed. Seed is `{input, sha256, commit, url?}`. A resource lives at `<paths.state>/<key>` |
-| `externals?` | `{<server>: {command, script?, sha256, commit, data?}}`; absolute command/script paths, digest of the script (or command if no script). `data` names a declared state resource and is required without `script`. |
+| `externals?` | `{<server>: {command, script?, sha256, commit, data?, package?}}`; absolute command/script paths, digest of the script (or command if no script). `data` names a declared state resource and is required without `script`. |
 | `connector_secrets?` | `{<server>: {files: [{secret, env}, ...]}}` for a declared external, or `{<server>: {token}}` for a websocket server of the recipe; names only. See [Connector secrets](#connector-secrets) |
 | `plugin?` | `{input, sha256, url?, config?, capabilities, readback?, milestone?}`; see [Pinned plugins](#pinned-plugins) |
 
@@ -602,6 +602,102 @@ Checks are `host.external.<name>`, `external.<name>.launcher` for the digest, an
 `commit_verified: false` and the corresponding wording:
 **launcher verified, external server commit expected but not verified**.
 
+### Atomic publication
+
+Kitchen uses Bun for the two Linux `renameat2` flags that Node 24 cannot pass.
+A publish uses `RENAME_NOREPLACE`. A declaration edit uses `RENAME_EXCHANGE`,
+checks the displaced inode, metadata and contents and swaps back on a conflict.
+If the exchange cannot be confirmed, inspect the retained scratch directory.
+There is no overwrite fallback.
+
+For the initial installation, install Bun at `/usr/local/bin/bun` or beside the Node
+executable of the user installation. An agent declaration can select another absolute
+path with `tools.bun`. Older `tools.python3` paths are accepted but unused. The host
+Bun must be available before fetching the template's pinned Cook runtime. The optional
+OKFy initializer still uses its own pinned CPython and checks its import state in that process.
+
+### Shared external packages
+
+Use an optional `externals.<name>.package` to share a public runtime between agents on one Linux machine.
+One content digest selects one root-owned directory, even when the agents have different Linux UIDs.
+Every account can read the entire directory. Keep state, seeds, home directories, login files and keys
+outside it. Keep the existing private state argument and connector secret bindings for each agent.
+Agents under one UID can read one another's files subject to that UID's permissions.
+
+**Template authors** build a relocatable directory of public files. Include libraries and a launcher that
+finds them relative to itself. For example, a Python launcher can use an absolute system interpreter
+with isolated mode and add its sibling library directory to the import path. System interpreters and
+system libraries outside the package remain separate host prerequisites. Review all files before packing.
+
+```sh
+node dist/kitchen-store.mjs pack ./runtime ./runtime.gz
+sha256sum ./runtime/bin/server
+```
+
+Use the printed `input`, `sha256` and `tree_sha256` in the package record. Use the second command's
+digest on the launcher. Keep the recipe's command bound to `externals.memory.command` and its data
+argument bound to `state.pack`. This example assumes a declared state resource named `pack`.
+
+```yaml
+externals:
+  memory:
+    command: /opt/connectome/store/sha256/<tree_sha256>/bin/server
+    sha256: <launcher sha256>
+    commit: <source commit>
+    data: pack
+    package:
+      input: runtime.gz
+      url: https://downloads.example.org/runtime.gz
+      sha256: <archive sha256>
+      tree_sha256: <tree_sha256>
+```
+
+With an interpreter and a script, place the non-executable `script` under the tree and pin its bytes.
+The existing command and script rules apply. Two servers may share a package with the same pair of
+digests. Use HTTPS for large archives to skip transferring them on subsequent installations. Without
+`url`, the archive is a template Git blob or a staged input under the usual fetch rules. Fetching the
+template repository itself can still transfer Git objects.
+
+**Administrators** install the reviewed helper once from a trusted checkout. It requires Linux with
+glibc and `renameat2`. The launcher expects trusted Node 24 and Bun executables at
+`/usr/local/bin/node` and `/usr/local/bin/bun`. Keep both binaries, the launcher, the bundle
+and all their ancestors under root control. Build as a normal user before installation.
+
+```sh
+npm run build
+sudo install -D -o root -g root -m 0644 dist/kitchen-store.mjs /usr/local/libexec/kitchen-store.mjs
+sudo install -D -o root -g root -m 0755 scripts/kitchen-store /usr/local/sbin/kitchen-store
+```
+
+**Operators** run Kitchen as the agent account. On a miss, `kitchen fetch --human` stages the verified
+archives in the account's private inputs and prints one `admin_command` covering all missing trees.
+`kitchen install` pauses at `packages` with `E_HOST_PREREQ` and prints that command and a resume command.
+Even `--yes` leaves package installation to the administrator. Check the pins against the approved release
+before running the command. The left side reads the archives as the agent. If the agent has no sudo
+rights, an administrator can run the left side with `sudo -u <agent>` and the right side as root.
+Afterwards resume with the printed `kitchen install --decl ...` command, or continue with `plan` and
+`prepare` for the individual operations.
+
+The helper accepts only a byte stream and ordered `SIZE,ARCHIVE_SHA256,TREE_SHA256` arguments.
+It checks each archive before decoding, recomputes the [runtime manifest](#state-init-a-fresh-bundle_uid-from-okfy)
+from the staged files, then publishes each tree atomically without replacing anything. No package code
+runs during installation. A successful prefix survives a failed batch. Rerun fetch to get the remaining
+command. Different versions coexist. Removing an agent leaves the shared trees in place for other agents
+and rollback. The original account retains its private fetch cache.
+
+On a hit Kitchen verifies the installed tree directly and skips staging its archive. Fetch reports
+`shared_packages` with `verified` or `needs_install`. Plan, prepare, verify and the local launch check
+validate the whole tree in addition to the launcher. Receipts report `tree_verified` separately from
+`launcher_verified`. A changed tree fails verification and requires administrator attention.
+The source commit remains an assertion by the template author.
+
+The gzip stream starts with `connectome.kitchen-package/v1\n`. Each entry has one UTF-8 JSON line
+`[relativePath,mode,size]` followed by exactly `size` raw bytes for a file. Directories have size -1
+and precede their children. Packing normalizes directory and executable modes to 0755 and other files
+to 0644. The format supports regular files and directories only. Links, special files, traversal,
+startup hooks, duplicates and unknown modes are refused. Limits are 1 GiB compressed, 4 GiB of files,
+250,000 entries including the root and 32 MiB of path names. Keep the output outside the source.
+
 ## Read-only input store
 
 Populate `<inputs.dir>/objects/<sha256>/<basename of input>` out of band. Files must be regular, owned by the
@@ -685,7 +781,7 @@ existing target.
    removes the scratches and publishes no resource.
 3. Kitchen compares each inventory immediately after the check returns and again before writing the marker.
    The marker is written exclusively; then the payload is published using kernel `RENAME_NOREPLACE` via
-   `tools.python3` (no replace fallback). The target's inventory, including its device/inode, must still match
+   `tools.bun` and `bun:ffi`. The target's inventory, including its device/inode, must still match
    the initial inventory. Changing bytes **or mode** fails the check. A change detected after rename is reported
    as a publication with a red `state.<key>.content`. Do not race prepare: these checks detect, not prevent,
    interference by another process of the same account.
@@ -2277,11 +2373,12 @@ that resets the blocking local check still prevents activation.
   can reach package registries. Pinning and fetching Kitchen's inputs do not provide Cook's whole
   package closure, and `build.network: none` only enforces isolation. Offline CLI installation
   and store-only checks are separate from building the Host.
-- **The external OKFy check pins launcher bytes only.** Kitchen verifies the declared launcher
-  digest and checks the installed paths; it neither fetches nor verifies the OKFy runtime
-  or its source commit. The only whole-runtime OKFy pin is `state.<key>.init.okfy`
-  ([State init](#state-init-a-fresh-bundle_uid-from-okfy)), and it applies only to that one call at the first prepare.
-  Kitchen does not fetch that runtime either. Its pin does not cover the shared libraries the
+- **External runtime coverage depends on the template.** Legacy external records pin launcher bytes.
+  [Shared external packages](#shared-external-packages) also pin all files under the package root.
+  Kitchen leaves the source commit unverified. The separate `state.<key>.init.okfy` pin
+  ([State init](#state-init-a-fresh-bundle_uid-from-okfy)) applies to the first prepare. It may point
+  into the same installed runtime when the layout and interpreter meet its requirements.
+  Its pin does not cover the shared libraries the
   system's dynamic loader supplies (libc and the like), the host's Git, or other host files; it is not hermetic
   ([what the pin does not cover](#state-init-a-fresh-bundle_uid-from-okfy)). It supports exactly one interpreter binary,
   Astral CPython 3.12.16 build `20261211` (Linux x86_64), identified by the sha256 of its `bin/python3.12` before it

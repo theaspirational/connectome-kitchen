@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { OKFY, privateScratch, world, kitchen, repinRecipe, sha256File } from '../kitchen/world.mjs';
 
 const SCRATCH = privateScratch('review1');
@@ -40,10 +40,10 @@ function started(label, options) {
 
 test('P1-1: the pack is published with a kernel no-replace rename: a directory that arrives at the path in between is not replaced', () => {
   const w = make('publish-race');
-  // A python3 that first puts an empty directory at the pack path, then makes the call: the reviewer's interleaving.
-  const racer = path.join(w.tools, 'python3-racer');
-  fs.writeFileSync(racer, '#!/bin/sh\nmkdir "' + w.paths.pack + '"\nexec /usr/bin/python3 "$@"\n', { mode: 0o755 });
-  redeclare(w, text => text.replace('  git: /usr/bin/git', '  git: /usr/bin/git\n  python3: ' + racer));
+  // A Bun wrapper that first puts an empty directory at the pack path, then makes the call: the reviewer's interleaving.
+  const racer = path.join(w.tools, 'bun-racer');
+  fs.writeFileSync(racer, '#!/bin/sh\nmkdir "' + w.paths.pack + '"\nexec ' + JSON.stringify(execFileSync('which', ['bun'], { encoding: 'utf8' }).trim()) + ' "$@"\n', { mode: 0o755 });
+  redeclare(w, text => text.replace('  git: /usr/bin/git', '  git: /usr/bin/git\n  bun: ' + racer));
   const result = run(w, 'prepare');
   assert.equal(result.status, 1);
   assert.equal(result.receipt.core.error_code, 'E_STATE_EXISTS');

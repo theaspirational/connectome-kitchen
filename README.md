@@ -10,9 +10,14 @@ Running a self-hosted Connectome agent means coordinating pinned runtimes, packa
 - **Refuses before writing when inputs do not match.** Every fetched or staged input is verified against its declared SHA-256 digest before anything reads it. Unknown keys, version ranges, unsafe directory permissions, and credential-shaped strings in declarations or recipes are refused before files are created.
 - **Never overwrites existing agent state.** When a template includes initial memory or state, `prepare` creates a fresh copy in a scratch directory, runs the template's checks, and publishes it atomically without replacement (`RENAME_NOREPLACE`). If anything already exists at the target state path outside kitchen's own marker, `prepare` refuses rather than overwriting or silently adopting it.
 - **Verified before every start.** `verify` checks inputs, host prerequisites, the prepared build, agent state, secrets file permissions, and service configuration read-only before the first start. `start` installs a blocking `ExecStartPre=` systemd drop-in (`kitchen verify --local`) and confirms systemd has loaded it before allowing the unit to start, so restarts and reboots run the same local checks.
-- **Private secrets, machine-readable receipts, zero runtime dependencies.** Secrets live in a `0600` file (or are passed on a file descriptor) and never appear in declarations, command arguments, Git config, or receipts. Every command prints one structured JSON receipt line to `stdout` (with optional `--human` output on `stderr`), keeps numbered `0600` receipts for mutating operations (`kitchen new` writes only the declaration), and runs on Node builtins alone.
+- **Private secrets, machine-readable receipts, no npm runtime dependencies.** Secrets live in a `0600` file (or are passed on a file descriptor) and never appear in declarations, command arguments, Git config, or receipts. Every command prints one structured JSON receipt line to `stdout` (with optional `--human` output on `stderr`), keeps numbered `0600` receipts for mutating operations (`kitchen new` writes only the declaration), and uses Bun for atomic filesystem operations.
 
 ## Quick start
+
+The CLI uses Node 24 and a host installation of Bun with `bun:ffi` on Linux with glibc.
+Install Bun at `/usr/local/bin/bun` or beside the user installation of Node before the first
+fetch. See [atomic publication](docs/kitchen-cli.md#atomic-publication).
+
 
 ### 1. Create an agent from a template
 
@@ -136,6 +141,12 @@ Downstream users point `kitchen new <name> --from <your-template-repo>` at your 
 
 For the full standalone declaration schema, recipe rules, exit codes, and error codes—including writing a complete declaration by hand without a template—see [docs/kitchen-cli.md](docs/kitchen-cli.md).
 
+### Sharing external runtimes across Linux accounts
+
+A template can pin an external package once for the whole machine. Kitchen checks its full tree
+under `/opt/connectome/store/sha256/` and prints one administrator command for missing packages.
+Each agent keeps its own state and credentials. See [Shared external packages](docs/kitchen-cli.md#shared-external-packages).
+
 ## How it works
 
 1. **Strict declaration and input verification.** `kitchen` parses JSON or a strict block-YAML subset (no anchors, tags, duplicate keys, or ambiguous scalars), resolves any pinned `extends` template, enforces a closed schema, refuses to run as root, and hashes every declared input in `inputs.dir` against its SHA-256 before reading it.
@@ -144,7 +155,7 @@ For the full standalone declaration schema, recipe rules, exit codes, and error 
 
 ## Development
 
-Requires Linux x64 and **Node `24.14.0`** (the exact runtime version verified by the declaration check and archive reader; `engines.node` in `package.json` is `>=24`). Development dependencies (TypeScript and Node typings) are compile-time only; compiled output in `dist/` uses Node builtins only.
+Requires Linux x64 and **Node `24.14.0`** (the exact runtime version verified by the declaration check and archive reader; `engines.node` in `package.json` is `>=24`). Development dependencies (TypeScript and Node typings) are compile-time only; atomic publication also requires Bun (tested on 1.4.4).
 
 ```sh
 npm run typecheck          # Type-check strict TypeScript sources

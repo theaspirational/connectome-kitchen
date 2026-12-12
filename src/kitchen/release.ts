@@ -34,7 +34,8 @@ export function profileOf(decl: Declaration) {
   const { node, bun, host, cook, packages } = decl.pins;
   const semantic = { pins: { node, bun: stackPin(bun), host: stackPin(host), cook: stackPin(cook),
     packages: Object.values(packages).map(stackPin).sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1) },
-    externals: Object.fromEntries(Object.entries(decl.externals ?? {}).map(([name, { data: _data, ...pin }]) => [name, pin])) };
+    externals: Object.fromEntries(Object.entries(decl.externals ?? {}).map(([name, { data: _data, package: pkg, ...pin }]) =>
+      [name, { ...pin, ...(pkg && { package: stackPin(pkg) }) }])) };
   return { id: decl.profile?.id ?? null, version: decl.profile?.version ?? null, sha256: sha256(canonicalJson(semantic)) };
 }
 
@@ -98,13 +99,13 @@ function existingFile(file: string, bytes: Buffer, uid: number, limit: number, c
   throw conflict();
 }
 
-function publishFile(python: string, file: string, bytes: Buffer, uid: number, limit: number, conflict: () => KitchenError, note: () => void): void {
+function publishFile(bun: string, file: string, bytes: Buffer, uid: number, limit: number, conflict: () => KitchenError, note: () => void): void {
   if (existingFile(file, bytes, uid, limit, conflict)) return;
   const scratch = fs.mkdtempSync(path.join(path.dirname(file), '.publish-'));
   const staged = path.join(scratch, 'file');
   try {
     fs.writeFileSync(staged, bytes, { flag: 'wx', mode: 0o400 });
-    if (renameNoReplace(python, staged, file) === 'exists') {
+    if (renameNoReplace(bun, staged, file) === 'exists') {
       if (!existingFile(file, bytes, uid, limit, conflict)) throw conflict();
     } else note();
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
@@ -118,10 +119,10 @@ export function existingRecipe(keep: string, recipe: Buffer, digest: string, uid
   return existingFile(file, recipe, uid, RECIPE_LIMIT, recipeConflict);
 }
 
-export function publishRecipe(python: string, keep: string, recipe: Buffer, digest: string, uid: number, note: (change: string) => void): void {
+export function publishRecipe(bun: string, keep: string, recipe: Buffer, digest: string, uid: number, note: (change: string) => void): void {
   const file = recipePath(keep, digest);
   createsDir(path.dirname(file), uid);
-  publishFile(python, file, recipe, uid, RECIPE_LIMIT, recipeConflict, () => note('effective recipe ' + file));
+  publishFile(bun, file, recipe, uid, RECIPE_LIMIT, recipeConflict, () => note('effective recipe ' + file));
 }
 
 const bindingOf = (id: string, policy: ReleasePolicy, cook: readonly string[]) =>
@@ -156,7 +157,7 @@ export function publishRelease(keep: string, id: string, policy: ReleasePolicy, 
   const scratch = fs.mkdtempSync(path.join(parent, '.release-'));
   try {
     for (const [leaf, bytes] of Object.entries(files)) fs.writeFileSync(path.join(scratch, leaf), bytes, { flag: 'wx', mode: 0o400 });
-    if (renameNoReplace(policy.policy.declaration.tools.python3, scratch, target) === 'exists') {
+    if (renameNoReplace(policy.policy.declaration.tools.bun, scratch, target) === 'exists') {
       if (!existingRelease(keep, id, policy, cook, plugin, uid)) throw new KitchenError('E_STATE_EXISTS', 'a release record appeared during prepare; retry');
     } else note('release record ' + target);
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
@@ -171,7 +172,7 @@ export function locatorMatches(keep: string, decl: Pick<Declaration, 'name' | 'p
 }
 export function publishLocator(keep: string, decl: Declaration, uid: number, note: (change: string) => void): void {
   const file = locatorPath(keep);
-  publishFile(decl.tools.python3, file, locatorBytes(decl, uid), uid, LOCATOR_LIMIT,
+  publishFile(decl.tools.bun, file, locatorBytes(decl, uid), uid, LOCATOR_LIMIT,
     () => new KitchenError('E_UNIT_CONFLICT', 'the unit locator holds other bytes or is not private; it is not replaced'),
     () => note('unit locator ' + file));
 }

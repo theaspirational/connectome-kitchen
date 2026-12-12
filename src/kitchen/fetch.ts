@@ -17,6 +17,7 @@ import type { Caller, Outcome } from './ops.js';
 import { sha256 } from './recipe.js';
 import { profileOf, RECIPE_LIMIT } from './release.js';
 import { renameNoReplace, requireAncestors } from './state.js';
+import { installed, sharedPackages, sharedReceipt } from './shared-store.js';
 import { openTemplateGit } from './template-git.js';
 import type { Blob, TemplateGitSeams } from './template-git.js';
 
@@ -313,6 +314,11 @@ export async function fetchInputs(caller: Caller, facts: FetchFacts, reserveRece
     // F3: deduplicate storage targets, but retain the strictest role and every missing name.
     const items = new Map<string, Item>(), missing: string[] = [];
     const inputs = pinnedInputs(decl).filter(pin => !preview?.transitionOnly || pin.key === 'plugin' || pin.key === 'agent.recipe');
+    const packages = preview ? [] : sharedPackages(decl);
+    const missingPackages = packages.filter(pkg => !installed(pkg.tree_sha256));
+    // Keep template observations stable across installation, even on a hit that needs no archive bytes.
+    if (git) for (const pkg of packages) if (!pkg.url) blobs.set(pkg.input, git.entry(pkg.input, INPUT_LIMIT));
+    inputs.push(...missingPackages);
     const pins = [...(reference ? [{ key: 'extends', input: 'template.yaml', sha256: reference.sha256 }] : []), ...inputs] as Pin[];
     for (const pin of pins) {
       let source: Source | undefined;
@@ -425,7 +431,7 @@ export async function fetchInputs(caller: Caller, facts: FetchFacts, reserveRece
           const target = inputPath(asStore(working), item.pin), label = 'object ' + inputPath(decl, item.pin);
           if (fresh && !maybeStat(path.dirname(target))) own.mkdir(path.dirname(target));
           else privateMkdir(path.dirname(target), uid);
-          if (renameNoReplace(decl.tools.python3, temporary, target) === 'exists') {
+          if (renameNoReplace(decl.tools.bun, temporary, target) === 'exists') {
             if (!checkObject(working, item, uid, true)) throw digestError(item, 'disappeared during publication');
           } else {
             own.moved(temporary, fresh ? target : undefined);
@@ -455,7 +461,7 @@ export async function fetchInputs(caller: Caller, facts: FetchFacts, reserveRece
           own.checkTree(working, uid);
           syncDirectory(tmpPath);
           syncDirectory(working);
-          if (renameNoReplace(decl.tools.python3, working, store) === 'exists') {
+          if (renameNoReplace(decl.tools.bun, working, store) === 'exists') {
             current = stat(store);
             continue;
           }
@@ -473,7 +479,7 @@ export async function fetchInputs(caller: Caller, facts: FetchFacts, reserveRece
             const file = reserveReceipt();
             facts.receiptPath = file;
             const number = Number(path.basename(file).split('-')[0]);
-            const saved = publishObservation(keep, observation, number, uid, decl.tools.python3, record => changes.push('observation ' + record));
+            const saved = publishObservation(keep, observation, number, uid, decl.tools.bun, record => changes.push('observation ' + record));
             facts.template = { ...templateView(reference), commit_observed: 'fetch receipt ' + saved.receipt, ...(saved.reobserved ? { reobserved: true } : {}) };
           }
         }
@@ -483,7 +489,8 @@ export async function fetchInputs(caller: Caller, facts: FetchFacts, reserveRece
         if (!have?.equals(indexBytes)) throw storeError('SHA256SUMS changed before confirmation');
         for (const item of items.values()) if (!lines.has(line(item)) || !checkObject(store, item, uid, false)) throw digestError(item);
         if (!preview) ensureKeep({ ...caller, decl, changes: [] });
-        return { core: { changed: changes.length > 0, changes: [...changes], ok: true, profile: profileOf(decl), ...gitUsage(decl) }, status: 0 };
+        return { core: { changed: changes.length > 0, changes: [...changes], ok: true, profile: profileOf(decl),
+          ...sharedReceipt(decl, packages, missingPackages), ...gitUsage(decl) }, status: 0 };
       } finally {
         try {
           if (!own.empty) {

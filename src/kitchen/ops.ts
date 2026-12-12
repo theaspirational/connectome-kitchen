@@ -22,6 +22,7 @@ import type { RetireOptions } from '../retire.js';
 import { run as engineRun } from '../deploy.js';
 import { cook_words, dispatch, type EngineOptions } from '../engine.js';
 import { isStopped, RELEASE_PROPERTIES, releaseLinkMatches, showsRelease, showUnit, showUnitProperties } from '../io/unit-state.js';
+import { installed, requireShared } from './shared-store.js';
 import { realHost } from '../io/host.js';
 import type { Host } from '../io/host.js';
 import { canonical, dict } from '../pylike/pydump.js';
@@ -471,9 +472,9 @@ function hostChecks(ctx: Context, withLinger: boolean): Check[] {
   } catch {
     checks.push({ name: 'host.env', ok: false, detail: 'tools.env must name a root-maintained executable' });
   }
-  const tools = [decl.tools.systemctl, decl.tools.loginctl, decl.tools.git, decl.tools.python3, FLOCK];
+  const tools = [decl.tools.systemctl, decl.tools.loginctl, decl.tools.git, decl.tools.bun, FLOCK];
   const missing = tools.filter(tool => !executable(tool));
-  checks.push({ name: 'host.tools', ok: missing.length === 0, detail: missing.length ? 'not executable: ' + missing.join(', ') : 'systemctl, git, python3 (no-replace rename), flock' });
+  checks.push({ name: 'host.tools', ok: missing.length === 0, detail: missing.length ? 'not executable: ' + missing.join(', ') : 'systemctl, git, Bun (no-replace rename), flock' });
   for (const server of Object.keys(decl.externals ?? {})) checks.push(externalInstalled(ctx, server));
   if (withLinger) checks.push(lingerCheck(decl));
   return checks;
@@ -1211,7 +1212,7 @@ function installLocalCheck(ctx: Context): void {
   try {
     fs.writeFileSync(temporary, body, { mode: 0o644, flag: 'wx' });
     fs.chmodSync(temporary, 0o644);
-    if (renameNoReplace(ctx.decl.tools.python3, temporary, file) === 'exists')
+    if (renameNoReplace(ctx.decl.tools.bun, temporary, file) === 'exists')
       throw new KitchenError('E_UNIT_CONFLICT', 'something appeared at the drop-in path of the local check while kitchen wrote it: it is not replaced');
   } finally { if (occupied(temporary)) fs.rmSync(temporary, { force: true }); }
   ctx.changes.push('local check ' + file);
@@ -1228,7 +1229,7 @@ function removeLocalCheck(ctx: Context): string | null {
   const state = dropinState(ctx).kind;
   if (state !== 'current' && state !== 'ours-other') return null;
   const aside = path.join(path.dirname(file), '.' + LOCAL_CHECK_DROPIN + '.removed-' + randomBytes(6).toString('hex'));
-  try { if (renameNoReplace(ctx.decl.tools.python3, file, aside) === 'exists') return null; }
+  try { if (renameNoReplace(ctx.decl.tools.bun, file, aside) === 'exists') return null; }
   catch { return occupied(file) ? 'the local check\'s drop-in could not be moved aside to be removed: it is left in place' : null; }
   let ours = false;
   try {
@@ -1236,7 +1237,7 @@ function removeLocalCheck(ctx: Context): string | null {
     ours = info.isFile() && info.uid === ctx.uid && (readLocalCheckRecord(ctx, file)?.sha256s.includes(sha256(fs.readFileSync(aside))) === true);
   } catch { ours = false; }
   if (!ours) {
-    if (renameNoReplace(ctx.decl.tools.python3, aside, file) === 'exists') return 'a file that is not kitchen\'s was at the local check\'s drop-in path; it is kept at ' + aside;
+    if (renameNoReplace(ctx.decl.tools.bun, aside, file) === 'exists') return 'a file that is not kitchen\'s was at the local check\'s drop-in path; it is kept at ' + aside;
     return null;
   }
   fs.rmSync(aside, { force: true });
@@ -1280,7 +1281,8 @@ function pluginCheckRequest(ctx: Context, recipe: RecipeFacts, phase:
     protocol: PROTOCOL, hook: 'check', config: decl.plugin?.config ?? {}, agent, git: decl.git ?? null,
     paths: { data_dir: data_dir!, state }, recipe: parseRecipe(recipe.bytes),
     unit_env: { HOME: decl.home, USER: decl.user, LOGNAME: decl.user, PATH: UNIT_PATH },
-    tools: { git: decl.tools.git }, externals: decl.externals ?? {},
+    tools: { git: decl.tools.git }, externals: Object.fromEntries(Object.entries(decl.externals ?? {})
+      .map(([name, { package: _pkg, ...pin }]) => [name, pin])),
     ...phase,
   };
 }
@@ -1303,6 +1305,7 @@ function checkPlugin(ctx: Context, bytes: Buffer | null, recipe: RecipeFacts | n
 export async function plan(ctx: Context, previewStore?: string): Promise<Outcome> {
   if (!ctx.bindingSwitch) preventDirectSwitch(ctx);
   const { decl } = ctx;
+  const verified = requireShared(decl);
   const preview = previewStore !== undefined && !checkInputs(decl, ctx.uid).every(row => row.ok);
   const inputDecl = preview ? { ...decl, inputs: { dir: previewStore } } : decl;
   const plugin = readPluginObject(inputDecl, ctx.uid, PLUGIN_LIMIT);
@@ -1327,7 +1330,7 @@ export async function plan(ctx: Context, previewStore?: string): Promise<Outcome
     ? { deferred: 'the secrets file is not there yet, and the engine plans only with one; prepare writes {} (0600, in a 0700 directory) and then asks the engine' }
     : plain(called.core) as Record<string, unknown>;
   const prepare = (engine['prepare'] ?? null) as Record<string, unknown> | null;
-  const checks = [...(secret ? [secret] : []), ...externalChecks(ctx, null), ...checkPlugin(ctx, plugin?.bytes ?? null, recipe, 'plan')];
+  const checks = [...(secret ? [secret] : []), ...externalChecks(ctx, null, verified), ...checkPlugin(ctx, plugin?.bytes ?? null, recipe, 'plan')];
   const core = { externals: externalsReceipt(ctx, checks), checks, changed: false, ...(preview ? { preview_inputs: true } : {}), request_id: named.request_id, build_dir: named.request_id === null ? null : path.join(decl.paths.root, 'builds', named.request_id),
     would_prepare: prepare ? prepare['changed'] === true || resources.some(resource => resource.would === 'create') : true, secrets_file: secret ?? { values: 'invalid', detail: 'absent: prepare creates {}' },
     ...(Object.keys(clis).length ? { agent_clis: clis } : {}),
@@ -1376,7 +1379,7 @@ function layOutCook(ctx: Context, log: (line: Record<string, unknown>) => void =
     }
     if (!verifyCheckout(scratch + '/c')) throw new KitchenError('E_INPUT_DIGEST', 'the cook bundle does not give a clean checkout of pins.cook.commit with bin/cook');
     // No-replace, as the pack: what arrived at the path meanwhile is not replaced, and must itself be the pinned checkout.
-    if (renameNoReplace(decl.tools.python3, scratch + '/c', target) === 'exists' && !verifyCheckout(target))
+    if (renameNoReplace(decl.tools.bun, scratch + '/c', target) === 'exists' && !verifyCheckout(target))
       throw new KitchenError('E_INPUT_DIGEST', 'something that is not the pinned cook checkout appeared at its path; not replaced');
   } finally { temporary.release(); }
   if (recovery.recovered) ctx.changes.push('removed ' + recovery.recovered + ' temporary cook checkout(s) of an interrupted prepare');
@@ -1424,6 +1427,7 @@ function lockOmitsAny(file: string, uid: number, names: readonly string[]): bool
 export async function prepare(ctx: Context, updateLockHeld = false): Promise<Outcome> {
   const { decl } = ctx;
   if (!updateLockHeld) preventDirectSwitch(ctx);
+  requireShared(decl);
   const plugin = readPluginObject(decl, ctx.uid, PLUGIN_LIMIT);
   const inputs = requireInputs(decl, ctx.uid, plugin?.row);
   if (plugin?.bytes === null) throw new KitchenError('E_STATE_CHECK', 'template.plugin: digest',
@@ -1470,7 +1474,7 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
     const note = (change: string) => ctx.changes.push(change);
     await provisionAgentClis(decl, clis, ctx.keep, ctx.uid, note);
     publishRelease(ctx.keep, named.request_id!, ctx.release!, named.cook_identity!, bytes, ctx.uid, note);
-    publishRecipe(decl.tools.python3, ctx.keep, recipe.bytes, recipe.sha256, ctx.uid, note);
+    publishRecipe(decl.tools.bun, ctx.keep, recipe.bytes, recipe.sha256, ctx.uid, note);
     const cook = layOutCook(ctx, log);
     const secrets = ensureSecretsFile(ctx);
     if (secrets === 'created') ctx.changes.push('secrets file ' + decl.paths.secrets_file);
@@ -1563,12 +1567,25 @@ function launcherCheck(ctx: Pick<Context, 'decl'>, server: string): Check {
 }
 
 export function externalsReceipt(ctx: Pick<Context, 'decl'>, checks?: Check[]): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(ctx.decl.externals ?? {}).map(([server, { commit, command, script }]) => {
+  return Object.fromEntries(Object.entries(ctx.decl.externals ?? {}).map(([server, { commit, command, script, package: pkg }]) => {
     const launcher_verified = (checks === undefined ? launcherCheck(ctx, server) : checks.find(check => check.name === 'external.' + server + '.launcher'))?.ok ?? null;
     const provenance = launcher_verified === true ? 'launcher verified, external server commit expected but not verified'
       : (launcher_verified === false ? 'launcher NOT verified' : 'launcher not checked by this op') + ', external server commit not verified';
-    return [server, { commit, command, ...(script === undefined ? {} : { script }), launcher_verified, commit_verified: false, provenance }];
+    const tree = pkg?.tree_sha256;
+    const tree_verified = tree ? (checks === undefined ? packageCheck(tree) : checks.find(check => check.name === 'package.' + tree))?.ok ?? null : null;
+    return [server, { commit, command, ...(tree && { tree_sha256: tree, tree_verified }), ...(script === undefined ? {} : { script }), launcher_verified, commit_verified: false, provenance }];
   }));
+}
+
+function packageCheck(tree: string): Check {
+  const name = 'package.' + tree;
+  try {
+    const ok = installed(tree);
+    return { name, ok, detail: ok ? 'verified the entire shared package' : 'shared package missing, run kitchen fetch' };
+  } catch (error) {
+    if (!(error instanceof KitchenError)) throw error;
+    return { name, ok: false, detail: error.detail };
+  }
 }
 
 function requireLaunchers(ctx: Context): void {
@@ -1576,11 +1593,17 @@ function requireLaunchers(ctx: Context): void {
   if (bad) throw new KitchenError('E_RECIPE', bad.detail, { checks: [bad] });
 }
 
-function externalChecks(ctx: Context, recipe: RecipeFacts | null): Check[] {
+function externalChecks(ctx: Context, recipe: RecipeFacts | null, verified?: Set<string>): Check[] {
   const { decl } = ctx;
   const host = ctx.host ?? realHost;
   const checks: Check[] = [];
+  const checked = new Set<string>();
   for (const [server, pin] of Object.entries(decl.externals ?? {})) {
+    const tree = pin.package?.tree_sha256;
+    if (tree && !checked.has(tree)) {
+      checks.push(verified?.has(tree) ? { name: 'package.' + tree, ok: true, detail: 'verified the entire shared package' } : packageCheck(tree));
+      checked.add(tree);
+    }
     checks.push(launcherCheck(ctx, server));
     if (recipe === null) continue;
     const name = 'external.' + server + '.engine';

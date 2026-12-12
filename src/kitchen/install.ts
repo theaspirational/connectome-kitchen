@@ -35,7 +35,7 @@ export interface InstallArgs {
   secretsFd: number | null;
 }
 
-type Step = 'template' | 'confirm' | 'answers' | 'secrets' | 'declaration' | 'fetch' | 'plan' | 'prepare' | 'verify' | 'login' | 'start';
+type Step = 'template' | 'confirm' | 'answers' | 'secrets' | 'declaration' | 'fetch' | 'packages' | 'plan' | 'prepare' | 'verify' | 'login' | 'start';
 type CallerOptions = NonNullable<Parameters<typeof callerFromBytes>[1]>;
 interface InstallOptions {
   callerOptions: CallerOptions;
@@ -220,14 +220,14 @@ export async function collectSecrets(file: string, uid: number, names: readonly 
 
 // The scratch stays in the destination's directory. When this holds secrets,
 // that directory has already been checked for exact 0700 ownership/mode.
-export function publishNewFile(file: string, content: string, prefix: string): boolean {
+export function publishNewFile(file: string, content: string, prefix: string, bun = TOOL_DEFAULTS.bun): boolean {
   const scratch = fs.mkdtempSync(path.join(path.dirname(file), prefix));
   const staged = path.join(scratch, 'value');
   try {
     const fd = fs.openSync(staged, 'wx', 0o600);
     try { fs.writeFileSync(fd, content); fs.fsyncSync(fd); }
     finally { fs.closeSync(fd); }
-    return renameNoReplace(TOOL_DEFAULTS.python3, staged, file) === 'renamed';
+    return renameNoReplace(bun, staged, file) === 'renamed';
   } finally {
     try { fs.unlinkSync(staged); } catch { /* absent or private */ }
     try { fs.rmdirSync(scratch); } catch { /* keep any other entry */ }
@@ -271,6 +271,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       stopSpinner?.(false);
       ui.failure('kitchen install stopped at ' + step + ': see the receipt for the refusal.');
       if (typeof failure.core['msg'] === 'string') ui.note(failure.core['msg']);
+      if (typeof failure.core['admin_command'] === 'string') ui.note(failure.core['admin_command']);
     }
     if (resume) ui.note('Resume: ' + resume + (descriptor ? ' (supply the secrets descriptor again)' : ''));
     return { status: failure?.status ?? 0, core: { ...failure?.core, template, steps,
@@ -391,7 +392,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     step = 'declaration';
     if (!bytes.equals(snapshot.bytes)) {
       if (args.decl !== null) noteJsonRewrite(ui, snapshot.bytes);
-      snapshot = replaceDeclaration(snapshot, bytes, TOOL_DEFAULTS.python3);
+      snapshot = replaceDeclaration(snapshot, bytes, declaration.tools.bun);
       changes.push('declaration answers applied');
       syncDeclarationDirectory(snapshot.file);
     } else assertDeclaration(snapshot);
@@ -399,7 +400,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     if ('content' in secrets) {
       try {
         safeDirectory(path.dirname(secretPath), uid, true);
-        if (!publishNewFile(secretPath, secrets.content, '.kitchen-secrets-')) throw new Error();
+        if (!publishNewFile(secretPath, secrets.content, '.kitchen-secrets-', declaration.tools.bun)) throw new Error();
       } catch { throw new KitchenError('E_SECRETS', 'the private secrets file could not be published without replacing an entry'); }
       changes.push('private secrets file created');
       syncDeclarationDirectory(secretPath);
@@ -458,6 +459,11 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       stopSpinner(result.status === 0);
       stopSpinner = undefined;
       if (result.status !== 0) return report(result);
+      if (name === 'fetch' && typeof result.core['admin_command'] === 'string') {
+        step = 'packages';
+        throw new KitchenError('E_HOST_PREREQ', 'Review and install the missing shared packages, then resume.',
+          { admin_command: result.core['admin_command'] });
+      }
     }
     assertDeclaration(snapshot);
     ui.success('kitchen install: started');

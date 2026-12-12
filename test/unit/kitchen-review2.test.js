@@ -128,16 +128,16 @@ test('R2 P1-3: crash recovery removes only a temporary directory this root journ
   const backup = path.join(parent, '.pack.kitchen-new-manual-backup');
   fs.mkdirSync(backup, { mode: 0o700 });
   fs.writeFileSync(path.join(backup, 'keep.txt'), 'an operator\'s file\n');
-  // A prepare that dies just before publication: kill -9 of kitchen from the no-replace rename's python3.
-  const killer = path.join(w.tools, 'python3-killer');
+  // A prepare that dies just before publication: kill -9 of kitchen from the no-replace rename's Bun helper.
+  const killer = path.join(w.tools, 'bun-killer');
   fs.writeFileSync(killer, '#!/bin/sh\nkill -9 $PPID\nsleep 5\n', { mode: 0o755 });
-  redeclare(w, text => text.replace('  git: /usr/bin/git', '  git: /usr/bin/git\n  python3: ' + killer));
+  redeclare(w, text => text.replace('  git: /usr/bin/git', '  git: /usr/bin/git\n  bun: ' + killer));
   const crashed = run(w, ['prepare']);
   assert.notEqual(crashed.status, 0, 'the prepare died');
   assert.equal(fs.existsSync(w.paths.pack), false);
   const leftovers = fs.readdirSync(parent).filter(leaf => leaf !== '.pack.kitchen-new-manual-backup');
   assert.equal(leftovers.length, 1, 'the dead prepare left its temporary directory');
-  redeclare(w, text => text.replace('\n  python3: ' + killer, ''));
+  redeclare(w, text => text.replace('\n  bun: ' + killer, ''));
   const prepared = ok(run(w, ['prepare']), 'prepare after the crash');
   assert.equal(prepared.state.find(row => row.key === 'pack').recovery.recovered, 1, 'the journaled one is recovered');
   assert.equal(prepared.state.find(row => row.key === 'pack').recovery.uncertain, 1, 'the other is counted for the operator');

@@ -675,3 +675,46 @@ test('2g plan, prepare, verify, start and stopped readback never access a templa
   assert.ok(lines.filter(s => s.includes(' fetch ')).every(s => s.includes(object(w.inputs, t.template.state.pack.seed))), argv);
   assert.ok(lines.filter(s => s.includes(' clone ')).every(s => s.includes(object(w.inputs, t.template.pins.cook))), argv);
 });
+
+test('shared externals fetch one archive for two launchers, keep the command resumable and bind the tree', () => {
+  const w = fixture('shared-packages'), tree = sha256('example shared tree');
+  const root = '/opt/connectome/store/sha256/' + tree;
+  const pkg = { ...pin('servers.gz', 'a'.repeat(10_611_183)), tree_sha256: tree };
+  const example = localTiny(w, (template, files) => {
+    files[pkg.input] = 'a'.repeat(10_611_183);
+    const servers = {};
+    template.externals = {};
+    for (const name of ['alpha', 'beta']) {
+      const command = '/usr/bin/node', script = root + '/' + name + '.js';
+      template.externals[name] = { command, script, package: pkg, sha256: sha256(name), commit: oid };
+      servers[name] = { source: { external: true }, command, args: [script] };
+    }
+    files['recipe.json'] = JSON.stringify({ ...JSON.parse(goodRecipe), mcpServers: servers });
+    template.agent.recipe = pin('recipe.json', files['recipe.json']);
+  });
+  const result = read(run(w));
+  assert.deepEqual(result.shared_packages, [{ tree_sha256: tree, archive_sha256: pkg.sha256, status: 'needs_install' }]);
+  assert.equal(result.admin_command, '/usr/bin/cat -- ' + object(w.inputs, pkg) +
+    ' | /usr/bin/sudo /usr/local/sbin/kitchen-store install 10611183,' + pkg.sha256 + ',' + tree);
+  assert.equal(read(run(w)).admin_command, result.admin_command);
+  assert.equal(read(run(w, {}, {}, ['plan']), 'E_HOST_PREREQ').externals.alpha.tree_verified, false);
+  assert.equal(fs.statSync(object(w.inputs, pkg)).size, 10_611_183);
+  const attempted = run(w, {}, {}, ['install', '--yes']);
+  const stopped = read(attempted, 'E_HOST_PREREQ');
+  assert.equal(stopped.failed_step, 'packages');
+  assert.ok(attempted.stderr.includes(result.admin_command));
+  assert.equal(stopped.admin_command, result.admin_command);
+  assert.match(stopped.resume, /--decl/u);
+  assert.equal(stopped.steps.fetch.status, 0);
+  assert.equal(stopped.steps.prepare, undefined);
+  const { template, instance } = example;
+  delete instance.extends;
+  const resolved = { ...instance, ...template };
+  resolved.externals.alpha.script = '/usr/local/bin/wrong.js';
+  write(w.decl, resolved);
+  assert.match(read(run(w), 'E_DECL').msg, /packaged launcher/u);
+  resolved.externals.alpha.script = root + '/alpha.js';
+  resolved.externals.beta.package = { ...pkg, sha256: sha256('other') };
+  write(w.decl, resolved);
+  assert.match(read(run(w), 'E_DECL').msg, /conflicting package/u);
+});

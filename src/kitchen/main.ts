@@ -272,6 +272,7 @@ export async function main(argv: readonly string[], options: MainOptions = {}): 
     const checks = Array.isArray(core['checks']) ? core['checks'] as { name: string; ok: boolean; detail: string }[] : [];
     const lines = [`kitchen ${args.op}: exit ${outcome.status}${core['error_code'] ? ' ' + String(core['error_code']) + ': ' + String(core['msg']) : ''}`,
       ...checks.map(check => `  [${check.ok ? ' ok ' : 'FAIL'}] ${check.name}: ${check.detail}`)];
+    if (args.op === 'fetch' && typeof core['admin_command'] === 'string') lines.push('  Review the shared packages before installing.', core['admin_command']);
     if (args.op === 'new' && core['template'] && !core['error_code']) {
       const template = core['template'] as { commit: string; sha256: string };
       lines.push('  Template commit: ' + template.commit, '  template.yaml SHA-256: ' + template.sha256);
@@ -282,6 +283,8 @@ export async function main(argv: readonly string[], options: MainOptions = {}): 
       if (core['failed_step']) lines.push('  Failed step: ' + String(core['failed_step']));
       if (core['declaration']) lines.push('  Declaration: ' + String(core['declaration']));
       const steps = core['steps'] as Partial<Record<string, Outcome>> | undefined;
+      const admin = steps?.['fetch']?.core['admin_command'];
+      if (typeof admin === 'string') lines.push('  Review the shared packages before installing.', admin);
       if (steps?.['declaration']?.core['realigned']) lines.push('  declaration realigned to the deployed release');
       if (core['target_extends']) lines.push('  Target: ' + JSON.stringify(core['target_extends']));
       for (const detail of [...(Array.isArray(core['cli_diff']) ? core['cli_diff'] : []),

@@ -1,4 +1,5 @@
 /** Closed declaration layers for connectome.kitchen-agent/v1. */
+import { defaultBun } from './atomic.js';
 import { exactCliVersion } from '../agent-cli-record.js';
 import path from 'node:path';
 import { credential_shaped, external_name, repository } from '../lock.js';
@@ -16,6 +17,7 @@ export class DeclError extends Error {
   }
 }
 
+export const SHARED_STORE = '/opt/connectome/store/sha256';
 export interface InputPin { input: string; sha256: string; }
 const ACCOUNT = /^[a-z_][a-z0-9_-]{0,31}$/u;
 const COMMIT = /^[0-9a-f]{40}$/u;
@@ -595,7 +597,7 @@ function pathsOf(value: Json | undefined, home: string, name: string) {
 
 export const TOOL_DEFAULTS = {
   systemctl: '/usr/bin/systemctl', loginctl: '/usr/bin/loginctl', git: '/usr/bin/git', sudo: '/usr/bin/sudo',
-  python3: '/usr/bin/python3', env: '/usr/bin/env',
+  bun: defaultBun(), env: '/usr/bin/env',
 };
 function identity(value: Json, at: string) {
   const record = closed(value, at, ['name', 'email']);
@@ -610,7 +612,9 @@ function instanceFields(top: Obj) {
   const inputs = { dir: absolute(closed(top.inputs, 'inputs', ['dir']).dir, 'inputs.dir') };
   checkPathLayout(home, paths, inputs.dir);
   const tools = { ...TOOL_DEFAULTS };
-  const declared = closed(top.tools === undefined ? {} : top.tools, 'tools', [], [...Object.keys(tools), ...CLI_NAMES]);
+  const declared = closed(top.tools === undefined ? {} : top.tools, 'tools', [], [...Object.keys(tools), ...CLI_NAMES, 'python3']);
+  // Accept older declarations without using their interpreter for filesystem operations.
+  optional(declared.python3, 'tools.python3', absolute);
   const cliTools = cliTable(Object.fromEntries(CLI_NAMES.flatMap(name => declared[name] === undefined ? [] : [[name, declared[name]]])), 'tools', absolute);
   for (const key of Object.keys(tools) as (keyof typeof tools)[]) {
     tools[key] = optional(declared[key], join('tools', key), absolute) ?? tools[key];
@@ -646,12 +650,19 @@ function templateFields(top: Obj) {
   const state = optional(top.state, 'state', (value, at) => map(value, at, resource));
   const externals = optional(top.externals, 'externals', (value, at) => map(value, at, (entry, pointer, key) => {
     if (!external_name(key)) throw new DeclError(pointer, 'must be an external server name');
-    const record = closed(entry, pointer, ['command', 'sha256', 'commit'], ['script', 'data']);
+    const record = closed(entry, pointer, ['command', 'sha256', 'commit'], ['script', 'data', 'package']);
+    const command = absolute(record.command, join(pointer, 'command'));
+    const pkg = optional(record.package, join(pointer, 'package'), (value, at) => {
+      const pin = closed(value, at, [...PIN_FIELDS, 'tree_sha256'], ['url']);
+      return { ...pinnedInput(pin, at), tree_sha256: sha256(pin.tree_sha256, join(at, 'tree_sha256')) };
+    });
     const script = optional(record.script, join(pointer, 'script'), absolute);
     const data = optional(record.data, join(pointer, 'data'), stateKey);
     if (script === undefined && data === undefined) throw new DeclError(join(pointer, 'data'), 'a standalone launcher requires a state resource');
     if (data !== undefined && !Object.hasOwn(state ?? {}, data)) throw new DeclError(join(pointer, 'data'), 'must name a declared state resource');
-    return { command: absolute(record.command, join(pointer, 'command')), ...(script === undefined ? {} : { script }),
+    if (pkg && !(script ?? command).startsWith(SHARED_STORE + '/' + pkg.tree_sha256 + '/'))
+      throw new DeclError(pointer, 'the packaged launcher must be under ' + SHARED_STORE + '/<tree_sha256>/');
+    return { command, ...(pkg && { package: pkg }), ...(script === undefined ? {} : { script }),
       sha256: sha256(record.sha256, join(pointer, 'sha256')), commit: commit(record.commit, join(pointer, 'commit')),
       ...(data === undefined ? {} : { data }) };
   }));

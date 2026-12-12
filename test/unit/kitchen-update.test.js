@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -319,47 +320,29 @@ test('SHA-256 Git repositories use the same HEAD resolution and take exact 64-he
   assert.match(exact.steps.fetch.core.template.commit_observed, /^fetch receipt [0-9]+$/u);
 });
 
-test('declaration exchange swaps back when the displaced file changed after Python preflight', t => {
+test('declaration exchange swaps back when the displaced file changed after preflight', t => {
   const scratch = privateScratch('declaration-exchange');
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   const declaration = path.join(scratch, 'agent.yaml');
-  const python = path.join(scratch, 'python3'), log = path.join(scratch, 'exchanges');
-  fs.writeFileSync(declaration, 'original\n', { mode: 0o640 });
-  // Use the existing Python executable argument. Run the real script and
-  // renameat2 calls, inserting the edit only on entry to the first exchange.
-  fs.writeFileSync(python, `#!/usr/bin/python3 -I
-import ctypes, os, sys
-from pathlib import Path
-from types import SimpleNamespace
-
-wrapper, _, _, _, script, stage, decl, *expected = sys.argv
-live = Path(decl)
-log = Path(wrapper).with_name("exchanges")
-real_rename = ctypes.CDLL(None, use_errno=True).renameat2
-
-def rename(*args):
-    if not log.exists():
-        # Same size and mtime: the post-exchange digest must detect the edit.
-        before = live.stat()
-        live.write_bytes(b"operator\\n")
-        os.utime(live, ns=(before.st_atime_ns, before.st_mtime_ns))
-    result = real_rename(*args)
-    if result == 0:
-        with log.open("ab") as f:
-            f.write(live.read_bytes())
-    return result
-
-ctypes.CDLL = lambda *args, **kwargs: SimpleNamespace(renameat2=rename)
-sys.argv = ["-c", stage, decl, *expected]
-exec(script, {})
-`, { mode: 0o700 });
+  const wrapper = path.join(scratch, 'bun'), log = path.join(scratch, 'exchanges');
+  const bun = execFileSync('which', ['bun'], {encoding: 'utf8'}).trim();
+  fs.writeFileSync(declaration, 'original\n', {mode: 0o640});
+  // Insert an edit after the last preflight but before the first kernel exchange.
+  fs.writeFileSync(wrapper, `#!/bin/sh
+set -eu
+if ! test -e "${log}"; then
+  printf 'operator\\n' > "${declaration}"
+fi
+"${bun}" "$@"
+cat "${declaration}" >> "${log}"
+`, {mode: 0o700});
   const before = snapshotDeclaration(declaration);
-  assert.throws(() => replaceDeclaration(before, Buffer.from('candidate\n'), python),
+  assert.throws(() => replaceDeclaration(before, Buffer.from('candidate\n'), wrapper),
     { code: 'E_DECL', detail: 'the declaration changed since it was read; it was not replaced' });
   assert.equal(read(log), 'candidate\noperator\n', 'both real exchanges ran');
   assert.equal(read(declaration), 'operator\n');
   assert.equal(snapshotDeclaration(declaration).info.ino, before.info.ino);
-  assert.deepEqual(fs.readdirSync(scratch).sort(), ['agent.yaml', 'exchanges', 'python3']);
+  assert.deepEqual(fs.readdirSync(scratch).sort(), ['agent.yaml', 'bun', 'exchanges']);
 });
 
 test('byte editor locates the two pin values in block YAML and JSON with escaped keys', async () => {

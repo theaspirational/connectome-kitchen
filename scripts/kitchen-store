@@ -1,0 +1,3 @@
+#!/bin/sh
+# Administrator-installed launcher. Keep the executable and bundle under root control.
+exec /usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent LC_ALL=C /usr/local/bin/node /usr/local/libexec/kitchen-store.mjs "$@"

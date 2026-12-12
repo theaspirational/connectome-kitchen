@@ -60,7 +60,7 @@ export function existingObservation(keep: string, body: RecordBody, uid: number)
   } catch { throw conflict(); }
 }
 
-export function publishObservation(keep: string, body: RecordBody, receipt: number, uid: number, python: string, note: (file: string) => void) {
+export function publishObservation(keep: string, body: RecordBody, receipt: number, uid: number, bun: string, note: (file: string) => void) {
   const file = recordPath(keep, body), directory = path.dirname(file);
   try { fs.mkdirSync(directory, { mode: 0o700 }); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
@@ -72,7 +72,7 @@ export function publishObservation(keep: string, body: RecordBody, receipt: numb
   try {
     fs.writeFileSync(fd, JSON.stringify({ ...body, receipt }) + '\n');
     fs.fsyncSync(fd);
-    if (renameNoReplace(python, temporary, file) === 'renamed') {
+    if (renameNoReplace(bun, temporary, file) === 'renamed') {
       note(file);
       const dir = fs.openSync(directory, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
       try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }

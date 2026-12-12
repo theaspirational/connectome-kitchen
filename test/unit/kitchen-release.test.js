@@ -348,7 +348,7 @@ test('2c F1 carry-in: recipe and locator finish in private scratch; short write 
   fs.mkdirSync(keep(w), { recursive: true, mode: 0o700 });
   const original = fs.writeFileSync, notes = [];
   for (const [target, publish, conflict] of [
-    [recipePath(keep(w), digest), () => publishRecipe(decl.tools.python3, keep(w), recipe, digest, uid, v => notes.push(v)), 'E_STATE_EXISTS'],
+    [recipePath(keep(w), digest), () => publishRecipe(decl.tools.bun, keep(w), recipe, digest, uid, v => notes.push(v)), 'E_STATE_EXISTS'],
     [locatorPath(keep(w)), () => publishLocator(keep(w), decl, uid, v => notes.push(v)), 'E_UNIT_CONFLICT'],
   ]) {
     const scratchWrite = (file, bytes) => {

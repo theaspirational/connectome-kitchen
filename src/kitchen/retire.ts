@@ -60,11 +60,11 @@ export function remove(caller: Caller): Outcome {
       // A deterministic aside lets a killed process's successor verify and finish the same rename.
       const held = aside(file);
       if (!kitchen.matches(file, digest)) return conflict();
-      if (!onDisk(held) && renameNoReplace(tools.python3, file, held) !== 'renamed') return conflict();
+      if (!onDisk(held) && renameNoReplace(tools.bun, file, held) !== 'renamed') return conflict();
       let ours = false;
       try { ours = sha256(bytes(file, held)) === digest; } catch { /* refuse */ }
       if (!ours) {
-        if (renameNoReplace(tools.python3, held, file) === 'exists') changed('foreign file kept at ' + held);
+        if (renameNoReplace(tools.bun, held, file) === 'exists') changed('foreign file kept at ' + held);
         return conflict();
       }
       fs.unlinkSync(held);

@@ -1,0 +1,42 @@
+/** Only this child needs Bun. Run with no project config, install hooks or inherited environment. */
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const SYSTEM_BUN = '/usr/local/bin/bun';
+// A user installation can ship Bun next to the Node binary. The administrator
+// always uses the fixed system path, regardless of the account's PATH.
+export function defaultBun(): string {
+  if (process.geteuid?.() === 0 || fs.existsSync(SYSTEM_BUN)) return SYSTEM_BUN;
+  const sibling = path.join(path.dirname(process.execPath), 'bun');
+  return fs.existsSync(sibling) ? sibling : SYSTEM_BUN;
+}
+
+const CALL = `
+import { dlopen, ptr, read } from "bun:ffi";
+const { symbols } = dlopen("libc.so.6", {
+  renameat2: { args: ["i32","ptr","i32","ptr","u32"], returns: "i32" },
+  __errno_location: { args: [], returns: "ptr" }
+});
+const [flag, from, to] = process.argv.slice(1);
+const a = Buffer.from(from + "\\0"), b = Buffer.from(to + "\\0");
+const errno = symbols.__errno_location();
+const rc = symbols.renameat2(-100, ptr(a), -100, ptr(b), Number(flag));
+console.log(rc === 0 ? 0 : read.i32(errno) || -1);
+`;
+
+/** Distinguish an unavailable operation from an interrupted child with unknown outcome. */
+export function atomicRename(bun: string, from: string, to: string, operation: 'publish' | 'exchange') {
+  const result = spawnSync(bun, ['--no-install', '--no-env-file', '--config=/dev/null', '-e', CALL,
+    operation === 'publish' ? '1' : '2', from, to], {
+    cwd: '/', env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent', LC_ALL: 'C' },
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30000,
+  });
+  if (result.status !== 0) return result.error && !result.pid ? 'unavailable' : 'unknown';
+  switch (result.stdout.trim()) {
+    case '0': return 'renamed';
+    case '2': return 'missing';
+    case '17': case '39': return 'exists';
+    default: return /^\d+$/u.test(result.stdout.trim()) ? 'unavailable' : 'unknown';
+  }
+}

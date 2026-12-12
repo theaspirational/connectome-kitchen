@@ -139,7 +139,7 @@ export function checkCodexHome(decl: Declaration, uid: number, create = false): 
       const scratch = fs.mkdtempSync(path.join(parent, '.codex-home-'));
       try {
         fs.writeFileSync(path.join(scratch, marker), identity, { flag: 'wx', mode: 0o400, flush: true });
-        renameNoReplace(decl.tools.python3, scratch, dir);
+        renameNoReplace(decl.tools.bun, scratch, dir);
       } finally { fs.rmSync(scratch, { force: true, recursive: true }); }
     }
     if (!privateDir(dir, uid)) throw new Error();
@@ -205,7 +205,7 @@ export async function provisionAgentClis(decl: Declaration, facts: CliFacts, kee
           fs.fchmodSync(fd, 0o500);
           fs.fsyncSync(fd);
         } finally { fs.closeSync(fd); }
-        if (renameNoReplace(decl.tools.python3, temporary, fact.path) === 'renamed') note('pinned CLI ' + name + ' ' + fact.version);
+        if (renameNoReplace(decl.tools.bun, temporary, fact.path) === 'renamed') note('pinned CLI ' + name + ' ' + fact.version);
       } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
     }
     const pinned = fact.source === 'pinned';
