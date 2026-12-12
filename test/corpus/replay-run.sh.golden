@@ -1,0 +1,4 @@
+#!/bin/sh
+# synthetic launcher: the corpus starts nothing
+cd '{ROOT:home}/example/.local/state/connectome/example'
+exit 0

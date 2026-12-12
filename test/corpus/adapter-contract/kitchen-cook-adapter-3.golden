@@ -1,11 +1,28 @@
 {
- "about": "What the TS cook adapter puts into a build for each public case of the deploy corpus, under the name the engine hashes for it (src/cook.ts ADAPTER_CONTRACT, ruling D5). Written by test/corpus/adapter_contract.py record and held by check. It is not rewritten for a change of the adapter: such a change raises the number and gets a record of its own.",
+ "contract": "kitchen-cook-adapter/3",
+ "fixtures": {
+  "test/corpus/adapter-contract.mjs": "7295d24c5644b5652dafe4b156e29e1220ff7f9221652168f782055e057fa108",
+  "test/corpus/adapter_seam.mjs": "8911146454c934d978455fdae2217efd1bfe40cd4897138b8d9ed77828c0fb57",
+  "test/corpus/cook.mjs": "a2959ae1287f94a884ec7795a5b426ad9b57da1b1d01cca04d47fee35b90e1b7",
+  "test/corpus/example-trial.json": "445e9f772d76f30c4cbb49e154f0278258fdb53289b279a8ff6e017aebbd302b",
+  "test/corpus/example.json": "b2518a91847502018ff13fa8c388afe34f9dc7296967a97f74941e2f9d191f7f",
+  "test/corpus/model.mjs": "42b34353535d2615635a0f3111a83df70164a6927c3ba25b1aeba97637db4ecf",
+  "test/corpus/replay-connectome-example.service.golden": "3821732b763f7c5dc8b66f563cb443af1f5575fe36117daf8da5617bfcc60d24",
+  "test/corpus/replay-cooked.lock.golden": "392c58a598e99d301eaea1868e5f5d62322b594b690bb917f193a7dced1a48ea",
+  "test/corpus/replay-layout.golden": "d4f855c05edde2c066c3a88fa36ff37bd51b5d04e84f99c35ece6fa7dfd9909d",
+  "test/corpus/replay-recipe.golden": "3289a18426c71765af1d3747a4ce260f7cf496f77b082d05eb84375a62444d9f",
+  "test/corpus/replay-run.sh.golden": "232834cadf6d4b4e80bfdc573f1698999f32aeada89b7b3c62d948a41195f984",
+  "test/corpus/world.mjs": "a3933b149c98e7bce619b9bd74fd93248001d30598bb3c1dde9bfeef99e0562d",
+  "test/fixtures/deploy/catalog.json": "ee1a37387a380c934777c0eaa00afee03053b5762ab98860965a815bf6aca808",
+  "test/fixtures/deploy/example.json": "0d85e2d71bc2be4df153b125487c6c34acc92bb73b89410590e5c9eb9566c363",
+  "test/tar-fixtures.mjs": "007a7bf933c2fbde547c003b574ca594006547375b574e68ba23c465b7f8431b"
+ },
  "cases": {
   "example": {
    "cook_calls": [
     {
      "argv": [
-      "{KITCHEN}/test/corpus/stand_in_cook.py",
+      "{KITCHEN}/test/corpus/cook.mjs",
       "{ROOT:srv}/example-inputs/connectome-cook/bin/cook",
       "install",
       "{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}/cook-recipe.json",
@@ -113,7 +130,7 @@
    "cook_calls": [
     {
      "argv": [
-      "{KITCHEN}/test/corpus/replay_cook.py",
+      "{KITCHEN}/test/corpus/cook.mjs",
       "{ROOT:srv}/example-inputs/connectome-cook/bin/cook",
       "install",
       "{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}/cook-recipe.json",
@@ -238,7 +255,7 @@
    "cook_calls": [
     {
      "argv": [
-      "{KITCHEN}/test/corpus/stand_in_cook.py",
+      "{KITCHEN}/test/corpus/cook.mjs",
       "{ROOT:home}/example-trial/src/connectome-cook/bin/cook",
       "install",
       "{ROOT:home}/example-trial/.local/share/connectome/example-trial/builds/{REQUEST}/cook-recipe.json",
@@ -345,17 +362,5 @@
     }
    ]
   }
- },
- "contract": "kitchen-cook-adapter/3",
- "fixtures": {
-  "test/corpus/adapter_contract.py": "d6bc778801642cc83d4c50d63c7a73bda56f7023a77340dd2a4bef28eeb14cba",
-  "test/corpus/adapter_seam.mjs": "8911146454c934d978455fdae2217efd1bfe40cd4897138b8d9ed77828c0fb57",
-  "test/corpus/corpus.py": "334a92b0380cbd9ed167b697facde5f75d97606d4694e7d0f7a9faa8c36f3c6a",
-  "test/corpus/model.mjs": "42b34353535d2615635a0f3111a83df70164a6927c3ba25b1aeba97637db4ecf",
-  "test/corpus/replay_cook.py": "83f1809e47a027bef7aabab4473f40106381c50ad23f302dedacfb10bb14f686",
-  "test/corpus/stand_in_cook.py": "f289dda644c845cfd6b04b8a9ef3a9d180100b9574afef8213412afef5cfb588",
-  "test/corpus/synthetic.py": "2fae4381e9c577f523bcc52618232f4bc452ae6134ffdb5611b4517f323dc0e4",
-  "test/fixtures/deploy/catalog.json": "ee1a37387a380c934777c0eaa00afee03053b5762ab98860965a815bf6aca808",
-  "test/fixtures/deploy/example.json": "0d85e2d71bc2be4df153b125487c6c34acc92bb73b89410590e5c9eb9566c363"
  }
 }

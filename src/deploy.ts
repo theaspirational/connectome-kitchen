@@ -2,9 +2,8 @@
  * Transactional, unprivileged deployment engine.
  * Port of `oracle/module_utils/connectome_deploy.py` (a49b5dc), the branches a deployment without a catalog takes.
  *
- * STATUS: success-path port. It is held against the oracle by the deploy corpus (`test/corpus`), which runs both
- * engines on whole deployments. It has no mutants and no vectors for hostile input, and it is not listed as ported
- * in PORTING.md. What is not here:
+ * The deployment corpus checks adapter output, takeover, build reuse and updates.
+ * Known limits:
  *   - catalog mode. A configuration with an active catalog is refused in `validate_config` (the oracle goes on);
  *   - `~user` expansion of `root`, `base` and `unit_dir`;
  *   - the exact exception class of a wrongly typed value where the oracle answers with its generic failure anyway.

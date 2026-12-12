@@ -1,0 +1,94 @@
+{
+  "account": "example-trial",
+  "archives": {
+    "{ROOT:home}/example-trial/inputs/agent-framework-4.5.6.tgz": {
+      "package": {
+        "name": "@animalabs/agent-framework",
+        "version": "4.5.6"
+      }
+    }
+  },
+  "base": "{ROOT:home}/example-trial/.local/share/connectome",
+  "cook_command": [
+    "{ROOT:usr}/bin/python3",
+    "{ROOT:home}/example-trial/src/connectome-agents/scripts/cook-adapter.py",
+    "--runtime",
+    "{ROOT:home}/example-trial/src/bun-1.0.0/bun",
+    "--entrypoint",
+    "{ROOT:home}/example-trial/src/connectome-cook/bin/cook",
+    "--bun-path",
+    "{ROOT:home}/example-trial/src/bun-1.0.0/bun",
+    "--node-path",
+    "{ROOT:home}/example-trial/opt/node-1.0.0/bin/node",
+    "--spec",
+    "{recipe}",
+    "--out",
+    "{build_dir}",
+    "--state",
+    "{ROOT:home}/example-trial/.local/state/connectome/example-trial"
+  ],
+  "layers": {
+    "agent": {
+      "agent": {
+        "model": "mock-example",
+        "provider": "mock",
+        "systemPrompt": "Synthetic prompt. Do nothing."
+      },
+      "budgets": null,
+      "cook": {
+        "connector_state": {},
+        "framework_archive": {
+          "name": "@animalabs/agent-framework",
+          "path": "{ROOT:home}/example-trial/inputs/agent-framework-4.5.6.tgz",
+          "registry_release": true,
+          "sha256": null,
+          "version": "4.5.6"
+        },
+        "host_repo": "{ROOT:home}/example-trial/src/connectome-host"
+      },
+      "name": "example-trial",
+      "secrets_file": "{ROOT:home}/example-trial/.config/connectome-secrets/trial.json",
+      "state_dir": "{ROOT:home}/example-trial/.local/state/connectome/example-trial"
+    },
+    "group": {
+      "budgets": null,
+      "model": "mock-example"
+    },
+    "private": {
+      "connectors": {
+        "github-mcpl": {
+          "enabled": false
+        },
+        "heartbeat-mcpl": {
+          "enabled": false
+        },
+        "slack-mcpl": {
+          "enabled": false
+        },
+        "telegram-bot-mcpl": {
+          "enabled": false
+        },
+        "terminal-sessions-mcp": {
+          "enabled": false
+        },
+        "zulip_mcp": {
+          "enabled": false
+        }
+      },
+      "modules": {
+        "conversation": {
+          "enabled": false
+        },
+        "memory": {
+          "enabled": false
+        }
+      },
+      "required_secrets": [
+        "EXAMPLE_CANARY"
+      ]
+    }
+  },
+  "name": "example-trial",
+  "root": "{ROOT:home}/example-trial/.local/share/connectome/example-trial",
+  "unit_dir": "{ROOT:home}/example-trial/.config/systemd/user"
+}

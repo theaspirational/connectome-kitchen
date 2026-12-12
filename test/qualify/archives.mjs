@@ -16,7 +16,7 @@ function run(program, args) {
 export function fixtures(kind) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kitchen-archive-'));
   test.after(() => fs.rmSync(dir, {recursive: true, force: true}));
-  const output = run('python3', ['-IB', path.join(here, kind + '_fixtures.py'), dir]);
+  const output = run(process.execPath, [path.join(here, 'fixtures.mjs'), kind, dir]);
   return {file: name => path.join(dir, name + '.tgz'), counts: output && JSON.parse(output)};
 }
 

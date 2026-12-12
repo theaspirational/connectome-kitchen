@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Opt-in: qualify a locally installed vendor binary, not a live registry, provider, or systemd.
+import {offline} from '../test/kitchen/offline.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -16,7 +17,7 @@ for (const key of ['scratch', 'evidence', 'cook-repo', 'codex-package', 'system-
 assert.equal(fs.existsSync(flags.scratch), false, 'use a fresh private scratch path');
 assert.equal(process.version, 'v24.14.0');
 const node = process.execPath, { username } = os.userInfo(), version = '0.172.0';
-const noIP = ['-I', '-S', path.join(ROOT, 'test/kitchen/no-ip.py')];
+const [bun, ...noIP] = offline;
 const driver = path.join(ROOT, 'test/kitchen/cli-driver.mjs');
 const evidence = label => path.join(flags.evidence, label);
 const wrapper = flags['codex-package'], launcher = flags['system-codex'];
@@ -42,7 +43,7 @@ const instance = load(w.decl);
 const registry = path.join(w.scratch, 'registry.json');
 
 // npm repacks local files only. No scripts, config from a personal npm profile, or IP sockets.
-const packed = spawnSync('/usr/bin/python3', [...noIP, node, path.join(path.dirname(node), 'npm'), 'pack',
+const packed = spawnSync(bun, [...noIP, node, path.join(path.dirname(node), 'npm'), 'pack',
   '--offline', '--ignore-scripts', '--pack-destination', w.scratch, vendor], {
   cwd: w.scratch, timeout: 180_000, encoding: 'utf8',
   env: { HOME: w.home, PATH: path.dirname(node) + ':/usr/bin:/bin', npm_config_cache: path.join(ROOT, '.cache/npm'),
@@ -61,7 +62,7 @@ const archiveSha = await shaFile(archive), executableSha = await shaFile(executa
 write(registry, { latest: version });
 
 const quote = text => "'" + text.replaceAll("'", "'\\''") + "'";
-const shell = 'exec /usr/bin/python3 -I -S ' + quote(path.join(ROOT, 'test/kitchen/no-ip.py')) +
+const shell = 'exec ' + offline.map(quote).join(' ') +
   ' /usr/bin/time -f "peak_rss_kib=%M" "$@"';
 const peaks = {};
 function check(label, argv, useRegistry = false) {
@@ -126,7 +127,7 @@ for (const label of ['plan-pinned', 'prepare-pinned'])
 
 const empty = fs.mkdtempSync(path.join(w.scratch, 'empty-codex-home-'));
 assert.deepEqual(fs.readdirSync(empty), []);
-const probe = spawnSync('/usr/bin/python3', [...noIP, executable, 'login', '--device-auth', '-c', 'cli_auth_credentials_store="file"'],
+const probe = spawnSync(bun, [...noIP, executable, 'login', '--device-auth', '-c', 'cli_auth_credentials_store="file"'],
   { env: { HOME: empty, CODEX_HOME: empty, PATH: '/usr/bin:/bin', LC_ALL: 'C' }, cwd: empty,
     encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL', maxBuffer: 1 << 15 });
 assert.equal(probe.status, 1);

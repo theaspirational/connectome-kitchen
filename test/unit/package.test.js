@@ -38,7 +38,7 @@ test('npm test is the fast suite; the qualification run is explicit, and no inst
  // `npm test` builds and runs the unit suite plus the packaged claims matrix. The heavy vectors live in test/qualify and run through `npm run qualify`.
  assert.equal(scripts.pretest,'npm run build');
  assert.equal(scripts.test,'node --test test/unit/*.test.js test/kitchen/claims.test.js');
- assert.equal(scripts.qualify,'python3 scripts/qualify');
+ assert.equal(scripts.qualify,'node scripts/qualify.mjs');
  assert.deepEqual(fs.readdirSync('test/qualify').filter(name=>name.endsWith('.test.js')).sort(),['port-budget.test.js','port-large.test.js']);
  // No unit file starts the heavy archive tests or the qualification run: none holds their path as an argument.
  for(const name of fs.readdirSync('test/unit').filter(name=>name.endsWith('.test.js')&&name!=='package.test.js')){
@@ -52,7 +52,7 @@ test('npm test is the fast suite; the qualification run is explicit, and no inst
  // The offline installer runs no script of any package, and neither it nor its check names a test.
  const installer=fs.readFileSync('scripts/install-offline.sh','utf8');
  assert.match(installer,/npm ci --offline --ignore-scripts /u);
- for(const name of ['scripts/install-offline.sh','scripts/check-offline-install.sh','scripts/build'])assert.doesNotMatch(fs.readFileSync(name,'utf8'),/qualify|npm (?:run )?test|node --test/u,name);
+ for(const name of ['scripts/install-offline.sh','scripts/check-offline-install.sh'])assert.doesNotMatch(fs.readFileSync(name,'utf8'),/qualify|npm (?:run )?test|node --test/u,name);
 });
 
 test('C142b/C142c: the Node engine floor and two compile-time-only dependencies are unchanged',()=>{

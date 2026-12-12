@@ -4,4 +4,4 @@ set +x
 set -eu
 umask 077
 ulimit -c 0
-exec /usr/bin/python3 -I "$(dirname "$0")/qual_steps.py" "$@"
+exec /usr/local/bin/node "$(dirname "$0")/qual-steps.mjs" "$@"

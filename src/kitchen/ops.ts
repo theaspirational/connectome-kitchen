@@ -105,7 +105,7 @@ export interface Context {
    * deploy corpus does (test/corpus/adapter_seam.mjs). Not reachable from the CLI. It is no part of the build's name.
    */
   adapter?: readonly string[];
-  /** In-process tests only: the engine's host model, as test/corpus/takeover_driver.mjs hands it in. Default: the host. */
+  /** In-process tests only: the engine's host model, as test/kitchen/driver.mjs hands it in. Default: the host. */
   host?: Host;
   /** Test-only prepare transaction boundaries; never set by CLI or environment. */
   stateSeams?: StateSeams;

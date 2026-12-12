@@ -3,9 +3,10 @@
 Engineering notes for contributors.
 
 The slice-2 CLI builds and runs locally. **It is not release-qualified**:
-the [disposable VM run](qualification/README.md) is pending. The port and
+the [disposable VM run](../qualification/README.md) is pending. The port and
 oracle notes further down record earlier milestones, not release status.
-Python/PyYAML are development and oracle tools; the CLI has no npm runtime
+The tools and test runners use Node. The optional OKFy initialization still uses
+its pinned CPython. The CLI has no npm runtime
 dependencies.
 
 ## Layout and status
@@ -88,22 +89,21 @@ dependencies.
 
 The tracked `scripts/` tools, by purpose:
 
-- Build and check: `scripts/build` (old publication smoke fixture),
+- Build and check
   `scripts/bundle-esm.mjs`, `scripts/install-offline.sh`,
   `scripts/check-offline-install.sh`, `scripts/check-public.sh`,
-  `scripts/check_public.py`.
+  `scripts/check-public.mjs`.
 - `src/kitchen-store.ts` builds into `dist/kitchen-store.mjs` for packaging
   and installation. `scripts/kitchen-store` is the administrator launcher.
-- `scripts/qualify` runs the multi-runtime checks.
-  `scripts/unicode-tables.py` generates Unicode tables.
+- `scripts/qualify.mjs` runs the multi-runtime checks.
+  The Unicode tables are frozen in `src/pylike/unicode.ts`.
 - Lifecycle fixtures: `scripts/kitchen-e2e.mjs`,
   `scripts/kitchen-fetch-e2e.mjs`, `scripts/kitchen-new-e2e.mjs`,
   `scripts/kitchen-upgrade-e2e.mjs`, `scripts/kitchen-install-e2e.mjs`,
   `scripts/kitchen-agent-cli-e2e.mjs` (Codex provisioning and CLI-free API providers),
   `scripts/kitchen-real-codex-e2e.mjs` (opt-in real Codex binary witness).
-- Historical rehearsal/takeover: `scripts/rehearse.mjs`,
-  `scripts/rehearse/cook-keep`, `scripts/rehearse/systemctl-readonly`,
-  `scripts/takeover.mjs`, `scripts/takeover/systemctl-guard`.
+- The CLI tests keep the reference manager policy in `scripts/takeover/systemctl-guard`.
+  The pre-CLI migration runners and private corpus importers were retired.
 
 ## Offline commands
 
@@ -127,28 +127,22 @@ or IPv6 socket call, loopback and DNS included.
 
 `npm run build` deletes `dist/` and recompiles, so stale output cannot satisfy a
 test; `npm test` builds first. `npm test` is the fast suite, `npm run qualify`
-the heavy one; see "Compatibility checks" below. `scripts/build` is a different thing: it adds the
-older publication smoke fixture to `dist/` and must run after `npm run build`.
+the heavy one; see "Compatibility checks" below.
 `test/public-syntax.ts` still exercises the publication gate on TS syntax, and
 `npm run check:public:dist` applies the gate to every compiled file.
-`scripts/unicode-tables.py` regenerates `src/pylike/unicode.ts`.
 
 ```
 node --test test/unit/*.test.js test/kitchen/claims.test.js
-python3 -m unittest discover -s test/unit -p 'test_*.py'
-python3 scripts/check_public.py --range main --history-blobs
-python3 scripts/build
-python3 scripts/check_public.py test/public-syntax.ts dist/kitchen-scaffold.mjs
+node scripts/check-public.mjs --range main --history-blobs
+node scripts/check-public.mjs test/public-syntax.ts dist/kitchen-0.1.0.mjs
 npm run check:public:dist
 ```
 
-`scripts/build` is only a publication smoke fixture; use `npm run build`
-for the executable bundle. The offline compiler install is not evidence
-for offline Host preparation (see [Known limits](kitchen-cli.md#known-limits-in-010)).
+Verify offline Host preparation separately (see [Known limits](kitchen-cli.md#known-limits-in-010)).
 
 ## Publication and limitations
 
-The generic gate scans the working tree and all unique historical text blobs,
+After building, the generic gate uses the compiled Kitchen config reader. It scans the working tree and all unique historical text blobs,
 not just commit metadata. A scratch denylist including historical author names
 rejects preserved identities/content; there is no publication clearance and no
 push. No private denylist is committed and diagnostics never print matched values.
@@ -157,14 +151,13 @@ push. No private denylist is committed and diagnostics never print matched value
 
 `npm test` exercises the TypeScript implementation and the packaged CLI.
 The deployment tests check the transition to a new release, build reuse and
-the adapter contract. Run `python3 -B -m unittest discover -s test/unit`
-for the rehearsal, takeover and supporting tool tests.
+the adapter contract.
 
 `npm run qualify` builds and tests under every Node version listed in
 `STEPWISE_RUNTIMES` in `src/pylike/tarfile.ts`. Set `KITCHEN_QUALIFY_NODES`
 to a colon-separated list of those executables. Logs go to `.cache/qualify`.
 To run just the archive tests after building, use
-`node --test test/qualify/*.test.js`. Python writes the compressed inputs.
+`node --test test/qualify/*.test.js`. Node streams the compressed inputs.
 Node checks the manifest, file count, error conditions, heap and peak memory
 directly, including a 4 GiB stream with a damaged CRC.
 

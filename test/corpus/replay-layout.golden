@@ -1,0 +1,12 @@
+{
+  "phase": "installed",
+  "layout": {
+    "schema": "connectome.host-layout/v1",
+    "runtime": "{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}",
+    "config": "{ROOT:home}/example/.local/share/connectome/example/cook-config/{REQUEST}",
+    "credentials": "{ROOT:home}/example/.local/share/connectome/example/cook-credentials/{REQUEST}",
+    "state": "{ROOT:home}/example/.local/state/connectome/example",
+    "workspace": "{ROOT:home}/example/.local/share/connectome/example/workspace",
+    "connectorState": {}
+  }
+}

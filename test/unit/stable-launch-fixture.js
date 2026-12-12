@@ -137,7 +137,7 @@ export function fixture(scratch, label) {
   fs.writeFileSync(settings.secrets_file, '{}', {mode: 0o600}); fs.chmodSync(settings.secrets_file, 0o600);
   fs.writeFileSync(path.join(tmp, 'systemctl.mjs'), FAKE_SYSTEMCTL);
   fs.writeFileSync(path.join(tmp, 'check.mjs'), FAKE_CHECK);
-  const cook = [example.python, path.join(fixtures, 'cook.py'), '{recipe}', '{build_dir}', '{state_dir}'];
+  const cook = [process.execPath, path.join(fixtures, 'cook.mjs'), '{recipe}', '{build_dir}', '{state_dir}'];
   const systemctl = [process.execPath, path.join(tmp, 'systemctl.mjs'), tmp, units];
   const above = new Set(); for (let current = path.dirname(tmp); ; current = path.dirname(current)) { above.add(current); if (current === '/') break; }
   const host = {...realHost, lstat: target => above.has(target) ? {mode: fs.constants.S_IFDIR | 0o755, uid: 0, gid: 0} : realHost.lstat(target)};

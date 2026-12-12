@@ -339,28 +339,23 @@ test('2g carry-in F1: Git fetch stderr and blob stdout reset the idle timer; sta
     const wrapper = path.join(w.home, 'git-progress');
     // Metadata and byte contents are real Git. Pace both output channels across a
     // scaled old wall cap, or hold one open with no progress to require a refusal.
-    fs.writeFileSync(wrapper, `#!/usr/bin/python3
-import os, subprocess, sys, time
-args = sys.argv[1:]
-stalled = ${JSON.stringify(stalled)}
-if 'fetch' in args:
-    if stalled == 'fetch':
-        time.sleep(12)
-    elif stalled == 'none':
-        for i in range(12):
-            os.write(2, b'progress\\n')
-            time.sleep(.1)
-elif args[-3:-1] == ['cat-file', 'blob']:
-    data = subprocess.check_output(['/usr/bin/git', *args])
-    if stalled == 'blob':
-        os.write(1, data[:1])
-        time.sleep(12)
-    elif stalled == 'none' and data.startswith(b'{"schema"'):
-        for i in range(0, len(data), (len(data) + 11) // 12):
-            os.write(1, data[i:i+(len(data) + 11) // 12])
-            time.sleep(.1)
-        sys.exit(0)
-os.execv('/usr/bin/git', ['/usr/bin/git', *args])
+    fs.writeFileSync(wrapper, `#!${process.execPath}
+const fs=require('node:fs'),cp=require('node:child_process');
+const args=process.argv.slice(2),stalled=${JSON.stringify(stalled)};
+const wait=ms=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms);
+if(args.includes('fetch')) {
+  if(stalled==='fetch')wait(12000);
+  if(stalled==='none')for(let i=0;i<12;i++){fs.writeSync(2,'progress\\n');wait(100);}
+} else if(args.at(-3)==='cat-file'&&args.at(-2)==='blob') {
+  const data=cp.execFileSync('/usr/bin/git',args);
+  if(stalled==='blob'){fs.writeSync(1,data.subarray(0,1));wait(12000);}
+  else if(stalled==='none'&&data.subarray(0,9).toString()==='{"schema"') {
+    const n=Math.ceil(data.length/12);
+    for(let i=0;i<data.length;i+=n){fs.writeSync(1,data.subarray(i,i+n));wait(100);}
+    process.exit(0);
+  }
+}
+process.execve('/usr/bin/git',['/usr/bin/git',...args],process.env);
 `, { mode: 0o700 });
     write(w.decl, { ...t.instance, tools: { git: wrapper } });
     const start = performance.now();

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Synthetic HTTPS fetch (test-only CA injection), TLS controls on the public CLI,
 // then the real CLI lifecycle with IP networking removed.
+import {offline} from '../test/kitchen/offline.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -82,18 +83,15 @@ const port = server.address().port;
 const routeLog = path.join(evidence, 'production-download-route.log');
 const gitLog = path.join(evidence, 'production-git-tls.log');
 const gitRoute = path.join(w.tools, 'git-tls-route');
-fs.writeFileSync(gitRoute, `#!/usr/bin/python3
-import sys, subprocess
-args = []
-for arg in sys.argv[1:]:
-    if arg.startswith("https://"):
-        assert arg == "https://fixture.invalid/mirror.git"
-        arg = "https://${loopback}:${port}/mirror.git"
-    args.append(arg)
-p = subprocess.run(["/usr/bin/git", *args], stderr=subprocess.PIPE)
-with open(${JSON.stringify(gitLog)}, "ab") as log:
-    log.write(p.stderr)
-sys.exit(p.returncode)
+fs.writeFileSync(gitRoute, `#!${process.execPath}
+const args=process.argv.slice(2).map(arg=>{
+  if(!arg.startsWith("https://"))return arg;
+  require('node:assert/strict').equal(arg,"https://fixture.invalid/mirror.git");
+  return "https://${loopback}:${port}/mirror.git";
+});
+const p=require('node:child_process').spawnSync('/usr/bin/git',args,{stdio:['inherit','inherit','pipe']});
+require('node:fs').appendFileSync(${JSON.stringify(gitLog)},p.stderr);
+process.exitCode=p.status??1;
 `, { mode: 0o700 });
 const cli = BUNDLE_CLI;
 const summary = [];
@@ -224,7 +222,7 @@ const probes = [['--net'], ['--map-current-user', '--net']].map(flags => {
   return { flags, status: r.status, stderr: r.stderr };
 });
 const ns = probes.find(result => result.status === 0);
-const prefix = ns ? ['/usr/bin/unshare', ...ns.flags, '--'] : ['/usr/bin/python3', '-I', '-S', path.join(ROOT, 'test/kitchen/no-ip.py')];
+const prefix = ns ? ['/usr/bin/unshare', ...ns.flags, '--'] : offline;
 const isolation = ns ? 'network namespace' : 'inherited seccomp: AF_UNIX only, io_uring_setup denied';
 write(path.join(evidence, 'network-isolation.json'), { isolation, probes, prefix, requests });
 for (const op of ['plan', 'prepare', 'verify', 'start', 'readback']) {

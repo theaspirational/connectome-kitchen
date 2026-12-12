@@ -2,7 +2,7 @@
 //
 // The adapter starts `<runtime> <entrypoint> install <recipe> --out <build> ... --layout <file> --host-dependency
 // <name>=<archive>#sha256=<digest> ... --user-unit <unit>` (src/cook.ts). This script takes the place of <runtime>, as
-// test/corpus/stand_in_cook.py does for the corpus, and writes what the adapter reads back: a launcher, a user unit and a
+// test/corpus/cook.mjs does for the corpus, and writes what the adapter reads back: a launcher, a user unit and a
 // version 2 host lock. It also unpacks the host dependency the Chronicle package (@animalabs/chronicle) into `<build>/app/node_modules`, so that
 // the build has the Chronicle that kitchen's readback reads a store copy with, and writes the mock host (MOCK_HOST below)
 // that the launcher starts: one mock turn that opens the store under DATA_DIR and records the bundle-memory state the

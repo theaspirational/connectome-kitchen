@@ -1,0 +1,12 @@
+[Unit]
+Description=Synthetic host (connectome-example.service)
+
+[Service]
+Type=simple
+WorkingDirectory={ROOT:home}/example/.local/state/connectome/example
+ExecStart=/bin/sh "{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}/run.sh" --headless
+Restart=on-failure
+UMask=0077
+
+[Install]
+WantedBy=default.target

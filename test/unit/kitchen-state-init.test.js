@@ -40,7 +40,7 @@ const gitIn = (dir, ...args) => {
 // ---------------------------------------------------------------------------------------------------------------------
 // The synthetic runtime
 
-const realPython = fs.realpathSync('/usr/bin/python3');
+const realPython = fs.existsSync('/usr/bin/python3') ? fs.realpathSync('/usr/bin/python3') : '';
 const minor = /^python3\.([0-9]+)$/u.exec(path.basename(realPython))?.[1];
 const stdlib = minor && path.join('/usr/lib', 'python3.' + minor);
 // Kitchen supports exactly CPython 3.12 (SUPPORTED_PYTHON); the fixture copies the host's.

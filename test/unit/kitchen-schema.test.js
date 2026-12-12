@@ -176,7 +176,7 @@ test('relative input grammar is shared by every input pin, including package, se
 });
 
 test('template source and input URLs are literal host/path forms without credentials or IPs', () => {
-  // Synthetic addresses, matching the convention in test_public_f0.py.
+  // Synthetic addresses, matching the convention in check-public.test.js.
   const ipv4 = [127, 0, 0, 1].join('.');
   const ipv6 = '[' + ['2001', 'db8', '', '1'].join(':') + ']';
   for (const bad of ['example.invalid:443/demo', 'user@example.invalid/demo', 'https://example.invalid/demo',

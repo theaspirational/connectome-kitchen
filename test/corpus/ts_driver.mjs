@@ -15,7 +15,7 @@ if (!jobFile || !outFile) { process.stderr.write('usage: ts_driver.mjs <job.json
 const job = loads(fs.readFileSync(jobFile));
 const sandbox = job.get('sandbox'), account = job.get('account');
 
-/** `host_model` of corpus.py: every lstat reaches a real file; what is changed is who owns it. */
+/** The corpus host model: every lstat reaches a real file; what is changed is who owns it. */
 function hostModel() {
   const above = new Set(pathio.parents(sandbox));
   const asRoot = job.get('root_owned').map(name => sandbox + '/' + name);

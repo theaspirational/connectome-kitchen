@@ -1,5 +1,5 @@
 #!/bin/sh
-# The service manager for a takeover (scripts/takeover.mjs).
+# Reference service manager policy for the Kitchen CLI tests.
 #
 #   systemctl-guard MODE LOG UNIT SYSTEMCTL ARGS...
 #

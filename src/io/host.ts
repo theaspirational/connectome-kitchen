@@ -3,7 +3,7 @@
  * home is, and how the per-agent lock is taken.
  *
  * The oracle reads these through `Path.lstat`, `os.geteuid`/`os.getegid`/`os.getgroups` and `pwd.getpwuid`, and its
- * tests replace exactly those (`oracle/tests/deploy_fixtures.py`, `host_model` in `test/corpus/corpus.py`). A JavaScript
+ * tests replace exactly those (hostModel in test/corpus/ts_driver.mjs). A JavaScript
  * module cannot be patched from outside, so the engine takes a `Host` and asks it wherever the oracle calls
  * `Path.lstat` or `pwd.getpwuid`. `realHost` is the host itself; nothing else is used outside tests.
  */

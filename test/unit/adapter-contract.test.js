@@ -6,7 +6,7 @@ import {spawnSync} from 'node:child_process';
 import {ADAPTER_CONTRACT} from '../../dist/cook.js';
 // The name a kitchen gives a build holds the name of its adapter contract and no path (ruling D5, src/cook.ts). So the
 // number in that name has to move when the adapter puts something else into a build, and nothing else may move it.
-// test/corpus/adapter_contract.py holds the adapter's output on the public cases of the deploy corpus against the record
+// test/corpus/adapter-contract.mjs holds the adapter's output on the public cases of the deploy corpus against the record
 // kept under the present name: the recipe written or staged, the layout, the framework record, the lock after the
 // adapter's post-processing, the modes, and how cook was called. Here: that record is the adapter's output, and the
 // check is not one that passes whatever the adapter does.
@@ -14,7 +14,7 @@ const ROOT=path.resolve('.');
 const scratch=path.join(ROOT,'.cache','unit-adapter-contract-'+process.pid);
 test.before(()=>fs.mkdirSync(scratch,{recursive:true}));
 test.after(()=>fs.rmSync(scratch,{recursive:true,force:true}));
-const tool=(...args)=>spawnSync('python3',['test/corpus/adapter_contract.py',...args,'--node',process.execPath],{encoding:'utf8',timeout:300000});
+const tool=(...args)=>spawnSync(process.execPath,['test/corpus/adapter-contract.mjs',...args,'--node',process.execPath],{encoding:'utf8',timeout:300000});
 const record=()=>JSON.parse(fs.readFileSync(path.join(ROOT,'test/corpus/adapter-contract',ADAPTER_CONTRACT.replace('/','-')+'.golden'),'utf8'));
 // The adapter with one thing about what it leaves changed afterwards: adapter_seam.mjs, then the change.
 const changed=(name,change)=>{

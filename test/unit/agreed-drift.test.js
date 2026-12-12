@@ -35,9 +35,9 @@ function world(label,{edit=true,operator=true,deployed=true}={}){
  const settings={...example.config,state_dir:path.join(tmp,'runtime-state'),secrets_file:path.join(tmp,'connectome-secrets','example.json')};
  fs.mkdirSync(path.dirname(settings.secrets_file),{mode:0o700});fs.chmodSync(path.dirname(settings.secrets_file),0o700);
  fs.writeFileSync(settings.secrets_file,'{}',{mode:0o600});fs.chmodSync(settings.secrets_file,0o600);
- const cook=[example.python,path.join(fixtures, 'cook.py'),'{recipe}','{build_dir}','{state_dir}'];
- const systemctl=[example.python,path.join(fixtures, 'systemctl.py'),root];
- const analyze=[example.python,path.join(fixtures, 'analyze.py')];
+ const cook=[process.execPath,path.join(fixtures, 'cook.mjs'),'{recipe}','{build_dir}','{state_dir}'];
+ const systemctl=[process.execPath,path.join(fixtures, 'systemctl.mjs'),root];
+ const analyze=[process.execPath,path.join(fixtures, 'analyze.mjs')];
  const above=new Set();for(let current=path.dirname(tmp);;current=path.dirname(current)){above.add(current);if(current==='/')break;}
  const host={...realHost,lstat:target=>above.has(target)?{mode:fs.constants.S_IFDIR|0o755,uid:0,gid:0}:realHost.lstat(target)};
  const provider={EXAMPLE_SECRET:'synthetic-value',UNUSED_SECRET:'never-requested'};

@@ -1,0 +1,149 @@
+{
+  "version": 2,
+  "backend": "host",
+  "engines": {
+    "bun": {
+      "path": "{ROOT:srv}/example-inputs/bun-1.0.0/bun",
+      "realPath": "{ROOT:srv}/example-inputs/bun-1.0.0/bun",
+      "version": "1.0.0"
+    },
+    "node": {
+      "path": "{ROOT:opt}/example-node/1.0.0/bin/node",
+      "realPath": "{ROOT:opt}/example-node/1.0.0/bin/node",
+      "version": "1.0.0"
+    }
+  },
+  "layout": {
+    "schema": "connectome.host-layout/v1",
+    "runtime": "{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}",
+    "config": "{ROOT:home}/example/.local/share/connectome/example/cook-config/{REQUEST}",
+    "credentials": "{ROOT:home}/example/.local/share/connectome/example/cook-credentials/{REQUEST}",
+    "state": "{ROOT:home}/example/.local/state/connectome/example",
+    "workspace": "{ROOT:home}/example/.local/share/connectome/example/workspace",
+    "connectorState": {}
+  },
+  "state": {
+    "path": "{ROOT:home}/example/.local/state/connectome/example"
+  },
+  "hostDependencies": [
+    {
+      "name": "@animalabs/context-manager",
+      "originalRange": "^1.2.0",
+      "version": "1.2.3",
+      "sha256": "d1511ddbb25b358a2dfac83352485098a34b30fd85eb68303bf61bfe27e06f52",
+      "size": 2071,
+      "snapshot": "{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}/host-inputs/d1511ddbb25b358a2dfac83352485098a34b30fd85eb68303bf61bfe27e06f52.tgz",
+      "packageJsonDelta": {
+        "direct": {
+          "section": "dependencies",
+          "name": "@animalabs/context-manager",
+          "before": "^1.2.0",
+          "after": "file:{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}/host-inputs/d1511ddbb25b358a2dfac83352485098a34b30fd85eb68303bf61bfe27e06f52.tgz"
+        },
+        "override": {
+          "section": "overrides",
+          "name": "@animalabs/context-manager",
+          "before": null,
+          "after": "file:{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}/host-inputs/d1511ddbb25b358a2dfac83352485098a34b30fd85eb68303bf61bfe27e06f52.tgz"
+        }
+      }
+    },
+    {
+      "name": "@animalabs/agent-framework",
+      "originalRange": "^4.5.0",
+      "version": "4.5.6",
+      "sha256": "0ea3ba812fdff4e74062f50ef98513cd4f4c863d5cb299b798dcaf4b47a2e1ee",
+      "size": 2071,
+      "snapshot": "{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}/host-inputs/0ea3ba812fdff4e74062f50ef98513cd4f4c863d5cb299b798dcaf4b47a2e1ee.tgz",
+      "packageJsonDelta": {
+        "direct": {
+          "section": "dependencies",
+          "name": "@animalabs/agent-framework",
+          "before": "^4.5.0",
+          "after": "file:{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}/host-inputs/0ea3ba812fdff4e74062f50ef98513cd4f4c863d5cb299b798dcaf4b47a2e1ee.tgz"
+        },
+        "override": {
+          "section": "overrides",
+          "name": "@animalabs/agent-framework",
+          "before": null,
+          "after": "file:{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}/host-inputs/0ea3ba812fdff4e74062f50ef98513cd4f4c863d5cb299b798dcaf4b47a2e1ee.tgz"
+        }
+      }
+    }
+  ],
+  "external": [
+    {
+      "name": "chat",
+      "command": "{ROOT:opt}/example-runtime/r1/bin/node"
+    },
+    {
+      "name": "relay",
+      "command": "{ROOT:usr}/bin/python3"
+    },
+    {
+      "name": "shell",
+      "command": "{ROOT:opt}/example-runtime/r1/bin/node"
+    }
+  ],
+  "recipePath": "{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}/cook-recipe.json",
+  "createdAt": "2026-01-02T03:04:05.678Z",
+  "connectomeHost": {
+    "url": "{ROOT:srv}/example-inputs/host-00000001.bundle",
+    "ref": "cef933981dc0699fc00e5189b129d854ff8d43f6",
+    "path": "{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}/app",
+    "commit": "cef933981dc0699fc00e5189b129d854ff8d43f6"
+  },
+  "components": [],
+  "cook": {
+    "version": "0.0.1"
+  },
+  "recipe": {
+    "path": "{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}/cook-recipe.json",
+    "sha256": "e2eae34fd2d51a16c03b4160033b4dfacd93958b1039c35ab56b5e702158bcf4"
+  },
+  "build": {
+    "dir": "{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}",
+    "id": "9c63b54b5bd2b476610d50f9db848b929f482df80a335b1c69de26c16ea1ad71"
+  },
+  "credentials": [
+    "CHAT_RC_PATH",
+    "EXAMPLE_API_KEY",
+    "EXAMPLE_AUTH_NAME",
+    "EXAMPLE_BASE_URL"
+  ],
+  "requirements": [
+    {
+      "name": "EXAMPLE_API_KEY",
+      "envName": "EXAMPLE_API_KEY",
+      "origin": "unresolved"
+    },
+    {
+      "name": "EXAMPLE_BASE_URL",
+      "envName": "EXAMPLE_BASE_URL",
+      "origin": "unresolved"
+    }
+  ],
+  "localExtensions": [],
+  "outputs": [
+    {
+      "path": "../../cook-config/{REQUEST}/recipes/cook-recipe.json",
+      "mode": 384,
+      "sha256": "45ee9e6ae5796c5bec92338ac96f869a841c1c80c4e0484cfe10c326451784fc"
+    },
+    {
+      "path": "connectome-example.service",
+      "mode": 384,
+      "sha256": "edb2ec852a2e5046daa7349d23ce50752dcc88daf285d7ff0b11d639a60988a7"
+    },
+    {
+      "path": "run.sh",
+      "mode": 448,
+      "sha256": "7a33b9b89e6f4c803263b50b95ceb75c268b104d66d0911593b109e7461f0e04"
+    }
+  ],
+  "launch": {
+    "kind": "script",
+    "script": "{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}/run.sh",
+    "userUnit": "{ROOT:home}/example/.local/share/connectome/example/builds/{REQUEST}/connectome-example.service"
+  }
+}

@@ -25,37 +25,6 @@ test.after(()=>fs.rmSync(scratch,{recursive:true,force:true}));
 
 
 
-const WRAPPER=`import json, runpy, sys
-from pathlib import Path
-units = Path(sys.argv[1]); root = Path(sys.argv[2]); args = sys.argv[3:]
-words = args[1:] if args and args[0] in ('--user', '--system') else args
-if words and words[0] == 'show' and '-p' in words and ',' in words[words.index('-p') + 1]:
-    with (root.parent / 'wrapper-calls').open('a') as stream: stream.write(json.dumps(args) + '\\n')
-    name = words[-1]; link = units / name; dropins = units / (name + '.d')
-    states = json.loads((root.parent / 'unit-states.json').read_text()) if (root.parent / 'unit-states.json').exists() else {}
-    state = states.get('user:' + name, 'inactive'); foreign = (root.parent / 'foreign').exists()
-    envs = [line[len('EnvironmentFile='):] for conf in sorted(dropins.glob('*.conf')) for line in conf.read_text().splitlines()
-            if line.startswith('EnvironmentFile=')] if dropins.is_dir() and not foreign else []
-    values = {'ActiveState': state, 'SubState': 'running' if state == 'active' else 'dead', 'MainPID': '4242' if state == 'active' else '0',
-              'LoadState': 'loaded' if foreign or link.exists() else 'not-found',
-              'FragmentPath': str(root.parent / 'elsewhere' / name) if foreign else str(link) if link.exists() else '',
-              'DropInPaths': '' if foreign or not dropins.is_dir() else ' '.join(str(conf) for conf in sorted(dropins.glob('*.conf'))),
-              'NeedDaemonReload': 'no'}
-    for prop in words[words.index('-p') + 1].split(','):
-        if prop == 'EnvironmentFiles':
-            for env in envs: print('EnvironmentFiles=' + env + ' (ignore_errors=no)')
-        else: print(prop + '=' + values[prop])
-    sys.exit(0)
-named = lambda leaf: words and words[0] == 'restart' and (root.parent / leaf).exists() and (root.parent / leaf).read_text() == words[-1]
-if named('foreign-after-restart-of'): (root.parent / 'foreign').write_text('')
-failing = named('fail-restart-of')
-sys.argv = [sys.argv[0], str(root)] + args
-try: runpy.run_path(${JSON.stringify(path.join(fixtures, 'systemctl.py'))}, run_name='__main__')
-except SystemExit as exit: code = exit.code
-else: code = 0
-sys.exit(1 if failing else code)
-`;
-
 function fixture(label){
  const tmp=path.join(scratch,label);
  fs.mkdirSync(tmp);fs.chmodSync(tmp,0o755);
@@ -63,10 +32,9 @@ function fixture(label){
  const settings={...example.config,state_dir:path.join(tmp,'runtime-state'),secrets_file:path.join(tmp,'connectome-secrets','example.json')};
  fs.mkdirSync(path.dirname(settings.secrets_file),{mode:0o700});fs.chmodSync(path.dirname(settings.secrets_file),0o700);
  fs.writeFileSync(settings.secrets_file,'{}',{mode:0o600});fs.chmodSync(settings.secrets_file,0o600);
- const wrapper=path.join(tmp,'systemctl-wrapper.py');fs.writeFileSync(wrapper,WRAPPER);
- const cook=[example.python,path.join(fixtures, 'cook.py'),'{recipe}','{build_dir}','{state_dir}'];
- const systemctl=[example.python,wrapper,units,root];
- const analyze=[example.python,path.join(fixtures, 'analyze.py')];
+ const cook=[process.execPath,path.join(fixtures, 'cook.mjs'),'{recipe}','{build_dir}','{state_dir}'];
+ const systemctl=[process.execPath,path.join(fixtures,"systemctl.mjs"),"--units",units,root];
+ const analyze=[process.execPath,path.join(fixtures, 'analyze.mjs')];
  const provider={EXAMPLE_SECRET:'synthetic-value',UNUSED_SECRET:'never-requested'};
  const above=new Set();for(let current=path.dirname(tmp);;current=path.dirname(current)){above.add(current);if(current==='/')break;}
  const host={...realHost,lstat:target=>above.has(target)?{mode:fs.constants.S_IFDIR|0o755,uid:0,gid:0}:realHost.lstat(target)};

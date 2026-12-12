@@ -1,0 +1,225 @@
+{
+  "account": "example",
+  "archives": {
+    "{ROOT:srv}/example-inputs/agent-framework-4.5.6.tgz": {
+      "package": {
+        "name": "@animalabs/agent-framework",
+        "version": "4.5.6"
+      }
+    },
+    "{ROOT:srv}/example-inputs/context-manager-1.2.3.tgz": {
+      "package": {
+        "name": "@animalabs/context-manager",
+        "version": "1.2.3"
+      }
+    }
+  },
+  "base": "{ROOT:home}/example/.local/share/connectome",
+  "cook_command": [
+    "{ROOT:usr}/bin/python3",
+    "{ROOT:srv}/example-inputs/connectome-agents/scripts/cook-adapter.py",
+    "--runtime",
+    "{ROOT:srv}/example-inputs/bun-1.0.0/bun",
+    "--entrypoint",
+    "{ROOT:srv}/example-inputs/connectome-cook/bin/cook",
+    "--bun-path",
+    "{ROOT:srv}/example-inputs/bun-1.0.0/bun",
+    "--node-path",
+    "{ROOT:opt}/example-node/1.0.0/bin/node",
+    "--spec",
+    "{recipe}",
+    "--out",
+    "{build_dir}",
+    "--state",
+    "{ROOT:home}/example/.local/state/connectome/example"
+  ],
+  "layers": {
+    "agent": {
+      "activation": "start",
+      "budgets": null,
+      "cook": {
+        "connector_state": {},
+        "host_dependencies": [
+          {
+            "archive": "{ROOT:srv}/example-inputs/context-manager-1.2.3.tgz",
+            "kind": "artifact",
+            "name": "@animalabs/context-manager",
+            "sha256": null,
+            "version": "1.2.3"
+          },
+          {
+            "archive": "{ROOT:srv}/example-inputs/agent-framework-4.5.6.tgz",
+            "kind": "artifact",
+            "name": "@animalabs/agent-framework",
+            "sha256": null,
+            "version": "4.5.6"
+          }
+        ],
+        "host_repo": "{ROOT:srv}/example-inputs/host-00000001.bundle"
+      },
+      "exclusive_with": [
+        {
+          "scope": "user",
+          "unit": "connectome.service"
+        }
+      ],
+      "external_data_args": [
+        {
+          "args": [
+            "{ROOT:opt}/example-connectors/example/relay.py",
+            "--node",
+            "{ROOT:opt}/example-runtime/r1/bin/node",
+            "--connector",
+            "{ROOT:opt}/example-connectors/relay-4e5f6a7b/dist/src/index.js",
+            "--state",
+            "{ROOT:home}/example/.local/state/connectome/example/relay-channel",
+            "--config",
+            "{ROOT:opt}/example-connectors/example/relay-config.json"
+          ],
+          "command": "{ROOT:usr}/bin/python3",
+          "flag": "--state",
+          "kind": "dir",
+          "path": "{ROOT:home}/example/.local/state/connectome/example/relay-channel",
+          "server": "relay"
+        }
+      ],
+      "name": "example",
+      "recipe_file": {
+        "path": "{ROOT:root}/example-deploy/recipe.json",
+        "sha256": null
+      },
+      "required_secrets": [
+        "EXAMPLE_API_KEY",
+        "EXAMPLE_BASE_URL"
+      ],
+      "secret_files": [
+        {
+          "env": "CHAT_RC_PATH",
+          "secretName": "CHAT_RC"
+        }
+      ],
+      "secrets_file": "{ROOT:home}/example/.config/connectome-secrets/example.json",
+      "state_dir": "{ROOT:home}/example/.local/state/connectome/example"
+    },
+    "group": {
+      "budgets": null
+    },
+    "private": {
+      "connectors": {
+        "github-mcpl": {
+          "enabled": false
+        },
+        "heartbeat-mcpl": {
+          "enabled": false
+        },
+        "slack-mcpl": {
+          "enabled": false
+        },
+        "telegram-bot-mcpl": {
+          "enabled": false
+        },
+        "terminal-sessions-mcp": {
+          "enabled": false
+        },
+        "zulip_mcp": {
+          "enabled": false
+        }
+      },
+      "modules": {
+        "conversation": {
+          "enabled": false
+        },
+        "memory": {
+          "enabled": false
+        }
+      },
+      "required_secrets": []
+    }
+  },
+  "name": "example",
+  "recipe": {
+    "name": "Example",
+    "description": "Synthetic agent of the deploy corpus.",
+    "agent": {
+      "name": "Example",
+      "provider": "mock",
+      "model": "mock-example",
+      "systemPrompt": "Synthetic prompt. Do nothing.",
+      "maxTokens": 1024
+    },
+    "modules": {
+      "history": true,
+      "workspace": {
+        "path": "{ROOT:home}/example/.local/state/connectome/example/workspace"
+      }
+    },
+    "requirements": {
+      "EXAMPLE_API_KEY": {
+        "exposeAs": "EXAMPLE_API_KEY",
+        "required": false
+      },
+      "EXAMPLE_BASE_URL": {
+        "exposeAs": "EXAMPLE_BASE_URL",
+        "required": false
+      }
+    },
+    "mcpServers": {
+      "chat": {
+        "command": "{ROOT:opt}/example-runtime/r1/bin/node",
+        "args": [
+          "{ROOT:opt}/example-connectors/chat-0a1b2c3d/build/index.js",
+          "--stdio"
+        ],
+        "env": {
+          "CHAT_RC_PATH": "${CHAT_RC_PATH}",
+          "CHAT_STATE_DIR": "{ROOT:home}/example/.local/state/connectome/example/chat",
+          "CHAT_REALM": "https://chat.example.invalid"
+        },
+        "source": {
+          "external": true
+        },
+        "toolPrefix": "chat"
+      },
+      "relay": {
+        "command": "{ROOT:usr}/bin/python3",
+        "args": [
+          "{ROOT:opt}/example-connectors/example/relay.py",
+          "--node",
+          "{ROOT:opt}/example-runtime/r1/bin/node",
+          "--connector",
+          "{ROOT:opt}/example-connectors/relay-4e5f6a7b/dist/src/index.js",
+          "--state",
+          "{ROOT:home}/example/.local/state/connectome/example/relay-channel",
+          "--config",
+          "{ROOT:opt}/example-connectors/example/relay-config.json"
+        ],
+        "env": {
+          "RELAY_TOKENS_FILE": "{ROOT:home}/example/.local/state/connectome/example/credentials/relay"
+        },
+        "source": {
+          "external": true
+        },
+        "reconnect": false
+      },
+      "shell": {
+        "command": "{ROOT:opt}/example-runtime/r1/bin/node",
+        "args": [
+          "{ROOT:opt}/example-connectors/terminal-9c8d7e6f/dist/src/mcp/mcp-stdio-server.js"
+        ],
+        "env": {
+          "HOME": "{ROOT:home}/example",
+          "PATH": "{ROOT:usr}/bin:/bin"
+        },
+        "source": {
+          "external": true
+        }
+      },
+      "inline": {
+        "url": "https://tools.example.invalid/mcp",
+        "transport": "http"
+      }
+    }
+  },
+  "root": "{ROOT:home}/example/.local/share/connectome/example",
+  "unit_dir": "{ROOT:home}/example/.config/systemd/user"
+}

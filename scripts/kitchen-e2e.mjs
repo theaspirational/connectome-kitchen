@@ -153,7 +153,7 @@ function scenario(scratch, evidence, plain) {
       plugin_checks: r.core?.checks?.filter(check => check.name.startsWith('template.')) ?? [] }; } catch { return null; } }).filter(Boolean);
 
   // No token anywhere: the canary, and the token shapes of the publication gate, in every file of the world and the evidence.
-  // Split as scripts/check_public.py splits it, so that this file does not match its own rule.
+  // Split as scripts/check-public.mjs splits it, so that this file does not match its own rule.
   const TOKEN = new RegExp(String.raw`(?:ghp|github_pat|glpat)_[A-Za-z0-9_]{12,}|xox[baprs]-[A-Za-z0-9-]{12,}|\bsk-[A-Za-z0-9_-]{16,}|\bhvs\.[A-Za-z0-9_-]+|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|` + '-----BEGIN [A-Z ]*' + 'PRIVATE KEY' + '-----', 'u');
   const scanned = [], hits = [];
   const allowed = plain ? [] : [w.paths.secrets_file, path.join(w.root, 'builds', build ?? 'absent', 'secrets.env')];
@@ -182,7 +182,7 @@ function scenario(scratch, evidence, plain) {
     real: { cli: BUNDLE_ENTRY + ' (no seam)', engine: 'src/engine.ts dispatch; real adapter: <cli> --spec', cook_checkout: args['cook-repo'] ? 'a clone of a real cook bundle at COOK_COMMIT; the adapter\'s verify_cook holds it' : 'synthetic (verify_cook would refuse)',
       chronicle: args.chronicle ? 'the real package handed in (' + JSON.parse(fs.readFileSync(path.join(args.chronicle, 'package.json'), 'utf8')).version + ')' : 'test/kitchen/fake-chronicle', loginctl: args.loginctl ?? 'stand-in', git: '/usr/bin/git' },
     stand_ins: [
-      'cook\'s strict source detection and external lock rows (the stand-in refuses an MCP server without a source block under --strict, as pinned cook does, and records source.external servers as {name, command})','Bun as cook\'s runtime (inputs/bun: builds nothing, fetches nothing)', 'the Host (mock-host.mjs: one mock turn that records the first-start bundle-memory state)', 'OKFy (the host\'s /usr/bin/python3 with a root-owned standard-library file as its script: the external-server shape the engine checks; never run by a mock start)',
+      'cook\'s strict source detection and external lock rows (the stand-in refuses an MCP server without a source block under --strict, as pinned cook does, and records source.external servers as {name, command})','Bun as cook\'s runtime (inputs/bun: builds nothing, fetches nothing)', 'the Host (mock-host.mjs: one mock turn that records the first-start bundle-memory state)', 'OKFy (a system interpreter with an inert root-owned text file as its script: the external-server shape the engine checks; never run by a mock start)',
       'the user service manager (tools/systemctl: keeps the unit definition it loaded until daemon-reload, as systemd does, and answers DropInPaths, ExecStartPre and NeedDaemonReload from it; on restart runs every loaded ExecStartPre=, then ExecStart once; an empty ExecStartPre= resets the list and a \'-\' prefix ignores a failure, for execution and show alike; no systemd unit runs)', 'the host repository and the framework, context-manager and membrane archives (synthetic)', 'the memory seed pack (synthetic, the Host\'s layout)'],
     network: 'no network was used; build.network is public, and the receipts label the build "not offline"',
     steps, service_manager_calls: calls, guard_log: fs.existsSync(guardLog) ? fs.readFileSync(guardLog, 'utf8').trim().split('\n').map(line => line.split(' ').slice(1).join(' ')) : [],

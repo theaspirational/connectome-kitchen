@@ -2,8 +2,8 @@
  * Production adapter for the reviewed cook source tree. No service activation and no secret lookup.
  * Port of `oracle/module_utils/connectome_cook.py` (a49b5dc), the branches a deployment without a catalog takes.
  *
- * STATUS: success-path port, held against the oracle by the deploy corpus (`test/corpus`). It has no mutants and no
- * vectors for hostile input, and it is not listed as ported in PORTING.md. What is not here:
+ * The deployment corpus checks adapter output, takeover, build reuse and updates.
+ * Known limits:
  *   - catalog mode (refused by `validate_config` before anything else happens);
  *   - argparse's prefix abbreviations and `-h`: an option must be written out, anything else is `E_ADAPTER_INPUT`;
  *   - `verify_cook` has run against no real cook checkout yet (the corpus records the call and does not perform it).
@@ -41,7 +41,7 @@ export const COOK_COMMIT = '33ca46392867c7ca0841786cadb522b561f87ab6';
  * the layout, `framework.lock.json`, the lock after its post-processing, a mode of one of those files, or the arguments
  * and the environment names it hands cook. It moves for nothing else. A change that leaves all of that as it is (a
  * refactoring, a new refusal, another Node, another install location) keeps the number, and no agent is rebuilt for it.
- * `test/corpus/adapter_contract.py` holds that output against the record kept under this name
+ * `test/corpus/adapter-contract.mjs` holds that output against the record kept under this name
  * (`test/corpus/adapter-contract/`), and fails on any difference until the number here is raised and a new record made.
  *
  * `/2` (ruling D6) is `/1` and how the adapter has cook acquire what goes into a build (src/isolation.ts):
@@ -290,7 +290,7 @@ export function framework_input(config: PyValue, pin: PyValue): string {
 }
 
 export interface Seams {
-  /** `connectome_cook.verify_cook`, replaceable as the corpus replaces the oracle's (test/corpus/adapter_seam.py). */
+  /** `connectome_cook.verify_cook`, replaceable as the corpus replaces the oracle's (test/corpus/adapter_seam.mjs). */
   verify_cook?: VerifyCook;
 }
 

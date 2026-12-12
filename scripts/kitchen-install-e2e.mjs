@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Public bundle + real util-linux PTY, local Git and the stand-in service manager. Run under no-ip.py.
+// Public bundle + real util-linux PTY, local Git and the stand-in service manager. Run under no-ip.mjs.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';

@@ -199,7 +199,7 @@ test('2i secret refusals: descriptor/source conflicts, strict JSON/name/value/bo
   bad(['start', '--secrets-fd', '739'], {}, 'descriptor');
   bad(['start', '--secrets-fd', '5'], {}, 'descriptor');
   bad(['start', '--secrets-fd', '0'], { shell: 'exec "$@" < .' }, 'descriptor');
-  bad(start, { shell: `exec /usr/bin/python3 -c 'import os,sys;m,s=os.openpty();os.dup2(s,0);os.set_inheritable(m, True);os.execv(sys.argv[1],sys.argv[1:])' "$@"` }, 'terminal');
+  bad(start, { shell: `exec /bin/bash -c 'export SHELL=/bin/bash; printf -v cmd "%q " "$@"; exec /usr/bin/script -qefc "$cmd" /dev/null' fixture "$@"` }, 'terminal');
   for (const op of ['plan', 'prepare', 'verify', 'readback', 'version'])
     expect(launch(w, [op, '--secrets-fd', '0']), 2, 'E_CONTRACT');
   expect(launch(w, ['start', '--mock']), 2, 'E_CONTRACT');
@@ -234,24 +234,19 @@ test('2i secret refusals: descriptor/source conflicts, strict JSON/name/value/bo
 });
 
 test('2i refuses a FIFO whose writer is inherited through a hard-link alias', () => {
-  const python = `
-import os, subprocess, sys
-os.mkfifo(sys.argv[1], 0o600)
-os.link(sys.argv[1], sys.argv[1] + '.alias')
-read = os.open(sys.argv[1], os.O_RDONLY | os.O_NONBLOCK)
-write = os.open(sys.argv[1] + '.alias', os.O_WRONLY)
-os.set_blocking(read, True)
-os.write(write, sys.stdin.buffer.read())
-result = subprocess.run(sys.argv[2:], stdin=read, pass_fds=(write,),
-                        capture_output=True, timeout=5)
-sys.stdout.buffer.write(result.stdout)
-sys.stderr.buffer.write(result.stderr)
-sys.exit(result.returncode)
-`;
-  const cli = path.resolve('dist/kitchen-0.1.0.mjs');
-  const result = spawnSync('/usr/bin/python3', ['-c', python, path.join(root, 'fifo'), node, cli,
-    'start', '--secrets-fd', '0', '--decl', path.join(root, 'absent.yaml')],
-    { input: input(), encoding: 'utf8' });
+  const fifo = path.join(root, 'fifo'), alias = fifo + '.alias';
+  assert.equal(spawnSync('mkfifo', ['-m', '600', fifo]).status, 0);
+  fs.linkSync(fifo, alias);
+  const hold = fs.openSync(fifo, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+  const writer = fs.openSync(alias, 'w');
+  const reader = fs.openSync(fifo, 'r');
+  fs.closeSync(hold);
+  let result;
+  try {
+    fs.writeSync(writer, input());
+    result = spawnSync(node, [path.resolve('dist/kitchen-0.1.0.mjs'), 'start', '--secrets-fd', '0',
+      '--decl', path.join(root, 'absent.yaml')], {stdio:[reader, 'pipe', 'pipe', writer], encoding:'utf8', timeout:5000});
+  } finally { fs.closeSync(reader); fs.closeSync(writer); }
   assert.equal(result.status, 2, result.stderr);
   const core = JSON.parse(result.stdout).core;
   assert.equal(core.error_code, 'E_SECRETS');

@@ -438,7 +438,7 @@ keys are accepted. The resolved form after merging an instance and template must
 | `schema` | Literal `connectome.kitchen-agent/v1` |
 | `name`, `user`, `home` | Agent name `^[a-z][a-z0-9-]{0,30}$`; account name `^[a-z_][a-z0-9_-]{0,31}$`; the effective account's home or a private subtree of it |
 | `paths` | `{base, root, unit_dir, secrets_file, data_dir?, state?}`; `root` must be exactly `base/<name>`. Defaults: `data_dir = <home>/.local/state/connectome/<name>`, `state = <home>/.local/share/connectome-state/<name>` |
-| `tools?` | `{systemctl?, loginctl?, git?, sudo?, python3?, env?, codex?}`; the last is an explicit Codex override, and the others default to `/usr/bin/<key>`. Use maintained system executables, not shell command strings |
+| `tools?` | `{systemctl?, loginctl?, git?, sudo?, bun?, env?, codex?}`; Codex and Bun have separate lookup rules. Other tools default to `/usr/bin/<key>`. Use maintained system executables, not shell command strings |
 | `inputs` | `{dir}`: absolute store directory |
 | `git?` | `{name, email}`: plain Git identity, required if any resource is `git`. Otherwise it is unused |
 | `settings?`, `agreed?` | Map from declared parameter to value, and from declared state key to a SHA-256 digest, respectively |
@@ -2207,8 +2207,8 @@ node scripts/kitchen-e2e.mjs --scratch "$HOME/kitchen-smoke" \
   cook bundle at `COOK_COMMIT`, which the same-file adapter (`<cli> --spec`) verifies. With `--chronicle` it uses a real Chronicle.
   The stand-ins are listed in `test/kitchen/world.mjs`: Bun as cook's runtime (it builds nothing, but models pinned
   cook's strict source detection, refusing an MCP server without a `source` block under `--strict`, and writes the
-  lock's closed external rows `{name, command}`), the Host (one mock turn), OKFy (the host's `/usr/bin/python3` with a
-  root-owned standard-library file as its script: the external-server shape, never run by a mock start), and the user
+  lock's closed external rows `{name, command}`), the Host (one mock turn), OKFy (a system interpreter with a
+  root-owned text file as its script: the external-server shape, never run by a mock start), and the user
   service manager (it keeps the definition it loaded until `daemon-reload`, loads a unit on its first `show` or start,
   answers `DropInPaths`, `ExecStartPre` and `NeedDaemonReload` from it, and on a start runs every loaded
   `ExecStartPre=`, then `ExecStart`, as systemd does; an empty `ExecStartPre=` resets the list and a `-` prefix ignores
@@ -2256,7 +2256,7 @@ node scripts/kitchen-e2e.mjs --scratch "$HOME/kitchen-smoke" \
 
   ```sh
   scratch=$(mktemp -d "$HOME/.kitchen-real-codex.XXXXXX")
-  python3 -I -S test/kitchen/no-ip.py "$(command -v node)" scripts/kitchen-real-codex-e2e.mjs \
+  bun --no-install --no-env-file --config=/dev/null test/kitchen/no-ip.mjs "$(command -v node)" scripts/kitchen-real-codex-e2e.mjs \
     --scratch "$scratch/world" --evidence "$PWD/.cache/real-codex-evidence" \
     --cook-repo "$HOME/src/connectome-cook" \
     --codex-package /opt/node-v22.23.3-linux-x64/lib/node_modules/@openai/codex \

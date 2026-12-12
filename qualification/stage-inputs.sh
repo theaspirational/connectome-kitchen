@@ -3,4 +3,4 @@
 set +x
 set -eu
 umask 077
-exec /usr/bin/python3 -I "$(dirname "$0")/stage_inputs.py" "$@"
+exec node "$(dirname "$0")/stage-inputs.mjs" "$@"

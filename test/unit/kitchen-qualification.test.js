@@ -123,7 +123,7 @@ for (const hasHead of [true, false]) test(`VM kit stages and rehearses both temp
   fs.writeFileSync(path.join(extension, 'index.ts'), 'export function register() {}\n');
   git(['-C', host, 'add', 'extensions']);
   git(['-C', host, 'commit', '-qm', 'Fixture Host extension']);
-  const stage = (out, ...extra) => run('/usr/bin/python3', ['-IB', path.join(ROOT, 'test/kitchen/qualification-stage.py'),
+  const stage = (out, ...extra) => run(node, [path.join(ROOT, 'test/kitchen/qualification-stage.mjs'),
     w.cookCommit, git(['-C', host, 'rev-parse', 'HEAD']), '--out', out, '--node-tar', nodeDir + '.tar.xz',
     '--cook-repo', path.join(w.work, 'cook'), '--host-repo', host, '--bun-a', w.objects.bun,
     '--agent-framework', framework, '--memory-seed-repo', path.join(w.work, 'seed'),
@@ -195,7 +195,7 @@ for (const hasHead of [true, false]) test(`VM kit stages and rehearses both temp
 
   const report = () => run(node, ['report.mjs', 'results/'], { cwd: kit });
   const step = (op, args = [], pass = true) => {
-    const p = run('/usr/bin/python3', ['-IB', path.join(ROOT, 'test/kitchen/qualification-world.py'), kit, op, ...args], { input: bank });
+    const p = run(node, [path.join(ROOT, 'test/kitchen/qualification-world.mjs'), kit, op, ...args], { input: bank });
     for (const secret of Object.values(targets)) {
       assert.ok(!p.stdout.includes(secret));
       assert.ok(!p.stderr.includes(secret));
@@ -321,7 +321,7 @@ for (const hasHead of [true, false]) test(`VM kit stages and rehearses both temp
 test('VM observers parse systemd 255 captures and audit actual mode-0000 files', t => {
   const scratch = privateScratch('qual-observers');
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
-  const p = spawnSync('/usr/bin/python3', ['-B', path.join(ROOT, 'test/kitchen/qualification-observers.py'), scratch],
+  const p = spawnSync(node, [path.join(ROOT, 'test/kitchen/qualification-observers.mjs'), scratch],
     { encoding: 'utf8' });
   assert.equal(p.status, 0, p.stdout + p.stderr);
   t.diagnostic((p.stdout + p.stderr).trim());

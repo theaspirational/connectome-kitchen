@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The kitchen CLI with two seams, for test/unit/kitchen-*.test.js, the two of test/corpus/takeover_driver.mjs:
+// The kitchen CLI with two seams, for test/unit/kitchen-*.test.js:
 //   - the corpus adapter seam (test/corpus/adapter_seam.mjs) is started in place of the adapter, because no synthetic
 //     cook repository can hold the reviewed COOK_COMMIT that the adapter's `verify_cook` asks for;
 //   - the engine's host model says the directories above the sandbox (KITCHEN_SANDBOX, the first argument here) are
@@ -19,6 +19,14 @@ import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const [sandbox, ...argv] = process.argv.slice(2);
+// A file-backed service manager gets a file-backed runtime directory, even on CI
+// accounts without a user bus. Only this test process redirects the directory stat.
+// The packaged CLI and real systemd tests always inspect the actual account.
+const runtime = path.join(sandbox, 'xdg');
+if (fs.existsSync(runtime) && (fs.existsSync(path.join(sandbox, 'tools/systemctl')) || process.env.KITCHEN_TEST_QUAL_RUNTIME === runtime)) {
+  const stat = fs.statSync;
+  fs.statSync = (name, ...options) => stat(name === '/run/user/' + process.getuid() ? runtime : name, ...options);
+}
 // C47 inventories a private temp root. Kitchen scrubs the inherited TMPDIR;
 // use the fixture's saved value for Node temp paths without changing the hook environment.
 const planTemp = argv[0] === 'plan' && process.env.TMPDIR;

@@ -21,7 +21,7 @@ Prebuild the current tree with the verified Linux x64 Node v24.14.0 and offline
 compiler pins (see `scripts/install-offline.sh` and the repo's development
 instructions). The stage command needs `dist/kitchen-0.1.0.mjs`,
 `dist/kitchen/release.js` (to compute the exact profile IDs) and
-`dist/plugins/bundle-memory.mjs` from that build, plus Python 3.11+ and Git.
+`dist/plugins/bundle-memory.mjs` from that build, plus Node 24.14.0, Bun 1.4.4, GNU tar, xz and Git.
 
 | Input (required unless noted) | What to provide |
 | --- | --- |
@@ -141,7 +141,9 @@ Do not enable linger for `qual` ahead of time; setup must record
 `Linger=no`, and Kitchen should request it.
 Use public-key SSH with PAM/systemd sessions, a persistent user journal
 (`Storage=persistent`, `SplitMode=uid` in journald; flush and check storage
-before starting) and the normal systemd instance. The VM needs Git, Python,
+before starting) and the normal systemd instance. Before setup, provision root-maintained Node 24.14.0 and Bun 1.4.4 at
+`/usr/local/bin/node` and `/usr/local/bin/bun` for the qualification helpers and atomic file operations.
+The bootstrap still installs its separately pinned Node. The VM also needs Git, Python for OKFy,
 sudo, CA certificates, tar/xz, util-linux and normal Ubuntu base tools.
 No Git/Node/Bun shims, inherited proxy/CA variables or substitute manager.
 Use SSH control multiplexing **off** throughout (first session matters for
@@ -199,7 +201,7 @@ self-signed local cert trusted only inside this disposable VM:
 
 ```sh
 admin 'umask 077; mkdir -m 0700 /var/lib/kitchen-qualification'
-tar -C "$SEALED" -cf - plain.git mirror.py |
+tar -C "$SEALED" -cf - plain.git mirror.mjs |
   admin 'umask 077; tar -xf - -C /var/lib/kitchen-qualification'
 admin 'set -eu
   cd /var/lib/kitchen-qualification
@@ -211,12 +213,12 @@ admin 'set -eu
   test -n "$loopback"
   printf "%s %s\n" "$loopback" kitchen-qual.test >> /etc/hosts
   chmod 0755 /var/lib/kitchen-qualification
-  chmod 0644 mirror.py mirror.crt
+  chmod 0644 mirror.mjs mirror.crt
   chmod -R a+rX plain.git
   systemd-run --unit=kitchen-qualification-mirror --property=DynamicUser=yes \
     --property=AmbientCapabilities=CAP_NET_BIND_SERVICE \
     --property=LoadCredential=mirror.key:/var/lib/kitchen-qualification/mirror.key \
-    /usr/bin/python3 -I /var/lib/kitchen-qualification/mirror.py /var/lib/kitchen-qualification \
+    /usr/local/bin/node /var/lib/kitchen-qualification/mirror.mjs /var/lib/kitchen-qualification \
     /var/lib/kitchen-qualification/mirror.crt /run/credentials/kitchen-qualification-mirror.service/mirror.key
 '
 ```
@@ -331,7 +333,7 @@ copy, not code from the `qual` VM account. Do not grant `qual` system
 journal privileges or export the system journal.
 
 ```sh
-admin '/usr/bin/python3 -I -' < "$SEALED/reboot-witness.py"
+admin '/usr/local/bin/node --input-type=module -' < "$SEALED/reboot-witness.mjs"
 # Stop if the helper fails. The first qual SSH login must be this command:
 q post-reboot
 for t in mirror plain memory; do q stop-readback "$t" || break; done
@@ -425,7 +427,7 @@ Restage the kit using the Kitchen build under test and the verified inputs
 above. Run:
 
 ```sh
-python3 -IB test/kitchen/qualification-real-prepare.py "$SEALED" --start-host
+node test/kitchen/qualification-real-prepare.mjs "$SEALED" --start-host
 ```
 
 Use the same registry-only egress rule as for a fresh VM Prepare (no provider

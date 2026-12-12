@@ -1,4 +1,4 @@
-/** The same manager policy as scripts/takeover/systemctl-guard (which takeover still uses). */
+/** The same manager policy as scripts/takeover/systemctl-guard. */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

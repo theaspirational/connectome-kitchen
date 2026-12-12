@@ -47,28 +47,20 @@ for (const [signal, status, signum] of [['SIGINT', 130, 2], ['SIGTERM', 143, 15]
     templateRepository(w);
     const ready = path.join(w.tools, 'git-ready'), signals = path.join(w.tools, 'git-signals');
     const git = path.join(w.tools, 'wait-git');
-    fs.writeFileSync(git, `#!/usr/bin/python3
-import json, os, signal, subprocess, sys
-def record(who, n):
-    with open(${JSON.stringify(signals)}, 'a') as f:
-        f.write(who + ' ' + str(n) + '\\n')
-def helper(n, frame):
-    record('helper', n)
-    sys.exit(0)
-if 'helper' in sys.argv:
-    signal.signal(signal.SIGINT, helper)
-    signal.signal(signal.SIGTERM, helper)
-    with open(${JSON.stringify(ready)} + '.new', 'w') as f:
-        json.dump({'pid': os.getpid(), 'group': os.getpgrp(), 'cwd': os.getcwd()}, f)
-    os.rename(${JSON.stringify(ready)} + '.new', ${JSON.stringify(ready)})
-    while True:
-        signal.pause()
-if 'fetch' not in sys.argv:
-    os.execv('/usr/bin/git', ['/usr/bin/git', *sys.argv[1:]])
-signal.signal(signal.SIGINT, lambda n, f: record('git', n))
-signal.signal(signal.SIGTERM, lambda n, f: record('git', n))
-subprocess.Popen([sys.executable, __file__, 'helper']).wait()
-sys.exit(1)
+    fs.writeFileSync(git, `#!${process.execPath}
+const fs=require('node:fs'),cp=require('node:child_process');
+const ready=${JSON.stringify(ready)},signals=${JSON.stringify(signals)};
+const helper=process.argv[2]==='helper';
+if(!helper&&!process.argv.includes('fetch'))process.execve('/usr/bin/git',['/usr/bin/git',...process.argv.slice(2)],process.env);
+for(const [signal,n] of [['SIGINT',2],['SIGTERM',15]])process.on(signal,()=>{
+  fs.appendFileSync(signals,(helper?'helper ':'git ')+n+'\\n');
+  if(helper)process.exit(0);
+});
+if(helper) {
+  const group=Number(fs.readFileSync('/proc/self/stat','utf8').split(') ')[1].split(' ')[2]);
+  fs.writeFileSync(ready+'.new',JSON.stringify({pid:process.pid,group,cwd:process.cwd()}));
+  fs.renameSync(ready+'.new',ready);setInterval(()=>{},10000);
+} else cp.spawn(process.execPath,[__filename,'helper'],{stdio:'inherit'}).on('exit',()=>process.exit(1));
 `, { mode: 0o700 });
     const decl = load(w.decl);
     write(w.decl, { ...decl, tools: { ...decl.tools, git } });

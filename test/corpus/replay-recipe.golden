@@ -1,0 +1,83 @@
+{
+  "name": "Example",
+  "description": "Synthetic agent of the deploy corpus.",
+  "agent": {
+    "name": "Example",
+    "provider": "mock",
+    "model": "mock-example",
+    "systemPrompt": "Synthetic prompt. Do nothing.",
+    "maxTokens": 1024
+  },
+  "modules": {
+    "history": true,
+    "workspace": {
+      "path": "{ROOT:home}/example/.local/state/connectome/example/workspace"
+    }
+  },
+  "requirements": {
+    "EXAMPLE_API_KEY": {
+      "exposeAs": "EXAMPLE_API_KEY",
+      "required": false
+    },
+    "EXAMPLE_BASE_URL": {
+      "exposeAs": "EXAMPLE_BASE_URL",
+      "required": false
+    }
+  },
+  "mcpServers": {
+    "chat": {
+      "command": "{ROOT:opt}/example-runtime/r1/bin/node",
+      "args": [
+        "{ROOT:opt}/example-connectors/chat-0a1b2c3d/build/index.js",
+        "--stdio"
+      ],
+      "env": {
+        "CHAT_RC_PATH": "${CHAT_RC_PATH}",
+        "CHAT_STATE_DIR": "{ROOT:home}/example/.local/state/connectome/example/chat",
+        "CHAT_REALM": "https://chat.example.invalid"
+      },
+      "source": {
+        "external": true
+      },
+      "toolPrefix": "chat"
+    },
+    "relay": {
+      "command": "{ROOT:usr}/bin/python3",
+      "args": [
+        "{ROOT:opt}/example-connectors/example/relay.py",
+        "--node",
+        "{ROOT:opt}/example-runtime/r1/bin/node",
+        "--connector",
+        "{ROOT:opt}/example-connectors/relay-4e5f6a7b/dist/src/index.js",
+        "--state",
+        "{ROOT:home}/example/.local/state/connectome/example/relay-channel",
+        "--config",
+        "{ROOT:opt}/example-connectors/example/relay-config.json"
+      ],
+      "env": {
+        "RELAY_TOKENS_FILE": "{ROOT:home}/example/.local/state/connectome/example/credentials/relay"
+      },
+      "source": {
+        "external": true
+      },
+      "reconnect": false
+    },
+    "shell": {
+      "command": "{ROOT:opt}/example-runtime/r1/bin/node",
+      "args": [
+        "{ROOT:opt}/example-connectors/terminal-9c8d7e6f/dist/src/mcp/mcp-stdio-server.js"
+      ],
+      "env": {
+        "HOME": "{ROOT:home}/example",
+        "PATH": "{ROOT:usr}/bin:/bin"
+      },
+      "source": {
+        "external": true
+      }
+    },
+    "inline": {
+      "url": "https://tools.example.invalid/mcp",
+      "transport": "http"
+    }
+  }
+}

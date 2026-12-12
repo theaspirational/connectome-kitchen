@@ -15,9 +15,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.plugins.json --noEmit",
     "pretest": "npm run build",
     "test": "node --test test/unit/*.test.js test/kitchen/claims.test.js",
-    "qualify": "python3 scripts/qualify",
-    "check:public": "python3 scripts/check_public.py && python3 scripts/check_public.py dist/kitchen-0.1.0.mjs",
-    "check:public:dist": "find dist -type f -exec python3 scripts/check_public.py {} +"
+    "qualify": "node scripts/qualify.mjs",
+    "check:public": "node scripts/check-public.mjs && node scripts/check-public.mjs dist/kitchen-0.1.0.mjs",
+    "check:public:dist": "find dist -type f -exec node scripts/check-public.mjs {} +"
   },
   "devDependencies": {"@types/node": "24.19.2", "typescript": "5.9.3"}
 }

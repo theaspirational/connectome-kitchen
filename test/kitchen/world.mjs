@@ -9,8 +9,8 @@
 // seam, test/corpus/adapter_seam.mjs) and test/kitchen/fake-chronicle does.
 //
 // What stands in, and says so in the inputs: Bun (`bun`, a shell wrapper around stand-in-cook.mjs, which builds
-// nothing), the Host (`mock-host.mjs`, written into the build by the stand-in cook), OKFy (`OKFY`: the host's python3
-// and a root-owned standard-library file as its script, never run), the host repository and the framework, context-manager and membrane archives (synthetic). The memory
+// nothing), the Host (`mock-host.mjs`, written into the build by the stand-in cook), OKFy (`OKFY`: a system interpreter
+// and a root-owned text file as its script, never run), the host repository and the framework, context-manager and membrane archives (synthetic). The memory
 // seed pack is synthetic and has the Host's layout: dna/, core/, notes/, meta/purpose.md, meta/extraction-plan.md,
 // protocols/memory.md. No file here holds a token.
 import assert from 'node:assert/strict';
@@ -83,17 +83,14 @@ export function npmArchive(staging, out, manifest, extra = null) {
   return out;
 }
 
-/**
- * The stand-in for OKFy's installed invocation: the host's root-owned python3, and as its script a root-owned file of the
- * standard library with no execute bit (os.py), the shape the engine's external-server rules require
- * (src/deploy.ts external_paths). A mock start never runs it. Found once, on this host.
- */
+// A mock start never executes the external. Exercise the interpreter form with
+// a root-maintained executable and an inert, non-executable system file.
 export const OKFY = (() => {
-  const command = '/usr/bin/python3';
-  const done = spawnSync(command, ['-I', '-S', '-c', 'import os; print(os.path.realpath(os.__file__))'], { encoding: 'utf8' });
-  const script = done.stdout.trim();
+  const command = ['/usr/local/bin/node', '/usr/bin/node', '/usr/local/bin/bun', '/usr/bin/python3']
+    .find(file => fs.existsSync(file) && fs.statSync(file).uid === 0);
+  const script = ['/usr/share/common-licenses/Apache-2.0', '/usr/share/common-licenses/GPL-3', '/usr/lib/os-release'].find(file => fs.existsSync(file));
   const info = fs.statSync(script);
-  if (done.status !== 0 || info.uid !== 0 || (info.mode & 0o133) !== 0) throw new Error('the kitchen fixtures need a root-owned python3 with a root-owned, non-executable os.py');
+  if (!command || info.uid !== 0 || (info.mode & 0o133) !== 0) throw new Error('need a root-owned interpreter and read-only fixture');
   return { command, script };
 })();
 
@@ -115,7 +112,7 @@ export function world({ scratch, node, account, cookRepo = null, chronicle = nul
   fs.chmodSync(scratch, 0o700);
   const home = path.join(scratch, 'home'), work = path.join(scratch, 'work'), tools = path.join(scratch, 'tools');
   const inputs = path.join(home, 'inputs'), source = path.join(work, 'inputs');
-  for (const directory of [home, inputs, source, work, tools]) fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  for (const directory of [home, inputs, source, work, tools, path.join(scratch, 'xdg')]) fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
 
   // The memory seed pack, the host repository and cook: Git bundles.
   // `seed: {bundle, commit}`: an existing seed bundle (branch main), used byte for byte instead of the synthetic one.
@@ -167,7 +164,7 @@ export function world({ scratch, node, account, cookRepo = null, chronicle = nul
     'for arg in "$@"; do [ "$prev" = --node-path ] && node=$arg; prev=$arg; done\nexec "$node" --input-type=module - "$@" <<\'KITCHEN_STAND_IN_COOK\'\n' + standIn + '\nKITCHEN_STAND_IN_COOK\n', 0o755);
   // OKFy is installed on the host outside cook, as the engine runs an external server with private data: a
   // root-maintained interpreter and a root-maintained, non-executable script. The fixture has no OKFy: it pins a
-  // root-maintained Python file of this host as the script (OKFY.script), which a mock start never runs.
+  // root-maintained text file of this host as the script (OKFY.script), which a mock start never runs.
 
   const paths = {
     base: path.join(home, '.local/share/connectome'), unit_dir: path.join(home, '.config/systemd/user'),

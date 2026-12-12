@@ -15,7 +15,9 @@ const ROOT=path.resolve('.');
 const scratch=path.join(ROOT,'.cache','unit-engine-'+process.pid);
 test.before(()=>fs.mkdirSync(scratch,{recursive:true}));
 test.after(()=>fs.rmSync(scratch,{recursive:true,force:true}));
-const python=(source,...args)=>spawnSync('python3',['-I','-B','-c','import sys\n'+source,...args],{encoding:'utf8'});
+import {member} from '../tar-fixtures.mjs';
+import {gzipSync} from 'node:zlib';
+import {createHash} from 'node:crypto';
 
 test('only an explicit framework artifact in a recipe deployment may omit the runtime commit', () => {
   const commit = 'd'.repeat(40);
@@ -116,7 +118,7 @@ try {
 
 test('the host lock is the lock another process meets, and it ends when the descriptor is closed',()=>{
  const file=path.join(scratch,'.deploy-lock');
- const held=()=>spawnSync('python3',['-c','import fcntl,sys\nwith open(sys.argv[1],"a") as stream:\n try:fcntl.flock(stream,fcntl.LOCK_EX|fcntl.LOCK_NB)\n except BlockingIOError:sys.exit(7)',file]).status;
+ const held=()=>spawnSync('flock',['-n','-E','7',file,'true']).status;
  const fd=fs.openSync(file,'a',0o666);
  try{assert.equal(held(),0);realHost.lock(fd);assert.equal(held(),7);}finally{fs.closeSync(fd);}
  assert.equal(held(),0);
@@ -151,14 +153,14 @@ test('a non-object package manifest is rejected during prepare',()=>{
  for(const name of ['deploy','units','state','inputs'])directory(name);
  const secrets=path.join(directory('secrets',0o700),'agent.json');fs.writeFileSync(secrets,'{}',{mode:0o600});fs.chmodSync(secrets,0o600);
  const archive=path.join(world,'inputs','package-1.0.0.tgz');
- const made=python('import hashlib,io,tarfile\nbuffer=io.BytesIO()\nwith tarfile.open(fileobj=buffer,mode="w:gz") as tar:\n info=tarfile.TarInfo("package/package.json");data=b"[]";info.size=len(data);tar.addfile(info,io.BytesIO(data))\nopen(sys.argv[1],"wb").write(buffer.getvalue());print(hashlib.sha256(buffer.getvalue()).hexdigest())',archive);
- assert.equal(made.status,0,made.stderr);fs.chmodSync(archive,0o644);
+ const bytes=gzipSync(Buffer.concat([member('package/package.json','[]'),Buffer.alloc(1024)]));
+ fs.writeFileSync(archive,bytes);fs.chmodSync(archive,0o644);
  const pin=index=>String(index).repeat(40);
  const request={base:path.join(world,'deploy'),root:path.join(world,'deploy','agent'),unit_dir:path.join(world,'units'),
   versions:{runtime:{'connectome-host':pin(1),'agent-framework':pin(2),cook:pin(3)}},
   engines:{cook:{entrypoint:'/nonexistent/bin/cook',runtime:'/nonexistent/bun',bun:'/nonexistent/bun',node:'/nonexistent/node'}},
   config:{name:'agent',agent:{},state_dir:path.join(world,'state','agent'),secrets_file:secrets,
-   cook:{host_repo:'/nonexistent/host',connector_state:{},host_dependencies:[{name:'example-package',archive,kind:'artifact',version:'1.0.0',sha256:made.stdout.trim()}]}}};
+   cook:{host_repo:'/nonexistent/host',connector_state:{},host_dependencies:[{name:'example-package',archive,kind:'artifact',version:'1.0.0',sha256:createHash('sha256').update(bytes).digest('hex')}]}}};
  const data=JSON.stringify({contract:'connectome.kitchen/v1',command:'plan',request});
  const above=new Set();
  for(let current=path.dirname(world);;current=path.dirname(current)){

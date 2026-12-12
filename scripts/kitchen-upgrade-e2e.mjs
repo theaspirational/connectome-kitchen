@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Public kitchen CLI over two local template commits, then back. Run under test/kitchen/no-ip.py.
+// Public kitchen CLI over two local template commits, then back. Run under test/kitchen/no-ip.mjs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';

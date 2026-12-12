@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Run the public local-source CLI under test/kitchen/no-ip.py, with a local
+// Run the public local-source CLI under test/kitchen/no-ip.mjs, with a local
 // pinned --cook-repo for activation. The HTTPS-form companion (C22) runs
 // against the loopback mirror in kitchen-fetch-e2e.mjs.
 import assert from 'node:assert/strict';

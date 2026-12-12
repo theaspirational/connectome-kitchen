@@ -1,3 +1,4 @@
+import {offline} from '../kitchen/offline.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -439,7 +440,7 @@ test('2k remove has no remote access: throwing fetch/net/tls, recording git, mis
   const record = path.join(w.tools, 'git');
   fs.writeFileSync(record, '#!/bin/sh\nprintf "%s\\n" "$@" >>' + git + '\nexit 99\n', { mode: 0o700 });
   write(w.decl, { ...w.template.instance, tools: { ...w.template.instance.tools, git: record } });
-  const result = spawnSync('/usr/bin/python3', ['-I', '-S', path.join(ROOT, 'test/kitchen/no-ip.py'), node, driver,
+  const result = spawnSync(offline[0], [...offline.slice(1), node, driver,
     w.scratch, 'remove', '--decl', w.decl], {
     env: { KITCHEN_TEST_RETIRE_NET: net, KITCHEN_TEST_RETIRE_GIT_DIR: w.tools, PATH: w.tools + ':/usr/bin:/bin' },
     encoding: 'utf8',
