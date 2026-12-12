@@ -388,10 +388,29 @@ function frozenPaths(value: Json, at: string): string[] {
 function resource(value: Json, at: string, key: string) {
   stateKey(key, at);
   const kind = choices(mapping(value, at).kind, join(at, 'kind'), ['git', 'empty']);
-  const record = closed(value, at, kind === 'git' ? ['kind', 'seed'] : ['kind'], ['frozen']);
+  const record = closed(value, at, kind === 'git' ? ['kind', 'seed'] : ['kind'], kind === 'git' ? ['frozen', 'init'] : ['frozen']);
   const frozen = optional(record.frozen, join(at, 'frozen'), frozenPaths);
   const fields = frozen === undefined ? {} : { frozen };
-  return kind === 'git' ? { ...fields, kind, seed: commitPin(record.seed, join(at, 'seed')) } : { ...fields, kind };
+  if (kind !== 'git') return { ...fields, kind };
+  const init = optional(record.init, join(at, 'init'), stateInit);
+  return { ...fields, kind, seed: commitPin(record.seed, join(at, 'seed')), ...(init === undefined ? {} : { init }) };
+}
+/**
+ * `init: {okfy: {runtime, python, command, sha256, commit}}`: the pinned OKFy CLI mints the pack's bundle_uid at the
+ * first prepare of a fresh target only (src/kitchen/okfy-init.ts). `runtime` is a root-maintained, self-contained
+ * Python prefix; `python` and `command` (the console script, run by that interpreter) lie inside it; `sha256` is the
+ * digest of the whole tree's canonical manifest; `commit` is the source commit, recorded, not verified.
+ */
+function stateInit(value: Json, at: string) {
+  const record = closed(value, at, ['okfy']);
+  const pointer = join(at, 'okfy'), pin = closed(record.okfy, pointer, ['runtime', 'python', 'command', 'sha256', 'commit']);
+  const runtime = absolute(pin.runtime, join(pointer, 'runtime'));
+  const inside = (field: 'python' | 'command'): string => {
+    const file = absolute(pin[field], join(pointer, field));
+    if (!file.startsWith(runtime + '/')) throw new DeclError(join(pointer, field), 'must lie inside the runtime');
+    return file;
+  };
+  return { okfy: { runtime, python: inside('python'), command: inside('command'), sha256: sha256(pin.sha256, join(pointer, 'sha256')), commit: commit(pin.commit, join(pointer, 'commit')) } };
 }
 
 const word = (value: Json | undefined, at: string) => string(value, at, WORD, 'a word matching ' + WORD.source);

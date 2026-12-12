@@ -1321,7 +1321,8 @@ export async function plan(ctx: Context, previewStore?: string): Promise<Outcome
   const called = secret?.ok ? callEngine(ctx, 'plan', engineBody) : null;
   const resources = statePreflight(decl, ctx.uid, ctx.host ?? realHost)
     .map(({ target, present }) => ({ key: target.key, path: target.path, kind: target.kind,
-      would: present ? 'verify (created by this kitchen earlier)' : 'create', seed_commit: target.seed?.commit ?? null }));
+      would: present ? 'verify (created by this kitchen earlier)' : 'create', seed_commit: target.seed?.commit ?? null,
+      ...(target.init && !present ? { init: Object.keys(target.init).join() + ': the pinned runtime mints a new bundle_uid in the scratch' } : {}) }));
   const engine = called === null
     ? { deferred: 'the secrets file is not there yet, and the engine plans only with one; prepare writes {} (0600, in a 0700 directory) and then asks the engine' }
     : plain(called.core) as Record<string, unknown>;
@@ -1462,7 +1463,7 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
     if (updateLockHeld) requireExistingState(ctx, preflight);
     const staged = prepareState(decl, ctx.uid, preflight, view =>
       [...checkPlugin(ctx, bytes, recipe, 'prepare', view), ...(ctx.stateSeams?.duringCheck?.(view) ?? [])],
-    { note: change => ctx.changes.push(change), log, ...(ctx.stateSeams ? { seams: ctx.stateSeams } : {}) });
+    { note: change => ctx.changes.push(change), log, host: ctx.host ?? realHost, ...(ctx.stateSeams ? { seams: ctx.stateSeams } : {}) });
     const external = externalChecks(ctx, recipe);
     const badExternal = external.find(check => !check.ok);
     if (badExternal) throw new KitchenError('E_RECIPE', badExternal.detail, { checks: [badExternal] });

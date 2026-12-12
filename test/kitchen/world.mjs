@@ -110,7 +110,7 @@ export const PACK_FILES = {
   'protocols/memory.md': '---\ntype: Protocol\ntitle: Memory\n---\nHow memory is reviewed.\n',
 };
 
-export function world({ scratch, node, account, cookRepo = null, chronicle = null, loginctl = null, name = 'kitchen-e2e', network = 'public', packFiles = PACK_FILES, declDna = DNA_FILES, plain = false, liveDigest = null, extraSlotDigests = {}, connectorOwners = null, connectorWatch = [], observe = false, holdHost = false, gitIdentity = { name: 'Kitchen Fixture Agent', email: 'kitchen-e2e@example.invalid' } }) {
+export function world({ scratch, node, account, cookRepo = null, chronicle = null, loginctl = null, name = 'kitchen-e2e', network = 'public', packFiles = PACK_FILES, declDna = DNA_FILES, plain = false, liveDigest = null, extraSlotDigests = {}, connectorOwners = null, connectorWatch = [], observe = false, holdHost = false, gitIdentity = { name: 'Kitchen Fixture Agent', email: 'kitchen-e2e@example.invalid' }, seed = null }) {
   fs.mkdirSync(scratch, { recursive: true, mode: 0o700 });
   fs.chmodSync(scratch, 0o700);
   const home = path.join(scratch, 'home'), work = path.join(scratch, 'work'), tools = path.join(scratch, 'tools');
@@ -118,8 +118,13 @@ export function world({ scratch, node, account, cookRepo = null, chronicle = nul
   for (const directory of [home, inputs, source, work, tools]) fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
 
   // The memory seed pack, the host repository and cook: Git bundles.
-  const seedCommit = repository(path.join(work, 'seed'), packFiles);
-  bundle(path.join(work, 'seed'), 'main', path.join(source, 'memory-seed.bundle'));
+  // `seed: {bundle, commit}`: an existing seed bundle (branch main), used byte for byte instead of the synthetic one.
+  let seedCommit;
+  if (seed) { fs.copyFileSync(seed.bundle, path.join(source, 'memory-seed.bundle')); seedCommit = seed.commit; }
+  else {
+    seedCommit = repository(path.join(work, 'seed'), packFiles);
+    bundle(path.join(work, 'seed'), 'main', path.join(source, 'memory-seed.bundle'));
+  }
   const hostCommit = repository(path.join(work, 'host'), { 'README.md': 'Synthetic connectome-host stand-in for kitchen fixtures. It is never built.\n' });
   bundle(path.join(work, 'host'), 'main', path.join(source, 'connectome-host.bundle'));
   let cookCommit;

@@ -41,8 +41,14 @@ const change = (root, target) => {
   if (action === 'chmod') fs.chmodSync(path.join(root, 'notes/.keep'), 0o600);
   if (action === 'append') fs.appendFileSync(path.join(root, 'notes/.keep'), 'raced');
 };
-const stateSeams = moment ? {
+// KITCHEN_TEST_PYTHON_BUILDS (test/unit/kitchen-state-init.test.js): the interpreter allowlist in place of
+// SUPPORTED_PYTHON.builds, as a JSON list, for the synthetic runtime built from a copy of the host's CPython 3.12. Only
+// this driver reads it and hands it to `main` (MainOptions.stateSeams); the shipped CLI reads no such variable.
+const pythonBuilds = process.env.KITCHEN_TEST_PYTHON_BUILDS ? JSON.parse(process.env.KITCHEN_TEST_PYTHON_BUILDS) : undefined;
+const stateSeams = moment || pythonBuilds ? {
+  ...(pythonBuilds ? { pythonBuilds } : {}),
   step(step, target, scratch) {
+    if (!moment) return;
     if (step === moment && target.key === chosen) change(step === 'after-rename' ? target.path : scratch, target.path);
   },
   duringCheck(view) {
@@ -139,10 +145,15 @@ if (process.env.KITCHEN_TEST_MODEL_WRITE_FAULT) {
   };
 }
 const above = new Set(parents(sandbox));
+// KITCHEN_TEST_ROOT_TREE (test/unit/kitchen-state-init.test.js): the host model says a synthetic OKFy runtime tree is
+// root's, with its real modes, and that its ancestors are root's 0755 directories. Nothing else changes.
+const rootTree = process.env.KITCHEN_TEST_ROOT_TREE;
+const aboveTree = new Set(rootTree ? parents(rootTree) : []);
 const host = {
   ...realHost,
   lstat(path) {
-    if (above.has(path)) return { mode: fs.constants.S_IFDIR | 0o755, uid: 0, gid: 0 };
+    if (above.has(path) || aboveTree.has(path)) return { mode: fs.constants.S_IFDIR | 0o755, uid: 0, gid: 0 };
+    if (rootTree && (path === rootTree || path.startsWith(rootTree + '/'))) return { ...realHost.lstat(path), uid: 0, gid: 0 };
     return realHost.lstat(path);
   },
 };

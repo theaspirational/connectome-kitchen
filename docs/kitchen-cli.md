@@ -152,6 +152,7 @@ kitchen version
 | 1 | `E_INPUT_MISSING`, `E_INPUT_DIGEST`, `E_RECIPE`, `E_HOST_PREREQ`, `E_NOT_PREPARED`, `E_OFFLINE`, `E_ENGINE`, `E_UNIT`, `E_UNIT_CONFLICT`, `E_RECEIPT`, `E_FAILED` |
 | 1 | `E_DECL_EXISTS`, `E_ABORTED`, `E_TEMPLATE`, `E_FETCH`, `E_INPUT_STORE`, `E_PLUGIN` |
 | 1 | `E_STATE_EXISTS`, `E_STATE_SEED`, `E_STATE_CHECK`, `E_DATA_DIR` |
+| 1 | `E_STATE_INIT_PIN`, `E_STATE_INIT_REFUSED`, `E_STATE_INIT_UNCONFIRMED` |
 | 2 | `E_CONTRACT`, `E_DECL`, `E_SUDO`, `E_SECRETS` |
 | 3 | `E_CHECK` |
 
@@ -708,6 +709,215 @@ list. A changed list without an explicit agreement reports both lists and the cu
 are not bound by the frozen manifest. Run `prepare` again to make a build for the changed agreement.
 Even after first start, `prepare` can make that candidate, but the unit still checks the agreement of its
 deployed release. Follow [Start, rotation and upgrades](#start-rotation-and-upgrades) to activate a different agreement.
+
+### State init: a fresh `bundle_uid` from OKFy
+
+A Git state resource can opt in so that each fresh install of a template gets its own OKFy `bundle_uid`, rather than a
+copy of the seed's:
+
+```yaml
+state:
+  pack:
+    kind: git
+    seed: {input: memory-seed.bundle, sha256: <64-hex>, commit: <40-hex>}
+    init:
+      okfy:
+        runtime: /opt/okfy            # a root-maintained prefix of the supported interpreter build, with OKFy installed
+        python: /opt/okfy/bin/python3 # inside the runtime; resolves to <runtime>/bin/python3.12 (the one supported build)
+        command: /opt/okfy/bin/okfy   # the console script, inside the runtime; run by `python`, never by its shebang
+        sha256: <64-hex>              # the digest of the whole runtime tree (below)
+        commit: <40-hex>              # OKFy's source commit: recorded in the marker, not verified
+```
+
+OKFy owns the format and mints the UID. Kitchen runs it **once**, only for a **fresh target**, inside the private scratch.
+The order is: after the seed checkout and identity setup, before the inventory, the template check, the marker and the
+`RENAME_NOREPLACE`. Kitchen never runs it for `import`, `update` (which requires every resource to exist), an existing or
+adopted pack, or a target that is already published. Declaring `init` later on an existing pack changes nothing in it. Plugin
+hooks stay read-only.
+
+**The runtime pin binds the whole runtime, not a wrapper.** Before anything of the runtime runs, Kitchen checks:
+
+- the runtime directory, its ancestors, the interpreter and the console script follow the engine's external-server rule:
+  root-maintained, not group/other-writable, readable by the agent account, with no link in the runtime's own path;
+- every entry in the tree is root's, not group/other-writable and without set-id bits. Every link resolves inside the tree;
+  special files, dangling links and non-UTF-8 names are refused;
+- the interpreter is the one supported build and is bound before it runs (see **Supported interpreter (v1)** below): it
+  resolves inside the tree to exactly `<runtime>/bin/python3.12`, the sha256 of its bytes is the allowlisted one, and its
+  own ELF bytes say it is that CPython 3.12 with libpython linked in;
+- the tree is the prefix that CPython 3.12's path calculation must pick: `lib/python3.12/os.py`,
+  `lib/python3.12/encodings/__init__.py` and `lib/python3.12/lib-dynload/` exist as a real file, file and directory;
+  `bin/lib` does not exist; nothing moves the path search (`pyvenv.cfg`, `bin/pyvenv.cfg`, `bin/pybuilddir.txt`,
+  `bin/Modules/Setup.local`, any `._pth` file); and no ancestor of the runtime holds `lib/python312.zip`, nor has a
+  `lib` directory that is not root-maintained. A virtual environment, whose standard library lies outside it, is not
+  accepted;
+- OKFy is installed into the prefix itself, as ordinary files. The one package directory is
+  `lib/python3.12/site-packages`: a real directory, or absent if OKFy sits in the standard library directory. Packages
+  anywhere else, a distribution's `dist-packages` included, are not on the path;
+- the tree holds no startup or editable-install hook anywhere: no `*.pth` file, no `__editable__*` entry (a PEP 660
+  editable install's `.pth` and finder), no `*.egg-link` and no `._pth`. Such a hook can make `import okfy` load code
+  from outside the tree, and hashing the hook does not hash what it points at. An editable or develop install is not
+  supported; a regular (non-editable) install of the same source is. Remove any other `.pth` file (setuptools'
+  `distutils-precedence.pth`, namespace `-nspkg.pth`) from the prefix before computing the digest;
+- `sha256` equals the digest of the tree's canonical manifest (`connectome.kitchen-runtime/v1`). The manifest is defined
+  below. A mismatch reports both digests.
+
+Each rule refuses with `E_STATE_INIT_PIN` ("OKFy was not run: ...") before any process is started.
+
+**Supported interpreter (v1): exactly one build.** Kitchen v1 runs OKFy only with this interpreter binary:
+
+| Build | `bin/python3.12` sha256 | Verified |
+| --- | --- | --- |
+| Astral python-build-standalone CPython **3.12.16**, build **`20261211`**, Linux x86_64 | `9611777cf56ebf9c1bea796f5bbdce6aa00e9cfd19364171443449b55750b261` | `sys.platlibdir` is `lib`; libpython linked into the executable |
+
+This is support for one known build, not hermeticity of the whole process (see **What the pin does not cover**).
+The list is `SUPPORTED_PYTHON.builds` in `src/kitchen/okfy-init.ts`, a frozen built-in constant. Each entry carries the
+version, the build id and `platlibdir: lib`. No declaration key, CLI argument or environment variable adds to it, so a
+new build is a reviewed code change. The build's compiled `platlibdir` decides which directory its path calculation
+searches (`<platlibdir>/python3.12`). It is verified for the listed build and never read from an arbitrary binary. A
+binary built with another `platlibdir` (`lib64` on Fedora/RHEL/SUSE builds) therefore cannot be accepted by mistake
+next to misleading `lib/python3.12` landmarks: its bytes are not on the list.
+
+Before anything runs, Kitchen reads `<runtime>/bin/python3.12` **once**, through one descriptor that follows no link, into
+memory. The file must not change during the read. From those bytes:
+
+- their sha256 must be an entry of the list. Every other binary is refused here with `E_STATE_INIT_PIN` ("the
+  interpreter is not the supported build: ... has sha256 ..."), whatever its name, layout or ELF content. That includes
+  the host's own `python3.12`, any other 3.12 build, and a one-byte change to the listed one;
+- as a second layer, unchanged from earlier slices, the ELF file is read without running it. `Py_Version`, the
+  `const unsigned long` that CPython 3.11+ exports (stable ABI) with the value of `PY_VERSION_HEX`, must be defined in
+  the dynamic symbol table. Its major and minor must be 3 and 12, and its `major.minor.micro` must equal the entry's
+  version. The executable must not need a `libpython*` shared library (`DT_NEEDED`), which the dynamic loader would take
+  from the host. Every `DT_RPATH`/`DT_RUNPATH` entry must be `$ORIGIN`-relative and stay inside the tree. (The listed
+  build has `RPATH $ORIGIN/../lib` and needs only libc-family libraries.)
+
+The same bytes are bound to the pin and to the start:
+
+- the runtime manifest hashes `bin/python3.12` again with its own read. That digest and the file's identity (device,
+  inode, size, mtime, ctime) must equal those of the allowlisted read. So the pinned `sha256` covers exactly the
+  allowlisted bytes;
+- right before the start, Kitchen checks the file's identity again and refuses if it changed. The file and every
+  directory above it are root-maintained and not group/other-writable, so only root could replace it between this check
+  and the `exec`. Root is trusted here (it also maintains the loader and libc). Kitchen does not exec through a
+  descriptor: the interpreter's path calculation needs its real path in `bin/`.
+
+The layout is fixed: `bin/python3.12` (the declared `python` may be a link in the tree to it) and `lib/python3.12`.
+Kitchen never infers the version from a file name. A prefix that fails these checks is refused, never started.
+
+**Why startup cannot leave the tree once these checks pass.** With `-I` the interpreter ignores `PYTHONHOME`,
+`PYTHONPATH` and every other `PYTHON*` variable, so they cannot help or hurt. CPython 3.12 computes its prefixes in
+`getpath` (frozen into the hashed binary) from the executable's directory, `<runtime>/bin`. Kitchen passes that path as
+argv[0] after resolving every link. In order:
+
+1. A `pyvenv.cfg` in `bin/` or the runtime, or a build directory (`bin/pybuilddir.txt`, `bin/Modules/Setup.local`),
+   would redirect the search. All are refused, and so is any `._pth` file. A `home` is never set.
+2. **prefix**: first `lib/python312.zip` is searched **upward** from `bin/`: `bin/lib/python312.zip`,
+   `<runtime>/lib/python312.zip`, then every ancestor of the runtime up to `/`. `bin/lib` is refused, a zip at the
+   runtime is in the tree, and no ancestor may hold one or have a non-root-maintained `lib` where one could appear. Then
+   `lib/python3.12/os.py` (or `os.pyc`) is searched upward from `bin/`. `bin/lib` is absent, so the first candidate is
+   the tree's own `lib/python3.12/os.py`, which exists. Only when both searches fail does getpath fall back to the
+   compiled-in `PREFIX` (for example `/usr`). That fallback is how an interpreter starts from the host's standard
+   library. With the checks above, a `lib` build never reaches it.
+3. **exec_prefix**: `lib/python3.12/lib-dynload` is searched upward from `bin/` in the same way. The tree's directory is
+   the first candidate and exists, so the compiled-in `EXEC_PREFIX` is never used.
+4. On Linux, getpath is not told where libpython lies (only Windows DLL and macOS framework builds pass that path), and
+   libpython is in the executable anyway.
+5. `sys.path` is therefore `<runtime>/lib/python312.zip`, `<runtime>/lib/python3.12` and
+   `<runtime>/lib/python3.12/lib-dynload`. Startup's only path import, the `encodings` package and its codec, comes from
+   the tree. The other startup modules are frozen into the hashed binary or built in.
+
+These rules were checked against the supported build and, through a test-only allowlist entry that only an in-process
+test can pass, against the host's CPython 3.12.3 (`test/unit/kitchen-state-init.test.js`). The live controls there
+start the interpreter past Kitchen's checks. A missing `lib/python3.12`, a missing `os.py` or an ancestor
+`lib/python312.zip` each makes it run an `encodings` package **outside** the tree at startup. With Kitchen's checks, the
+same fixtures are refused and that code never runs.
+
+**What the allowlist does not claim.** It binds one interpreter binary. It does not make the process hermetic, and it
+says nothing about intent:
+
+- **Code the hashed tree runs on purpose.** The pin binds bytes, not intent. A hashed but malicious standard library or
+  OKFy can do anything; the bootstrap's checks are a second layer against accidents, not a sandbox.
+- **The host components listed below** (loader, shared libraries, kernel, Git) stay outside the pin.
+
+**The manifest, `connectome.kitchen-runtime/v1`.** It is UTF-8 text: the line `connectome.kitchen-runtime/v1`, then one
+line per entry of the tree, the runtime directory itself included. Every line, the last one too, ends in `\n`. Each entry
+line is one compact JSON object (no whitespace, keys in exactly the order shown):
+
+- a directory: `{"p":"<path>","t":"d","m":<mode>}`;
+- a regular file: `{"p":"<path>","t":"f","m":<mode>,"s":"<size>","h":"<sha256>"}`;
+- a symbolic link: `{"p":"<path>","t":"l","l":"<target>"}`, with the target text as stored, not resolved.
+
+`<path>` is the entry's path relative to the runtime directory, with `/` separators and no leading `./` or trailing `/`.
+The runtime directory itself is `""`. `<mode>` is the permission bits (`st_mode & 0o7777`) as a decimal JSON number,
+`<size>` the byte size as a decimal string, and `<sha256>` the lowercase hex SHA-256 of the file's bytes. Strings use
+plain UTF-8. Names and link targets with control characters are refused, so no string needs an escape beyond `\"` and
+`\\`.
+
+**Order: one global sort, not a directory walk.** Sort all entry lines together by the UTF-8 bytes of `<path>`, compared
+as unsigned bytes. The sort is over the whole relative path, not directory by directory. `a`, `a/child` and `a-file`
+are ordered `a`, `a-file`, `a/child`, because `-` (0x2d) sorts before `/` (0x2f). Likewise a package directory `okfy/`
+and its `okfy-1.0.dist-info/` interleave as `okfy`, `okfy-1.0.dist-info`, `okfy-1.0.dist-info/METADATA`,
+`okfy/__init__.py`. This is the order of `LC_ALL=C sort` over the path list. A depth-first walk that sorts each
+directory's children gives a different digest for such trees. The digest is the lowercase hex SHA-256 of the whole
+text.
+
+**The call.** The interpreter runs with `-I -S -B -c <bootstrap>`: isolated (no environment, no user site, no script
+directory on the path), **without automatic site startup** (`-S`: no `site-packages` on the path, no `.pth` file read,
+no `sitecustomize`), and with no bytecode writes. Its environment is exactly `PATH=/usr/bin:/bin`, `HOME=/nonexistent`,
+`LC_ALL=C`, Kitchen's Git isolation variables, and `core.hooksPath=/dev/null` and `core.fsmonitor=false` through
+`GIT_CONFIG_COUNT`. Its working directory is `/`. The interpreter's own startup runs before the bootstrap: its frozen
+modules, and the standard-library `encodings` package that the static checks above confine to the tree. The bootstrap
+then checks, as a second layer, before any code of the console script runs:
+
+- the flags (isolated, no environment, no user site, no site, no bytecode writes), that `site` was never imported, and
+  that the version is 3.12;
+- `sys.prefix`, `sys.exec_prefix`, their `base_` forms, the executable, every `sys.path` entry, every importer-cache
+  path and every module loaded so far lie inside the tree (normalised paths, no `.` or `..` components);
+- `sys.meta_path` is exactly the interpreter's stock `BuiltinImporter`, `FrozenImporter` and `PathFinder`.
+  `sys.path_hooks` is exactly the stock `zipimporter` and `FileFinder` hook with the stock loaders, and the importer
+  cache holds only stock finders. Nothing can map a module name to another place.
+
+It then appends `lib/python3.12/site-packages` to `sys.path` as a plain entry; no `.pth` file in it is read. It
+resolves `okfy`, the console script's module, through those stock finders without importing it. The module's file
+(and, for a package, its search locations) must lie inside the tree. Only then does it run the console script with the
+pinned interpreter, never through the script's shebang. If any check fails, the bootstrap prints
+`E_KITCHEN_RUNTIME_NOT_CONFINED <check>` and exits 125. If the scratch is untouched, the result is `E_STATE_INIT_PIN`
+naming the check, and OKFy's code has not run.
+
+**What the pin does not cover.** It is not a hermetic build, and Kitchen does not claim one. The system's dynamic loader
+(the executable's `PT_INTERP`, with its own configuration such as `/etc/ld.so.preload`) and shared libraries stay
+outside it. The loader supplies libc, libm, libssl/libcrypto, libffi, zlib and the like to the interpreter and its
+extension modules from the host. So do the kernel, the host's `/usr/bin/git` (which OKFy runs), and anything OKFy opens by
+absolute path at run time. For the one supported build, the pin binds the interpreter binary and the Python files that
+startup and the bootstrap's path can import. A change to those host components
+does not change the digest.
+
+**The CLI contract** (agreed with OKFy; the argv and codes live in one place, `OKFY_CONTRACT` in
+`src/kitchen/okfy-init.ts`): `<okfy> migrate seed-uid <bundle>`.
+
+| OKFy outcome | Kitchen |
+| --- | --- |
+| exit 0, one stdout line `{"bundle_uid":"<uuid4>","commit":"<40-hex>"}` | Accepted only if `commit` is HEAD on `main`, its only parent is the seed commit, the diff touches only `meta/purpose.md`, the work tree and index are clean with no other ref, and the new `meta/purpose.md` contains the UID (the seed's does not). |
+| exit 2 with stderr's first line starting with `E_SEED_UID_PRESENT`, `E_SEED_UID_NOT_FRESH`, `E_SEED_UID_STATE` or `E_MIGRATE_TARGET`, and the scratch untouched | `E_STATE_INIT_REFUSED` with `okfy_code`; the scratch is discarded and nothing is published. |
+| exit 3 `E_SEED_UID_UNCONFIRMED`, or anything else (exit 2 with no known code, another exit, a signal or timeout of 120 s, bad output, a mismatching commit, extra changes, a refusal after a write) | `E_STATE_INIT_UNCONFIRMED`; the scratch is never published and OKFy is not run on it again; it is discarded through the journal. Rerun `prepare`: a new scratch gets a new private UID. |
+
+On success the marker records `init.okfy: {bundle_uid, commit, runtime_sha256, okfy_commit}`. The prepare receipt shows
+`bundle_uid` on the resource row, and `verify` shows it in `state.<key>.origin`. Once a pack is published, OKFy is not run
+for it again.
+
+**Interruption.** The UID exists only in the scratch until the no-replace rename, so a crash before the rename publishes
+nothing. The rerun's journal recovery removes the proved scratch, and the clean prepare that follows mints in a new one. A crash after
+the rename is recognised: the journal's publication record, the marker (path, device, inode, nonce) and the initial
+inventory prove the pack. The rerun clears the journal and takes the existing-target path, with no OKFy call and the
+recorded UID. If the published pack changed meanwhile, `prepare` and `verify` stay red with `state.<key>.content`
+(`E_STATE_CHECK`) as above.
+
+With `frozen` covering `meta/purpose.md`, the marker's frozen digest includes the minted UID, so each install has its own
+digest. A template cannot pin one `agreed` digest for all installs.
+
+**Core boundary.** This is the one place where the core names OKFy: an explicit, visible exception to the slice-2 rule
+that `src/` names no agent type ([slice-2, 2e](plans/slice-2.md)). The exception is the module `src/kitchen/okfy-init.ts`,
+its import and single call site in the state path, the `init.okfy` schema fields and the three `E_STATE_INIT_*`
+descriptions. The guard test lists these as exact lines; any other mention fails it.
 
 ## Release records
 
@@ -2069,7 +2279,16 @@ that resets the blocking local check still prevents activation.
   and store-only checks are separate from building the Host.
 - **The external OKFy check pins launcher bytes only.** Kitchen verifies the declared launcher
   digest and checks the installed paths; it neither fetches nor verifies the OKFy runtime
-  or its source commit. Kitchen has no OKFy pin slot. A fresh installation needs a pinned
+  or its source commit. The only whole-runtime OKFy pin is `state.<key>.init.okfy`
+  ([State init](#state-init-a-fresh-bundle_uid-from-okfy)), and it applies only to that one call at the first prepare.
+  Kitchen does not fetch that runtime either. Its pin does not cover the shared libraries the
+  system's dynamic loader supplies (libc and the like), the host's Git, or other host files; it is not hermetic
+  ([what the pin does not cover](#state-init-a-fresh-bundle_uid-from-okfy)). It supports exactly one interpreter binary,
+  Astral CPython 3.12.16 build `20261211` (Linux x86_64), identified by the sha256 of its `bin/python3.12` before it
+  runs ([Supported interpreter (v1)](#state-init-a-fresh-bundle_uid-from-okfy)). Every other binary, including other
+  3.12 builds and builds with another `platlibdir`, is refused before exec. This is support for one known build, not
+  hermeticity of the whole process. If the supported interpreter fails the bootstrap's
+  isolation check, its startup (frozen modules and the tree's `encodings` package) has already run. Editable installs and `.pth` files in the runtime are refused. A fresh installation needs a pinned
   distribution obtained separately, with instructions from the template author for verifying the
   exact distribution (including the console script's shebang interpreter) and installing it at
   root-maintained paths. A

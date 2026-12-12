@@ -61,9 +61,78 @@ test('2e emitted plugin is a single ESM file with only node: static imports and 
   assert.doesNotMatch(code, /\bexport\s+function\s+milestone\b/u);
 });
 
-test('2e grep: no bundle-memory, OKFy, Chronicle or DNA names under src/', () => {
-  const result = spawnSync('grep', ['-rniE', 'bundle.?memory|okfy|chronicle|dna', 'src'], { encoding: 'utf8' });
-  assert.equal(result.status, 1, result.stdout + result.stderr);
+// The 2e grep rule (docs/plans/slice-2.md): no file under src/ names bundle-memory, OKFy, Chronicle or DNA. One documented
+// exception (docs/kitchen-cli.md "State init" and the slice-2 note): the opt-in fresh-pack initialisation
+// `state.<key>.init.okfy` may name OKFy, and only here: its module (whole file, OKFy only), its import and single call
+// site in the state path, the schema fields of init.okfy, and the three E_STATE_INIT_* descriptions. Spans are exact
+// lines, each allowed once; any other mention, or any bundle-memory, Chronicle or DNA mention anywhere, fails.
+const GUARD = 'bundle.?memory|okfy|chronicle|dna';
+const OTHER_NAMES = /bundle.?memory|chronicle|dna/iu;
+const OKFY_MODULE = 'src/kitchen/okfy-init.ts';
+const OKFY_SPANS = {
+  "src/kitchen/state.ts": [
+    "import { markerInitValid, mintInScratch, recordedUid, type MarkerInit } from './okfy-init.js';",
+    "        // OKFy mints the bundle_uid (state.<key>.init.okfy, src/kitchen/okfy-init.ts): a fresh target only, inside this",
+  ],
+  "src/kitchen/decl.ts": [
+    " * `init: {okfy: {runtime, python, command, sha256, commit}}`: the pinned OKFy CLI mints the pack's bundle_uid at the",
+    " * first prepare of a fresh target only (src/kitchen/okfy-init.ts). `runtime` is a root-maintained, self-contained",
+    "  const record = closed(value, at, ['okfy']);",
+    "  const pointer = join(at, 'okfy'), pin = closed(record.okfy, pointer, ['runtime', 'python', 'command', 'sha256', 'commit']);",
+    "  return { okfy: { runtime, python: inside('python'), command: inside('command'), sha256: sha256(pin.sha256, join(pointer, 'sha256')), commit: commit(pin.commit, join(pointer, 'commit')) } };",
+  ],
+  "src/kitchen/errors.ts": [
+    "  E_STATE_INIT_PIN: 'the OKFy runtime of a state init is not the pinned, root-maintained tree; OKFy was not run and nothing was published',",
+    "  E_STATE_INIT_REFUSED: 'OKFy refused the seed before writing (see okfy_code); the scratch was discarded and nothing was published',",
+    "  E_STATE_INIT_UNCONFIRMED: 'OKFy\\'s effect on the scratch is unconfirmed; the scratch was discarded and nothing was published; rerun prepare',",
+  ],
+};
+/** The guard's findings under `root`/src: every hit the exception does not cover. */
+function guardHits(root) {
+  const result = spawnSync('grep', ['-rniE', GUARD, 'src'], { cwd: root, encoding: 'utf8' });
+  assert.ok(result.status === 0 || result.status === 1, result.stderr);
+  const budget = new Map(Object.entries(OKFY_SPANS).map(([file, lines]) => [file, [...lines]]));
+  return result.stdout.split('\n').filter(Boolean).filter(hit => {
+    const [, file, text] = /^([^:]+):[0-9]+:(.*)$/su.exec(hit);
+    if (OTHER_NAMES.test(text)) return true;
+    if (file === OKFY_MODULE) return false;
+    const left = budget.get(file), at = left ? left.indexOf(text) : -1;
+    if (at < 0) return true;
+    left.splice(at, 1);
+    return false;
+  });
+}
+
+test('2e grep: no bundle-memory, OKFy, Chronicle or DNA names under src/ outside the one documented exception', () => {
+  assert.deepEqual(guardHits(path.resolve('.')), []);
+  // The allowlist names no stale span: each line is there exactly once.
+  for (const [file, lines] of Object.entries(OKFY_SPANS)) {
+    const text = fs.readFileSync(file, 'utf8').split('\n');
+    for (const line of lines) assert.equal(text.filter(other => other === line).length, 1, file + ': ' + line);
+  }
+  assert.ok(fs.statSync(OKFY_MODULE).isFile());
+});
+
+test('2e grep control: a new mention outside the exception still fails the guard', () => {
+  const copy = fs.mkdtempSync(path.join(scratch, 'grep-control-'));
+  fs.cpSync('src', path.join(copy, 'src'), { recursive: true });
+  assert.deepEqual(guardHits(copy), []);
+  const cases = [
+    ['src/kitchen/ops.ts', '// calls okfy directly\n'],
+    ['src/kitchen/new-agent-type.ts', 'export const store = "chronicle";\n'],
+    ['src/kitchen/state.ts', OKFY_SPANS['src/kitchen/state.ts'][1] + '\n'],
+    ['src/kitchen/okfy-init.ts', '// the DNA manifest\n'],
+    ['src/kitchen/decl.ts', '// bundle-memory knows best\n'],
+  ];
+  for (const [file, line] of cases) {
+    const full = path.join(copy, file), before = fs.existsSync(full) ? fs.readFileSync(full) : null;
+    fs.appendFileSync(full, line);
+    const hits = guardHits(copy);
+    assert.equal(hits.length, 1, file + ': ' + JSON.stringify(hits));
+    assert.ok(hits[0].startsWith(file + ':'), hits[0]);
+    if (before === null) fs.rmSync(full); else fs.writeFileSync(full, before);
+  }
+  assert.deepEqual(guardHits(copy), []);
 });
 
 test('2f F5: the plugin YAML subset matches the core subset apart from exports', () => {

@@ -13,7 +13,7 @@ import { commit, templateRepository, write } from './fetch-world.mjs';
  * `admission`: the template's plugin also names a Host admission preflight (`host_admission`, as
  * test/plugins/admission.mjs), and the instance opts in to the stable launcher (`launch: stable`).
  */
-export function releaseWorld({ scratch, cookRepo, chronicle, liveDigest, objectFormat, name, holdHost, admission = false }) {
+export function releaseWorld({ scratch, cookRepo, chronicle, liveDigest, objectFormat, name, holdHost, admission = false, packInit = null }) {
   const node = process.execPath;
   const w = world({ scratch, node, account: os.userInfo().username, plain: true, chronicle, cookRepo, liveDigest, name, holdHost });
   bindRecipe(w, true);
@@ -33,7 +33,8 @@ export function releaseWorld({ scratch, cookRepo, chronicle, liveDigest, objectF
   putObject(w.inputs, input, source);
   write(w.decl, { ...declaration, profile: { id: 'fixture', version: 1 },
     git: { name: 'Fixture Agent', email: 'fixture@example.invalid' },
-    state: { cache: { kind: 'empty' }, pack: { kind: 'git', seed: { input: seedInput, sha256: sha256(seed), commit: w.seedCommit } } },
+    state: { cache: { kind: 'empty' }, pack: { kind: 'git', seed: { input: seedInput, sha256: sha256(seed), commit: w.seedCommit },
+      ...(packInit ? { init: { okfy: packInit } } : {}) } },
     plugin: { input, sha256: sha256(source), capabilities: admission ? ['check', 'host_admission'] : ['check'], ...(admission ? { config: {} } : {}) },
     ...(admission ? { launch: 'stable' } : {}) });
   const a = templateRepository(w, undefined, objectFormat);

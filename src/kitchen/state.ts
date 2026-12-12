@@ -4,11 +4,12 @@ import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { check_ancestors } from '../deploy.js';
-import type { Host } from '../io/host.js';
+import { realHost, type Host } from '../io/host.js';
 import { credential_shaped, repository } from '../lock.js';
 import type { Declaration } from './decl.js';
 import { digestFd, inputPath } from './inputs.js';
 import { KitchenError } from './errors.js';
+import { markerInitValid, mintInScratch, recordedUid, type MarkerInit } from './okfy-init.js';
 
 export interface Check { name: string; ok: boolean; detail: string; code?: string; }
 
@@ -195,13 +196,16 @@ export interface Target {
   path: string;
   kind: Resource['kind'] | 'data_dir';
   seed?: Extract<Resource, { kind: 'git' }>['seed'];
+  /** The declared state init: run only for a fresh target, in its scratch (see prepareState). */
+  init?: NonNullable<Extract<Resource, { kind: 'git' }>['init']>;
   frozen: string[];
 }
 
 export function stateTargets(decl: Declaration): Target[] {
   return [
     ...Object.entries(decl.state ?? {}).map(([key, entry]) => ({ key, path: path.join(decl.paths.state, key),
-      kind: entry.kind, ...(entry.kind === 'git' ? { seed: entry.seed } : {}), frozen: [...(entry.frozen ?? [])].sort() })),
+      kind: entry.kind, ...(entry.kind === 'git' ? { seed: entry.seed, ...(entry.init ? { init: entry.init } : {}) } : {}),
+      frozen: [...(entry.frozen ?? [])].sort() })),
     { key: 'data_dir', path: decl.paths.data_dir, kind: 'data_dir', frozen: [] },
   ];
 }
@@ -217,6 +221,8 @@ interface Marker {
   seed_sha256: string | null;
   seed_commit: string | null;
   frozen: { paths: string[]; list_sha256: string; sha256: string };
+  /** Only on a pack whose first prepare ran its state init: the UID minted and the commit that added it. Absent otherwise. */
+  init?: MarkerInit;
 }
 interface Pending {
   schema: typeof JOURNAL_SCHEMA;
@@ -255,7 +261,9 @@ function markerValid(value: Marker, t: Target): boolean {
     && (t.kind === 'git' ? typeof value.seed_sha256 === 'string' && SHA.test(value.seed_sha256)
       && typeof value.seed_commit === 'string' && COMMIT.test(value.seed_commit) : value.seed_sha256 === null && value.seed_commit === null)
     && Array.isArray(value.frozen.paths) && value.frozen.paths.every(entry => typeof entry === 'string')
-    && value.frozen.list_sha256 === hash(value.frozen.paths) && typeof value.frozen.sha256 === 'string' && SHA.test(value.frozen.sha256);
+    && value.frozen.list_sha256 === hash(value.frozen.paths) && typeof value.frozen.sha256 === 'string' && SHA.test(value.frozen.sha256)
+    // Whatever the declaration says now: init ran (or not) at the first prepare, and a later declaration does not change that.
+    && (value.init === undefined || (t.kind === 'git' && markerInitValid(value.init)));
 }
 
 function readMarker(decl: Declaration, t: Target, uid: number): Marker | null {
@@ -452,7 +460,8 @@ export function stateChecks(decl: Declaration, uid: number, host: Host): Check[]
       if (occupied(t.path) && occupied(pendingPath(decl, t))) content.push(contentCheck(t));
       const marker = readMarker(decl, t, uid);
       if (marker !== null && owns(t, marker, uid)) {
-        return [{ name, ok: true, detail: 'path, device, inode and nonce prove ownership' }, ...content,
+        const minted = recordedUid(marker);
+        return [{ name, ok: true, detail: 'path, device, inode and nonce prove ownership' + (minted === null ? '' : '; bundle_uid ' + minted + ' minted by the state init at the first prepare') }, ...content,
           ...genericChecks(decl, t, t.path, uid), frozenCheck(decl, t, t.path, uid, marker)];
       }
     } catch { /* bad path or inaccessible proof */ }
@@ -512,17 +521,25 @@ function initialize(decl: Declaration, t: Target, root: string, nonce: string): 
   fs.writeFileSync(originPath(t, root), nonce + '\n', { flag: 'wx', mode: 0o400 });
 }
 
-type Moment = 'journal' | 'scratch-created' | 'scratch' | 'initialized' | 'inventory' | 'after-check' | 'before-marker' | 'marker' | 'after-rename' | 'published';
+type Moment = 'journal' | 'scratch-created' | 'scratch' | 'initialized' | 'state-init' | 'inventory' | 'after-check' | 'before-marker' | 'marker' | 'after-rename' | 'before-journal-clear' | 'published';
 interface PrepareView { phase: 'prepare'; paths: Readonly<Record<string, string>>; fresh: readonly string[] }
 export interface StateSeams {
   step?(moment: Moment, target: Target, scratch: string): void;
   /** Called inside the transitional check, not between the check's return and the next inventory. */
   duringCheck?(view: PrepareView): Check[] | void;
+  /**
+   * In-process tests only: the interpreter allowlist in place of SUPPORTED_PYTHON.builds, so the synthetic runtime can
+   * use a copy of the host's CPython 3.12. Reached only through `main`'s second argument (MainOptions.stateSeams), which
+   * the CLI entry never passes; no declaration key, argument or environment variable sets it.
+   */
+  pythonBuilds?: NonNullable<Parameters<typeof mintInScratch>[7]>;
 }
 interface StateNotes {
   note(change: string): void;
   log(entry: Record<string, unknown>): void;
   seams?: StateSeams;
+  /** Who owns a path, for the state init's runtime pin (`Host.lstat`). */
+  host?: Host;
 }
 interface Staged {
   target: Target;
@@ -575,7 +592,7 @@ function recoverState(decl: Declaration, entry: StateEntry, uid: number, notes: 
 export function prepareState(
   decl: Declaration, uid: number, entries: StateEntry[],
   check: (view: PrepareView) => Check[], notes: StateNotes,
-): { checks: Check[]; resources: { key: string; path: string; kind: Target['kind']; created: boolean; recovery: Recovery }[] } {
+): { checks: Check[]; resources: { key: string; path: string; kind: Target['kind']; created: boolean; recovery: Recovery; bundle_uid?: string }[] } {
   const staged: Staged[] = [], checks: Check[] = [];
   const paths: Record<string, string> = Object.create(null), fresh: string[] = [];
   const madeParents: string[] = [];
@@ -594,6 +611,8 @@ export function prepareState(
       throw new KitchenError('E_STATE_CHECK', 'state.' + s.target.key + ': changed during prepare', { checks: [contentCheck(s.target)] });
   };
   const recoveries = new Map<string, Recovery>();
+  const uids = new Map<string, string>();
+  for (const { target, marker } of entries) { const uid = recordedUid(marker); if (uid !== null) uids.set(target.key, uid); }
   try {
     for (const entry of entries) recoveries.set(entry.target.key, recoverState(decl, entry, uid, notes));
     for (const { target: t, present, marker } of entries) {
@@ -619,6 +638,16 @@ export function prepareState(
       step('scratch', s);
       initialize(decl, t, root, nonce);
       step('initialized', s);
+      let minted: MarkerInit | undefined;
+      if (t.init !== undefined) {
+        // OKFy mints the bundle_uid (state.<key>.init.okfy, src/kitchen/okfy-init.ts): a fresh target only, inside this
+        // scratch, before inventory, check, marker and publication. One call per scratch: any failure throws, and the
+        // finally below discards the scratch through the journal.
+        minted = mintInScratch(t.key, t.init, root, t.seed!.commit, args => git(decl.tools.git, ['-C', root, ...args]), notes.host ?? realHost, notes.log,
+          notes.seams?.pythonBuilds);
+        uids.set(t.key, recordedUid({ init: minted })!);
+        step('state-init', s);
+      }
       checks.push(...genericChecks(decl, t, root, uid));
       checkFailure(checks);
       const i0 = boundInventory(s);
@@ -629,7 +658,7 @@ export function prepareState(
       }
       const m: Marker = { schema: MARKER_SCHEMA, key: t.key, kind: t.kind, path: t.path, ...inode(fs.lstatSync(root, { bigint: true })), nonce,
         seed_sha256: t.seed?.sha256 ?? null, seed_commit: t.seed?.commit ?? null,
-        frozen: { paths: t.frozen, list_sha256: hash(t.frozen), sha256: frozen } };
+        frozen: { paths: t.frozen, list_sha256: hash(t.frozen), sha256: frozen }, ...(minted ? { init: minted } : {}) };
       journal.publication = { marker: m, inventory: hash(i0) };
       checks.push(frozenCheck(decl, t, root, uid, m, frozen));
       checkFailure(checks);
@@ -678,10 +707,12 @@ export function prepareState(
       step('after-rename', s);
       unchanged(s, true); // this also proves the target's device and inode equal the scratch's
       if (s.wrapperIdentity) removeScratch(s.wrapper, s.wrapperIdentity);
+      step('before-journal-clear', s);
       fs.unlinkSync(pendingPath(decl, t));
       step('published', s);
     }
-    return { checks, resources: entries.map(({ target: t, present }) => ({ key: t.key, path: t.path, kind: t.kind, created: !present, recovery: recoveries.get(t.key)! })) };
+    return { checks, resources: entries.map(({ target: t, present }) => ({ key: t.key, path: t.path, kind: t.kind, created: !present, recovery: recoveries.get(t.key)!,
+      ...(uids.has(t.key) ? { bundle_uid: uids.get(t.key)! } : {}) })) };
   } finally {
     for (const s of staged) {
       // A destination is never removed, even on content failure. Keep its pending check red until recovery/operator action.

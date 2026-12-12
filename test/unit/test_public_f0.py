@@ -192,6 +192,16 @@ class PublicTests(unittest.TestCase):
         # nonplain syntax without themselves violating the scalar policy.
         self.assertFalse(checker.hits('```yaml\nowner: |\n  Example Contributor\n```'))
 
+    def test_cpython_marker_is_not_a_hostname(self):
+        basename = 'Setup' + '.local'
+        marker = 'bin/Modules/' + basename
+        for quote in ("'", '"', '`'):
+            self.assertNotIn('private hostname', checker.hits(quote + marker + quote))
+        for text in (basename, 'https://' + basename, "'other/" + basename + "'",
+                     "'bin/Modules/worker" + ".local'", '`' + marker + '` ' + basename):
+            with self.subTest(text=text):
+                self.assertIn('private hostname', checker.hits(text))
+
     def test_cli_refuses_yaml_and_json_and_redacts_diagnostics(self):
         root = Path(__file__).resolve().parents[2]
         (root / '.cache').mkdir(exist_ok=True)

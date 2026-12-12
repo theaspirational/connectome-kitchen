@@ -1388,6 +1388,8 @@ Closed kitchen codes:
 - new: `E_DECL_EXISTS`, `E_TEMPLATE`, `E_FETCH`, `E_INPUT_STORE`, `E_PLUGIN`,
   `E_ABORTED` (install/update interview cancelled or first-use trust declined);
 - renamed from slice 1: `E_STATE_EXISTS`, `E_STATE_SEED`, `E_STATE_CHECK`, `E_DATA_DIR`.
+- added with `state.<key>.init.okfy` ([State init](../kitchen-cli.md#state-init-a-fresh-bundle_uid-from-okfy)): `E_STATE_INIT_PIN`,
+  `E_STATE_INIT_REFUSED`, `E_STATE_INIT_UNCONFIRMED`.
 
 Exit statuses: 2 for `E_CONTRACT`, `E_DECL`, `E_SUDO` and `E_SECRETS`; 3 for `E_CHECK`; 1 for everything else.
 
@@ -1617,7 +1619,12 @@ adds positive kitchen tests with the options present.
   - conformance: each hook on fixtures, with value-free inventories of every path given, before and after, equal;
   - the emitted file has only `node:` static imports and one `createRequire` site;
   - `build_app` with a group-writable ancestor stops readback;
-  - a grep test: no file under `src/` names bundle-memory, OKFy, Chronicle or DNA;
+  - a grep test: no file under `src/` names bundle-memory, OKFy, Chronicle or DNA. One documented exception:
+    the opt-in fresh-pack initialisation `state.<key>.init.okfy` may name OKFy, and only in
+    `src/kitchen/okfy-init.ts`, its import and single call site in `prepareState`, the `init.okfy` schema fields in
+    `decl.ts` and the three `E_STATE_INIT_*` descriptions. The guard lists these as exact lines, each allowed once, so
+    the dependency stays visible and is not renamed away. A control test shows that any other mention still fails;
+    see [State init](../kitchen-cli.md#state-init-a-fresh-bundle_uid-from-okfy);
   - readback copies of the pack and the store; `milestone: observed` from a stand-in boundary record; `not_observed`
     for an empty store; `unknown` for a malformed and for a stale boundary record;
   - the milestone hook reads the copied record with a read-only parse: the copy's inventory is equal before and

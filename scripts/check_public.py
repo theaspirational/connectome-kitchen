@@ -53,12 +53,22 @@ def unreviewed_repo(content):
     return False
 
 
+# CPython's build marker is a file, not a hostname. Exempt only the exact
+# quoted relative path (as used in source, the bundle and docs), not its basename.
+HOST_OR_CPYTHON_MARKER = re.compile(
+    r"""(?P<quote>['"`])bin/Modules/Setup\.local(?P=quote)|(?P<host>(?i:\b[\w-]+\.(?:internal|lan|local|ts\.net)\b))""")
+
+
+def private_hostname(content):
+    return any(match.group('host') for match in HOST_OR_CPYTHON_MARKER.finditer(content))
+
+
 # Every rule consumes both raw text and the same config-context views.
 RULES = [
     ('private path', re.compile('/' + 'srv' + r'(?:/|\b)|/' + 'home' + r'/[\w.-]+|/' + 'opt' + '/' + 'support-agents').search),
     ('IPv4 address', re.compile(r'\b(?:\d{1,3}\.){3}\d{1,3}\b').search),
     ('IPv6 address', re.compile(r'(?<!\w)(?:[a-fA-F0-9]{0,4}:){2,}[a-fA-F0-9:]+(?!\w)').search),
-    ('private hostname', re.compile(r'\b[\w-]+\.(?:internal|lan|local|ts\.net)\b', re.I).search),
+    ('private hostname', private_hostname),
     ('provider token', re.compile(r'(?:ghp|github_pat|glpat)_[A-Za-z0-9_]{12,}|xox[baprs]-[A-Za-z0-9-]{12,}').search),
     ('API token', re.compile(r'\bsk-[A-Za-z0-9_-]{16,}|\bhvs\.[A-Za-z0-9_-]+').search),
     ('bot token or private key', re.compile(r'\b\d{8,10}:[A-Za-z0-9_-]{30,}|' + '-----BEGIN .*' + 'PRIVATE KEY' + '-----').search),
