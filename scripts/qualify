@@ -21,8 +21,8 @@ first on PATH:
     boundary                node --test test/qualify/*.test.js: archives of 4 GiB and more and the
                             metadata limit (port_large.py), every admission budget from three sides
                             at its production value under exactly the heap limit the reader requires
-                            (port_budget.py), both against the live oracle
-    fuzz-helpers            test/differential/port_primitives.py run: the helper differential in full
+                            (port_budget.py), using stored module results and live CPython tarfile
+    fuzz-helpers            test/differential/port_primitives.py run: full CPython checks and recorded engine samples
     fuzz-modules            test/differential/ts_port.py run: the module differential with its generated cases
 
 The mutant sets (test/mutants/ts_mutants.py, reader_mutants.py) judge the

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The TS cook adapter with one check taken out. Test only; the counterpart of adapter_seam.py.
+// The TS cook adapter with one check taken out. Test only.
 //
 // `verify_cook` asks git whether the cook checkout is the pinned commit with the reviewed tree. No sandbox can hold a
 // checkout with that commit id, so the corpus records that the check was asked for, and with what, and lets the adapter

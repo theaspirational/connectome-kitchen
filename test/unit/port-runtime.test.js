@@ -23,9 +23,9 @@ const archive=(bodyLength=40000)=>zlib.gzipSync(Buffer.concat([member('package/p
 const digest=data=>createHash('sha256').update(data).digest('hex');
 const listing=(data,inputStep)=>tarfile.gzipMembers(data,{inputStep}).map(entry=>[entry.name,entry.size.toString(),digest(entry.read())]);
 
-test('the reader is tied to the pinned Node, and the pin is read from oracle/versions.yml',()=>{
- const pins=fs.readFileSync('oracle/versions.yml','utf8');
- const pinned=/^artifacts:\n(?:(?:  .*)?\n)*?  node:\n(?:    .*\n)*?    version: (\S+)\n/mu.exec(pins)?.[1];
+import { NODE_VERSION as pinned } from '../../dist/kitchen/decl.js';
+
+test('the reader supports the Node version required by Kitchen',()=>{
  assert.match(pinned??'',/^\d+\.\d+\.\d+$/u);
  assert.ok(tarfile.STEPWISE_RUNTIMES.includes(pinned),'the pinned Node '+pinned+' is not among the verified runtimes: read lib/zlib.js of it, run the gates on it, then add it');
  // The second entry is the Node of the development host. A change of this list is a reviewed change.

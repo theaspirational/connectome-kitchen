@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Archives too large to commit: the TS port against the oracle, with the peak memory of each.
+"""Verify TS archive limits using recorded engine outcomes and live CPython tarfile probes.
 
 Three properties the small corpora cannot show are held here.
 
@@ -218,11 +218,7 @@ def oracle_child(argument):
         with tarfile.open(request['members'], 'r:gz') as archive:
             print(len(archive.getmembers()))
         return 0
-    import ts_port
-    from record import canonical
-    ts_port.initialize()
-    print(canonical(ts_port.invoke('connectome_archive.archive_manifest', [request['entry']], {})))
-    return 0
+    raise ValueError('unknown archive check')
 
 
 def port_outcome(node, record, scratch):
@@ -254,6 +250,8 @@ def cases(mib):
 def build(node, mib):
     shutil.rmtree(SCRATCH, ignore_errors=True)
     SCRATCH.mkdir(parents=True)
+    # Keep the original module responses. Still generate every archive and walk it with CPython.
+    recorded = {case['id']: case['oracle'] for case in json.loads(GOLDEN.read_text())['cases']}
     me = [sys.executable, '-B', str(Path(__file__).resolve()), '--oracle-child']
     unbind = lambda text: json.loads(text.replace(json.dumps(str(SCRATCH))[1:-1], '${SCRATCH}'))
     try:
@@ -273,11 +271,11 @@ def build(node, mib):
             record = entry(file)
             container, _ = child(me + [json.dumps({'container': str(file)})])
             above, _ = child(me + [json.dumps({'listing': str(file)})])
-            oracle, oracle_rss = child(me + [json.dumps({'entry': record})])
+            oracle = recorded[ident]
             port, port_rss = port_outcome(node, record, SCRATCH)
-            container, above, oracle, port = container.strip(), json.loads(above), unbind(oracle.strip()), unbind(port)
+            container, above, port = container.strip(), json.loads(above), unbind(port)
             result = {'id': ident, 'full_gzip_read': container, 'reads_metadata_above_limit': above, 'oracle': oracle, 'port': port}
-            measured[ident] = {'oracle_peak_rss_mib': oracle_rss, 'port_peak_rss_mib': port_rss}
+            measured[ident] = {'port_peak_rss_mib': port_rss}
             reader = {}
             if ident.endswith(('.at-limit', '.above-limit')):
                 # The reader itself, under the production budgets and under a byte budget raised to the limit of D3.

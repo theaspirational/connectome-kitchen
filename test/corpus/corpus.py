@@ -1,15 +1,10 @@
 #!/usr/bin/env python3
-"""Deploy corpus: whole deployments through the Python oracle, kept as goldens.
+"""Replay synthetic deployments through the TypeScript engine against frozen migration results.
 
-A case is the input of one deployment: the four layers, the pinned versions,
-the paths, the cook command, the recipe and the archives. `record` runs each
-case through the oracle's deploy path and writes what came out; `check` runs
-it again and compares; `compare` puts the steps kitchen has already ported
-(config, inputs, archive, lock) beside the oracle on the same files, and then
-runs the TS engine (deploy, cook) on the whole case at the same root and holds
-its record against the oracle's, once with the oracle's name for the build and once as a kitchen names it (ruling D5),
-and shows a role's build taken over by a kitchen. That record includes the deployment installed without a start and then started, and
-the way back, through the contract with a stand-in for the unit verifier (stand_in_verifier.py).
+`compare` runs each case under two roots, verifies the normalized record and module
+outcomes, then checks the adapter contract identity and takeover across installs.
+The former adapter path in a build identity is historical data. No adapter script
+or engine from the migration reference is loaded.
 
     corpus.py record  --corpus DIR [--case NAME]
     corpus.py check   --corpus DIR [--case NAME]
@@ -21,15 +16,17 @@ Nothing is fetched, no unit of the host is asked or touched, and nothing is
 written outside the scratch directory and, for `record`, the corpus. See
 README.md beside this file for what a golden holds and what it does not show.
 """
-import argparse, base64, contextlib, copy, hashlib, importlib, json, os, pwd, re, shutil, stat, subprocess, sys
+import argparse, base64, contextlib, copy, hashlib, json, os, pwd, re, shutil, stat, subprocess, sys
 from pathlib import Path
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-ORACLE = ROOT / 'oracle'
-sys.path[:0] = [str(HERE), str(ROOT / 'test/differential'), str(ORACLE / 'module_utils'), str(ORACLE / 'shim')]
+FIXTURES = ROOT / 'test/fixtures/deploy'
+# Historical build identity only. No file is loaded from this location.
+LEGACY_ADAPTER = str(ROOT / 'oracle/scripts/cook-adapter.py')
+sys.path[:0] = [str(HERE), str(ROOT / 'test/differential')]
 import ts_port
 import replay_cook
 from record import encode, canonical
@@ -104,17 +101,21 @@ class Case:
             raise CorpusError('case %s: the cook command names no runtime, entrypoint, Bun or Node' % self.name) from None
 
 
-def request_of(data):
-    """The request of a case as its layer has it: nothing moved, the committed recipe pin. Returns the merged configuration,
-    the spec the engine writes as deployment.json (deploy.py:478-480) and the name the role's cook command gives the build."""
-    import connectome_config, connectome_deploy
+def model(layers, versions, *, fixture=False, wrong_recipe=False, node='node'):
+    job = dict(layers=layers, versions=versions, fixture=fixture, wrong_recipe=wrong_recipe)
+    done = subprocess.run([node, str(HERE / 'model.mjs')], input=json.dumps(job), capture_output=True, text=True, timeout=60)
+    if done.returncode:
+        raise CorpusError('could not construct fixture: ' + done.stderr[-1500:])
+    return json.loads(done.stdout)
+
+
+def request_of(data, node='node'):
     layers = copy.deepcopy(data['layers'])
     if 'recipe_file' in layers['agent']:
         layers['agent']['recipe_file']['sha256'] = data['recipe']['committed_sha256']
-    effective = connectome_config.merge_layers([connectome_config.public_catalog(layers['defaults'], layers['catalog']), layers['private'], layers['group'], layers['agent']])
-    spec = {'config': {key: value for key, value in effective.items() if key not in ('activation', 'exclusive_with')},
-            'pins': connectome_deploy.resolve_pins(effective, data['versions'])}
-    return effective, spec, sha256(connectome_deploy.canonical({'spec': spec, 'cook': data['cook_command']}).encode())
+    result = model(layers, data['versions'], node=node)
+    spec = result['spec']
+    return result['effective'], spec, sha256(canonical({'spec': spec, 'cook': data['cook_command']}).encode())
 
 
 def cases(corpus, only=None):
@@ -124,52 +125,6 @@ def cases(corpus, only=None):
     if not found:
         raise CorpusError('no case found under ' + str(corpus))
     return found
-
-
-@contextlib.contextmanager
-def host_model(sandbox, account):
-    """What the deployed host is taken to look like from inside the engine.
-
-    The same seam as `safe_ancestors` of oracle/tests/deploy_fixtures.py, one step further. Every lstat still reaches a real
-    file. What is changed is who owns it: the directories above the sandbox, the sandbox, its `home`, and everything under
-    the root-owned directories of the deployed host are shown as root's, and the directories above the sandbox as 0755.
-    The account's own tree keeps its real owner and modes, and the account's home is the one under the sandbox.
-    """
-    sandbox = Path(sandbox)
-    above = set(sandbox.parents)
-    as_root = [sandbox / name for name in ROOT_OWNED]
-    original = Path.lstat
-    record = pwd.getpwuid(os.geteuid())
-
-    def metadata(path, *args, **kwargs):
-        info = original(path, *args, **kwargs)
-        if path in above:
-            fields = list(info)
-            fields[0] = stat.S_IFDIR | 0o755
-            fields[4] = fields[5] = 0
-            return os.stat_result(fields)
-        if path == sandbox or path == sandbox / 'home' or any(path == top or path.is_relative_to(top) for top in as_root):
-            fields = list(info)
-            fields[4] = fields[5] = 0
-            return os.stat_result(fields)
-        return info
-
-    def account_record(uid):
-        if uid != os.geteuid():
-            return pwd.getpwuid.__wrapped__(uid)
-        return pwd.struct_passwd((account, 'x', record.pw_uid, record.pw_gid, '', str(sandbox / 'home' / account), '/usr/sbin/nologin'))
-    account_record.__wrapped__ = pwd.getpwuid
-    with patch.object(Path, 'lstat', metadata), patch.object(pwd, 'getpwuid', account_record):
-        yield
-
-
-def adapter_through_seam(original):
-    """`connectome_deploy.run`, with the adapter script replaced by test/corpus/adapter_seam.py. Nothing else is changed."""
-    def run(argv, cwd=None, adapter=False, unit_verify=False, env=None):
-        if adapter:
-            argv = [argv[0], str(HERE / 'adapter_seam.py')] + list(argv[2:])
-        return original(argv, cwd=cwd, adapter=adapter, unit_verify=unit_verify, env=env)
-    return run
 
 
 def snapshot(root, port=False):
@@ -251,11 +206,11 @@ def found_node(node):
 
 
 class World:
-    """One case laid out under one sandbox root, and the oracle run on it."""
+    """One case laid out under one sandbox root, and the TypeScript engine run on it."""
 
     def __init__(self, case, sandbox, node=None, own_name=False):
         self.case, self.sandbox = case, Path(sandbox)
-        self.node = node  # None: the oracle, in this process. Else the Node that runs the TS engine (ts_driver.mjs).
+        self.node = node or found_node('node')
         # How the TS engine names the build. False: it is handed the two words the oracle's shim hashes, and the build has the
         # oracle's name. True: it is handed nothing and names the build as a kitchen does, by its adapter contract (ruling D5).
         self.own_name = own_name
@@ -275,7 +230,6 @@ class World:
         """Lays the files out and returns nothing; `self.request` is what the engine is then asked.
 
         With `unit_without_install`, cook is the stand-in in every case, and the unit it writes has no `[Install]` section."""
-        import connectome_config, connectome_deploy
         data, self.mutation = self.case.data, mutation
         self.verifier = None
         ts_port.remove(self.sandbox)
@@ -312,14 +266,15 @@ class World:
             write(entry[key], content)
             if mutation == 'archive-pin' and index == 0:
                 entry['sha256'] = entry['sha256'][:-1] + ('0' if entry['sha256'][-1] != '0' else '1')
-        self.layers = [connectome_config.public_catalog(layers['defaults'], layers['catalog']), layers['private'], layers['group'], agent]
+        self.model = model(layers, data['versions'], fixture=True, wrong_recipe=mutation == 'recipe-pin', node=self.node)
         self.raw_layers = layers
-        self.effective = connectome_config.merge_layers(copy.deepcopy(self.layers))
+        self.layers = self.model['layers']
+        self.effective = self.model['effective']
         self.versions = copy.deepcopy(data['versions'])
         self.root, self.base, self.unit_dir = (self.moved(data[key]) for key in ('root', 'base', 'unit_dir'))
         self.role_command = self.moved(data['cook_command'])
         # The secrets file: placeholders under the declared names, never a value of the host.
-        self.names = connectome_deploy.secret_names(self.effective)
+        self.names = self.model['names']
         self.secrets = {name: PLACEHOLDER + name for name in self.names}
         secrets_file = Path(self.effective.get('secrets_file', str(self.home / '.config/connectome-secrets' / (self.effective['name'] + '.json'))))
         if mutation != 'secrets-file-missing':
@@ -351,7 +306,7 @@ class World:
                     write(server['command'], '#!/bin/sh\n# stand-in server command: never executed\nexit 64\n', 0o755)
                 self.external.append(server['command'])
                 for raw in server.get('args', []):
-                    value = connectome_deploy.path_like_arg(raw)
+                    value = self.model['paths'][raw]
                     if value is None or not value.startswith('/') or Path(value).exists():
                         continue
                     kind = private.get((name, value))
@@ -370,7 +325,7 @@ class World:
         (Path(self.root).parent / 'track-unit-state').write_text('')
         if unit_without_install:
             (Path(self.root).parent / 'unit-without-install-section').write_text('')  # read by stand_in_cook.py
-        self.systemctl = [sys.executable, str(ORACLE / 'tests/fixtures/systemctl.py'), self.root]
+        self.systemctl = [sys.executable, str(FIXTURES / 'systemctl.py'), self.root]
         self.request = {'base': self.base, 'root': self.root, 'unit_dir': self.unit_dir, 'layers': copy.deepcopy(self.layers),
                         'versions': self.versions, 'engines': {'cook': tools}, 'systemctl': self.systemctl}
 
@@ -378,7 +333,7 @@ class World:
         """One call of the TS engine, in the same sandbox and behind the same two seams as the oracle's (ts_driver.mjs)."""
         job.update(sandbox=str(self.sandbox), account=self.account, root_owned=list(ROOT_OWNED), seam=str(self.install / 'adapter_seam.mjs'))
         if not self.own_name:
-            job['identity'] = [sys.executable, str(ORACLE / 'scripts/cook-adapter.py')]  # the words the oracle's shim hashes: the oracle's build name
+            job['identity'] = [sys.executable, LEGACY_ADAPTER]  # the words the oracle's shim hashes: the oracle's build name
         if self.tell:
             job['tell_adapter'] = True
         job_file, out_file = (self.sandbox.parent / ('%s.%s-%d.json' % (self.sandbox.name, kind, os.getpid())) for kind in ('job', 'outcome'))
@@ -417,17 +372,11 @@ class World:
 
     def dispatch(self, command, activation=None, **extra):
         """Contract v1 `plan` or `apply`. With `activation`, the agent's layer asks for that activation; the rest is the same request."""
-        import connectome_deploy, kitchen_v1
         request = dict(copy.deepcopy(self.request), **extra)
         if activation is not None:
             request['layers'][-1]['activation'] = activation
         with self.search_path():
-            if self.node:
-                return self.port({'op': 'dispatch', 'command': command, 'request': request, 'secrets': self.secrets if command == 'apply' else None})
-            with host_model(self.sandbox, self.account), patch.object(connectome_deploy, 'run', adapter_through_seam(connectome_deploy.run)):
-                envelope, status = kitchen_v1.dispatch({'contract': kitchen_v1.CONTRACT, 'command': command, 'request': request},
-                                                       self.secrets if command == 'apply' else None)
-        return {'status': status, 'core': envelope['core']}
+            return self.port({'op': 'dispatch', 'command': command, 'request': request, 'secrets': self.secrets if command == 'apply' else None})
 
     def units_stopped(self):
         """The units the fake service manager has as active, stopped behind the engine's back, as an operator stops an agent."""
@@ -438,25 +387,13 @@ class World:
 
     def role_view(self):
         """The role's own call: its cook command, check mode. Nothing is run and nothing is written."""
-        import connectome_deploy, connectome_inputs
-        if self.node:
-            return self.port({'op': 'role', 'role': {'root': self.root, 'unit_dir': self.unit_dir, 'base': self.base, 'effective': copy.deepcopy(self.effective),
-                                                     'versions': self.versions, 'cook_command': self.role_command}})
-        with host_model(self.sandbox, self.account), patch.object(connectome_deploy, 'run', side_effect=AssertionError('check mode ran a tool')):
-            try:
-                files = connectome_inputs.collect(self.effective)
-                deployment = connectome_deploy.Deployment(self.root, self.unit_dir, copy.deepcopy(self.effective), self.versions, self.role_command,
-                                                          ['systemctl', '--user'], check=True, base=self.base, operator_files=files)
-                return {'request_id': deployment.request_id, 'build_dir': str(deployment.build), 'pins': deployment.pins,
-                        'spec_sha256': sha256(connectome_deploy.canonical(deployment.spec).encode()), 'cook_command': self.role_command,
-                        'prepare': deployment.prepare(), 'activate': deployment.activate()}
-            except ValueError as error:
-                return {'refused': error.public() if hasattr(error, 'public') else {'exception': type(error).__name__, 'message': str(error)}}
+        return self.port({'op': 'role', 'role': {'root': self.root, 'unit_dir': self.unit_dir, 'base': self.base, 'effective': self.effective,
+                                                 'versions': self.versions, 'cook_command': self.role_command}})
 
     def shim_command(self):
         """The cook command as the oracle's shim words it (oracle/shim/kitchen_v1.py)."""
         cook = self.tools_moved
-        return [sys.executable, str(ORACLE / 'scripts/cook-adapter.py'), '--spec', '{recipe}', '--out', '{build_dir}', '--state', '{state_dir}',
+        return [sys.executable, LEGACY_ADAPTER, '--spec', '{recipe}', '--out', '{build_dir}', '--state', '{state_dir}',
                 '--runtime', cook['runtime'], '--entrypoint', cook['entrypoint'], '--bun-path', cook['bun'], '--node-path', cook['node']]
 
     def where(self):
@@ -477,69 +414,20 @@ class World:
         return self.adapter_words() + self.shim_command()[2:]
 
     def role_apply(self, files):
-        """The role's own apply, as its module makes it around the Python engine (oracle/library/connectome_release.py, without
-        its lock): the role's cook command, so the build has the name a deployed agent's build has today. The adapter is
-        started through the seam with this interpreter, since the role's own is a path of the deployed host."""
-        import connectome_deploy
-        original = connectome_deploy.run
-
-        def run(argv, cwd=None, adapter=False, unit_verify=False, env=None):
-            if adapter:
-                argv = [sys.executable, str(HERE / 'adapter_seam.py')] + list(argv[2:])
-            return original(argv, cwd=cwd, adapter=adapter, unit_verify=unit_verify, env=env)
-        with self.search_path(), host_model(self.sandbox, self.account), patch.object(connectome_deploy, 'run', run):
-            deployment = connectome_deploy.Deployment(self.root, self.unit_dir, copy.deepcopy(self.effective), self.versions, self.role_command, self.systemctl,
-                                                      base=self.base, operator_files=files)
-            deployment.validate_paths()
-            deployment.preflight_activation()
-            connectome_deploy.make_directory(deployment.root)
-            return {'request_id': deployment.request_id, 'prepare': deployment.prepare(), 'activate': deployment.activate(copy.deepcopy(self.secrets))}
+        with self.search_path():
+            return self.port({'op': 'role_apply', 'secrets': self.secrets, 'files': files, 'role': {
+                'root': self.root, 'unit_dir': self.unit_dir, 'base': self.base, 'effective': self.effective, 'versions': self.versions,
+                'cook_command': self.role_command, 'systemctl': self.systemctl}})
 
     def install_only(self, files):
-        """The same deployment installed and not started (`activation: install_only`), twice, through the engine's own class.
-
-        Not through the contract: there the engine looks for the host's `systemd-analyze` and runs it on the installed unit,
-        and the corpus asks nothing of the host. `analyze_command=[]` is the engine's own way to say that there is no verifier.
-        The steps are the ones the module boundary takes around each call (oracle/library/connectome_release.py), without its lock.
-        """
-        import connectome_deploy
-        from connectome_errors import SafeError
-        config = dict(copy.deepcopy(self.effective), activation='install_only')
-        if self.node:
-            return self.port({'op': 'install_only', 'secrets': self.secrets, 'files': files, 'role': {
-                'root': self.root, 'unit_dir': self.unit_dir, 'base': self.base, 'effective': config, 'versions': self.versions,
-                'cook_command': self.shim_command(), 'cook_identity': self.naming(), 'systemctl': self.systemctl}})
-        applies = []
-        with host_model(self.sandbox, self.account), patch.object(connectome_deploy, 'run', adapter_through_seam(connectome_deploy.run)):
-            try:
-                for _ in range(2):
-                    deployment = connectome_deploy.Deployment(self.root, self.unit_dir, copy.deepcopy(config), self.versions, self.shim_command(), self.systemctl,
-                                                              base=self.base, operator_files=files, analyze_command=[])
-                    deployment.validate_paths()
-                    deployment.preflight_activation()
-                    connectome_deploy.make_directory(deployment.root)
-                    applies.append({'prepare': deployment.prepare()})
-                    applies[-1]['activate'] = deployment.activate(copy.deepcopy(self.secrets))
-            except SafeError as error:
-                return {'applies': applies, 'refused': error.public()}
-        return {'applies': applies}
+        return self.port({'op': 'install_only', 'secrets': self.secrets, 'files': files, 'role': {
+            'root': self.root, 'unit_dir': self.unit_dir, 'base': self.base, 'effective': dict(self.effective, activation='install_only'),
+            'versions': self.versions, 'cook_command': self.shim_command(), 'cook_identity': self.naming(), 'systemctl': self.systemctl}})
 
     def identity(self):
-        """The name and the request of the replayed build, from the case as the layer has it: nothing moved, the committed recipe pin,
-        the role's cook command. No file is read and none is written.
-
-        This is not the engine's answer. On both sides the harness puts the request together itself, with the engine's
-        parts (`resolve_pins`, `canonical`) in the engine's order (deploy.py:478-482): `request_of` here, op `identity` in
-        ts_driver.mjs. Neither constructs a `Deployment`. So `is_the_replayed_build` shows that the case is the input of the
-        kept build, and that the two `canonical` and `resolve_pins` agree on it; that an engine itself gives the build this
-        name is shown elsewhere: `role` holds `Deployment.request_id` of each engine on the moved case, and `import-build`
-        refuses a case whose request the oracle names otherwise."""
-        import connectome_deploy
         data = self.case.data
-        effective, spec, request = request_of(data)
-        if self.node:
-            return self.port({'op': 'identity', 'effective': effective, 'versions': data['versions'], 'cook_command': data['cook_command']})
-        return {'request_id': request, 'deployment_json_sha256': sha256(connectome_deploy.canonical(spec).encode())}
+        effective, _, _ = request_of(data, self.node)
+        return self.port({'op': 'identity', 'effective': effective, 'versions': data['versions'], 'cook_command': data['cook_command']})
 
     def replayed_build(self):
         """The build `apply` left, held against the build it replays, file by file.
@@ -573,20 +461,17 @@ class World:
                 'only_in_the_build_the_engine_left': sorted(path.name for path in build.iterdir() if not (directory / path.name).is_file())}
 
     def operator_files(self):
-        import connectome_inputs
-        return connectome_inputs.collect(self.effective)
+        if 'files' not in self.model:
+            raise ValueError('fixture has a mismatched recipe')
+        return self.model['files']
 
     def operator_files_or_none(self):
-        try:
-            return self.operator_files()
-        except ValueError:
-            return None
+        return self.model.get('files')
 
     def ported(self):
         """The calls of this deployment that kitchen has a port of: [id, function, args, kwargs], on the files of this world."""
-        import connectome_deploy
         effective, agent = self.effective, self.raw_layers['agent']
-        pins = connectome_deploy.resolve_pins(effective, self.versions)
+        pins = self.model['spec']['pins']
         framework = pins['runtime']['agent-framework']
         build_config = {key: value for key, value in effective.items() if key not in ('activation', 'exclusive_with')}
         jobs = [
@@ -600,8 +485,7 @@ class World:
             ['archive.dependency_inputs', 'connectome_archive.dependency_inputs', [effective, framework], {}],
             ['archive.dependency_provenance', 'connectome_archive.dependency_provenance', [effective, framework], {}],
         ]
-        import connectome_archive
-        for index, entry in enumerate(connectome_archive.dependency_inputs(effective, framework)):
+        for index, entry in enumerate(self.model['archives']):
             jobs.append(['archive.archive_manifest.%d' % index, 'connectome_archive.archive_manifest', [entry], {}])
         if 'framework_archive' in effective.get('cook', {}):
             jobs.append(['archive.framework_provenance', 'connectome_archive.framework_provenance', [effective, framework], {}])
@@ -622,7 +506,7 @@ class World:
         build = Path(self.root) / 'builds' / self.request_id()
         if (build / 'connectome.lock').is_file():
             kwargs = {'config': build_config, 'framework_pin': framework, 'host_pin': pins['runtime']['connectome-host'],
-                      'required_names': connectome_deploy.environment_names(effective)}
+                      'required_names': self.model['environment']}
             if (build / 'framework.lock.json').is_file():
                 kwargs['framework_record'] = json.loads((build / 'framework.lock.json').read_text())
                 jobs.append(['archive.validate_provenance', 'connectome_archive.validate_provenance', [kwargs['framework_record'], build_config, framework], {}])
@@ -634,20 +518,15 @@ class World:
         return [[ident, function, encode(args), encode(kwargs)] for ident, function, args, kwargs in jobs]
 
     def request_id(self):
-        """The name the contract path gives the build. For the oracle it is the engine's own, asked in check mode. For a TS
-        engine that names the build itself it is the oracle's formula over the oracle's request, with the one word of the
-        adapter contract where the shim's two words are: the name a kitchen must give the build if the two engines differ in
-        those words and in nothing else. The harness looks for the build under this name, so an engine that hashed anything
-        else leaves a tree that is not the oracle's."""
-        import connectome_deploy, kitchen_v1
-        with host_model(self.sandbox, self.account):
-            return connectome_deploy.Deployment(self.root, self.unit_dir, copy.deepcopy(self.effective), self.versions, self.naming(), check=True, base=self.base).request_id
+        return sha256(canonical({'spec': self.model['spec'], 'cook': self.naming()}).encode())
 
 
-def oracle_outcomes(world, jobs):
-    from codec import decode
-    with host_model(world.sandbox, world.account):
-        return {ident: ts_port.invoke(function, decode(args), decode(kwargs)) for ident, function, args, kwargs in jobs}
+def outcomes(world, jobs):
+    rows = [{'id': ident, 'function': function, 'args': args, 'kwargs': kwargs} for ident, function, args, kwargs in jobs]
+    lines = ts_port.node_outcomes(rows, world.node)
+    if len(lines) != len(jobs):
+        raise CorpusError('missing module outcomes')
+    return {row['id']: json.loads(line) for row, line in zip(rows, lines)}
 
 
 def brief(value):
@@ -744,15 +623,10 @@ MUTATIONS = (('recipe-pin', 'plan'), ('archive-pin', 'plan'), ('secrets-file-mis
 def run_case(case, sandbox, node=None, own_name=False):
     """One case at one sandbox root. Returns the record and the world, left as `apply` made it.
 
-    With `node`, every engine call (the role's view, plan, apply, the second apply, the refusals) goes to the TS engine
-    instead. The files are laid out by the same code, and the record is put together the same way. With `own_name` the TS
-    engine names the build as a kitchen does, and `{REQUEST}` in the record stands for that name.
+    The TS engine uses the historical identity by default. With `own_name` it
+    names the build as a kitchen does, and `{REQUEST}` stands for that name.
     """
     fixture_environment()
-    ts_port.initialize()
-    for name in ('connectome_deploy', 'connectome_cook', 'kitchen_v1'):
-        importlib.import_module(name)
-    import connectome_config
     world = World(case, sandbox, node, own_name)
     refusals = {}
     for mutation, command in MUTATIONS:
@@ -779,9 +653,11 @@ def run_case(case, sandbox, node=None, own_name=False):
     world.build()
     before = snapshot(world.sandbox, node is not None)
     files = world.operator_files()
+    # Preserve the provenance of the migration baseline. These strings describe the original
+    # recording, including the old fixture paths. No file is opened using these labels.
     record = {
         'case': case.name,
-        'engine': {'oracle': 'a49b5dc', 'combine': 'ansible-core' if connectome_config.combine is not connectome_config._python_combine else 'stand-in of the oracle (no ansible-core here)',
+        'engine': {'oracle': 'a49b5dc', 'combine': 'stand-in of the oracle (no ansible-core here)',
                    'cook': 'stand-in (test/corpus/stand_in_cook.py)' if not world.replay else 'not run: the lock and outputs of a build kept with the case, replayed (test/corpus/replay_cook.py)' + (
                        '; the lock is the bytes cook wrote, in cook\'s key order' if world.replay.get('cooked') else ''), 'systemctl': 'fake of the oracle (oracle/tests/fixtures/systemctl.py)',
                    'verify_cook': 'recorded, not performed (test/corpus/adapter_seam.py)',
@@ -837,7 +713,7 @@ def run_case(case, sandbox, node=None, own_name=False):
         record[name]['verify_cook_calls'] = lines(Path(world.root) / 'verify-cook-calls.jsonl')[calls['verify-cook-calls.jsonl']:]
         state = now
     jobs = world.ported()
-    record['ported'] = brief(oracle_outcomes(world, jobs))
+    record['ported'] = brief(outcomes(world, jobs))
     record['refusals'] = refusals
     record['install_only'] = installed
     record['activation_switch'] = switched
@@ -886,28 +762,26 @@ def golden_of(corpus, case):
     return (HERE / 'synthetic' if corpus == SYNTHETIC else Path(corpus) / 'goldens') / (case.name + '.golden')
 
 
-def located(corpus, scratch):
+def located(corpus, scratch, node='node'):
     """The directory that holds `cases/`. The synthetic corpus is generated, from test/corpus/synthetic.py, each time."""
     if corpus != SYNTHETIC:
         return Path(corpus)
-    import yaml, synthetic
+    import synthetic
     generated = scratch / 'synthetic-cases'
     ts_port.remove(generated)
-    catalog = {}
-    for path in sorted((ORACLE / 'connectors').glob('*.yml')):
-        catalog.update(yaml.safe_load(path.read_text()))
-    import connectome_deploy
-    synthetic.build(generated, yaml.safe_load((ORACLE / 'defaults/agent.yml').read_text()), catalog, yaml.safe_load((ORACLE / 'versions.yml').read_text()),
-                    replay={'archive': package_archive, 'request_of': request_of, 'canonical': connectome_deploy.canonical})
+    catalog = json.loads((FIXTURES / 'catalog.json').read_text())
+    versions = json.loads((FIXTURES / 'example.json').read_text())['versions']
+    synthetic.build(generated, catalog['defaults'], catalog['catalog'], versions,
+                    replay={'archive': package_archive, 'request_of': lambda data: request_of(data, node), 'canonical': canonical})
     return generated
 
 
-def produce(corpus, case, scratch, keep=False):
+def produce(corpus, case, scratch, keep=False, node='node'):
     worlds = []
     try:
         texts = []
         for label in ('a', 'bb'):  # of different length, so that a length that leaks into a golden shows
-            text, world, jobs = run_case(case, scratch / label / case.name)
+            text, world, jobs = run_case(case, scratch / label / case.name, node=found_node(node))
             worlds.append(world)
             texts.append(text)
         try:
@@ -967,14 +841,6 @@ def differences(oracle, port, path='', limit=12):
     return [] if oracle == port else [path]
 
 
-def engine_differences(case, world, raw, node):
-    """The TS engine on the whole case, at the root the oracle has just run at. Returns where its record differs."""
-    text, port_world, _jobs = run_case(case, world.sandbox, node=node)
-    if text == raw:
-        return []
-    return differences(json.loads(raw), json.loads(text)) or ['(the records differ in their text only)']
-
-
 SHIM_WORDS = ['{PYTHON}', '{KITCHEN}/oracle/scripts/cook-adapter.py']
 
 
@@ -1030,13 +896,13 @@ def engine_elsewhere(scratch, node):
 def taking_over(case, sandbox, node, elsewhere):
     """What it means for an agent the role deployed that a kitchen takes it over, and what a move of Node or of kitchen means after that.
 
-    On a sandbox of its own, with a stand-in unit verifier: the role's own apply through the Python engine, with the role's
+    On a sandbox of its own, with a stand-in unit verifier: the role command through the TypeScript engine, with the role's
     cook command, which is the build a deployed agent runs today. Then the TS engine as a kitchen runs it: `plan`, `apply`
     and `apply` again. Then the same engine from another Node path and another install location: `plan` and `apply`, a later
     release (another cook pin), and that release once more from where the engine was first. Returns what does not hold, and
     one line that says what was seen.
     """
-    world = World(case, sandbox)
+    world = World(case, sandbox, node)
     world.build()
     world.stand_in_verifier()
     files = world.operator_files()
@@ -1085,34 +951,16 @@ def taking_over(case, sandbox, node, elsewhere):
 
 
 def command_compare(args):
-    """The ported steps, live: oracle and TS port on the same files, outcome against outcome as canonical bytes.
-
-    Then the engine: plan, apply, what apply left, the second apply, the releases, the installs without a start, the switch
-    of activation and the refusals of the TS engine against the oracle's. Twice: once with the oracle's name for the build,
-    where every byte and digest is held, and once as a kitchen names it (`own_name_differences`). Last, the role's build taken
-    over by a kitchen and the engine moved (`taking_over`).
-    """
+    """Replay the deployment and module calls against normalized, committed outcomes."""
     scratch = scratch_of(args.corpus, args.scratch)
     failed = False
     elsewhere = None if args.steps_only else engine_elsewhere(scratch, args.node)
-    for case in cases(located(args.corpus, scratch), args.case):
-        text, world, jobs, names, raw = produce(args.corpus, case, scratch, keep=True)
+    for case in cases(located(args.corpus, scratch, args.node), args.case):
+        text, world, jobs, names, raw = produce(args.corpus, case, scratch, keep=True, node=args.node)
         try:
-            oracle = oracle_outcomes(world, jobs)
-            outcomes = ts_port.node_outcomes([{'id': ident, 'function': function, 'args': call_args, 'kwargs': kwargs} for ident, function, call_args, kwargs in jobs], args.node)
-            counts, rows = {}, {}
-            for (ident, function, _a, _k), line in zip(jobs, outcomes):
-                kind = 'equal' if canonical(oracle[ident]) == line else 'mismatch'
-                counts[kind] = counts.get(kind, 0) + 1
-                rows[ident] = kind
-                if kind != 'equal':
-                    failed = True
-                    print('  MISMATCH %s %s (%s)\n    oracle %s\n    port   %s' % (case.name, ident, function, canonical(oracle[ident])[:400], line[:400]))
-            # And against the golden: what the oracle answers now is what was recorded.
             golden = golden_of(args.corpus, case)
             recorded = golden.is_file() and golden.read_text() == text
-            # And the engine itself. It lays the case out again at this root, so it comes after everything that reads the oracle's files.
-            parted = [] if args.steps_only else engine_differences(case, world, raw, args.node)
+            parted = [] if recorded else differences(json.loads(golden.read_text()), json.loads(text))
             for where in parted:
                 print('  ENGINE %s differs at %s' % (case.name, where))
             named, owed, said = [], [], 'not run'
@@ -1125,12 +973,12 @@ def command_compare(args):
                     print('  TAKING OVER %s: does not hold: %s' % (case.name, what))
                 said = '%s; build named by %s: %s; taking over: %s' % (
                     'equal: role view, plan, apply, tree, re-apply, rebuild, release back, install only, activation switch, unit verifier, refusals' if not parted else 'DIFFERS in %d places' % len(parted),
-                    contract, 'the oracle\'s record but for the adapter words and %d digests that follow the name' % derived if not named else 'DIFFERS in %d places' % len(named),
+                    contract, 'the baseline record except for the adapter words and %d digests that follow the name' % derived if not named else 'DIFFERS in %d places' % len(named),
                     seen if not owed else '%d things do NOT hold' % len(owed))
-            print('%s %s: %d ported calls, %d equal, %d mismatch; golden %s; engine %s' % (
-                'PASS' if counts.get('mismatch', 0) == 0 and recorded and not parted and not named and not owed else 'FAIL', case.name, len(jobs), counts.get('equal', 0), counts.get('mismatch', 0),
+            print('%s %s: %d module calls; golden %s; engine %s' % (
+                'PASS' if recorded and not named and not owed else 'FAIL', case.name, len(jobs),
                 'reproduced' if recorded else 'NOT reproduced', said))
-            failed = failed or not recorded or bool(parted) or bool(named) or bool(owed)
+            failed = failed or not recorded or bool(named) or bool(owed)
         finally:
             ts_port.remove(world.sandbox)
             ts_port.remove(scratch / 'taking-over' / case.name)
@@ -1272,7 +1120,6 @@ def command_import_build(args):
     Refused unless the copy is one build and the existing case is its input: the engine's own request for that case, with the
     committed recipe pin and the role's cook command, must be the copy's deployment.json and must give the copy's request id.
     """
-    import connectome_deploy
     corpus, source = Path(args.corpus).resolve(), Path(args.build).resolve()
     if corpus.is_relative_to(ROOT):
         raise CorpusError('a case made from a real build stays outside this repository')
@@ -1298,7 +1145,7 @@ def command_import_build(args):
         'the recipe is the one the layer pins': sha256(recipe) == committed,
         'the launcher and the unit are the ones the lock names': all(outputs.get(name) == sha256((source / name).read_bytes()) for name in names[-2:]),
         'the layout file is the layout of the lock': json.loads((source / 'cook-layout.json').read_text()) == lock['layout'],
-        'the request of the base case is the deployment.json of the build': connectome_deploy.canonical(spec) == (source / 'deployment.json').read_text(),
+        'the request of the base case is the deployment.json of the build': canonical(spec) == (source / 'deployment.json').read_text(),
         'the request of the base case and its cook command give the name of the build': named == request,
     }
     cooked = Path(args.cooked).read_bytes() if args.cooked else None
@@ -1347,7 +1194,7 @@ def main(argv=None):
         sub.add_argument('--scratch', help='where the sandboxes are laid out (default: .cache/corpus here, or <corpus>/scratch for a corpus outside this repository)')
         if name == 'compare':
             sub.add_argument('--node', default='node')
-            sub.add_argument('--steps-only', action='store_true', help='the ported steps only; do not run the TS engine on the case')
+            sub.add_argument('--steps-only', action='store_true', help='skip the additional build naming and takeover checks')
     sub = commands.add_parser('import-layer')
     sub.add_argument('--private', required=True, help='checkout of the private layer')
     sub.add_argument('--public', required=True, help='checkout of the public role the layer pins (defaults, connectors, role defaults)')

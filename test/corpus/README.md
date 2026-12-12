@@ -1,24 +1,21 @@
 # Deploy corpus
 
-Whole deployments run through the Python oracle, with what came out kept as
-goldens. The remaining modules (catalog, deploy, cook, spawn) are ported
-against these; the modules already ported (config, inputs, archive, lock) are
-compared with the oracle on the same files now.
+Run `npm run build` first. The three synthetic deployment records were captured
+with the retired Python engine. The current runner constructs the inputs with
+`model.mjs` and runs the compiled TypeScript engine at two different roots.
+It checks the normalized results against the committed records, including
+module calls, plan, apply, filesystem changes, activation, rollback and refusals.
 
 ```
-python3 test/corpus/corpus.py record  --corpus synthetic     # rewrite the public goldens
-python3 test/corpus/corpus.py check   --corpus synthetic     # oracle against goldens
-python3 test/corpus/corpus.py compare --corpus synthetic     # and the ported steps against the oracle
+python3 test/corpus/corpus.py check   --corpus synthetic
+python3 test/corpus/corpus.py compare --corpus synthetic
 ```
 
-`compare` also runs the TS engine (`src/deploy.ts`, `src/cook.ts`, through
-`src/engine.ts`) on each whole case, at the root the oracle has just run at,
-twice ("The name of a build" below), and holds its record against the oracle's: the role's view, plan, apply, the
-tree apply left, the calls to cook and to the service manager, the second
-apply, the later release, the release taken back, the install without a
-start, the switch between an install without a start and a start in both
-directions, a unit verifier that refuses, and the refusals. `--steps-only` leaves the engine out; `--node NODE`
-names the Node both parts run on (default: the `node` on the search path).
+`compare` additionally checks the current build identity and takeover across
+install locations. Use `--steps-only` to skip those two additional checks.
+`--node NODE` selects the Node executable. The default comes from PATH.
+`record` writes current TypeScript output. Review any baseline replacement
+independently, as the original engine is no longer run here.
 
 The calls to cook are held with one known difference: the TS adapter adds two
 names to cook's environment, `BUN_INSTALL_CACHE_DIR` and `COOK_PASS_ENV`, the
@@ -53,7 +50,7 @@ One golden per case, in the order the engine works:
 | `inputs` | the operator files the controller would hand over, by digest |
 | `role` | the role's own call, `Deployment(check=True)` with the role's cook command: request id, pins, plan. Nothing runs |
 | `build_name` | what the engine behind the contract hashes for cook in the name of the build: the oracle's two adapter words and the words after them. A kitchen has one word for the first two ("The name of a build" below) |
-| `plan` | contract v1 `plan` through `oracle/shim/kitchen_v1.py`: status and `core`, and that nothing was written |
+| `plan` | contract v1 `plan` through the TypeScript driver: status and `core`, and that nothing was written |
 | `apply` | contract v1 `apply`: status and `core`; every file, link and directory it left, with modes and text; how the adapter called cook; what it asked the service manager |
 | `reapply`, `plan_after_apply` | the same request again: nothing changes |
 | `rebuild` | a later release of the same deployment (another cook pin): a second build beside the first, the pointer and the unit links moved, the unit restarted. In its tree the ownership manifest is listed by entry, in an order that does not follow the root; its digest is kept |
@@ -72,23 +69,15 @@ and leaves this tree.
 
 ## How the TS engine is run on a case
 
-`ts_driver.mjs` takes the place of the oracle's in-process call. The files are
-laid out by the same code, and the record is put together the same way. Two
-seams stand around the engine, the same two that stand around the oracle:
+`ts_driver.mjs` runs the compiled engine with a model of host ownership and
+home directories. `adapter_seam.mjs` calls the TypeScript adapter with a
+recorder for `verify_cook`. This checks how the engine and adapter call
+each other and what they write. The checkout verification and adapter
+entry script require separate tests.
 
-- **The host** (`src/io/host.ts`). The oracle's `host_model` replaces
-  `Path.lstat` and `pwd.getpwuid`; the TS engine takes a `Host` and asks it
-  wherever the oracle calls those. The driver's model answers as `host_model`
-  does.
-- **The adapter.** The oracle's shim names the cook command
-  `[python, oracle/scripts/cook-adapter.py, ...]`, and corpus.py starts
-  `adapter_seam.py` in its place. The driver starts `adapter_seam.mjs`, which
-  is `src/cook.ts` with `verify_cook` recorded instead of performed.
-
-So what is compared is everything the TS engine and the TS adapter decide and
-write. What is not: `verify_cook` itself and the adapter's own entry script.
-The lock a real cook writes is compared in the cases that replay a build, and
-only there.
+The historical adapter path in a build identity is a literal string.
+The driver never loads that file. References to the oracle below describe
+the original records and naming rules.
 
 ## The name of a build
 
@@ -374,25 +363,23 @@ These are stand-ins, and a golden says so under `engine`:
   real: the recipe it writes or stages, the layout, the argv, the environment
   names, how it reads the lock back and adds provenance. The lock's content is
   not what the pinned cook writes; a case that replays a build has that.
-- **`verify_cook` is recorded, not performed** (`adapter_seam.py`): no sandbox
+- **`verify_cook` is recorded, not performed** (`adapter_seam.mjs`): no sandbox
   holds a checkout with the pinned commit id.
-- **The service manager is the oracle's fake** (`oracle/tests/fixtures/systemctl.py`).
+- **The service manager is a stand-in** (`test/fixtures/deploy/systemctl.py`).
   No unit of the host is asked, started or stopped.
 - **The unit verifier is a stand-in** (`stand_in_verifier.py`), in the three
   sections that have one. `corpus.py` puts a script named `systemd-analyze`
   in a directory of the sandbox and that directory first on the search path
-  of both engines, so each engine finds it by its own lookup. It writes down
+  used by the engine. It writes down
   its arguments and answers as the oracle's double does, or with a set exit
   status. The host's `systemd-analyze` is never run, and what a real verifier
   says of a unit is not shown; the rehearsal ran one.
-- **Ownership is modelled** (`host_model` in `corpus.py`, the seam of
-  `oracle/tests/deploy_fixtures.py` one step further). The engine requires
+- **Ownership is modelled** (`hostModel` in `ts_driver.mjs`). The engine requires
   root-owned connector trees and safe ancestors; under a sandbox those are the
   caller's files. They are shown to the engine as root's, and the account's
   home as the one under the sandbox. A TS engine run on a case needs the same
   seam: who owns a path and where the account's home is must be injectable.
-- **Layers are merged by the oracle's stand-in for Ansible's `combine`** where
-  ansible-core is not installed (ruling R6).
+- **Layers are merged by `src/config.ts`** under ruling R6.
 - **Secrets are placeholders** under the declared names.
 
 Paths: every absolute path of a case under the top-level directories of the
@@ -404,5 +391,4 @@ checkout `{KITCHEN}`, the build's request id `{REQUEST}`, and a digest that
 differs between the two roots is path-derived and written
 `{sha256:path-derived:N}`; every other digest is literal. So a golden does not
 depend on where it was recorded, and it does not pin the value of a
-path-derived digest: `compare`, which runs oracle and port at the same root,
-is what holds those.
+path-derived digest. The naming checks constrain how those digests can change.

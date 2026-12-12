@@ -52,7 +52,8 @@ from corpus import ROOT, CorpusError
 RECORDS = HERE / 'adapter-contract'
 # The files that make the input of the adapter and stand around it. A change of one of them can change the output with the adapter as it was.
 FIXTURES = ('test/corpus/adapter_contract.py', 'test/corpus/adapter_seam.mjs', 'test/corpus/corpus.py', 'test/corpus/replay_cook.py',
-            'test/corpus/stand_in_cook.py', 'test/corpus/synthetic.py')
+            'test/corpus/stand_in_cook.py', 'test/corpus/synthetic.py', 'test/corpus/model.mjs',
+            'test/fixtures/deploy/catalog.json', 'test/fixtures/deploy/example.json')
 NAME = re.compile(r'([a-z][a-z-]*)/([1-9][0-9]*)')
 ABOUT = ('What the TS cook adapter puts into a build for each public case of the deploy corpus, under the name the engine hashes for it '
          '(src/cook.ts ADAPTER_CONTRACT, ruling D5). Written by test/corpus/adapter_contract.py record and held by check. It is not rewritten '
@@ -78,22 +79,16 @@ def fixtures():
 
 def observe(case, sandbox, node, seam):
     """One run of the adapter on one case at one root. Returns the record as text, located nowhere."""
-    import connectome_deploy, connectome_inputs
-    world = corpus.World(case, sandbox)
+    world = corpus.World(case, sandbox, node)
     world.build()
-    with corpus.host_model(world.sandbox, world.account):
-        deployment = connectome_deploy.Deployment(world.root, world.unit_dir, corpus.copy.deepcopy(world.effective), world.versions, world.shim_command(), check=True, base=world.base)
-    # What the engine has made when it starts the adapter (deploy.py:781-798): the directories, the request, the staged recipe, the state directory.
-    build = Path(deployment.build)
+    build = Path(world.root) / 'builds' / world.request_id()
     for directory in (Path(world.root), build.parent, build, Path(world.effective['state_dir'])):
         corpus.make_directory(directory.parent, private_under=world.home)
         directory.mkdir(exist_ok=True)
         directory.chmod(0o700)
-    corpus.write(build / 'deployment.json', connectome_deploy.canonical(deployment.spec), 0o600)
-    with corpus.host_model(world.sandbox, world.account):
-        staged = connectome_inputs.payloads(world.effective, world.operator_files())
-    for name, content in staged.items():
-        corpus.write(build / name, content, 0o600)
+    corpus.write(build / 'deployment.json', corpus.canonical(world.model['spec']), 0o600)
+    for name, content in world.operator_files().items():
+        corpus.write(build / name, corpus.base64.b64decode(content), 0o600)
     before = corpus.snapshot(world.sandbox)
     tools = world.tools_moved
     argv = ['--spec', str(build / 'deployment.json'), '--out', str(build), '--state', world.effective['state_dir'], '--runtime', tools['runtime'],
@@ -113,11 +108,10 @@ def observe(case, sandbox, node, seam):
 
 
 def observed(node, seam, only=None):
-    corpus.ts_port.initialize()
     scratch = corpus.scratch_of(corpus.SYNTHETIC, None) / 'adapter-contract'
     cases = {}
     try:
-        for case in corpus.cases(corpus.located(corpus.SYNTHETIC, scratch), only):
+        for case in corpus.cases(corpus.located(corpus.SYNTHETIC, scratch, node), only):
             texts = [observe(case, scratch / label / case.name, node, seam) for label in ('a', 'bb')]
             cases[case.name] = json.loads(corpus.normalize(*texts)[0])
     finally:

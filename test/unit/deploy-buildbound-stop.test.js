@@ -2,12 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import {spawnSync} from 'node:child_process';
 import {Deployment} from '../../dist/deploy.js';
 import {realHost} from '../../dist/io/host.js';
 import {loads} from '../../dist/pylike/pyjson.js';
 // The build-bound unit's stop of a unit _install retires (src/deploy.ts, Deployment._install), on the TS engine's class
-// and the oracle's fixtures (its example configuration, cook stub, fake service manager and verifier double, as
+// and the deployment fixtures (its example configuration, cook stub, fake service manager and verifier double, as
 // test/unit/deploy-activation.test.js). A declared divergence from the oracle (deploy.py:1158-1186 stops such a unit with
 // no proof; docs/port-notes.md, "Where the port deliberately differs from the oracle"): the stop goes through
 // Deployment._recovery_stop, which sends it only once the manager shows, right before it, the unit loaded from the
@@ -19,25 +18,12 @@ import {loads} from '../../dist/pylike/pyjson.js';
 // `foreign-after-restart-of` names); every other call is the oracle's fake's (a restart of the unit a file
 // `fail-restart-of` names is then answered as failed).
 const ROOT=path.resolve('.');
-const ORACLE=path.join(ROOT,'oracle');
+import { example, fixtures } from '../fixtures/deploy/example.mjs';
 const scratch=path.join(ROOT,'.cache','unit-buildbound-stop-'+process.pid);
 test.before(()=>{fs.mkdirSync(scratch,{recursive:true});fs.chmodSync(scratch,0o755);});
 test.after(()=>fs.rmSync(scratch,{recursive:true,force:true}));
 
-const asked=spawnSync('python3',['-c',`import json,sys
-sys.dont_write_bytecode=True
-from pathlib import Path
-import yaml
-root=Path(sys.argv[1])
-sys.path.insert(0,str(root/'module_utils'))
-from connectome_config import merge_layers,public_catalog
-read=lambda name:yaml.safe_load((root/name).read_text())
-catalog={}
-for file in (root/'connectors').glob('*.yml'):catalog.update(yaml.safe_load(file.read_text()))
-config=merge_layers([public_catalog(read('defaults/agent.yml'),catalog),read('examples/private-skeleton/overrides/agent.yml'),{},read('examples/private-skeleton/agents/example/agent.yml')])
-print(json.dumps({'config':config,'versions':read('versions.yml'),'python':sys.executable}))`,ORACLE],{encoding:'utf8'});
-assert.equal(asked.status,0,asked.stderr);
-const example=JSON.parse(asked.stdout);
+
 
 const WRAPPER=`import json, runpy, sys
 from pathlib import Path
@@ -64,7 +50,7 @@ named = lambda leaf: words and words[0] == 'restart' and (root.parent / leaf).ex
 if named('foreign-after-restart-of'): (root.parent / 'foreign').write_text('')
 failing = named('fail-restart-of')
 sys.argv = [sys.argv[0], str(root)] + args
-try: runpy.run_path(${JSON.stringify(path.join(ORACLE,'tests/fixtures/systemctl.py'))}, run_name='__main__')
+try: runpy.run_path(${JSON.stringify(path.join(fixtures, 'systemctl.py'))}, run_name='__main__')
 except SystemExit as exit: code = exit.code
 else: code = 0
 sys.exit(1 if failing else code)
@@ -78,9 +64,9 @@ function fixture(label){
  fs.mkdirSync(path.dirname(settings.secrets_file),{mode:0o700});fs.chmodSync(path.dirname(settings.secrets_file),0o700);
  fs.writeFileSync(settings.secrets_file,'{}',{mode:0o600});fs.chmodSync(settings.secrets_file,0o600);
  const wrapper=path.join(tmp,'systemctl-wrapper.py');fs.writeFileSync(wrapper,WRAPPER);
- const cook=[example.python,path.join(ORACLE,'tests/fixtures/cook.py'),'{recipe}','{build_dir}','{state_dir}'];
+ const cook=[example.python,path.join(fixtures, 'cook.py'),'{recipe}','{build_dir}','{state_dir}'];
  const systemctl=[example.python,wrapper,units,root];
- const analyze=[example.python,path.join(ORACLE,'tests/fixtures/analyze.py')];
+ const analyze=[example.python,path.join(fixtures, 'analyze.py')];
  const provider={EXAMPLE_SECRET:'synthetic-value',UNUSED_SECRET:'never-requested'};
  const above=new Set();for(let current=path.dirname(tmp);;current=path.dirname(current)){above.add(current);if(current==='/')break;}
  const host={...realHost,lstat:target=>above.has(target)?{mode:fs.constants.S_IFDIR|0o755,uid:0,gid:0}:realHost.lstat(target)};

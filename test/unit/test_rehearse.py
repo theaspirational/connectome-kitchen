@@ -21,9 +21,6 @@ NODE = os.environ.get('KITCHEN_NODE') or shutil.which('node')
 class Rehearsal(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        ts_port.initialize()
-        for name in ('connectome_deploy', 'connectome_cook', 'kitchen_v1'):
-            __import__(name)
         ts_port.remove(SCRATCH)
         SCRATCH.mkdir(parents=True)
         case = next(case for case in corpus.cases(corpus.located('synthetic', SCRATCH)) if case.name == 'example')

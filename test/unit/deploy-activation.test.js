@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {spawnSync} from 'node:child_process';
 import {Deployment} from '../../dist/deploy.js';
 import {realHost} from '../../dist/io/host.js';
 import {dumps} from '../../dist/pylike/pydump.js';
@@ -17,26 +16,12 @@ import {loads} from '../../dist/pylike/pyjson.js';
 // an `[Install]` section the enable links differ between the two activations and force the change by themselves; with
 // a unit that has none, the marker `state/activation` is all that does.
 const ROOT=path.resolve('.');
-const ORACLE=path.join(ROOT,'oracle');
+import { example, fixtures } from '../fixtures/deploy/example.mjs';
 const scratch=path.join(ROOT,'.cache','unit-activation-'+process.pid);
 test.before(()=>{fs.mkdirSync(scratch,{recursive:true});fs.chmodSync(scratch,0o755);});
 test.after(()=>fs.rmSync(scratch,{recursive:true,force:true}));
 
-// `example()` of test_deploy.py:26-32, by the oracle's own merge, and the interpreter its fixtures run on.
-const asked=spawnSync('python3',['-c',`import json,sys
-sys.dont_write_bytecode=True
-from pathlib import Path
-import yaml
-root=Path(sys.argv[1])
-sys.path.insert(0,str(root/'module_utils'))
-from connectome_config import merge_layers,public_catalog
-read=lambda name:yaml.safe_load((root/name).read_text())
-catalog={}
-for file in (root/'connectors').glob('*.yml'):catalog.update(yaml.safe_load(file.read_text()))
-config=merge_layers([public_catalog(read('defaults/agent.yml'),catalog),read('examples/private-skeleton/overrides/agent.yml'),{},read('examples/private-skeleton/agents/example/agent.yml')])
-print(json.dumps({'config':config,'versions':read('versions.yml'),'python':sys.executable}))`,ORACLE],{encoding:'utf8'});
-assert.equal(asked.status,0,asked.stderr);
-const example=JSON.parse(asked.stdout);
+
 
 /** `setUp`, `deployment`, `apply`, `track_units`, `lifecycle_calls` of `DeployTests` (test_deploy.py:45-94). */
 function fixture(label){
@@ -46,9 +31,9 @@ function fixture(label){
  const settings={...example.config,state_dir:path.join(tmp,'runtime-state'),secrets_file:path.join(tmp,'connectome-secrets','example.json')};
  fs.mkdirSync(path.dirname(settings.secrets_file),{mode:0o700});fs.chmodSync(path.dirname(settings.secrets_file),0o700);
  fs.writeFileSync(settings.secrets_file,'{}',{mode:0o600});fs.chmodSync(settings.secrets_file,0o600);
- const cook=[example.python,path.join(ORACLE,'tests/fixtures/cook.py'),'{recipe}','{build_dir}','{state_dir}'];
- const systemctl=[example.python,path.join(ORACLE,'tests/fixtures/systemctl.py'),root];
- const analyze=[example.python,path.join(ORACLE,'tests/fixtures/analyze.py')];
+ const cook=[example.python,path.join(fixtures, 'cook.py'),'{recipe}','{build_dir}','{state_dir}'];
+ const systemctl=[example.python,path.join(fixtures, 'systemctl.py'),root];
+ const analyze=[example.python,path.join(fixtures, 'analyze.py')];
  const provider={EXAMPLE_SECRET:'synthetic-value',UNUSED_SECRET:'never-requested'};
  // `safe_ancestors` of oracle/tests/deploy_fixtures.py: only the directories above the fixture are shown as root's, 0755.
  const above=new Set();for(let current=path.dirname(tmp);;current=path.dirname(current)){above.add(current);if(current==='/')break;}

@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Fail closed on what the TS port of the engine modules ported so far still owes.
 
-This reads committed evidence only; `ts_mutants.py run --check`,
-`reader_mutants.py run --check`, `ts_port.py run`, `port_divergences.py
---check`, `port_large.py --check`, `port_budget.py --check` and
-`r6_combine.py --check` reproduce it.
+The TS mutant runners, generated module inputs and archive boundary tests
+check the current implementation. Divergence and R6 records are historical.
 
 Nothing here is accepted by the implementer. A mutant that is not killed, and
 an input on which the port deliberately differs from the oracle, block until a
@@ -47,7 +45,7 @@ try:
         raise ValueError('the reader does not state its four budgets')
     runtimes = re.findall(r"'([^']+)'", re.search(r"^export const STEPWISE_RUNTIMES: readonly string\[\] = \[([^\]]*)\];$", reader, re.M)[1])
     metadata_limit = re.search(r'^export const METADATA_LIMIT = 2n \*\* (\d+)n;$', reader, re.M)[1]
-    pinned = re.search(r'^artifacts:\n(?:(?:  .*)?\n)*?  node:\n(?:    .*\n)*?    version: (\S+)\n', (ROOT / 'oracle/versions.yml').read_text(), re.M)[1]
+    pinned = re.search(r"^export const NODE_VERSION = '([^']+)';$", (ROOT / 'src/kitchen/decl.ts').read_text(), re.M)[1]
     review = record['delta_review']
     if review['status'] == 'passed' and not (re.fullmatch(r'[0-9a-f]{40}', review['commit']) and re.fullmatch(r'[0-9a-f]{64}', review['review_report_sha256'])):
         raise ValueError('a passed delta review names its commit and the digest of its report')
@@ -165,9 +163,9 @@ else:
 if 'B9' not in rulings:
     missing.append('the runtime the stepwise gzip reader is tied to has no ruling')
 elif pinned not in runtimes or rulings['B9']['pin']['version'] != pinned or sorted(entry['node'] for entry in rulings['B9']['verified_runtimes']) != sorted(runtimes):
-    missing.append('the pinned Node (%s, oracle/versions.yml) is not what the stepwise gzip reader is verified on (%s) or not what ruling B9 records' % (pinned, ', '.join(runtimes)))
+    missing.append('the pinned Node (%s, src/kitchen/decl.ts) is not what the stepwise gzip reader is verified on (%s) or not what ruling B9 records' % (pinned, ', '.join(runtimes)))
 else:
-    ruled.append('the stepwise gzip reader runs on Node %s only; %s is the pin of oracle/versions.yml' % (' and '.join(runtimes), pinned))
+    ruled.append('the stepwise gzip reader runs on Node %s only; %s is the pin of src/kitchen/decl.ts' % (' and '.join(runtimes), pinned))
 
 # R6: closed for merge_layers only; the helper's known mismatches are the recorded ones.
 helper = sorted(entry['id'] for entry in r6['known_mismatches_of_the_combine_helper'])

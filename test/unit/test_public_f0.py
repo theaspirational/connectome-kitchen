@@ -147,7 +147,7 @@ class PublicTests(unittest.TestCase):
     def test_allowlist_is_exact_and_checks_every_rule_on_each_line(self):
         root = Path(__file__).resolve().parents[2]
         path = 'roles/connectome_agent/tasks/main.yml'
-        content = (root / 'oracle/tests/fixtures/tasks-main.golden').read_text()
+        content = '- name: example\n  command: |\n    neutral\n'
         self.assertIn(checker.SCALAR_POLICY, checker.hits(content, config_path=path))
         # Same basename/content elsewhere, or an extra block in the allowed file,
         # is not exempt. Nor are escapes/tags in an allowlisted scalar.

@@ -44,7 +44,7 @@ RESULTS = ROOT / 'test/mutants/reader-results.golden'
 READER, ARCHIVE = 'src/pylike/tarfile.ts', 'src/archive.ts'
 UNIT = ['port-tar-budgets.test.js', 'port-tar-limits.test.js', 'port-runtime.test.js', 'port-manifest-name.test.js']
 DIFFERENTIAL = ['--kind', 'tar', '--kind', 'tarbudget', '--kind', 'pyint', '--scale', '0.34', '--processes', '2']
-COPIED = ['package.json', 'tsconfig.json', 'test/differential/port_primitives.py', 'test/differential/port_primitives.mjs', 'test/differential/tar_budget.py'] + ['test/unit/' + name for name in UNIT]
+COPIED = ['test/vectors/helper-sample.golden', 'package.json', 'tsconfig.json', 'test/differential/port_primitives.py', 'test/differential/port_primitives.mjs', 'test/differential/tar_budget.py'] + ['test/unit/' + name for name in UNIT]
 
 MATCHES = 'return index < this.count && this.cells[2 * index] === length && this.cells[2 * index + 1] === crc >>> 0;'
 # (id, file, before, after, what the mutant does)
@@ -145,7 +145,6 @@ def scratch(out):
         shutil.rmtree(local.root, ignore_errors=True)
         local.root.mkdir(parents=True)
         os.symlink(ROOT / 'node_modules', local.root / 'node_modules')
-        os.symlink(ROOT / 'oracle', local.root / 'oracle')
         for relative in COPIED:
             (local.root / relative).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / relative, local.root / relative)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The admission budgets of the TS tar reader (divergence D4) at their production values, against the oracle.
+"""Verify TS archive limits using recorded engine outcomes and live CPython tarfile probes.
 
 The reader counts four things over one listing and refuses, with a constant
 `OSError`, an archive that would pass one of them (src/pylike/tarfile.ts,
@@ -307,11 +307,7 @@ def oracle_child(argument):
         import tar_budget
         print(json.dumps(tar_budget.crossing(request['walk'], BUDGETS)))
         return 0
-    import ts_port
-    from record import canonical
-    ts_port.initialize()
-    print(canonical(ts_port.invoke('connectome_archive.archive_manifest', [request['entry']], {})))
-    return 0
+    raise ValueError('unknown archive check')
 
 
 def reader_constants(node, flags=()):
@@ -332,6 +328,8 @@ def sized_heap(node, required):
 def build(node, heap, only, keep=None):
     shutil.rmtree(SCRATCH, ignore_errors=True)
     SCRATCH.mkdir(parents=True)
+    # Keep the original module responses. Still generate every archive and walk it with CPython.
+    recorded = {case['id']: case['oracle'] for case in json.loads(GOLDEN.read_text())['cases']}
     me = [sys.executable, '-B', str(Path(__file__).resolve()), '--oracle-child']
     sized = [node, '--max-old-space-size=%d' % sized_heap(node, heap)]
     unbind = lambda text: json.loads(text.replace(json.dumps(str(SCRATCH))[1:-1], '${SCRATCH}'))
@@ -344,12 +342,12 @@ def build(node, heap, only, keep=None):
             expected = writer(file)
             record_ = entry(file)
             walk, _, _ = child(me + [json.dumps({'walk': str(file)})])
-            oracle, oracle_rss, oracle_seconds = child(me + [json.dumps({'entry': record_})])
+            oracle = recorded[ident]
             jobs, out = SCRATCH / 'jobs.jsonl', SCRATCH / 'outcomes.jsonl'
             jobs.write_text(json.dumps({'id': ident, 'function': 'connectome_archive.archive_manifest', 'args': [record_], 'kwargs': {}}) + '\n')
             _stdout, port_rss, port_seconds = child(sized + [str(ROOT / 'test/differential/ts_runner.mjs'), str(jobs), str(out)])
             reader, reader_rss, _ = child(sized + [str(ROOT / 'test/differential/tar_budget_list.mjs'), str(file)])
-            walk, oracle, port, reader = json.loads(walk), unbind(oracle.strip()), unbind(out.read_text().strip()), json.loads(reader)
+            walk, port, reader = json.loads(walk), unbind(out.read_text().strip()), json.loads(reader)
             reader = {key: reader[key] for key in ('members', 'error', 'message', 'budget') if key in reader}
             if oracle == port and walk['crossed'] is None and 'members' in reader:
                 kind = 'equal'
@@ -358,7 +356,7 @@ def build(node, heap, only, keep=None):
             else:
                 kind = 'MISMATCH'
             results.append({'id': ident, 'built_to_count': expected, 'oracle_walk': walk, 'oracle': oracle, 'port': port, 'reader': reader, 'classification': kind})
-            measured[ident] = {'compressed_bytes': file.stat().st_size, 'oracle_peak_rss_mib': oracle_rss, 'oracle_cpu_s': oracle_seconds, 'port_peak_rss_mib': port_rss, 'port_cpu_s': port_seconds, 'reader_peak_rss_mib': reader_rss}
+            measured[ident] = {'compressed_bytes': file.stat().st_size, 'port_peak_rss_mib': port_rss, 'port_cpu_s': port_seconds, 'reader_peak_rss_mib': reader_rss}
             if keep:
                 shutil.copy(file, Path(keep) / file.name)
             file.unlink()

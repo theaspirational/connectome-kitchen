@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Generate PORTING.md: oracle symbol -> TS symbol, and inventory row -> TS file:line.
 
-Nothing in the document is written by hand. A ported module is one listed in
+Frozen symbol locations come from test/vectors/legacy-symbols.golden. A ported module is one listed in
 PORTED; its public oracle symbols must exist under the same name in the TS
 module, or this script fails. Inventory rows are found through the
 `// row N <mutant id>: ... <module>.py:L` comments above the TS guards.
 `--check` fails when PORTING.md is not what this script would write.
 """
-import ast, re, sys
+import json, re, sys
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PORTED = {'connectome_errors': 'src/errors.ts', 'connectome_lock': 'src/lock.ts', 'connectome_inputs': 'src/inputs.ts',
@@ -67,21 +67,18 @@ def render():
              'oracle-only.', '',
              '## Symbols', '',
              '| Status | Symbol | Frozen source | TypeScript | Rows |', '| --- | --- | --- | --- | --- |']
-    for path in sorted((ROOT / 'oracle/module_utils').rglob('*.py')):
-        tree = ast.parse(path.read_text())
-        for node in tree.body:
-            if not isinstance(node, (ast.FunctionDef, ast.ClassDef)) or node.name.startswith('_'):
-                continue
-            source = '`' + path.relative_to(ROOT).as_posix() + ':' + str(node.lineno) + '`'
-            symbol = '`' + path.stem + '.' + node.name + '`'
-            if path.stem in PORTED:
-                exports, markers = scanned[path.stem]
-                if node.name not in exports:
-                    raise ValueError('ported module lacks ' + path.stem + '.' + node.name)
-                rows = sorted({row for row, _id, _text, _range, _line, owner in markers if owner == node.name})
-                lines.append('| ported | %s | %s | `%s:%d` | %s |' % (symbol, source, PORTED[path.stem], exports[node.name], ', '.join(map(str, rows))))
-            else:
-                lines.append('| oracle-only | %s | %s | | |' % (symbol, source))
+    for path, name, number in json.loads((ROOT / 'test/vectors/legacy-symbols.golden').read_text()):
+        module = Path(path).stem
+        source = '`%s:%d`' % (path, number)
+        symbol = '`%s.%s`' % (module, name)
+        if module in PORTED:
+            exports, markers = scanned[module]
+            if name not in exports:
+                raise ValueError('ported module lacks ' + module + '.' + name)
+            rows = sorted({row for row, _id, _text, _range, _line, owner in markers if owner == name})
+            lines.append('| ported | %s | %s | `%s:%d` | %s |' % (symbol, source, PORTED[module], exports[name], ', '.join(map(str, rows))))
+        else:
+            lines.append('| oracle-only | %s | %s | | |' % (symbol, source))
     owned = sorted({(row, owner) for _exports, markers in scanned.values() for row, _id, _text, _range, _line, owner in markers})
     unowned = [entry for entry in owned if not any(entry[1] in exports for exports, _markers in scanned.values())]
     if unowned:

@@ -43,9 +43,6 @@ MODES = ('check', 'prepare', 'verify', 'start')
 class Takeover(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        ts_port.initialize()
-        for name in ('connectome_deploy', 'connectome_cook', 'kitchen_v1'):
-            __import__(name)
         ts_port.remove(SCRATCH)
         SCRATCH.mkdir(parents=True)
         cls.case = next(case for case in corpus.cases(corpus.located('synthetic', SCRATCH)) if case.name == 'example')
@@ -54,9 +51,7 @@ class Takeover(unittest.TestCase):
     def tearDownClass(cls):
         ts_port.remove(SCRATCH)
 
-    def world(self, label, activation='start', recipe=None):
-        """A sandbox where the role has deployed and started the agent, and the takeover input for it. `recipe` changes the
-        case's recipe before anything is laid out: it is handed the recipe and the world."""
+    def build_inputs(self, label, activation, recipe):
         case = copy.copy(self.case)
         case.data = copy.deepcopy(self.case.data)
         case.data['layers']['agent']['activation'] = activation
@@ -69,6 +64,12 @@ class Takeover(unittest.TestCase):
             recipe(document, world)
             file.write_text(json.dumps(document, indent=2) + '\n')
         world.build()
+        return world
+
+    def world(self, label, activation='start', recipe=None):
+        """A sandbox where the role has deployed and started the agent, and the takeover input for it. `recipe` changes the
+        case's recipe before anything is laid out: it is handed the recipe and the world."""
+        world = self.build_inputs(label, activation, recipe)
         self.role = world.role_apply(world.operator_files())
         sandbox, root = world.sandbox, Path(world.root)
         self.unit = 'connectome-%s.service' % world.effective['name']
@@ -101,14 +102,10 @@ class Takeover(unittest.TestCase):
         self.calls = root / 'systemctl-calls'
         return world
 
-    def first_world(self, label):
+    def first_world(self, label, recipe=None):
         """A sandbox where nothing is deployed: the account, its secrets file and the pinned inputs, and no deployment root,
         no unit and no build. The takeover input says so with `live_build: null`."""
-        case = copy.copy(self.case)
-        case.data = copy.deepcopy(self.case.data)
-        case.data['layers']['agent']['activation'] = 'start'
-        world = corpus.World(case, SCRATCH / label)
-        world.build()
+        world = self.build_inputs(label, 'start', recipe)
         sandbox, root = world.sandbox, Path(world.root)
         self.assertFalse(root.exists() or Path(world.unit_dir).exists())  # the premise
         self.unit = 'connectome-%s.service' % world.effective['name']
@@ -885,7 +882,8 @@ os.chmod(_dst, 0o755)
             def recipe(document, world):
                 for name, url in (('prefix', '/' + 'srv/repo'), ('broken', '/' + 'srv/repo' + tail)):
                     document['mcpServers'][name] = {'command': 'node', 'args': ['index.js'], 'source': {'url': url, 'ref': 'main'}}
-            world = self.world('local-git-misdirected-' + label, recipe=recipe)
+            # The TS adapter rejects this input on the very first prepare, including during fixture creation.
+            world = self.first_world('local-git-misdirected-' + label, recipe=recipe)
             before = calls(world)
             done, log, verbs = self.run_mode(world, 'prepare')
             answered = next(entry for entry in log if entry['step'] == 'apply answered')['core']

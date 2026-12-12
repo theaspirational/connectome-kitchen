@@ -1,0 +1,192 @@
+{
+  "defaults": {
+    "name": "example",
+    "budgets": {
+      "max_steps": 100,
+      "max_cost": 5.0
+    },
+    "modules": {
+      "conversation": {
+        "enabled": true,
+        "settings": {}
+      },
+      "memory": {
+        "enabled": true,
+        "settings": {}
+      }
+    }
+  },
+  "catalog": {
+    "zulip_mcp": {
+      "repo": "https://github.com/theaspirational/zulip_mcp.git",
+      "pin_ref": "connectors.zulip_mcp",
+      "enabled": true,
+      "build": [
+        [
+          "{artifact:node}/bin/node",
+          "node_modules/typescript/bin/tsc"
+        ]
+      ],
+      "settings": {
+        "command": "{artifact:node}/bin/node",
+        "args": [
+          "{artifact:zulip_mcp}/build/index.js",
+          "--stdio"
+        ]
+      },
+      "required_secrets": [
+        "ZULIP_API_KEY"
+      ]
+    },
+    "transport-readiness": {
+      "enabled": false,
+      "kind": "preflight",
+      "requires": [
+        "node"
+      ],
+      "run": [
+        "{artifact:node}/bin/node",
+        "{artifact:transport-readiness}/check.mjs"
+      ],
+      "required_secrets": [
+        "TRANSPORT_READINESS_URL"
+      ],
+      "pin_ref": "artifacts.transport-readiness"
+    },
+    "telegram-bot-mcpl": {
+      "repo": "https://github.com/theaspirational/telegram-bot-mcpl.git",
+      "pin_ref": "connectors.telegram-bot-mcpl",
+      "enabled": true,
+      "build": [
+        [
+          "{artifact:node}/bin/node",
+          "node_modules/typescript/bin/tsc"
+        ]
+      ],
+      "settings": {
+        "command": "{artifact:node}/bin/node",
+        "args": [
+          "{artifact:telegram-bot-mcpl}/dist/src/index.js"
+        ]
+      },
+      "required_secrets": [
+        "TELEGRAM_BOT_TOKEN"
+      ]
+    },
+    "slack-mcpl": {
+      "repo": "https://github.com/theaspirational/slack-mcpl.git",
+      "pin_ref": "connectors.slack-mcpl",
+      "enabled": true,
+      "build": [
+        [
+          "{artifact:node}/bin/node",
+          "node_modules/typescript/bin/tsc"
+        ]
+      ],
+      "settings": {
+        "command": "{artifact:node}/bin/node",
+        "args": [
+          "{artifact:slack-mcpl}/dist/src/index.js",
+          "--stdio"
+        ]
+      },
+      "required_secrets": [
+        "SLACK_BOT_TOKEN",
+        "SLACK_APP_TOKEN"
+      ]
+    },
+    "inference-gate-check": {
+      "enabled": false,
+      "kind": "preflight",
+      "requires": [
+        "node"
+      ],
+      "run": [
+        "{artifact:node}/bin/node",
+        "{artifact:inference-gate-check}/check.mjs"
+      ],
+      "required_secrets": [
+        "INFERENCE_GATE_TOKEN",
+        "INFERENCE_GATE_URL"
+      ],
+      "pin_ref": "artifacts.inference-gate-check"
+    },
+    "terminal-sessions-mcp": {
+      "repo": "https://github.com/theaspirational/terminal-sessions-mcp.git",
+      "pin_ref": "connectors.terminal-sessions-mcp",
+      "enabled": true,
+      "build": [
+        [
+          "{artifact:node}/bin/node",
+          "node_modules/typescript/bin/tsc"
+        ]
+      ],
+      "settings": {
+        "command": "{artifact:node}/bin/node",
+        "args": [
+          "{artifact:terminal-sessions-mcp}/dist/src/mcp/mcp-stdio-server.js",
+          "--disable-screenshot"
+        ]
+      },
+      "required_secrets": [
+        "SESSION_SERVER_TOKEN"
+      ]
+    },
+    "bun": {
+      "enabled": false,
+      "kind": "runtime",
+      "requires": [],
+      "exports": {
+        "bun": "bin/bun"
+      },
+      "pin_ref": "artifacts.bun"
+    },
+    "github-mcpl": {
+      "repo": "https://github.com/anima-research/github-mcpl.git",
+      "pin_ref": "connectors.github-mcpl",
+      "enabled": true,
+      "build": [
+        [
+          "{artifact:node}/bin/node",
+          "node_modules/typescript/bin/tsc"
+        ]
+      ],
+      "settings": {
+        "command": "{artifact:node}/bin/node",
+        "args": [
+          "{artifact:github-mcpl}/dist/src/index.js",
+          "--stdio"
+        ]
+      },
+      "required_secrets": []
+    },
+    "heartbeat-mcpl": {
+      "pin_ref": "connectors.heartbeat-mcpl",
+      "enabled": false,
+      "repo": "https://github.com/anima-research/heartbeat-mcpl.git",
+      "build": [
+        [
+          "{artifact:node}/bin/node",
+          "node_modules/typescript/bin/tsc"
+        ]
+      ],
+      "settings": {
+        "command": "{artifact:node}/bin/node",
+        "args": [
+          "{artifact:heartbeat-mcpl}/dist/src/index.js",
+          "--stdio"
+        ]
+      },
+      "required_secrets": []
+    },
+    "node": {
+      "enabled": false,
+      "kind": "runtime",
+      "requires": [],
+      "exports": {
+        "node": "bin/node"
+      },
+      "pin_ref": "artifacts.node"
+    }
+  }
+}

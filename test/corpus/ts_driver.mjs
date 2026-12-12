@@ -83,6 +83,17 @@ if (job.get('op') === 'dispatch') {
     if (!(error instanceof PyValueError)) throw error;
     outcome = dict({ refused: typeof error.public === 'function' ? new Map(Object.entries(error.public())) : dict({ exception: error.pyName, message: error.message }) });
   }
+} else if (job.get('op') === 'role_apply') {
+  const role = job.get('role');
+  const deployment = new deploy.Deployment({
+    root: role.get('root'), unit_dir: role.get('unit_dir'), config: role.get('effective'), versions: role.get('versions'),
+    cook_command: role.get('cook_command'), systemctl: role.get('systemctl'), base: role.get('base'),
+    operator_files: job.get('files'), host, run: throughSeam,
+  });
+  deployment.validate_paths();
+  deployment.preflight_activation();
+  deploy.make_directory(deployment.root);
+  outcome = dict({request_id: deployment.request_id, prepare: deployment.prepare(), activate: deployment.activate(job.get('secrets'))});
 } else if (job.get('op') === 'install_only') {
   // `World.install_only` of corpus.py: the engine's own class, no verifier, the steps of the module boundary, twice.
   const role = job.get('role'), applies = [];

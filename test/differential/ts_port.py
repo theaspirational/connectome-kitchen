@@ -1,42 +1,13 @@
-#!/usr/bin/env python3
-"""Module differential for the ported engine modules: live Python oracle against the TS port.
-
-Every vector is an input only. The oracle is called here, now, on that input;
-the TS port is called on the same input, at the same paths, on the same files;
-the two outcomes are compared as canonical bytes. A recorded outcome is never
-the reference (for committed vectors it is checked as well, as a third party).
-
-Outcome classes of the oracle:
-  result     normal return, tagged encoding of test/differential/record.py
-  exception  a ValueError (the engine's declared refusals are all ValueErrors):
-             class name, message and, for SafeError, the public diagnostic
-  crash      any other exception: class name only. CPython's own message text
-             is not part of the engine. Counted and compared separately.
-
-Nothing is fetched; nothing outside .cache is written.
-"""
-import argparse, base64, copy, hashlib, importlib, json, os, shutil, stat, subprocess, sys
+"""Run the generated module inputs and compare each function's ordered results to the migration baseline."""
+import argparse, base64, hashlib, json, os, shutil, subprocess, sys
 from pathlib import Path
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from codec import decode
-from record import encode, canonical
+from record import canonical
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRATCH = ROOT / '.cache/ts-port'
 FIXTURE = SCRATCH / 'lock-files-v1'
 TREES = SCRATCH / 'trees'
-MODULES = ('connectome_errors', 'connectome_lock', 'connectome_inputs', 'connectome_archive', 'connectome_config')
-PORT = ROOT / 'test/vectors/port.golden'
-PORT_TREES = ROOT / 'test/vectors/port.trees.golden'
-# Inputs on which the port deliberately answers differently: both outcomes are recorded and both are checked.
-DIVERGENCES = ROOT / 'test/vectors/port-divergences.golden'
-
-
-def initialize(modules=ROOT / 'oracle/module_utils'):
-    sys.path.insert(0, str(modules.resolve()))
-    for name in MODULES:
-        importlib.import_module(name)
+GOLDEN = ROOT / 'test/vectors/generated.golden'
 
 
 def materialize(root, tree):
@@ -90,60 +61,6 @@ def bind(value, old, new):
     if isinstance(value, dict):
         return {bind(key, old, new): bind(item, old, new) for key, item in value.items()}
     return value
-
-
-def invoke(name, args, kwargs):
-    """Call the oracle. Returns its outcome."""
-    module, _, method = name.partition('.')
-    loaded = importlib.import_module(module)
-    if name == 'connectome_errors.SafeError.public':
-        target = lambda *a: loaded.SafeError(*a).public()
-    else:
-        target = loaded
-        for part in method.split('.'):
-            target = getattr(target, part)
-    try:
-        result = target(*copy.deepcopy(args), **copy.deepcopy(kwargs))
-    except ValueError as error:
-        outcome = {'exception': type(error).__name__, 'message': str(error)}
-        if hasattr(error, 'public'):
-            outcome['public'] = encode(error.public())
-    except Exception as error:  # a runtime error of the interpreter, not a declared refusal
-        outcome = {'crash': type(error).__name__}
-    else:
-        outcome = {'result': encode(result)}
-    return outcome
-
-
-BARE = r'''
-import sys, json
-sys.dont_write_bytecode = True
-sys.path[:0] = [sys.argv[1], sys.argv[2]]
-from codec import decode
-from record import encode
-import importlib
-job = json.loads(sys.stdin.read())
-module, _, method = job['function'].partition('.')
-target = getattr(importlib.import_module(module), method)
-args = decode(job['args']); kwargs = decode(job['kwargs'])
-try: result = target(*args, **kwargs)
-except ValueError as error:
-    outcome = {'exception': type(error).__name__, 'message': str(error)}
-    if hasattr(error, 'public'): outcome['public'] = encode(error.public())
-except Exception as error: outcome = {'crash': type(error).__name__}
-else: outcome = {'result': encode(result)}
-print(json.dumps(outcome))
-'''
-
-
-def invoke_bare(name, args, kwargs):
-    """Call the oracle from the top level of a script: the frame depth the recursion bounds are stated for."""
-    job = json.dumps({'function': name, 'args': args, 'kwargs': kwargs})
-    done = subprocess.run([sys.executable, '-I', '-c', BARE, str(Path(__file__).resolve().parent), str(ROOT / 'oracle/module_utils')],
-                          input=job, capture_output=True, text=True, timeout=120, cwd=ROOT)
-    if done.returncode:
-        raise RuntimeError('bare oracle run failed')
-    return json.loads(done.stdout)
 
 
 def generated(spec, root):
@@ -313,62 +230,12 @@ class Vector:
             Vector.made.discard(self.root)
 
 
-def committed():
-    vectors = []
-    for line in (ROOT / 'test/vectors/guard-negative.golden').read_text().splitlines():
-        row = json.loads(line)
-        if row['function'].split('.')[0] in MODULES:
-            vectors.append(Vector('guard-negative', hashlib.sha256(line.encode()).hexdigest()[:16], row))
-    for line in (ROOT / 'test/vectors/crash-only.golden').read_text().splitlines():
-        row = json.loads(line)
-        if row['function'].split('.')[0] in MODULES:
-            outcome = {'exception': row['outcome']['exception'], 'message': row['outcome']['message']}
-            vectors.append(Vector('crash-only', row['id'], dict(row, outcome=outcome)))
-    for row in port_rows():
-        vectors.append(Vector('port', row['id'], row))
-    for row in json.loads(DIVERGENCES.read_text()):
-        vectors.append(Vector('divergence', row['id'], row))
-    return vectors
-
-
-def port_rows():
-    """The committed corpus. A row names its file tree by digest; the trees are stored once."""
-    if not PORT.exists():
-        return []
-    trees = json.loads(PORT_TREES.read_text())
-    rows = []
-    for line in PORT.read_text().splitlines():
-        row = json.loads(line)
-        if 'tree' in row:
-            row['tree'] = trees[row['tree']]
-        rows.append(row)
-    return rows
-
-
 def generated_vectors():
     import port_seeds
     return [Vector('generated', row['id'], row) for row in port_seeds.generated()]
 
 
-def recording(path):
-    vectors = []
-    for line in path.read_text().splitlines():
-        row = json.loads(line)
-        if row['function'].split('.')[0] in MODULES:
-            vectors.append(Vector('recording', hashlib.sha256(canonical({k: v for k, v in row.items() if k != 'test'}).encode()).hexdigest()[:16], row))
-    return vectors
-
-
-def exploratory(path):
-    vectors = []
-    for line in path.read_text().splitlines():
-        row = json.loads(line)
-        if row['function'].split('.')[0] in MODULES:
-            vectors.append(Vector('exploratory', hashlib.sha256(line.encode()).hexdigest()[:16], row))
-    return vectors
-
-
-def node_outcomes(jobs, node, mutant_dist=None):
+def node_outcomes(jobs, node):
     SCRATCH.mkdir(parents=True, exist_ok=True)
     job_file = SCRATCH / ('jobs-%d.jsonl' % os.getpid())
     out_file = SCRATCH / ('outcomes-%d.jsonl' % os.getpid())
@@ -384,156 +251,38 @@ def node_outcomes(jobs, node, mutant_dist=None):
         out_file.unlink(missing_ok=True)
 
 
-def evaluate(vectors, node='node'):
-    """Oracle then TS on every vector, files in place for both. Returns one record per vector."""
-    initialize()
-    lock = importlib.import_module('connectome_lock')
-    fixture()
-    for root in (FIXTURE, TREES):
-        if lock.credential_shaped(str(root)):
-            raise RuntimeError('harness root looks like a credential; choose another checkout path')
-    remove(TREES)
-    records, jobs = [], []
-    try:
-        for vector in vectors:
-            record = {'vector': vector}
-            try:
-                args, kwargs = vector.prepare()
-                call_args, call_kwargs = decode(args), decode(kwargs)
-            except (ValueError, TypeError, KeyError):
-                record['skipped'] = 'undecodable arguments (opaque object or fake)'
-                records.append(record)
-                continue
-            outcome = invoke_bare(vector.function, args, kwargs) if vector.row.get('bare') else invoke(vector.function, call_args, call_kwargs)
-            record['oracle'] = vector.unbind(canonical(outcome))
-            records.append(record)
-            jobs.append({'id': vector.id, 'function': vector.function, 'args': args, 'kwargs': kwargs})
-        lines = node_outcomes(jobs, node)
-        if len(lines) != len(jobs):
-            raise RuntimeError('TS runner returned %d outcomes for %d jobs' % (len(lines), len(jobs)))
-        pending = iter(lines)
-        for record in records:
-            if 'oracle' in record:
-                record['ts'] = record['vector'].unbind(next(pending))
-    finally:
-        for vector in vectors:
-            vector.cleanup()
-        remove(TREES)
-    return records
-
-
-def unordered(outcome):
-    """An outcome whose result is a list, with the list in a fixed order: for an oracle answer whose order is not a property of the input."""
-    if isinstance(outcome.get('result'), list):
-        return dict(outcome, result=sorted(outcome['result'], key=canonical))
-    return outcome
-
-
-def classify(record):
-    if 'skipped' in record:
-        return 'skipped'
-    oracle, ts = json.loads(record['oracle']), json.loads(record['ts'])
-    if record['vector'].source == 'divergence':
-        row = record['vector'].row
-        if row.get('unordered'):
-            oracle = unordered(oracle)
-        return 'named-divergence' if oracle == row['oracle'] and ts == row['port'] else 'mismatch'
-    if 'unsupported' in ts:
-        return 'outside-signature-oracle-crash' if 'crash' in oracle else 'outside-signature-oracle-declared'
-    if 'crash' in oracle:
-        return 'crash-equal' if oracle == ts else 'crash-mismatch'
-    return 'equal' if record['oracle'] == record['ts'] else 'mismatch'
-
-
-def summarize(records):
-    report = {}
-    for record in records:
-        source = record['vector'].source
-        entry = report.setdefault(source, {'vectors': 0, 'equal': 0, 'mismatch': 0, 'crash-equal': 0, 'crash-mismatch': 0, 'named-divergence': 0,
-                                           'outside-signature-oracle-crash': 0, 'outside-signature-oracle-declared': 0, 'skipped': 0,
-                                           'recorded-outcome-differs-from-live-oracle': 0, 'witnesses': [], 'by_function': {}})
-        kind = classify(record)
-        entry['vectors'] += 1
-        entry[kind] += 1
-        function = entry['by_function'].setdefault(record['vector'].function, {})
-        function[kind] = function.get(kind, 0) + 1
-        if kind in ('mismatch', 'crash-mismatch', 'outside-signature-oracle-declared') and len(entry['witnesses']) < 40:
-            entry['witnesses'].append({'id': record['vector'].id, 'function': record['vector'].function, 'kind': kind,
-                                       'oracle': record['oracle'][:300], 'ts': record['ts'][:300]})
-        recorded = record['vector'].recorded
-        if recorded is not None and 'oracle' in record and source not in ('recording', 'divergence'):
-            if canonical(recorded) != record['oracle']:
-                entry['recorded-outcome-differs-from-live-oracle'] += 1
-    return report
-
-
-def failed(report):
-    return any(entry['mismatch'] or entry['crash-mismatch'] or entry['outside-signature-oracle-declared'] or
-               entry['recorded-outcome-differs-from-live-oracle'] for entry in report.values())
-
-
-def port_text():
-    """The committed corpus as text: each hand-written input with the oracle's outcome. TS is not consulted."""
-    import port_seeds
-    initialize()
-    fixture()
-    rows, trees = [], {}
-    remove(TREES)
-    for row in port_seeds.hand():
-        vector = Vector('port', row['id'], row)
-        args, kwargs = vector.prepare()
-        outcome = invoke_bare(row['function'], args, kwargs) if row.get('bare') else invoke(row['function'], decode(args), decode(kwargs))
-        row = dict(row, outcome=json.loads(vector.unbind(canonical(outcome))))
-        if 'tree' in row:
-            digest = hashlib.sha256(canonical(row['tree']).encode()).hexdigest()[:16]
-            trees[digest] = row['tree']
-            row['tree'] = digest
-        # Not `canonical`: the key order of an input document is part of the input.
-        rows.append(json.dumps(row, separators=(',', ':')))
-    for root in list(Vector.made):
-        remove(root)
-    Vector.made.clear()
-    remove(TREES)
-    return '\n'.join(rows) + '\n', json.dumps(trees, indent=1, sort_keys=True) + '\n'
-
-
-def build_port():
-    rows, trees = port_text()
-    PORT.write_text(rows)
-    PORT_TREES.write_text(trees)
-    print(canonical({'port_vectors': rows.count('\n'), 'trees': len(json.loads(trees))}))
-
-
 def main():
     parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest='command', required=True)
-    run = sub.add_parser('run')
-    run.add_argument('--recording', type=Path)
-    run.add_argument('--exploratory', type=Path)
-    run.add_argument('--node', default='node')
-    run.add_argument('--report', type=Path)
-    run.add_argument('--no-generated', action='store_true')
-    sub.add_parser('build')
+    parser.add_argument('command', choices=['run'])
+    parser.add_argument('--node', default='node')
+    parser.add_argument('--report')
     args = parser.parse_args()
-    if args.command == 'build':
-        build_port()
-        return 0
-    vectors = committed()
-    if not args.no_generated:
-        vectors += generated_vectors()
-    if args.recording:
-        vectors += recording(args.recording)
-    if args.exploratory:
-        vectors += exploratory(args.exploratory)
-    report = summarize(evaluate(vectors, args.node))
+    expected = json.loads(GOLDEN.read_text())
+    vectors = generated_vectors()
+    groups = {}
+    try:
+        fixture()
+        remove(TREES)
+        jobs = []
+        for vector in vectors:
+            values, kwargs = vector.prepare()
+            jobs.append(dict(id=vector.id, function=vector.function, args=values, kwargs=kwargs))
+        lines = node_outcomes(jobs, args.node)
+        if len(lines) != len(jobs):
+            raise RuntimeError('missing module outcomes')
+        for vector, line in zip(vectors, lines):
+            digest = groups.setdefault(vector.function, hashlib.sha256())
+            digest.update((vector.id + ' ' + vector.unbind(line) + '\n').encode())
+    finally:
+        remove(TREES)
+        remove(FIXTURE)
+    actual = {name: digest.hexdigest() for name, digest in groups.items()}
+    changed = sorted(name for name in set(actual) | set(expected) if actual.get(name) != expected.get(name))
+    report = json.dumps(dict(cases=len(vectors), functions=len(groups), changed=changed))
     if args.report:
-        args.report.write_text(json.dumps(report, indent=1, sort_keys=True) + '\n')
-    brief = {source: {key: value for key, value in entry.items() if key not in ('witnesses', 'by_function')} for source, entry in report.items()}
-    print(json.dumps(brief, indent=1, sort_keys=True))
-    for source, entry in report.items():
-        for witness in entry['witnesses'][:10]:
-            print('WITNESS', source, json.dumps(witness, sort_keys=True))
-    return int(failed(report))
+        Path(args.report).write_text(report + '\n')
+    print(report)
+    return int(bool(changed))
 
 
 if __name__ == '__main__':

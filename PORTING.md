@@ -11,22 +11,22 @@ oracle-only.
 
 | Status | Symbol | Frozen source | TypeScript | Rows |
 | --- | --- | --- | --- | --- |
-| ported | `connectome_archive.ArchiveError` | `oracle/module_utils/connectome_archive.py:22` | `src/archive.ts:32` |  |
-| ported | `connectome_archive.need` | `oracle/module_utils/connectome_archive.py:27` | `src/archive.ts:40` |  |
-| ported | `connectome_archive.npm_name` | `oracle/module_utils/connectome_archive.py:32` | `src/archive.ts:48` | 39 |
-| ported | `connectome_archive.registry_origin` | `oracle/module_utils/connectome_archive.py:38` | `src/archive.ts:58` | 39 |
-| ported | `connectome_archive.sha512_integrity` | `oracle/module_utils/connectome_archive.py:51` | `src/archive.ts:76` | 39 |
-| ported | `connectome_archive.validate_dependency` | `oracle/module_utils/connectome_archive.py:61` | `src/archive.ts:93` | 1, 39 |
-| ported | `connectome_archive.legacy_dependency` | `oracle/module_utils/connectome_archive.py:88` | `src/archive.ts:138` | 39 |
-| ported | `connectome_archive.dependency_inputs` | `oracle/module_utils/connectome_archive.py:109` | `src/archive.ts:168` | 39 |
-| ported | `connectome_archive.archive_manifest` | `oracle/module_utils/connectome_archive.py:121` | `src/archive.ts:200` | 39 |
-| ported | `connectome_archive.dependency_provenance` | `oracle/module_utils/connectome_archive.py:148` | `src/archive.ts:242` | 39 |
-| ported | `connectome_archive.provenance_record` | `oracle/module_utils/connectome_archive.py:166` | `src/archive.ts:267` | 39 |
-| ported | `connectome_archive.records_metadata` | `oracle/module_utils/connectome_archive.py:175` | `src/archive.ts:278` | 39 |
-| ported | `connectome_archive.framework_provenance` | `oracle/module_utils/connectome_archive.py:181` | `src/archive.ts:286` |  |
-| ported | `connectome_archive.validate_dependency_record` | `oracle/module_utils/connectome_archive.py:192` | `src/archive.ts:302` | 39 |
-| ported | `connectome_archive.check_dependencies` | `oracle/module_utils/connectome_archive.py:206` | `src/archive.ts:321` | 9 |
-| ported | `connectome_archive.validate_provenance` | `oracle/module_utils/connectome_archive.py:229` | `src/archive.ts:355` | 39 |
+| ported | `connectome_archive.ArchiveError` | `oracle/module_utils/connectome_archive.py:22` | `src/archive.ts:33` |  |
+| ported | `connectome_archive.need` | `oracle/module_utils/connectome_archive.py:27` | `src/archive.ts:41` |  |
+| ported | `connectome_archive.npm_name` | `oracle/module_utils/connectome_archive.py:32` | `src/archive.ts:49` | 39 |
+| ported | `connectome_archive.registry_origin` | `oracle/module_utils/connectome_archive.py:38` | `src/archive.ts:59` | 39 |
+| ported | `connectome_archive.sha512_integrity` | `oracle/module_utils/connectome_archive.py:51` | `src/archive.ts:77` | 39 |
+| ported | `connectome_archive.validate_dependency` | `oracle/module_utils/connectome_archive.py:61` | `src/archive.ts:94` | 1, 39 |
+| ported | `connectome_archive.legacy_dependency` | `oracle/module_utils/connectome_archive.py:88` | `src/archive.ts:139` | 39 |
+| ported | `connectome_archive.dependency_inputs` | `oracle/module_utils/connectome_archive.py:109` | `src/archive.ts:169` | 39 |
+| ported | `connectome_archive.archive_manifest` | `oracle/module_utils/connectome_archive.py:121` | `src/archive.ts:201` | 39 |
+| ported | `connectome_archive.dependency_provenance` | `oracle/module_utils/connectome_archive.py:148` | `src/archive.ts:243` | 39 |
+| ported | `connectome_archive.provenance_record` | `oracle/module_utils/connectome_archive.py:166` | `src/archive.ts:268` | 39 |
+| ported | `connectome_archive.records_metadata` | `oracle/module_utils/connectome_archive.py:175` | `src/archive.ts:279` | 39 |
+| ported | `connectome_archive.framework_provenance` | `oracle/module_utils/connectome_archive.py:181` | `src/archive.ts:287` |  |
+| ported | `connectome_archive.validate_dependency_record` | `oracle/module_utils/connectome_archive.py:192` | `src/archive.ts:303` | 39 |
+| ported | `connectome_archive.check_dependencies` | `oracle/module_utils/connectome_archive.py:206` | `src/archive.ts:322` | 9 |
+| ported | `connectome_archive.validate_provenance` | `oracle/module_utils/connectome_archive.py:229` | `src/archive.ts:356` | 39 |
 | oracle-only | `connectome_catalog.need` | `oracle/module_utils/connectome_catalog.py:25` | | |
 | oracle-only | `connectome_catalog.active` | `oracle/module_utils/connectome_catalog.py:30` | | |
 | oracle-only | `connectome_catalog.canonical` | `oracle/module_utils/connectome_catalog.py:34` | | |
@@ -117,22 +117,22 @@ oracle-only.
 | oracle-only | `connectome_deploy.environment_names` | `oracle/module_utils/connectome_deploy.py:423` | | |
 | oracle-only | `connectome_deploy.resolve_pins` | `oracle/module_utils/connectome_deploy.py:432` | | |
 | oracle-only | `connectome_deploy.Deployment` | `oracle/module_utils/connectome_deploy.py:453` | | |
-| ported | `connectome_errors.cook_code` | `oracle/module_utils/connectome_errors.py:47` | `src/errors.ts:65` | 28 |
-| ported | `connectome_errors.cook_code_from_stream` | `oracle/module_utils/connectome_errors.py:55` | `src/errors.ts:78` | 28 |
-| ported | `connectome_errors.diagnostic` | `oracle/module_utils/connectome_errors.py:68` | `src/errors.ts:95` | 28 |
-| ported | `connectome_errors.SafeError` | `oracle/module_utils/connectome_errors.py:77` | `src/errors.ts:108` |  |
-| ported | `connectome_errors.adapter_diagnostic` | `oracle/module_utils/connectome_errors.py:87` | `src/errors.ts:120` | 28 |
+| ported | `connectome_errors.cook_code` | `oracle/module_utils/connectome_errors.py:47` | `src/errors.ts:78` | 28 |
+| ported | `connectome_errors.cook_code_from_stream` | `oracle/module_utils/connectome_errors.py:55` | `src/errors.ts:91` | 28 |
+| ported | `connectome_errors.diagnostic` | `oracle/module_utils/connectome_errors.py:68` | `src/errors.ts:108` | 28 |
+| ported | `connectome_errors.SafeError` | `oracle/module_utils/connectome_errors.py:77` | `src/errors.ts:127` |  |
+| ported | `connectome_errors.adapter_diagnostic` | `oracle/module_utils/connectome_errors.py:87` | `src/errors.ts:140` |  |
 | ported | `connectome_inputs.need` | `oracle/module_utils/connectome_inputs.py:11` | `src/inputs.ts:21` |  |
 | ported | `connectome_inputs.ExternalDataArgError` | `oracle/module_utils/connectome_inputs.py:16` | `src/inputs.ts:26` |  |
 | ported | `connectome_inputs.external_data_path` | `oracle/module_utils/connectome_inputs.py:20` | `src/inputs.ts:29` | 63 |
 | ported | `connectome_inputs.external_data_flag` | `oracle/module_utils/connectome_inputs.py:26` | `src/inputs.ts:46` | 63 |
 | ported | `connectome_inputs.validate_external_data_args` | `oracle/module_utils/connectome_inputs.py:35` | `src/inputs.ts:61` | 63 |
-| ported | `connectome_inputs.validate` | `oracle/module_utils/connectome_inputs.py:61` | `src/inputs.ts:111` | 49, 63 |
-| ported | `connectome_inputs.verify_bytes` | `oracle/module_utils/connectome_inputs.py:102` | `src/inputs.ts:178` | 7, 23 |
-| ported | `connectome_inputs.read_file` | `oracle/module_utils/connectome_inputs.py:120` | `src/inputs.ts:209` | 23 |
-| ported | `connectome_inputs.collect` | `oracle/module_utils/connectome_inputs.py:130` | `src/inputs.ts:224` |  |
-| ported | `connectome_inputs.payloads` | `oracle/module_utils/connectome_inputs.py:139` | `src/inputs.ts:233` | 63 |
-| ported | `connectome_inputs.installed` | `oracle/module_utils/connectome_inputs.py:154` | `src/inputs.ts:255` | 23 |
+| ported | `connectome_inputs.validate` | `oracle/module_utils/connectome_inputs.py:61` | `src/inputs.ts:118` | 49, 63 |
+| ported | `connectome_inputs.verify_bytes` | `oracle/module_utils/connectome_inputs.py:102` | `src/inputs.ts:185` | 7, 23 |
+| ported | `connectome_inputs.read_file` | `oracle/module_utils/connectome_inputs.py:120` | `src/inputs.ts:216` | 23 |
+| ported | `connectome_inputs.collect` | `oracle/module_utils/connectome_inputs.py:130` | `src/inputs.ts:231` |  |
+| ported | `connectome_inputs.payloads` | `oracle/module_utils/connectome_inputs.py:139` | `src/inputs.ts:240` | 63 |
+| ported | `connectome_inputs.installed` | `oracle/module_utils/connectome_inputs.py:154` | `src/inputs.ts:262` | 23 |
 | ported | `connectome_lock.LockError` | `oracle/module_utils/connectome_lock.py:10` | `src/lock.ts:47` |  |
 | ported | `connectome_lock.require` | `oracle/module_utils/connectome_lock.py:14` | `src/lock.ts:50` |  |
 | ported | `connectome_lock.text` | `oracle/module_utils/connectome_lock.py:19` | `src/lock.ts:55` |  |
@@ -144,8 +144,8 @@ oracle-only.
 | ported | `connectome_lock.external_name` | `oracle/module_utils/connectome_lock.py:97` | `src/lock.ts:218` |  |
 | ported | `connectome_lock.external_command` | `oracle/module_utils/connectome_lock.py:101` | `src/lock.ts:223` |  |
 | ported | `connectome_lock.contained_file` | `oracle/module_utils/connectome_lock.py:107` | `src/lock.ts:229` | 10 |
-| ported | `connectome_lock.map_lock` | `oracle/module_utils/connectome_lock.py:115` | `src/lock.ts:591` | 2, 4, 5, 6, 8, 9, 10, 59 |
-| ported | `connectome_lock.read_lock` | `oracle/module_utils/connectome_lock.py:315` | `src/lock.ts:596` | 7 |
+| ported | `connectome_lock.map_lock` | `oracle/module_utils/connectome_lock.py:115` | `src/lock.ts:596` | 2, 4, 5, 6, 8, 9, 10, 59 |
+| ported | `connectome_lock.read_lock` | `oracle/module_utils/connectome_lock.py:315` | `src/lock.ts:601` | 7 |
 | oracle-only | `catalog.RoleCatalog` | `oracle/module_utils/connectome_spawn/catalog.py:21` | | |
 | oracle-only | `catalog.descriptor_digest` | `oracle/module_utils/connectome_spawn/catalog.py:27` | | |
 | oracle-only | `catalog.argv` | `oracle/module_utils/connectome_spawn/catalog.py:33` | | |
@@ -227,8 +227,8 @@ shared with modules that are not ported yet; only the sites listed here are done
 
 | Row | Mutant id | Status | TypeScript | Oracle | Check |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `lock.credential` | ported (row partial: the callers in cook.ts are not ported) | `src/archive.ts:100` | `archive.py:66-68` | no credential shape in a dependency name or version |
-| 1 | `lock.credential` | ported (row partial: the callers in cook.ts are not ported) | `src/archive.ts:126` | `archive.py:82-83` | no credential shape in an archive path |
+| 1 | `lock.credential` | ported (row partial: the callers in cook.ts are not ported) | `src/archive.ts:101` | `archive.py:66-68` | no credential shape in a dependency name or version |
+| 1 | `lock.credential` | ported (row partial: the callers in cook.ts are not ported) | `src/archive.ts:127` | `archive.py:82-83` | no credential shape in an archive path |
 | 1 | `lock.credential` | ported (row partial: the callers in cook.ts are not ported) | `src/lock.ts:92` | `lock.py:40-46` | the credential shapes, one alternative per line |
 | 2 | `lock.names-only` | ported | `src/lock.ts:196` | `lock.py:85-87` | value-looking keys refused at any depth |
 | 2 | `lock.names-only` | ported | `src/lock.ts:204` | `lock.py:93` | control characters refused in every string |
@@ -244,135 +244,135 @@ shared with modules that are not ported yet; only the sites listed here are done
 | 4 | `lock.schema.top` | ported | `src/lock.ts:315` | `lock.py:130` | no key outside the required and optional sets |
 | 5 | `lock.incomplete` | ported | `src/lock.ts:319` | `lock.py:132` | an incomplete install is refused |
 | 6 | `lock.build-identity` | ported | `src/lock.ts:322` | `lock.py:134-136` | the lock names this build directory |
-| 7 | `json.strict` | ported (row partial: the envelope parser stays in src/pylike/json.ts; these are the lock and recipe readers) | `src/inputs.ts:186` | `inputs.py:107` | a repeated key is refused |
-| 7 | `json.strict` | ported (row partial: the envelope parser stays in src/pylike/json.ts; these are the lock and recipe readers) | `src/inputs.ts:193` | `inputs.py:111` | NaN and the infinities are refused |
-| 7 | `json.strict` | ported (row partial: the envelope parser stays in src/pylike/json.ts; these are the lock and recipe readers) | `src/lock.ts:600` | `lock.py:319` | a repeated key is refused, not merged |
-| 7 | `json.strict` | ported (row partial: the envelope parser stays in src/pylike/json.ts; these are the lock and recipe readers) | `src/lock.ts:607` | `lock.py:324` | NaN and the infinities are refused |
-| 7 | `json.strict` | ported (row partial: the envelope parser stays in src/pylike/json.ts; these are the lock and recipe readers) | `src/lock.ts:616` | `lock.py:330-331` | a declared refusal keeps its own message |
-| 7 | `json.strict` | ported (row partial: the envelope parser stays in src/pylike/json.ts; these are the lock and recipe readers) | `src/lock.ts:621` | `lock.py:332-333` | every other failure the oracle names is one refusal |
-| 8 | `lock.pin-names-external` | ported | `src/lock.ts:371` | `lock.py:165-168` | closed host record whose commit is the requested pin |
-| 8 | `lock.pin-names-external` | ported | `src/lock.ts:389` | `lock.py:181` | every required secret name is declared |
-| 8 | `lock.pin-names-external` | ported | `src/lock.ts:467` | `lock.py:233-236` | closed external server records, literal names and commands |
-| 8 | `lock.pin-names-external` | ported | `src/lock.ts:472` | `lock.py:238` | unique external server names |
-| 8 | `lock.pin-names-external` | ported | `src/lock.ts:476` | `lock.py:240-241` | sorted as cook writes them |
-| 8 | `lock.pin-names-external` | ported | `src/lock.ts:481` | `lock.py:243-244` | connector state never names an external server |
-| 9 | `lock.host-deps` | ported | `src/archive.ts:325` | `archive.py:210-211` | the lock lists exactly the declared dependencies, in order |
-| 9 | `lock.host-deps` | ported | `src/archive.ts:336` | `archive.py:219-221` | digest and version are the declared ones |
-| 9 | `lock.host-deps` | ported | `src/archive.ts:346` | `archive.py:226` | recorded provenance is what the declaration implies |
-| 9 | `lock.host-deps` | ported | `src/lock.ts:488` | `lock.py:246` | the inventory is a list |
-| 9 | `lock.host-deps` | ported | `src/lock.ts:492` | `lock.py:249-254` | closed dependency record |
-| 9 | `lock.host-deps` | ported | `src/lock.ts:500` | `lock.py:259-260` | an npm name, once |
-| 9 | `lock.host-deps` | ported | `src/lock.ts:508` | `lock.py:266-267` | provenance describes this dependency |
-| 9 | `lock.host-deps` | ported | `src/lock.ts:513` | `lock.py:268-269` | every provenance refusal is a lock refusal |
-| 9 | `lock.host-deps` | ported | `src/lock.ts:518` | `lock.py:271` | closed delta record |
-| 9 | `lock.host-deps` | ported | `src/lock.ts:522` | `lock.py:275-278` | closed policy edit for this dependency |
-| 9 | `lock.host-deps` | ported | `src/lock.ts:533` | `lock.py:285` | the inventory is bound to config |
-| 9 | `lock.host-deps` | ported | `src/lock.ts:537` | `lock.py:286-287` | every mismatch is a lock refusal |
+| 7 | `json.strict` | ported (row partial: the envelope parser stays in src/pylike/json.ts; these are the lock and recipe readers) | `src/inputs.ts:193` | `inputs.py:107` | a repeated key is refused |
+| 7 | `json.strict` | ported (row partial: the envelope parser stays in src/pylike/json.ts; these are the lock and recipe readers) | `src/inputs.ts:200` | `inputs.py:111` | NaN and the infinities are refused |
+| 7 | `json.strict` | ported (row partial: the envelope parser stays in src/pylike/json.ts; these are the lock and recipe readers) | `src/lock.ts:605` | `lock.py:319` | a repeated key is refused, not merged |
+| 7 | `json.strict` | ported (row partial: the envelope parser stays in src/pylike/json.ts; these are the lock and recipe readers) | `src/lock.ts:612` | `lock.py:324` | NaN and the infinities are refused |
+| 7 | `json.strict` | ported (row partial: the envelope parser stays in src/pylike/json.ts; these are the lock and recipe readers) | `src/lock.ts:621` | `lock.py:330-331` | a declared refusal keeps its own message |
+| 7 | `json.strict` | ported (row partial: the envelope parser stays in src/pylike/json.ts; these are the lock and recipe readers) | `src/lock.ts:626` | `lock.py:332-333` | every other failure the oracle names is one refusal |
+| 8 | `lock.pin-names-external` | ported | `src/lock.ts:376` | `lock.py:165-168` | closed host record whose commit is the requested pin |
+| 8 | `lock.pin-names-external` | ported | `src/lock.ts:394` | `lock.py:181` | every required secret name is declared |
+| 8 | `lock.pin-names-external` | ported | `src/lock.ts:472` | `lock.py:233-236` | closed external server records, literal names and commands |
+| 8 | `lock.pin-names-external` | ported | `src/lock.ts:477` | `lock.py:238` | unique external server names |
+| 8 | `lock.pin-names-external` | ported | `src/lock.ts:481` | `lock.py:240-241` | sorted as cook writes them |
+| 8 | `lock.pin-names-external` | ported | `src/lock.ts:486` | `lock.py:243-244` | connector state never names an external server |
+| 9 | `lock.host-deps` | ported | `src/archive.ts:326` | `archive.py:210-211` | the lock lists exactly the declared dependencies, in order |
+| 9 | `lock.host-deps` | ported | `src/archive.ts:337` | `archive.py:219-221` | digest and version are the declared ones |
+| 9 | `lock.host-deps` | ported | `src/archive.ts:347` | `archive.py:226` | recorded provenance is what the declaration implies |
+| 9 | `lock.host-deps` | ported | `src/lock.ts:493` | `lock.py:246` | the inventory is a list |
+| 9 | `lock.host-deps` | ported | `src/lock.ts:497` | `lock.py:249-254` | closed dependency record |
+| 9 | `lock.host-deps` | ported | `src/lock.ts:505` | `lock.py:259-260` | an npm name, once |
+| 9 | `lock.host-deps` | ported | `src/lock.ts:513` | `lock.py:266-267` | provenance describes this dependency |
+| 9 | `lock.host-deps` | ported | `src/lock.ts:518` | `lock.py:268-269` | every provenance refusal is a lock refusal |
+| 9 | `lock.host-deps` | ported | `src/lock.ts:523` | `lock.py:271` | closed delta record |
+| 9 | `lock.host-deps` | ported | `src/lock.ts:527` | `lock.py:275-278` | closed policy edit for this dependency |
+| 9 | `lock.host-deps` | ported | `src/lock.ts:538` | `lock.py:285` | the inventory is bound to config |
+| 9 | `lock.host-deps` | ported | `src/lock.ts:542` | `lock.py:286-287` | every mismatch is a lock refusal |
 | 10 | `lock.launch-units` | ported | `src/lock.ts:230` | `lock.py:108` | an artifact path is text |
 | 10 | `lock.launch-units` | ported | `src/lock.ts:233` | `lock.py:110` | the resolved path stays inside the resolved build |
 | 10 | `lock.launch-units` | ported | `src/lock.ts:235` | `lock.py:111` | a regular file, and not a link to one |
-| 10 | `lock.launch-units` | ported | `src/lock.ts:553` | `lock.py:296` | the launch script is a contained regular file |
-| 10 | `lock.launch-units` | ported | `src/lock.ts:560` | `lock.py:301` | an exported unit has a literal unit name |
-| 10 | `lock.launch-units` | ported | `src/lock.ts:569` | `lock.py:305` | a non-empty unit list |
-| 10 | `lock.launch-units` | ported | `src/lock.ts:572` | `lock.py:307-308` | closed unit record |
-| 10 | `lock.launch-units` | ported | `src/lock.ts:576` | `lock.py:310-311` | a service file whose bytes match the recorded digest |
-| 23 | `inputs.recipe` | ported (row partial: the staged copy in deploy.ts is not ported) | `src/inputs.ts:181` | `inputs.py:103` | the bytes have the declared digest |
-| 23 | `inputs.recipe` | ported (row partial: the staged copy in deploy.ts is not ported) | `src/inputs.ts:198` | `inputs.py:114` | the recipe is a JSON object |
-| 23 | `inputs.recipe` | ported (row partial: the staged copy in deploy.ts is not ported) | `src/inputs.ts:202` | `inputs.py:115-116` | every decoding failure is one refusal |
-| 23 | `inputs.recipe` | ported (row partial: the staged copy in deploy.ts is not ported) | `src/inputs.ts:212` | `inputs.py:123-124` | no symlink alias anywhere in the path, and a regular file |
-| 23 | `inputs.recipe` | ported (row partial: the staged copy in deploy.ts is not ported) | `src/inputs.ts:218` | `inputs.py:126-127` | an unreadable input is one refusal |
-| 23 | `inputs.recipe` | ported (row partial: the staged copy in deploy.ts is not ported) | `src/inputs.ts:262` | `inputs.py:161-162` | the installed copy is 0600 and owned by this account |
+| 10 | `lock.launch-units` | ported | `src/lock.ts:558` | `lock.py:296` | the launch script is a contained regular file |
+| 10 | `lock.launch-units` | ported | `src/lock.ts:565` | `lock.py:301` | an exported unit has a literal unit name |
+| 10 | `lock.launch-units` | ported | `src/lock.ts:574` | `lock.py:305` | a non-empty unit list |
+| 10 | `lock.launch-units` | ported | `src/lock.ts:577` | `lock.py:307-308` | closed unit record |
+| 10 | `lock.launch-units` | ported | `src/lock.ts:581` | `lock.py:310-311` | a service file whose bytes match the recorded digest |
+| 23 | `inputs.recipe` | ported (row partial: the staged copy in deploy.ts is not ported) | `src/inputs.ts:188` | `inputs.py:103` | the bytes have the declared digest |
+| 23 | `inputs.recipe` | ported (row partial: the staged copy in deploy.ts is not ported) | `src/inputs.ts:205` | `inputs.py:114` | the recipe is a JSON object |
+| 23 | `inputs.recipe` | ported (row partial: the staged copy in deploy.ts is not ported) | `src/inputs.ts:209` | `inputs.py:115-116` | every decoding failure is one refusal |
+| 23 | `inputs.recipe` | ported (row partial: the staged copy in deploy.ts is not ported) | `src/inputs.ts:219` | `inputs.py:123-124` | no symlink alias anywhere in the path, and a regular file |
+| 23 | `inputs.recipe` | ported (row partial: the staged copy in deploy.ts is not ported) | `src/inputs.ts:225` | `inputs.py:126-127` | an unreadable input is one refusal |
+| 23 | `inputs.recipe` | ported (row partial: the staged copy in deploy.ts is not ported) | `src/inputs.ts:269` | `inputs.py:161-162` | the installed copy is 0600 and owned by this account |
 | 28 | `errors.closed` | ported (row partial: deploy.ts, cook.ts and io/proc.ts are not ported) | `src/errors.ts:9` | `errors.py:5-26` | the closed code table |
 | 28 | `errors.closed` | ported (row partial: deploy.ts, cook.ts and io/proc.ts are not ported) | `src/errors.ts:37` | `errors.py:29-44` | the closed pass-through set |
-| 28 | `errors.closed` | ported (row partial: deploy.ts, cook.ts and io/proc.ts are not ported) | `src/errors.ts:71` | `errors.py:50` | only table codes pass through |
-| 28 | `errors.closed` | ported (row partial: deploy.ts, cook.ts and io/proc.ts are not ported) | `src/errors.ts:89` | `errors.py:65` | 128-byte overlap of the scan window |
-| 28 | `errors.closed` | ported (row partial: deploy.ts, cook.ts and io/proc.ts are not ported) | `src/errors.ts:96` | `errors.py:69` | an unknown code collapses |
-| 28 | `errors.closed` | ported (row partial: deploy.ts, cook.ts and io/proc.ts are not ported) | `src/errors.ts:99` | `errors.py:71` | upstream only under E_COOK_FAILED and only from the table |
-| 28 | `errors.closed` | ported (row partial: deploy.ts, cook.ts and io/proc.ts are not ported) | `src/errors.ts:134` | `errors.py:95` | the envelope must equal the closed literal exactly |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:50` | `archive.py:34-35` | npm name grammar, length and the two reserved names |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:59` | `archive.py:39-46` | a registry origin is a bare, credential-free HTTPS origin |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:77` | `archive.py:52-56` | a canonical sha512 integrity string |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:94` | `archive.py:62-65` | closed dependency declaration |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:99` | `archive.py:66-68` | an npm name and a concrete version |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:105` | `archive.py:69` | a closed set of archive kinds |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:108` | `archive.py:71-72` | a git commit is a full, nonzero id |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:112` | `archive.py:74` | a commit only for git_commit |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:116` | `archive.py:76-77` | a registry release names its origin and integrity |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:120` | `archive.py:79-80` | registry identity only for registry_release |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:125` | `archive.py:82-83` | an absolute local archive path without query or fragment |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:129` | `archive.py:84` | a full archive digest |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:140` | `archive.py:90-92` | closed framework archive record |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:147` | `archive.py:95-97` | a marked release states its name and version |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:152` | `archive.py:99` | name and version only with the mark |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:171` | `archive.py:112` | host dependencies are a list |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:176` | `archive.py:117` | one declaration per dependency |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:205` | `archive.py:123` | the archive is a regular file, not a link to one |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:210` | `archive.py:126-127` | the bytes have the declared digest |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:215` | `archive.py:130` | and the declared registry integrity |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:219` | `archive.py:134` | exactly one bounded package manifest |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:224` | `archive.py:136-137` | a declared refusal keeps its own code and message |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:228` | `archive.py:138-139` | an unreadable archive is one refusal |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:231` | `archive.py:140` | the manifest is a mapping |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:233` | `archive.py:141-144` | package name and version are the declared identity |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:250` | `archive.py:155-156` | the framework archive was built from the requested pin |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:254` | `archive.py:158-160` | a git commit archive names that commit |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:268` | `archive.py:167-171` | what a record claims follows from its kind alone |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:280` | `archive.py:177-178` | records are written for declared dependencies and for a marked release |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:303` | `archive.py:193` | a provenance record is a mapping |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:312` | `archive.py:197-203` | the derived fields are exactly what the kind implies |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:358` | `archive.py:233-241` | a retained framework record is closed and equals what config and pin imply |
-| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:369` | `archive.py:243` | one closed refusal |
-| 49 | `secrets.reserved.file-env` | ported (row partial: only the .file-env check; catalog.ts, deploy.ts and cook.ts own the others) | `src/inputs.ts:167` | `inputs.py:97-98` | not twice, and never an engine-set variable |
+| 28 | `errors.closed` | ported (row partial: deploy.ts, cook.ts and io/proc.ts are not ported) | `src/errors.ts:84` | `errors.py:50` | only table codes pass through |
+| 28 | `errors.closed` | ported (row partial: deploy.ts, cook.ts and io/proc.ts are not ported) | `src/errors.ts:102` | `errors.py:65` | 128-byte overlap of the scan window |
+| 28 | `errors.closed` | ported (row partial: deploy.ts, cook.ts and io/proc.ts are not ported) | `src/errors.ts:109` | `errors.py:69` | an unknown code collapses |
+| 28 | `errors.closed` | ported (row partial: deploy.ts, cook.ts and io/proc.ts are not ported) | `src/errors.ts:112` | `errors.py:71` | upstream only under E_COOK_FAILED and only from the table |
+| 28 | `errors.closed` | ported (row partial: deploy.ts, cook.ts and io/proc.ts are not ported) | `src/errors.ts:163` | `errors.py:95` | the envelope must equal the closed literal exactly |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:51` | `archive.py:34-35` | npm name grammar, length and the two reserved names |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:60` | `archive.py:39-46` | a registry origin is a bare, credential-free HTTPS origin |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:78` | `archive.py:52-56` | a canonical sha512 integrity string |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:95` | `archive.py:62-65` | closed dependency declaration |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:100` | `archive.py:66-68` | an npm name and a concrete version |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:106` | `archive.py:69` | a closed set of archive kinds |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:109` | `archive.py:71-72` | a git commit is a full, nonzero id |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:113` | `archive.py:74` | a commit only for git_commit |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:117` | `archive.py:76-77` | a registry release names its origin and integrity |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:121` | `archive.py:79-80` | registry identity only for registry_release |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:126` | `archive.py:82-83` | an absolute local archive path without query or fragment |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:130` | `archive.py:84` | a full archive digest |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:141` | `archive.py:90-92` | closed framework archive record |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:148` | `archive.py:95-97` | a marked release states its name and version |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:153` | `archive.py:99` | name and version only with the mark |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:172` | `archive.py:112` | host dependencies are a list |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:177` | `archive.py:117` | one declaration per dependency |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:206` | `archive.py:123` | the archive is a regular file, not a link to one |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:211` | `archive.py:126-127` | the bytes have the declared digest |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:216` | `archive.py:130` | and the declared registry integrity |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:220` | `archive.py:134` | exactly one bounded package manifest |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:225` | `archive.py:136-137` | a declared refusal keeps its own code and message |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:229` | `archive.py:138-139` | an unreadable archive is one refusal |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:232` | `archive.py:140` | the manifest is a mapping |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:234` | `archive.py:141-144` | package name and version are the declared identity |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:251` | `archive.py:155-156` | the framework archive was built from the requested pin |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:255` | `archive.py:158-160` | a git commit archive names that commit |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:269` | `archive.py:167-171` | what a record claims follows from its kind alone |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:281` | `archive.py:177-178` | records are written for declared dependencies and for a marked release |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:304` | `archive.py:193` | a provenance record is a mapping |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:313` | `archive.py:197-203` | the derived fields are exactly what the kind implies |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:359` | `archive.py:233-241` | a retained framework record is closed and equals what config and pin imply |
+| 39 | `cook.provenance` | ported (row partial: the provenance checks of cook.ts and deploy.ts are not ported) | `src/archive.ts:370` | `archive.py:243` | one closed refusal |
+| 49 | `secrets.reserved.file-env` | ported (row partial: only the .file-env check; catalog.ts, deploy.ts and cook.ts own the others) | `src/inputs.ts:174` | `inputs.py:97-98` | not twice, and never an engine-set variable |
 | 59 | `lock.schema.cook` | ported | `src/lock.ts:327` | `lock.py:137-138` | closed cook record with a concrete version |
 | 59 | `lock.schema.cook` | ported | `src/lock.ts:331` | `lock.py:140` | a recorded commit is a full id |
 | 59 | `lock.schema.recipe` | ported | `src/lock.ts:335` | `lock.py:142-145` | closed recipe provenance, equal to recipePath |
 | 59 | `lock.schema.operator-recipe` | ported | `src/lock.ts:345` | `lock.py:154` | the installed recipe is read strictly against the operator digest |
 | 59 | `lock.schema.operator-recipe` | ported | `src/lock.ts:347` | `lock.py:155-156` | the lock records that digest and that path |
 | 59 | `lock.schema.operator-recipe` | ported | `src/lock.ts:352` | `lock.py:157-158` | every input refusal is a lock refusal |
-| 59 | `lock.schema.timestamp` | ported | `src/lock.ts:362` | `lock.py:160-161` | UTC timestamp grammar and a real date |
-| 59 | `lock.schema.timestamp` | ported | `src/lock.ts:367` | `lock.py:162-163` | an impossible date is a lock refusal |
-| 59 | `lock.schema.requirements` | ported | `src/lock.ts:377` | `lock.py:170-175` | names-only records with a closed origin set |
-| 59 | `lock.schema.credentials` | ported | `src/lock.ts:384` | `lock.py:177-179` | credential names only |
-| 59 | `lock.schema.components` | ported | `src/lock.ts:391` | `lock.py:182-183` | the three inventories are lists |
-| 59 | `lock.schema.components` | ported | `src/lock.ts:395` | `lock.py:185-186` | a component is a git or an npm record |
-| 59 | `lock.schema.components` | ported | `src/lock.ts:400` | `lock.py:188-191` | closed git provenance |
-| 59 | `lock.schema.components` | ported | `src/lock.ts:406` | `lock.py:193-198` | closed npm provenance |
-| 59 | `lock.schema.components` | ported | `src/lock.ts:413` | `lock.py:199` | a closed role set |
-| 59 | `lock.schema.outputs` | ported | `src/lock.ts:417` | `lock.py:201-203` | closed output record with a permission mode |
-| 59 | `lock.schema.outputs` | ported | `src/lock.ts:422` | `lock.py:204` | a recorded digest is a digest |
-| 59 | `lock.schema.outputs` | ported | `src/lock.ts:424` | `lock.py:205-206` | the only reason to omit one |
-| 59 | `lock.schema.extensions` | ported | `src/lock.ts:429` | `lock.py:208-209` | closed local extension record |
-| 59 | `lock.schema.state` | ported | `src/lock.ts:435` | `lock.py:211-212` | closed state record with an absolute path |
-| 59 | `lock.schema.engines` | ported | `src/lock.ts:441` | `lock.py:214` | exactly bun and node |
-| 59 | `lock.schema.engines` | ported | `src/lock.ts:444` | `lock.py:216-217` | closed engine record |
-| 59 | `lock.schema.layout` | ported | `src/lock.ts:451` | `lock.py:221-224` | closed layout record with absolute roots |
-| 59 | `lock.schema.layout` | ported | `src/lock.ts:457` | `lock.py:226-228` | connector state is names to paths |
-| 59 | `lock.schema.health` | ported | `src/lock.ts:543` | `lock.py:290-292` | closed health record with a non-empty argv |
-| 59 | `lock.schema.launch` | ported | `src/lock.ts:549` | `lock.py:294-295` | closed launch record, script launcher only |
-| 59 | `lock.schema.units-ambiguous` | ported | `src/lock.ts:557` | `lock.py:299` | one unit declaration, not two |
+| 59 | `lock.schema.timestamp` | ported | `src/lock.ts:367` | `lock.py:160-161` | UTC timestamp grammar and a real date |
+| 59 | `lock.schema.timestamp` | ported | `src/lock.ts:372` | `lock.py:162-163` | an impossible date is a lock refusal |
+| 59 | `lock.schema.requirements` | ported | `src/lock.ts:382` | `lock.py:170-175` | names-only records with a closed origin set |
+| 59 | `lock.schema.credentials` | ported | `src/lock.ts:389` | `lock.py:177-179` | credential names only |
+| 59 | `lock.schema.components` | ported | `src/lock.ts:396` | `lock.py:182-183` | the three inventories are lists |
+| 59 | `lock.schema.components` | ported | `src/lock.ts:400` | `lock.py:185-186` | a component is a git or an npm record |
+| 59 | `lock.schema.components` | ported | `src/lock.ts:405` | `lock.py:188-191` | closed git provenance |
+| 59 | `lock.schema.components` | ported | `src/lock.ts:411` | `lock.py:193-198` | closed npm provenance |
+| 59 | `lock.schema.components` | ported | `src/lock.ts:418` | `lock.py:199` | a closed role set |
+| 59 | `lock.schema.outputs` | ported | `src/lock.ts:422` | `lock.py:201-203` | closed output record with a permission mode |
+| 59 | `lock.schema.outputs` | ported | `src/lock.ts:427` | `lock.py:204` | a recorded digest is a digest |
+| 59 | `lock.schema.outputs` | ported | `src/lock.ts:429` | `lock.py:205-206` | the only reason to omit one |
+| 59 | `lock.schema.extensions` | ported | `src/lock.ts:434` | `lock.py:208-209` | closed local extension record |
+| 59 | `lock.schema.state` | ported | `src/lock.ts:440` | `lock.py:211-212` | closed state record with an absolute path |
+| 59 | `lock.schema.engines` | ported | `src/lock.ts:446` | `lock.py:214` | exactly bun and node |
+| 59 | `lock.schema.engines` | ported | `src/lock.ts:449` | `lock.py:216-217` | closed engine record |
+| 59 | `lock.schema.layout` | ported | `src/lock.ts:456` | `lock.py:221-224` | closed layout record with absolute roots |
+| 59 | `lock.schema.layout` | ported | `src/lock.ts:462` | `lock.py:226-228` | connector state is names to paths |
+| 59 | `lock.schema.health` | ported | `src/lock.ts:548` | `lock.py:290-292` | closed health record with a non-empty argv |
+| 59 | `lock.schema.launch` | ported | `src/lock.ts:554` | `lock.py:294-295` | closed launch record, script launcher only |
+| 59 | `lock.schema.units-ambiguous` | ported | `src/lock.ts:562` | `lock.py:299` | one unit declaration, not two |
 | 63 | `inputs.record.data-path` | ported | `src/inputs.ts:30` | `inputs.py:21-23` | absolute, one leading slash, not the root, lexically normal, no "..", no control characters |
 | 63 | `inputs.record.data-flag` | ported | `src/inputs.ts:47` | `inputs.py:30` | flag grammar |
 | 63 | `inputs.record.data-flag` | ported | `src/inputs.ts:50` | `inputs.py:31` | never a code-loading flag |
 | 63 | `inputs.record.data-flag` | ported | `src/inputs.ts:52` | `inputs.py:32` | nor anything that starts like one |
 | 63 | `inputs.record.data-args` | ported | `src/inputs.ts:62` | `inputs.py:36` | a list of records |
 | 63 | `inputs.record.data-args` | ported | `src/inputs.ts:66` | `inputs.py:39-49` | closed record, literal server name, argv of strings, file or dir |
-| 63 | `inputs.record.data-args` | ported | `src/inputs.ts:81` | `inputs.py:53` | one declaration per server |
-| 63 | `inputs.record.data-args` | ported | `src/inputs.ts:89` | `inputs.py:58` | one closed refusal |
-| 63 | `inputs.record.activation` | ported | `src/inputs.ts:115` | `inputs.py:63-65` | one of two values |
-| 63 | `inputs.record.exclusive` | ported | `src/inputs.ts:120` | `inputs.py:67` | a list |
-| 63 | `inputs.record.exclusive` | ported | `src/inputs.ts:124` | `inputs.py:70-71` | closed record |
-| 63 | `inputs.record.exclusive` | ported | `src/inputs.ts:129` | `inputs.py:72-75` | known scope, literal unit name |
-| 63 | `inputs.record.exclusive` | ported | `src/inputs.ts:135` | `inputs.py:77` | no duplicates |
-| 63 | `inputs.record.recipe-file` | ported | `src/inputs.ts:141` | `inputs.py:81` | closed record |
-| 63 | `inputs.record.recipe-path` | ported | `src/inputs.ts:144` | `inputs.py:83-85` | absolute, literal, brace-free, no control characters |
-| 63 | `inputs.record.recipe-path` | ported | `src/inputs.ts:148` | `inputs.py:86` | canonical |
-| 63 | `inputs.record.recipe-file` | ported | `src/inputs.ts:151` | `inputs.py:87-88` | a full digest |
-| 63 | `inputs.record.secret-files` | ported | `src/inputs.ts:157` | `inputs.py:91` | a list |
-| 63 | `inputs.record.secret-files` | ported | `src/inputs.ts:161` | `inputs.py:94` | closed record |
-| 63 | `inputs.record.secret-files` | ported | `src/inputs.ts:164` | `inputs.py:95-96` | both names are literal environment names |
-| 63 | `inputs.record.transport` | ported | `src/inputs.ts:239` | `inputs.py:144` | the transported file set is exactly the expected one |
-| 63 | `inputs.record.transport` | ported | `src/inputs.ts:244` | `inputs.py:148` | strict base64 |
-| 63 | `inputs.record.transport` | ported | `src/inputs.ts:248` | `inputs.py:149-150` | a bad transport is one refusal |
+| 63 | `inputs.record.data-args` | ported | `src/inputs.ts:88` | `inputs.py:53` | one declaration per server |
+| 63 | `inputs.record.data-args` | ported | `src/inputs.ts:96` | `inputs.py:58` | one closed refusal |
+| 63 | `inputs.record.activation` | ported | `src/inputs.ts:122` | `inputs.py:63-65` | one of two values |
+| 63 | `inputs.record.exclusive` | ported | `src/inputs.ts:127` | `inputs.py:67` | a list |
+| 63 | `inputs.record.exclusive` | ported | `src/inputs.ts:131` | `inputs.py:70-71` | closed record |
+| 63 | `inputs.record.exclusive` | ported | `src/inputs.ts:136` | `inputs.py:72-75` | known scope, literal unit name |
+| 63 | `inputs.record.exclusive` | ported | `src/inputs.ts:142` | `inputs.py:77` | no duplicates |
+| 63 | `inputs.record.recipe-file` | ported | `src/inputs.ts:148` | `inputs.py:81` | closed record |
+| 63 | `inputs.record.recipe-path` | ported | `src/inputs.ts:151` | `inputs.py:83-85` | absolute, literal, brace-free, no control characters |
+| 63 | `inputs.record.recipe-path` | ported | `src/inputs.ts:155` | `inputs.py:86` | canonical |
+| 63 | `inputs.record.recipe-file` | ported | `src/inputs.ts:158` | `inputs.py:87-88` | a full digest |
+| 63 | `inputs.record.secret-files` | ported | `src/inputs.ts:164` | `inputs.py:91` | a list |
+| 63 | `inputs.record.secret-files` | ported | `src/inputs.ts:168` | `inputs.py:94` | closed record |
+| 63 | `inputs.record.secret-files` | ported | `src/inputs.ts:171` | `inputs.py:95-96` | both names are literal environment names |
+| 63 | `inputs.record.transport` | ported | `src/inputs.ts:246` | `inputs.py:144` | the transported file set is exactly the expected one |
+| 63 | `inputs.record.transport` | ported | `src/inputs.ts:251` | `inputs.py:148` | strict base64 |
+| 63 | `inputs.record.transport` | ported | `src/inputs.ts:255` | `inputs.py:149-150` | a bad transport is one refusal |
 | 69 | `config.layers.count` | ported (row partial: the refusals of cook.ts and catalog.ts for a disabled entry are not ported) | `src/config.ts:53` | `config.py:32-33` | exactly four mapping layers |
 | 69 | `config.layers.fold` | ported (row partial: the refusals of cook.ts and catalog.ts for a disabled entry are not ported) | `src/config.ts:60` | `config.py:38-39` | left fold, lowest layer first |
 | 69 | `config.layers.enabled-type` | ported (row partial: the refusals of cook.ts and catalog.ts for a disabled entry are not ported) | `src/config.ts:67` | `config.py:45-46` | sections are mappings |

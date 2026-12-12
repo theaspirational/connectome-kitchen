@@ -75,7 +75,7 @@ function stand(t, label) {
   fs.writeFileSync(secretsFile, '{}', { mode: 0o600 });
   const settings = { ...example.config, name, secrets_file: secretsFile, required_secrets: ['EXAMPLE_SECRET'],
     secret_files: [{ env: 'EXAMPLE_FILE', secret: 'EXAMPLE_KEY' }] };
-  const cook = [example.python, path.resolve('oracle/tests/fixtures/cook.py'), '{recipe}', '{build_dir}', '{state_dir}'];
+  const cook = [example.python, path.resolve('test/fixtures/deploy/cook.py'), '{recipe}', '{build_dir}', '{state_dir}'];
   const above = new Set(); for (let at = path.dirname(scratch); ; at = path.dirname(at)) { above.add(at); if (at === '/') break; }
   const host = { ...realHost, lstat: target => above.has(target) ? { mode: fs.constants.S_IFDIR | 0o755, uid: 0, gid: 0 } : realHost.lstat(target) };
   const option = { check: [process.execPath, path.join(scratch, 'check.mjs'), log] };

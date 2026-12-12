@@ -1,4 +1,4 @@
-// Shared fixture of the stable_launch tests: the oracle's example configuration and cook stub (as
+// Shared fixture of the stable_launch tests: the example configuration and cook stub (as
 // test/unit/deploy-activation.test.js), with two test secrets (one direct, one connector-secret file), and a fake user
 // service manager. Not a test file itself (the suite runs test/unit/*.test.js).
 //
@@ -29,23 +29,10 @@ import {realHost} from '../../dist/io/host.js';
 import {loads} from '../../dist/pylike/pyjson.js';
 
 const ROOT = path.resolve('.');
-const ORACLE = path.join(ROOT, 'oracle');
+import { example, fixtures } from '../fixtures/deploy/example.mjs';
 export const UNIT = 'connectome-example.service';
 
-const asked = spawnSync('python3', ['-c', `import json,sys
-sys.dont_write_bytecode=True
-from pathlib import Path
-import yaml
-root=Path(sys.argv[1])
-sys.path.insert(0,str(root/'module_utils'))
-from connectome_config import merge_layers,public_catalog
-read=lambda name:yaml.safe_load((root/name).read_text())
-catalog={}
-for file in (root/'connectors').glob('*.yml'):catalog.update(yaml.safe_load(file.read_text()))
-config=merge_layers([public_catalog(read('defaults/agent.yml'),catalog),read('examples/private-skeleton/overrides/agent.yml'),{},read('examples/private-skeleton/agents/example/agent.yml')])
-print(json.dumps({'config':config,'versions':read('versions.yml'),'python':sys.executable}))`, ORACLE], {encoding: 'utf8'});
-assert.equal(asked.status, 0, asked.stderr);
-export const example = JSON.parse(asked.stdout);
+export { example };
 
 const FAKE_SYSTEMCTL = `import fs from 'node:fs';
 import path from 'node:path';
@@ -150,7 +137,7 @@ export function fixture(scratch, label) {
   fs.writeFileSync(settings.secrets_file, '{}', {mode: 0o600}); fs.chmodSync(settings.secrets_file, 0o600);
   fs.writeFileSync(path.join(tmp, 'systemctl.mjs'), FAKE_SYSTEMCTL);
   fs.writeFileSync(path.join(tmp, 'check.mjs'), FAKE_CHECK);
-  const cook = [example.python, path.join(ORACLE, 'tests/fixtures/cook.py'), '{recipe}', '{build_dir}', '{state_dir}'];
+  const cook = [example.python, path.join(fixtures, 'cook.py'), '{recipe}', '{build_dir}', '{state_dir}'];
   const systemctl = [process.execPath, path.join(tmp, 'systemctl.mjs'), tmp, units];
   const above = new Set(); for (let current = path.dirname(tmp); ; current = path.dirname(current)) { above.add(current); if (current === '/') break; }
   const host = {...realHost, lstat: target => above.has(target) ? {mode: fs.constants.S_IFDIR | 0o755, uid: 0, gid: 0} : realHost.lstat(target)};

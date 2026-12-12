@@ -13,7 +13,7 @@ test('helper differential ran every kind',()=>{
  for(const [kind,entry] of Object.entries(report))assert.ok(entry.cases>0,kind);
  console.log('helper differential cases: '+Object.values(report).reduce((sum,entry)=>sum+entry.cases,0));
 });
-for(const kind of Object.keys(report))test('CPython agrees: '+kind,()=>{
+for(const kind of Object.keys(report))test('helper matches reference: '+kind,()=>{
  assert.equal(report[kind].mismatches,0,lines.filter(line=>line.startsWith('WITNESS '+kind+' ')).join('\n'));
 });
 test('a damaged gzip container is never accepted, and every kind of disagreement with the lazy oracle reader is seen',()=>{

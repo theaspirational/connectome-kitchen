@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Per-helper differential: the Python-semantics helpers of the TS port against live CPython.
 
-Each case is an input only. CPython (the oracle interpreter, with the frozen
-engine for the few function-level kinds) computes the answer here; the TS
-helpers get the same input through test/differential/port_primitives.mjs; the
-two answers are compared exactly. No expected value is stored anywhere.
+Standard library cases use the running interpreter. Engine-specific cases
+use the original seeded sample and responses in test/vectors/helper-sample.golden.
+The TS helpers receive the same inputs through port_primitives.mjs.
 
     python3 test/differential/port_primitives.py run [--node node] [--scale 1.0] [--kind NAME ...]
 
@@ -68,10 +67,8 @@ import argparse, base64, binascii, datetime, hashlib, json, multiprocessing, os,
 from pathlib import Path, PurePosixPath
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'oracle/module_utils'))
-import connectome_errors as engine_errors
-import connectome_lock as engine_lock
-
+# Only engine-specific answers need fixtures. The remaining helpers still call CPython live.
+SAMPLE = json.loads((ROOT / 'test/vectors/helper-sample.golden').read_text())
 SCRATCH = ROOT / '.cache/port-primitives'
 FS = ROOT / '.cache/prim-fs' / str(os.getpid())  # one tree per run, so that two runs never share links
 AT = chr(64)
@@ -277,13 +274,6 @@ def gen_repository(rng, count):
                'ssh://example.invalid:/r', 'ssh://u%20v' + AT + 'example.invalid/r', 'ssh://u%2Ev' + AT + 'example.invalid/r']
     jobs += [{'s': item} for item in locals_]
     return jobs
-
-
-def py_repository(job):
-    try:
-        return engine_lock.repository(job['s'])
-    except Exception as error:
-        return failure(error)
 
 
 def gen_b64(rng, count):
@@ -710,7 +700,7 @@ def py_readtext(job):
 
 
 def gen_cook_code(rng, count):
-    known = sorted(engine_errors.COOK_CODES)
+    known = SAMPLE['cook_codes']
     unknown = ['E_UNKNOWN', 'E_DEPLOY_FAILED', 'E_', 'E_HOST', 'E_HOST_LAYOUTS', 'E_HOST_UNIT_', 'E__HOST_UNIT', 'e_host_unit', 'E_HOST_layout']
     glue = [b'', b' ', b'\n', b':', b'x', b'X', b'9', b'_', b'-', b'.', b'\xff', b'\x00', b'\xc3\xa9', b'E', b'E_', b'"', b'(']
     jobs = []
@@ -722,10 +712,6 @@ def gen_cook_code(rng, count):
             out.append(rng.choice(glue) + (code.encode() if code else rng.randbytes(rng.randint(0, 6))) + rng.choice(glue))
         jobs.append({'b': b64(b''.join(out))})
     return jobs
-
-
-def py_cook_code(job):
-    return engine_errors.cook_code(base64.b64decode(job['b']))
 
 
 def stream_bytes(job):
@@ -754,11 +740,6 @@ def gen_cook_stream(rng, count):
         size = rng.choice([chunk - 3, chunk, chunk + 5, 2 * chunk, 2 * chunk + 77])
         jobs.append({'size': size, 'fill': rng.choice([' ', 'E', '_', 'a']), 'plant': rng.choice(['x', '', ' ']) + rng.choice(codes) + rng.choice(['', 'S', ' ']), 'at': rng.randrange(0, size)})
     return jobs
-
-
-def py_cook_stream(job):
-    import io
-    return engine_errors.cook_code_from_stream(io.BytesIO(stream_bytes(job)))
 
 
 def model_value(rng, depth=0):
@@ -824,7 +805,7 @@ def py_pyops(job):
 
 
 def gen_diagnostic(rng, count):
-    codes = sorted(engine_errors.MESSAGES) + sorted(engine_errors.COOK_CODES)[:6] + ['E_UNKNOWN', '', 'e_cook_failed']
+    codes = SAMPLE['messages'] + SAMPLE['cook_codes'][:6] + ['E_UNKNOWN', '', 'e_cook_failed']
     jobs = []
     for _ in range(count):
         code = rng.choice(codes) if rng.random() < 0.8 else model_value(rng)
@@ -837,15 +818,11 @@ def pairs(mapping):
     return [[key, value] for key, value in mapping.items()]
 
 
-def py_diagnostic(job):
-    return pairs(engine_errors.diagnostic(job['_code'], job['_upstream']))
-
-
 def gen_adapter(rng, count):
-    codes = sorted(engine_errors.MESSAGES) + sorted(engine_errors.COOK_CODES)[:6] + ['E_UNKNOWN']
+    codes = SAMPLE['messages'] + SAMPLE['cook_codes'][:6] + ['E_UNKNOWN']
     jobs = []
     for _ in range(count):
-        safe = engine_errors.diagnostic(rng.choice(codes), rng.choice([None, None, 'E_HOST_UNIT', 'E_HOST_LAYOUT', 'E_UNKNOWN']))
+        safe = SAMPLE['examples'][rng.choice(codes)][str(rng.choice([None, None, 'E_HOST_UNIT', 'E_HOST_LAYOUT', 'E_UNKNOWN']))].copy()
         roll = rng.random()
         if roll < 0.25:
             text = json.dumps(safe)
@@ -882,20 +859,6 @@ def gen_adapter(rng, count):
     return jobs
 
 
-def py_adapter(job):
-    return pairs(engine_errors.adapter_diagnostic(job['s'] if 's' in job else base64.b64decode(job['b'])))
-
-
-# ---------------------------------------------------------------- code point sweeps
-
-def sweep_names_only_key(text):
-    try:
-        engine_lock.names_only({text: 1})
-    except engine_lock.LockError as error:
-        return str(error)
-    return None
-
-
 def sweep_repr(text):
     out = repr(text)
     code = ord(text)
@@ -918,8 +881,7 @@ def sweep_netloc(text):
     return 'kept' if parts.netloc == text[2:] else 'cut'
 
 
-SWEEPS = {'repository': engine_lock.repository, 'lowered_host': sweep_hostname, 'netloc': sweep_netloc, 'credential_shaped': engine_lock.credential_shaped, 'text': engine_lock.text, 'external_name': engine_lock.external_name, 'version': engine_lock.version,
-          'names_only_key': sweep_names_only_key, 'repr': sweep_repr, 'isspace': str.isspace}
+SWEEPS = {'lowered_host': sweep_hostname, 'netloc': sweep_netloc, 'repr': sweep_repr, 'isspace': str.isspace}
 
 
 def run_sweep(job):
@@ -1665,7 +1627,7 @@ def kinds(full):
     return {
         'unquote': (gen_unquote, py_unquote, 20000),
         'url': (gen_url, py_url, 40000),
-        'repository': (gen_repository, py_repository, 25000),
+        'repository': (gen_repository, None, 25000),
         'sweep': (lambda rng, count: gen_sweep(rng, count, full), None, 1),
         'b64': (gen_b64, py_b64, 40000),
         'iso': (gen_iso, py_iso, 4000),
@@ -1676,10 +1638,10 @@ def kinds(full):
         'pathpure': (gen_pathpure, py_pathpure, 20000),
         'pathfs': (gen_pathfs, py_pathfs, 8000),
         'readtext': (gen_readtext, py_readtext, 400),
-        'cook_code': (gen_cook_code, py_cook_code, 15000),
-        'cook_stream': (gen_cook_stream, py_cook_stream, 300),
-        'diagnostic': (gen_diagnostic, py_diagnostic, 5000),
-        'adapter': (gen_adapter, py_adapter, 8000),
+        'cook_code': (gen_cook_code, None, 15000),
+        'cook_stream': (gen_cook_stream, None, 300),
+        'diagnostic': (gen_diagnostic, None, 5000),
+        'adapter': (gen_adapter, None, 8000),
         'eq': (gen_eq, py_eq, 30000),
         'pyops': (gen_pyops, py_pyops, 20000),
         'pyint': (gen_pyint, py_pyint, 6000),
@@ -1741,18 +1703,27 @@ def run(node='node', scale=1.0, only=None, full=True, processes=None, seed=20261
         for name in selected:
             generate, oracle, count = table[name]
             rng = random.Random('%d/%s' % (seed, name))
-            made = generate(rng, max(1, int(count * scale)))
+            recorded = name in SAMPLE['answers']
+            made = generate(rng, max(1, int(count * (0.05 if recorded else scale))))
             for job in made:
                 job['k'] = name
             if name == 'sweep':
-                sweeps = made
-                answers = [None] * len(made)
+                sweeps = [job for job in made if job['fn'] in SWEEPS]
+                recorded_jobs = [job for job in gen_sweep(rng, 1, False) if job['fn'] not in SWEEPS]
+                for job in recorded_jobs:
+                    job['k'] = name
+                made = sweeps + recorded_jobs
+                answers = [None] * len(sweeps) + SAMPLE['answers'][name]
+            elif recorded:
+                answers = SAMPLE['answers'][name]
             elif name == 'depth':
                 answers = bare_outcomes(made)
             elif name == 'tardepth':
                 answers = bare_tar(made)
             else:
                 answers = [oracle(job) for job in made]
+            if len(made) != len(answers):
+                raise ValueError(name + " recorded sample size changed")
             jobs += made
             expected += answers
         if sweeps:

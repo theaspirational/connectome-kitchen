@@ -3,39 +3,25 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {spawnSync} from 'node:child_process';
 import {Deployment} from '../../dist/deploy.js';
 import {agreed_drift} from '../../dist/drift.js';
 import * as inputs from '../../dist/inputs.js';
 import {realHost} from '../../dist/io/host.js';
 import {dumps} from '../../dist/pylike/pydump.js';
 import {loads} from '../../dist/pylike/pyjson.js';
-// An agreed drift of the running build (src/drift.ts), on the TS engine's class with the oracle's fixtures (its example
+// An agreed drift of the running build (src/drift.ts), on the TS engine's class with the deployment fixtures (its example
 // configuration, its cook stub, its fake service manager), as test/unit/deploy-activation.test.js uses them.
 // The case is the one of the incident: a deployment with an operator recipe runs build A; the installed recipe of A was
 // edited by hand, so its bytes are no longer what A's lock and deployment.json recorded; a new request (another recipe)
 // is to be prepared beside it. Without the input that prepare is refused as it is today. With it, exactly the agreed
 // bytes are accepted, what was agreed is in the answer before anything is prepared, and every other difference refuses.
 const ROOT=path.resolve('.');
-const ORACLE=path.join(ROOT,'oracle');
+import { example, fixtures } from '../fixtures/deploy/example.mjs';
 const scratch=path.join(ROOT,'.cache','unit-agreed-drift-'+process.pid);
 test.before(()=>{fs.mkdirSync(scratch,{recursive:true});fs.chmodSync(scratch,0o755);});
 test.after(()=>fs.rmSync(scratch,{recursive:true,force:true}));
 
-const asked=spawnSync('python3',['-c',`import json,sys
-sys.dont_write_bytecode=True
-from pathlib import Path
-import yaml
-root=Path(sys.argv[1])
-sys.path.insert(0,str(root/'module_utils'))
-from connectome_config import merge_layers,public_catalog
-read=lambda name:yaml.safe_load((root/name).read_text())
-catalog={}
-for file in (root/'connectors').glob('*.yml'):catalog.update(yaml.safe_load(file.read_text()))
-config=merge_layers([public_catalog(read('defaults/agent.yml'),catalog),read('examples/private-skeleton/overrides/agent.yml'),{},read('examples/private-skeleton/agents/example/agent.yml')])
-print(json.dumps({'config':config,'versions':read('versions.yml'),'python':sys.executable}))`,ORACLE],{encoding:'utf8'});
-assert.equal(asked.status,0,asked.stderr);
-const example=JSON.parse(asked.stdout);
+
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 const ORIGINAL=Buffer.from('{ "name": "example", "agent": {"systemPrompt": "Verbatim"} }\n');
 const EDITED=Buffer.from('{ "name": "example", "agent": {} }\n');
@@ -49,9 +35,9 @@ function world(label,{edit=true,operator=true,deployed=true}={}){
  const settings={...example.config,state_dir:path.join(tmp,'runtime-state'),secrets_file:path.join(tmp,'connectome-secrets','example.json')};
  fs.mkdirSync(path.dirname(settings.secrets_file),{mode:0o700});fs.chmodSync(path.dirname(settings.secrets_file),0o700);
  fs.writeFileSync(settings.secrets_file,'{}',{mode:0o600});fs.chmodSync(settings.secrets_file,0o600);
- const cook=[example.python,path.join(ORACLE,'tests/fixtures/cook.py'),'{recipe}','{build_dir}','{state_dir}'];
- const systemctl=[example.python,path.join(ORACLE,'tests/fixtures/systemctl.py'),root];
- const analyze=[example.python,path.join(ORACLE,'tests/fixtures/analyze.py')];
+ const cook=[example.python,path.join(fixtures, 'cook.py'),'{recipe}','{build_dir}','{state_dir}'];
+ const systemctl=[example.python,path.join(fixtures, 'systemctl.py'),root];
+ const analyze=[example.python,path.join(fixtures, 'analyze.py')];
  const above=new Set();for(let current=path.dirname(tmp);;current=path.dirname(current)){above.add(current);if(current==='/')break;}
  const host={...realHost,lstat:target=>above.has(target)?{mode:fs.constants.S_IFDIR|0o755,uid:0,gid:0}:realHost.lstat(target)};
  const provider={EXAMPLE_SECRET:'synthetic-value',UNUSED_SECRET:'never-requested'};
