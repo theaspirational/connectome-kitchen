@@ -100,6 +100,17 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
     delete answers['agent.model'];
     delete answers['agent.binding'];
   }
+  // Limit mapped choices to values this model can actually represent.
+  const selectedModel = field(result, 'agent.model') ?? template.agent.model;
+  const routes = Object.entries(modelBindings(template) ?? {}).filter(([id, route]) =>
+    typeof selectedModel === 'string' && (!field(result, 'agent.binding') || field(result, 'agent.binding') === id) &&
+    route.models.some(m => m.endsWith('*') ? selectedModel.startsWith(m.slice(0, -1)) : m === selectedModel));
+  for (const [i, prompt] of prompts.entries()) {
+    if (!prompt.choices || !prompt.key.startsWith('settings.')) continue;
+    const source = 'parameters.' + prompt.key.slice(9);
+    const tables = routes.flatMap(([,r]) => (r.bindings ?? []).filter(b => b.value === source && b.map).map(b => b.map!));
+    if (tables.length) prompts[i] = { ...prompt, choices: prompt.choices.filter(c => tables.every(t => Object.hasOwn(t,c))) };
+  }
   if (!modelBindings(template) && Object.hasOwn(answers, 'agent.auth') && answers['agent.auth'] === 'api-key') {
     setField(result, 'agent.auth', 'api-key');
     delete (result.agent as Document).binding;
@@ -392,7 +403,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     if (secretPath === snapshot.file) throw new KitchenError('E_DECL', 'the secrets file cannot name the declaration');
     const secrets = await collectSecrets(secretPath, uid, secretNames(declaration), { ...options, multiline: fileSecretNames(declaration), rules: secretValueRules(declaration) });
     const interactive = questions && !args.yes && args.answers === null;
-    if (!interactive || (!resolved.template.install?.remote && declaration.launch !== 'tui')) questions?.close();
+    if (!interactive || (!resolved.template.install?.remote && declaration.launch !== 'tui' && !resolved.template.install?.chat)) questions?.close();
     if (scrubber.unsafe(bytes.toString('utf8'))) throw new KitchenError('E_DECL', 'the candidate declaration cannot be written safely');
 
     step = 'declaration';
@@ -490,7 +501,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       if (!steps.remote || steps.remote.status || steps.remote.core['origin'] === 'skipped') ui.note('Set up Git backup later: ' + retry);
     }
     const result = report();
-    if (declaration.launch === 'tui') {
+    if (declaration.launch === 'tui' || resolved.template.install?.chat) {
       const command = 'kitchen chat --decl ' + quote(snapshot.file);
       result.core['chat_command'] = command;
       ui.note('Start a conversation any time: ' + command);

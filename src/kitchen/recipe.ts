@@ -12,8 +12,21 @@ export const isObj = (value: Json | undefined): value is Obj => value !== null &
 export const canonicalJson = (value: unknown): string => canonical(loads(JSON.stringify(value)));
 export const sha256 = (bytes: Uint8Array | string): string => createHash('sha256').update(bytes).digest('hex');
 
+export function pruneConnectors(recipe: Obj, decl: Declaration): void {
+  for (const [key, parameter] of Object.entries(decl.parameters ?? {})) {
+    const value = decl.settings?.[key] ?? parameter.default;
+    if (parameter.connector && value === 'off' && isObj(recipe.mcpServers)) {
+      delete recipe.mcpServers[parameter.connector];
+      if (isObj(recipe.extensions)) for (const ext of Object.values(recipe.extensions)) {
+        if (isObj(ext) && isObj(ext.config) && isObj(ext.config.ordinaryConnectors))
+          delete ext.config.ordinaryConnectors[parameter.connector];
+      }
+    }
+  }
+}
+
 export function renderRecipe(recipe: Obj, decl: Declaration): void {
-  const sources = new Map<string, string>([
+  const sources = new Map<string, string | number>([
     ['name', decl.name], ['agent.provider', decl.agent.provider], ['agent.model', decl.agent.model],
     ['paths.data_dir', decl.paths.data_dir],
   ]);
@@ -25,24 +38,30 @@ export function renderRecipe(recipe: Obj, decl: Declaration): void {
   for (const [key, parameter] of Object.entries(decl.parameters ?? {})) {
     const value = decl.settings?.[key] ?? parameter.default;
     if (value === undefined) throw new KitchenError('E_RECIPE', 'a declared parameter needs a setting or a default');
-    sources.set('parameters.' + key, value);
+    sources.set('parameters.' + key, parameter.kind === 'integer' ? Number(value) : value);
   }
+  pruneConnectors(recipe, decl);
   if (!isObj(recipe.agent)) throw new KitchenError('E_RECIPE', 'the recipe has no agent');
   if (decl.agent.auth === 'api-key') delete recipe.agent.codex;
   // An explicit binding's parameters replace top-level agent fields, not the routing slots.
-  if (decl.agent.params) Object.assign(recipe.agent, decl.agent.params);
+  if (decl.agent.params) Object.assign(recipe.agent, structuredClone(decl.agent.params));
   const seen = new Set(['/agent/provider', '/agent/model']);
   for (const member of ['provider', 'model'] as const) {
     if (recipe.agent[member] !== undefined && recipe.agent[member] !== null)
       throw new KitchenError('E_RECIPE', 'the recipe agent.provider and agent.model slots must be absent or null');
     recipe.agent[member] = decl.agent[member];
   }
-  for (const { at, value } of decl.agent.bindings ?? []) {
+  for (const { at, value, map, filename } of decl.agent.bindings ?? []) {
     if (decl.agent.auth === 'api-key' && (at === '/agent/codex' || at.startsWith('/agent/codex/'))) continue;
     if (seen.has(at)) throw new KitchenError('E_RECIPE', 'a recipe slot is bound twice');
     seen.add(at);
-    const replacement = sources.get(value);
+    let replacement: Json | undefined = sources.get(value);
     if (replacement === undefined) throw new KitchenError('E_RECIPE', 'a recipe binding references an undeclared source');
+    if (map) {
+      if (!Object.hasOwn(map, String(replacement))) throw new KitchenError('E_RECIPE', 'unsupported setting for ' + at);
+      replacement = map[String(replacement)]!;
+    }
+    if (filename) replacement = path.join(decl.paths.data_dir, filename);
     const segments = at === '' ? [] : at.slice(1).split('/').map(s => s.replaceAll('~1', '/').replaceAll('~0', '~'));
     let target: Json | undefined = recipe;
     const key = segments.pop();

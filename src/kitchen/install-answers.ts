@@ -41,6 +41,11 @@ export function accepts(prompt: InstallPrompt, value: Json | undefined, template
 export async function askAnswer(interview: Interview, prompt: InstallPrompt, template: TemplateDeclaration,
   ui: KitchenUI, fallback?: string): Promise<string | undefined> {
   if (prompt.help) ui.note(prompt.help);
+  const param = prompt.key.startsWith('settings.') && template.parameters?.[prompt.key.slice(9)];
+  if (param && param.connector && param.kind === 'optional_id' && (!fallback || fallback === 'off')) {
+    if (!await interview.confirm('Enable ' + param.connector + '?')) return 'off';
+    fallback = undefined;
+  }
   for (;;) {
     const value = prompt.choices ? await interview.select(prompt.label, prompt.choices, fallback)
       : await interview.text(prompt.label, fallback);

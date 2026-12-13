@@ -1,3 +1,4 @@
+import { offerBackup } from './backup.js';
 import fs from 'node:fs';
 import { realHost } from '../io/host.js';
 import { repository } from '../lock.js';
@@ -9,7 +10,7 @@ import { git, stateChecks, stateTargets } from './state.js';
 const GITHUB = 'github.com';
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
 
-/** No network I/O. Only attach origin to an owned, published Git resource. */
+/** Adding origin alone is local. Scheduling a push requires separate consent. */
 export function remoteAddress(text: string): string | null {
   const clean = text.trim();
   const url = /^[a-zA-Z0-9][a-zA-Z0-9-]*\/[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/u.test(clean)
@@ -59,9 +60,20 @@ export async function remote(ctx: Context, ui: KitchenUI, key?: string): Promise
   }
   ui.section('Optional Git backup');
   ui.note('Local repository: ' + path);
-  if (!available()) return result('existing');
+  if (!available()) {
+    const outcome = result('existing');
+    const urls = run('remote', 'get-url', '--push', '--all', 'origin');
+    const url = remoteAddress(urls.stdout.trim());
+    const safe = urls.status === 0 && url && !ctx.scrubber.unsafe(url);
+    outcome.core.backup = await offerBackup(ctx, ui, path, safe ? url : undefined);
+    outcome.core.changed = ['scheduled', 'disabled'].includes(String(outcome.core.backup));
+    return outcome;
+  }
+  const existing = await offerBackup(ctx, ui, path);
+  if (existing === 'disabled' || existing === 'unchanged')
+    return { status: 0, core: { resource, path, changed: existing === 'disabled', backup: existing } };
   ui.note('Create an empty private repository first. Paste its SSH or HTTPS URL without credentials.');
-  ui.note('GitHub shortcut: owner/repo uses SSH. Enter skips this step. Nothing is uploaded.');
+  ui.note('GitHub shortcut: owner/repo uses SSH. Enter skips this step. Adding an address alone sends nothing.');
   for (;;) {
     const input = (await q.text('Private repository'))?.trim();
     if (!input) return result('skipped');
@@ -79,9 +91,11 @@ export async function remote(ctx: Context, ui: KitchenUI, key?: string): Promise
       ui.success('Origin added locally. No files sent.');
       ui.note('After checking the destination is private, send the full committed history with:');
       ui.note('git -C ' + quote(path) + ' push -u origin main');
-      return result('added');
     } finally {
       fs.closeSync(fd);
     }
+    const outcome = result('added');
+    outcome.core.backup = await offerBackup(ctx, ui, path, url);
+    return outcome;
   }
 }

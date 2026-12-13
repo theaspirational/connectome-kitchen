@@ -764,6 +764,16 @@ be absent. Store ancestors must be real directories of the account or root, not 
 
 ### Terminal chat
 
+For a service installation, `kitchen chat` attaches to the running Host's
+private IPC socket. A template with `install.chat: true` offers this after
+starting the user service. The Host needs terminal IPC support. Enter
+`/detach` or press Ctrl+C to leave the service running. Reconnect with the
+same command. The terminal shows new final replies for the primary agent
+and shares its session with enabled connectors. One terminal can attach
+at a time. Use separate agents for separate trust boundaries.
+
+#### Standalone terminal
+
 A template can default to an interactive Host with `install.launch: tui`.
 For a new instance of another template, use `kitchen install --tui --from <source>`.
 Install records `launch: tui` in the instance and runs fetch, plan, prepare,
@@ -808,11 +818,31 @@ Create an empty **private** repository. At the prompt enter `owner/repo`
 for GitHub over SSH, paste an SSH or HTTPS repository address without
 credentials, or press Enter to skip. `kitchen remote` offers the same
 setup later. It checks state ownership, leaves any existing origin alone,
-and never contacts the remote. It cannot verify the repository's visibility.
+and asks separately before enabling automatic pushes. It cannot verify the repository's visibility.
 The printed Git command sends the entire committed history, including
 memory and authorship. Confirm the destination before running it. Use the
-agent account's normal Git access. Kitchen never schedules a push.
+agent account's normal Git access. If you opt in, a systemd user timer
+pushes committed main to the approved address shortly after setup and every
+five minutes thereafter. This requires noninteractive Git credentials and a
+trusted SSH host key for SSH. The timer never commits working files or
+force-pushes. Run `kitchen remote` again to remove the timer. A change to
+the origin URL requires new approval. Check the printed service name with
+`systemctl --user status` to see the last result.
 The optional prompt is skipped with `--answers` or `--yes`.
+
+### Template settings
+
+Use a parameter of kind `integer` to bind a positive decimal setting to a
+numeric recipe slot. Settings in agent.yaml are strings. A binding can
+supply a `map` from setting values to scalar replacements. A model binding
+can narrow prompt choices with this map. Use `value: paths.data_dir` with
+`filename` for one file in the agent's data directory.
+
+A `toggle` (on or off) or `optional_id` (positive decimal ID or off)
+parameter may name a declared external in `connector`. The latter offers
+enablement before asking for the ID. An off value omits the server, its
+ordinary connector entry, launcher bindings and secrets from the resolved
+profile. Quote setting values such as "off" in YAML.
 
 ## State ownership and prepare
 

@@ -417,9 +417,17 @@ function stateInit(value: Json, at: string) {
 
 const word = (value: Json | undefined, at: string) => string(value, at, WORD, 'a word matching ' + WORD.source);
 const parameterName = (value: string, at: string) => string(value, at, PARAMETER_NAME, 'a parameter name matching ' + PARAMETER_NAME.source);
-const PARAMETER_KINDS = ['word', 'text', 'sha256'] as const;
+const PARAMETER_KINDS = ['word', 'text', 'sha256', 'integer', 'optional_id', 'toggle'] as const;
 function parameterValue(value: Json, at: string, kind: (typeof PARAMETER_KINDS)[number]): string {
   switch (kind) {
+    case 'toggle': return choices(value, at, ['on', 'off'] as const);
+    case 'optional_id':
+      return value === 'off' ? value : parameterValue(value, at, 'integer');
+    case 'integer': {
+      const n = string(value, at, /^[1-9][0-9]{0,15}$/u, 'a positive integer');
+      if (!Number.isSafeInteger(Number(n))) throw new DeclError(at, 'outside the supported integer range');
+      return n;
+    }
     case 'word': return word(value, at);
     case 'text': return string(value, at, /^[ -~]{0,1024}$/u, 'at most 1024 printable ASCII characters');
     case 'sha256': return sha256(value, at);
@@ -427,13 +435,17 @@ function parameterValue(value: Json, at: string, kind: (typeof PARAMETER_KINDS)[
 }
 function parameter(value: Json, at: string, key: string) {
   parameterName(key, at);
-  const record = closed(value, at, ['kind'], ['default']);
+  const record = closed(value, at, ['kind'], ['default', 'connector']);
   const kind = choices(record.kind, join(at, 'kind'), PARAMETER_KINDS);
-  return record.default === undefined ? { kind } : { kind, default: parameterValue(record.default, join(at, 'default'), kind) };
+  const connector = optional(record.connector, join(at, 'connector'), (v, k) => word(v,k));
+  if (connector && (kind !== 'optional_id' && kind !== 'toggle'))
+    throw new DeclError(at, 'an optional connector takes a toggle or an optional numeric ID');
+  return { kind, ...(connector && { connector }),
+    ...(record.default === undefined ? {} : { default: parameterValue(record.default, join(at, 'default'), kind) }) };
 }
 
 function binding(value: Json, at: string) {
-  const record = closed(value, at, ['at', 'value']);
+  const record = closed(value, at, ['at', 'value'], ['map', 'filename']);
   const pointer = string(record.at, join(at, 'at'), /^(?:\/(?:[^~/]|~[01])*)*$/u, 'a JSON pointer');
   const source = string(record.value, join(at, 'value'));
   const external = /^externals\.(.+)\.(?:command|script)$/u.exec(source);
@@ -442,7 +454,13 @@ function binding(value: Json, at: string) {
     else if (source.startsWith('parameters.')) parameterName(source.slice('parameters.'.length), join(at, 'value'));
     else if (!external || !external_name(external[1]!)) throw new DeclError(join(at, 'value'), 'not a declaration binding source');
   }
-  return { at: pointer, value: source };
+  const table = optional(record.map, join(at, 'map'), (v,k) => mapping(v,k));
+  if (table && (!source.startsWith('parameters.') || !Object.keys(table).length ||
+      Object.values(table).some(v => !['boolean','number','string'].includes(typeof v))))
+    throw new DeclError(at, 'a parameter map must list scalar replacements');
+  const filename = optional(record.filename, join(at, 'filename'), (v,k) => string(v,k,/^[A-Za-z0-9][A-Za-z0-9_.-]*$/u,'a file name'));
+  if (filename && source !== 'paths.data_dir') throw new DeclError(at, 'filename requires paths.data_dir');
+  return { at: pointer, value: source, ...(table && { map: table }), ...(filename && { filename }) };
 }
 function secretName(value: Json, at: string) {
   const name = string(value, at, SECRET_NAME, 'a logical secret name matching ' + SECRET_NAME.source);
@@ -842,13 +860,14 @@ export function validateInstallAnswer(prompt: InstallPrompt, value: Json | undef
 }
 
 function installRecord(value: Json, at: string, template: ReturnType<typeof templateFields>) {
-  const record = closed(value, at, ['prompts'], ['remote', 'launch']);
+  const record = closed(value, at, ['prompts'], ['remote', 'launch', 'chat']);
   const launch = optional(record.launch, 'install.launch', (v, k) => choices(v, k, ['tui']));
   const remote = optional(record.remote, 'install.remote', stateKey);
   if (remote && template.state?.[remote]?.kind !== 'git') throw new DeclError('install.remote', 'must name a Git state resource');
   const prompts = Object.entries(mapping(record.prompts, 'install.prompts'));
   if (prompts.length > 64) throw new DeclError('install.prompts', 'at most 64 prompts are allowed');
-  return { ...(launch && { launch }), ...(remote && { remote }), prompts: prompts.map(([key, entry]): InstallPrompt => {
+  if (record.chat !== undefined && typeof record.chat !== 'boolean') throw new DeclError('install.chat', 'expected a boolean');
+  return { ...(record.chat === true && { chat: true }), ...(launch && { launch }), ...(remote && { remote }), prompts: prompts.map(([key, entry]): InstallPrompt => {
     const pointer = member('install.prompts', key);
     if (!promptDecoder(key, template)) throw new DeclError('install.prompts', 'target is not a promptable instance key');
     const p = closed(entry, pointer, ['label'], ['help', 'default', 'choices', 'validation', 'required']);
@@ -994,7 +1013,19 @@ export function resolveDeclarations(instance: InstanceDeclaration, template: Tem
   if (!localCodex({ agent })) delete tools.codex;
   const paths = { ...instanceFields.paths };
   if (!usesLegacyStorage(agent)) paths.secrets_file += '.binding-' + agent.binding;
-  return validateResolvedDeclaration({ ...templateFields, ...instanceFields, paths, tools,
+  // A disabled connector has no install, credential, or launcher requirements.
+  // Never mutate the verified template while deriving an instance.
+  const fields = structuredClone(templateFields);
+  for (const [key, spec] of Object.entries(fields.parameters ?? {})) {
+    const id = spec.connector;
+    if (!id) continue;
+    if (!fields.externals || !Object.hasOwn(fields.externals, id)) throw new DeclError('parameters.' + key, 'unknown external');
+    if ((instance.settings?.[key] ?? spec.default) !== 'off') continue;
+    delete fields.externals[id];
+    if (fields.connector_secrets) delete fields.connector_secrets[id];
+    if (agent.bindings) agent.bindings = agent.bindings.filter(b => !b.at.startsWith('/mcpServers/' + id + '/'));
+  }
+  return validateResolvedDeclaration({ ...fields, ...instanceFields, paths, tools,
     ...(Object.keys(policies).length ? { agent_clis: policies } : {}), ...(profile && { profile }), ...(plugin && { plugin }), agent });
 }
 

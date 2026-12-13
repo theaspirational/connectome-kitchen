@@ -1,3 +1,4 @@
+import { serviceChat } from './service-chat.js';
 /**
  * Kitchen: `plan | prepare | verify | start | readback` for one declaration, on the engine's
  * `dispatch` (src/engine.ts). See docs/kitchen-cli.md for the implemented contract.
@@ -50,7 +51,7 @@ import type { HostAdmissionRequest, HostAdmissionSchema, HostAdmissionVerdict } 
 import { ADMITTED, COOK_RUN_ARGS, formerUnitText, HOLD, launcherText, unitText, type StableLaunch } from '../stable-launch.js';
 import { parseJson, UNSAFE_INTEGER } from './yaml.js';
 import type { Json } from './yaml.js';
-import { canonicalJson, isObj, renderRecipe, sha256, type Obj } from './recipe.js';
+import { canonicalJson, isObj, pruneConnectors, renderRecipe, sha256, type Obj } from './recipe.js';
 import { existingRecipe, existingRelease, locatorMatches, locatorPath, openedBytes, profileOf, publishLocator, publishRecipe, publishRelease,
   BindingRecordMismatch, DeployedHomeMismatch, retainedReleases, readCurrentRelease, readReleasePlugin, recipePath, releasePolicy, RECIPE_LIMIT, RELEASE_RECORD_LIMIT, type ReleasePolicy } from './release.js';
 
@@ -239,7 +240,11 @@ function parseRecipe(bytes: Buffer): Obj {
 }
 
 /** The content rules apply even to a pinned recipe whose binding slots have not been rendered. */
-export function validatePinnedRecipe(bytes: Buffer, decl?: Declaration): void { scanRecipe(parseRecipe(bytes), decl ? recipeReferences(decl) : new Map()); }
+export function validatePinnedRecipe(bytes: Buffer, decl?: Declaration): void {
+  const recipe = parseRecipe(bytes);
+  if (decl) pruneConnectors(recipe, decl);
+  scanRecipe(recipe, decl ? recipeReferences(decl) : new Map());
+}
 
 /**
  * The only recipe members that may hold a credential-named name and a `${NAME}` placeholder, each with the one exact
@@ -2641,6 +2646,7 @@ export function runOp(op: Exclude<Op, 'fetch' | 'readback' | 'remove' | 'update'
 /** Run Cook's foreground entry point on the user's terminal. No unit, current pointer or service credentials. */
 export async function chat(ctx: Context, terminal: number, term: string, descriptor?: ReadonlyMap<string, unknown>): Promise<Outcome> {
   const { decl } = ctx;
+  if (decl.launch !== 'tui') return serviceChat(ctx, terminal);
   requireForeground(ctx);
   if (!occupied(ctx.keep)) throw new KitchenError('E_NOT_PREPARED', 'install the agent first');
   const fd = lockKitchen(ctx, true);
