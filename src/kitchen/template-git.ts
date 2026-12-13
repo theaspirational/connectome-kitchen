@@ -142,7 +142,9 @@ export async function openTemplateGit(git: string, source: string, commit: strin
     if (commit === null) {
       const detail = 'could not resolve a single HEAD commit from extends.source';
       const ref = await collect(['ls-remote', '--', url, 'HEAD'], detail, SMALL_OUTPUT);
-      const head = /^([0-9a-f]{40}|[0-9a-f]{64})\tHEAD\n$/u.exec(ref.toString('utf8'))?.[1];
+      // ls-remote matches ref tails, so a local clone can also advertise refs/remotes/origin/HEAD.
+      const rows = ref.toString('utf8').split('\n').filter(row => row.endsWith('\tHEAD'));
+      const head = rows.length === 1 ? /^([0-9a-f]{40}|[0-9a-f]{64})\tHEAD$/u.exec(rows[0]!)?.[1] : undefined;
       if (head === undefined) throw gitError(detail);
       try { commit = validateTemplateCommit(head); } catch { throw gitError(detail); }
     }

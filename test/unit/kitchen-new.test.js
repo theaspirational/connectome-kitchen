@@ -158,3 +158,15 @@ test('2h starter parses; plan refuses git.email until edits, then fetch and plan
   assert.deepEqual(resolved.plugin, template.plugin);
   assert.equal(resolved.agent.model, edited.agent.model);
 });
+
+test('a local clone can advertise both HEAD and a different refs/remotes/origin/HEAD', () => {
+  const { w, t, run } = fixture('clone-head', true);
+  const clone = path.join(w.work, 'clone');
+  const cloned = spawnSync('git', ['clone', '--quiet', '--', t.directory, clone], { encoding: 'utf8' });
+  assert.equal(cloned.status, 0, cloned.stderr);
+  fs.writeFileSync(path.join(clone, 'README.md'), 'Updated local template\n');
+  const local = commit(clone);
+  assert.notEqual(local, t.ref.commit);
+  const { core } = run(['new-agent', '--from', clone]);
+  assert.equal(core.template.commit, local);
+});
