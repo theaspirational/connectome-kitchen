@@ -764,11 +764,11 @@ be absent. Store ancestors must be real directories of the account or root, not 
 
 ### Terminal chat
 
-For a service installation, `kitchen chat` attaches to the running Host's
-private IPC socket. A template with `install.chat: true` offers this after
-starting the user service. The Host needs terminal IPC support. Enter
+For a service installation, `kitchen chat` launches the native Connectome TUI
+from the active release. It verifies the resident PID on the private IPC socket. A template with `install.chat: true` offers this after
+starting the user service. The deployed Host must include `src/attach.ts`. Enter
 `/detach` or press Ctrl+C to leave the service running. Reconnect with the
-same command. The terminal shows new final replies for the primary agent
+same command. The terminal shows recent session text and live streaming replies
 and shares its session with enabled connectors. One terminal can attach
 at a time. Use separate agents for separate trust boundaries.
 
