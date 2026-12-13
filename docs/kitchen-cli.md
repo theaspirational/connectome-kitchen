@@ -77,8 +77,10 @@ the empty lock directory with `rmdir`. Keep the digest-named installations.
 
 ```
 kitchen new <name> --from <source> [--commit <commit>] [--out <absolute path>] [--model <id>] [--human]
-kitchen install --from <source> [--commit <commit>] [--dir <directory>] [--answers <file>] [--secrets-fd <n>] [--yes]
-kitchen install --decl <absolute agent.yaml> [--answers <file>] [--secrets-fd <n>] [--yes]
+kitchen chat [--decl <absolute agent.yaml>] [--secrets-fd <n>]
+kitchen remote [--decl <absolute agent.yaml>]
+kitchen install --from <source> [--commit <commit>] [--dir <directory>] [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
+kitchen install --decl <absolute agent.yaml> [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
 kitchen fetch|plan|prepare|verify|readback|remove --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
 kitchen verify --local --locator <absolute unit-locator> [--receipt <absolute path>] [--human]
 kitchen verify --local --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
@@ -89,7 +91,8 @@ kitchen update --decl <absolute agent.yaml> [--to <commit-or-build-id>] [--model
 kitchen version
 ```
 
-- **stdout** carries exactly one JSON line, the receipt `{"contract": "connectome.kitchen-cli/v1", "op", "core", "meta"}`.
+- In a terminal, chat uses stdout for Host output. Success in chat, remote setup and TUI installation uses the terminal UI. Redirected installer output keeps its JSON receipt.
+- For other operations **stdout** carries exactly one JSON line, the receipt `{"contract": "connectome.kitchen-cli/v1", "op", "core", "meta"}`.
   `meta` contains `kitchen`, `node`, `decl_sha256` (or null), and `exit`; `op` is null when invocation parsing
   fails. The withholding rules below can replace the normal envelope.
   **stderr** carries nothing a caller may parse. `--human` adds a short rendering to stderr on the operations
@@ -758,6 +761,58 @@ be absent. Store ancestors must be real directories of the account or root, not 
   sibling is an abandoned fetch directory, the operator may remove it. Do not edit or replace the store and
   its ancestors while fetching; the inode checks detect accidental replacements, not a hostile writer of the
   same account.
+
+### Terminal chat
+
+A template can default to an interactive Host with `install.launch: tui`.
+For a new instance of another template, use `kitchen install --tui --from <source>`.
+Install records `launch: tui` in the instance and runs fetch, plan, prepare,
+verify and the selected provider login. It offers to open chat when all
+three streams are terminals. Decline to finish setup and chat later.
+
+```sh
+cd "$HOME/my-agent"
+kitchen chat
+kitchen remote
+```
+
+Both commands also accept `--decl /absolute/path/to/agent.yaml`. Chat
+requires a terminal. It verifies the prepared build under the agent lock,
+runs the plugin's Host admission check if declared, and runs Cook's
+`run.sh` in the foreground without headless arguments. Each launch uses
+the agent's DATA_DIR, declared secrets and private Codex home. If you use
+a secret descriptor, supply it again with `kitchen chat --secrets-fd <n>`.
+Exit chat before another operation that takes this agent's lock.
+
+This mode needs no user bus or linger and creates no running service or
+`current` symlink. Use a fresh name and separate state. Service start,
+deployed-release updates, service readback and service removal are not a
+lifecycle for terminal profiles. Preparation still needs the pinned tools,
+external packages and normal input and state checks.
+
+### Optional private Git backup
+
+A template can set `install.remote` to a Git state key to offer setup at
+the end of an interactive install. A TUI installation with just one Git
+resource offers it automatically. For example, a template with a Git
+resource named `pack` can include the following.
+
+```yaml
+install:
+  launch: tui
+  remote: pack
+  prompts: {}
+```
+
+Create an empty **private** repository. At the prompt enter `owner/repo`
+for GitHub over SSH, paste an SSH or HTTPS repository address without
+credentials, or press Enter to skip. `kitchen remote` offers the same
+setup later. It checks state ownership, leaves any existing origin alone,
+and never contacts the remote. It cannot verify the repository's visibility.
+The printed Git command sends the entire committed history, including
+memory and authorship. Confirm the destination before running it. Use the
+agent account's normal Git access. Kitchen never schedules a push.
+The optional prompt is skipped with `--answers` or `--yes`.
 
 ## State ownership and prepare
 

@@ -456,12 +456,28 @@ export function isSensitiveField(name: string): boolean {
     || (has('key') && (has('api') || has('private') || has('access') || has('secret') || has('auth') || parts.length === 1));
 }
 
+/** Interactive state must never double as a service deployment. Recheck under the agent lock. */
+export function requireForeground(ctx: Context): void {
+  const { paths, launch } = ctx.decl;
+  if (launch !== 'tui') throw new KitchenError('E_CONTRACT', 'chat requires launch: tui on a separate agent');
+  if ([path.join(paths.root, 'current'), path.join(paths.unit_dir, ctx.unit), path.join(paths.unit_dir, ctx.unit + '.d'),
+    locatorPath(ctx.keep), path.join(ctx.keep, 'retire.json'), path.join(ctx.keep, 'retire-step')].some(file => occupied(file)))
+    throw new KitchenError('E_UNIT_CONFLICT', 'service or retirement files exist for this name; choose a fresh name for interactive use');
+}
+
 function hostChecks(ctx: Context, withLinger: boolean): Check[] {
   const { decl } = ctx;
   const checks: Check[] = [];
   checks.push({ name: 'host.platform', ok: process.platform === 'linux' && process.arch === 'x64', detail: process.platform + ' ' + process.arch });
   const node = process.version === 'v' + decl.pins.node.version, nodeSha = sha256File(process.execPath);
   checks.push({ name: 'host.node', ok: node && nodeSha === decl.pins.node.sha256, detail: process.version + (nodeSha === decl.pins.node.sha256 ? ', the pinned executable' : ', not the pinned executable (pins.node.sha256)') });
+  if (decl.launch === 'tui') {
+    const missing = [decl.tools.git, decl.tools.bun, FLOCK].filter(tool => !executable(tool));
+    checks.push({ name: 'host.tools', ok: !missing.length, detail: missing.length ? 'not executable: ' + missing.join(', ') : 'git, Bun, flock' });
+    for (const server of Object.keys(decl.externals ?? {})) checks.push(externalInstalled(ctx, server));
+    requireForeground(ctx);
+    return checks;
+  }
   const runtime = process.env['XDG_RUNTIME_DIR'];
   let runtimeOk = false;
   try { runtimeOk = typeof runtime === 'string' && fs.statSync(runtime).isDirectory() && fs.statSync(runtime).uid === ctx.uid; } catch { /* no */ }
@@ -690,7 +706,7 @@ function callEngine(ctx: Context, command: 'plan' | 'apply', body: Map<string, P
       argv: cook_argv([...adapter, ...cook_words(item(item(body, 'engines') as PyDict, 'cook') as PyDict)], build, ctx.decl.paths.data_dir) } }) };
   ctx.secretSeams?.engineRequest?.(request);
   const [receipt, status] = dispatch(request, options.secrets ?? null, {
-    kitchen_secrets: { register: ctx.scrubber.register, plan_preparation_only: options.preparationOnly === true },
+    kitchen_secrets: { register: ctx.scrubber.register, plan_preparation_only: options.preparationOnly === true || ctx.decl.launch === 'tui' },
     host: ctx.host ?? realHost,
     ...releaseOptions(ctx),
     adapter,
@@ -1337,7 +1353,7 @@ export async function plan(ctx: Context, previewStore?: string): Promise<Outcome
     ...cliSkipReceipt(ctx),
     ...(ctx.stable ? { launch: { stable: true, check: ctx.stable.check } } : {}),
     engine: { plan: engine }, inputs: inputs.map(inputView), host, state: resources, network: networkOf(ctx, named.request_id),
-    linger: lingerPlan(decl),
+    linger: decl.launch === 'tui' ? { required: false } : lingerPlan(decl),
     cook: { checkout: cookCheckout(decl), commit: decl.pins.cook.commit, reviewed_tree_of: COOK_COMMIT } };
   if (secret && !secret.ok) return { core: { ...core, error_code: 'E_SECRETS', msg: secret.detail }, status: 2 };
   if (checks.some(check => !check.ok && check.name.startsWith('template.')))
@@ -1451,7 +1467,7 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
     throw new KitchenError('E_OFFLINE', 'build.network is none, and this build exists without a record of being made offline: it cannot be called offline now; nothing was written');
   existingRelease(ctx.keep, named.request_id, ctx.release!, named.cook_identity!, bytes, ctx.uid);
   existingRecipe(ctx.keep, recipe.bytes, recipe.sha256, ctx.uid);
-  const linger = lingerStep(decl);
+  const linger = decl.launch === 'tui' ? { required: false, ran: false } : lingerStep(decl);
   if (linger.ran) ctx.changes.push('user linger enabled');
   ensureKeep(ctx);
   const fd = updateLockHeld ? null : lockKitchen(ctx);
@@ -1889,6 +1905,7 @@ export interface UpdateActivation { state: 'not_started' | 'uncertain' | 'active
 
 /** Binds the values once, then verifies and activates the prepared release under the kitchen lock. */
 export async function start(ctx: Context, descriptor?: ReadonlyMap<string, unknown>, update?: UpdateActivation): Promise<Outcome> {
+  if (ctx.decl.launch === 'tui') throw new KitchenError('E_CONTRACT', 'use kitchen chat for a TUI agent');
   if (!occupied(ctx.keep) && !occupied(ctx.decl.paths.secrets_file) && descriptor === undefined && !secretNames(ctx.decl).length)
     throw new KitchenError('E_NOT_PREPARED', 'nothing is prepared under the root: run prepare first');
   const source = secretsFile(ctx);
@@ -2619,5 +2636,56 @@ export function runOp(op: Exclude<Op, 'fetch' | 'readback' | 'remove' | 'update'
     case 'prepare': return prepare(ctx);
     case 'verify': return verify(ctx);
     case 'start': return start(ctx, options.descriptor);
+  }
+}
+/** Run Cook's foreground entry point on the user's terminal. No unit, current pointer or service credentials. */
+export async function chat(ctx: Context, terminal: number, term: string, descriptor?: ReadonlyMap<string, unknown>): Promise<Outcome> {
+  const { decl } = ctx;
+  requireForeground(ctx);
+  if (!occupied(ctx.keep)) throw new KitchenError('E_NOT_PREPARED', 'install the agent first');
+  const fd = lockKitchen(ctx, true);
+  let files: string | undefined;
+  try {
+    requireForeground(ctx);
+    const delivery = activationSecrets(secretsFile(ctx), descriptor, secretNames(decl), ctx.scrubber, fileSecretNames(decl), secretValueRules(decl));
+    const v = await verification(ctx, delivery);
+    const failed = v.checks.filter(row => !row.ok);
+    if (!v.buildDir || !v.requestId || !v.prepared || failed.length)
+      throw new KitchenError('E_CHECK', 'chat requires a verified build: ' + failed.map(row => row.name).join(', '), { checks: failed });
+    const build = v.buildDir;
+    const script = path.join(build, 'run.sh');
+    requireAncestors(script, ctx.uid, ctx.host ?? realHost);
+    const info = fs.lstatSync(script, { throwIfNoEntry: false });
+    if (!info?.isFile() || info.uid !== ctx.uid || info.nlink !== 1 || (info.mode & 0o022))
+      throw new KitchenError('E_CHECK', 'the prepared run.sh is absent or not a private regular file');
+    const env: Record<string, string> = { HOME: decl.home, USER: decl.user, LOGNAME: decl.user, PATH: UNIT_PATH,
+      DATA_DIR: decl.paths.data_dir, TERM: term, LANG: 'C.UTF-8' };
+    if (offersCodexLogin(decl)) {
+      if (!ctx.agentClis?.codex || !occupied(path.join(codexHome(decl), 'auth.json')))
+        throw new KitchenError('E_SECRETS', 'use kitchen login for this Codex agent before chat');
+      env.CODEX_HOME = codexHome(decl);
+      env.CODEX_BINARY = ctx.agentClis.codex.path;
+    }
+    for (const name of directSecretNames(decl)) env[name] = delivery.map.get(name)!;
+    for (const { env: name, secret } of secretFiles(decl)) {
+      files ??= fs.mkdtempSync(path.join(ctx.keep, '.chat-files-'));
+      const file = path.join(files, name);
+      fs.writeFileSync(file, delivery.map.get(secret)!, { flag: 'wx', mode: 0o600 });
+      env[name] = file;
+    }
+    if (decl.plugin?.capabilities.includes('host_admission')) {
+      const preflight = namedPreflight(decl, v.pluginBytes);
+      if (!preflight) throw new KitchenError('E_CHECK', 'missing Host preflight');
+      const verdict = runHostAdmission({ bun: inputPath(decl, decl.pins.bun), app: hostAppDir(build, readLock(build, ctx.uid), ctx.uid),
+        script: preflight.script, schema: preflight.schema, dataDir: decl.paths.data_dir, recipe: runtimeRecipePath(decl.paths.root, v.requestId), env });
+      if (!verdict.ok) throw new KitchenError('E_CHECK', 'Host preflight refused chat: ' + verdict.reason, { codes: verdict.codes });
+    }
+    // Share the lifetime of the lock with the Host if the supervising CLI is interrupted.
+    const child = spawnSync('/bin/bash', [script], { cwd: decl.paths.data_dir, env, stdio: [terminal, 1, 2, fd] });
+    if (child.status !== 0 && child.signal !== 'SIGINT') throw new KitchenError('E_FAILED', 'Host exited unsuccessfully', { host_status: child.status });
+    return { status: 0, core: { changed: false, launch: 'tui', request_id: v.requestId } };
+  } finally {
+    try { if (files) fs.rmSync(files, { recursive: true, force: true }); }
+    finally { fs.closeSync(fd); }
   }
 }

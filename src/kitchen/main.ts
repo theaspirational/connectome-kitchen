@@ -9,7 +9,8 @@ import { KITCHEN_CODES, KitchenError, lateFailureStatus } from './errors.js';
 import { readSecretDescriptor, SecretScrubber } from './secrets.js';
 import { hasSystemCAStartup, nullStdin, resetEnvironment } from './process.js';
 import { MESSAGES } from '../errors.js';
-import { OPS, keepReceipt, loadCaller, callerFromBytes, resolveCaller, readback, runOp, verifyLocal } from './ops.js';
+import { isatty } from 'node:tty';
+import { chat, OPS, keepReceipt, loadCaller, callerFromBytes, resolveCaller, readback, runOp, verifyLocal } from './ops.js';
 import type { Caller, Context, Op, Outcome } from './ops.js';
 import type { StateSeams } from './state.js';
 import { locatorPath } from './release.js';
@@ -22,6 +23,7 @@ import type { Host } from '../io/host.js';
 import { distinctReceipt, snapshotDeclaration } from './decl-edit.js';
 import { annotateContext, fetchCheckpoint, CLI_CONTRACT, operationFailure, receiptLine, writeAtomic } from './receipt.js';
 import { update, type UpdateOptions } from './update.js';
+import { remote } from './remote.js';
 import { login } from './login.js';
 import { install, type InstallArgs } from './install.js';
 import { openKitchenUI, type KitchenUI } from './prompt.js';
@@ -29,7 +31,7 @@ import { launchCheck, launcherEnvironment } from './launch-check.js';
 
 export { CLI_CONTRACT };
 
-interface Args { op: Op | 'new' | 'install' | 'login' | 'version' | 'launch-check'; build?: string; decl: string | null; locator: string | null; receipt: string | null; human: boolean; secretsFd: number | null; localOnly: boolean; newArgs?: NewArgs; installArgs?: InstallArgs; to?: string; model?: string; binding?: string; planOnly?: boolean; interactive?: boolean; }
+interface Args { op: Op | 'new' | 'install' | 'login' | 'remote' | 'chat' | 'version' | 'launch-check'; build?: string; decl: string | null; locator: string | null; receipt: string | null; human: boolean; secretsFd: number | null; localOnly: boolean; newArgs?: NewArgs; installArgs?: InstallArgs; to?: string; model?: string; binding?: string; planOnly?: boolean; interactive?: boolean; }
 
 function parseSecretFd(word: string | undefined): number {
   if (word === undefined || !/^\d+$/u.test(word)) throw new KitchenError('E_SECRETS', 'descriptor');
@@ -46,12 +48,13 @@ function parse(argv: readonly string[]): Args {
       throw new KitchenError('E_CONTRACT', 'launch-check takes --locator <absolute file> <absolute build directory>');
     return { op, build: build!, decl: null, locator: locator!, receipt: null, human: false, secretsFd: null, localOnly: false };
   }
-  if (op !== 'new' && op !== 'install' && op !== 'login' && !OPS.includes(op as Op)) throw new KitchenError('E_CONTRACT', 'the first word must be one of new, install, login, ' + OPS.join(', ') + ', or version');
-  const args: Args = { op: op as Op | 'new' | 'install' | 'login', decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
+  if (op !== 'new' && op !== 'install' && op !== 'login' && op !== 'remote' && op !== 'chat' && !OPS.includes(op as Op)) throw new KitchenError('E_CONTRACT', 'the first word must be one of new, install, login, remote, chat, ' + OPS.join(', ') + ', or version');
+  const args: Args = { op: op as Op | 'new' | 'install' | 'login' | 'remote' | 'chat', decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
   if (op === 'install') {
     const settings: InstallArgs = { source: null, commit: null, dir: null, decl: null, answers: null, secretsFd: null, yes: false };
     for (let index = 0; index < rest.length; index++) {
       const flag = rest[index];
+      if (flag === '--tui' && !settings.tui) { settings.tui = true; continue; }
       if (flag === '--yes' && !settings.yes) { settings.yes = true; continue; }
       const value = rest[++index];
       if (!value || value.startsWith('--') || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value))
@@ -97,7 +100,7 @@ function parse(argv: readonly string[]): Args {
       args[key] = value;
     } else if (word === '--human' && !args.human) args.human = true;
     else if (word === '--secrets-fd') {
-      if ((op !== 'start' && op !== 'update') || args.secretsFd !== null) throw new KitchenError('E_CONTRACT', '--secrets-fd belongs to start or update and is accepted once');
+      if ((op !== 'start' && op !== 'update' && op !== 'chat') || args.secretsFd !== null) throw new KitchenError('E_CONTRACT', '--secrets-fd belongs to start, chat or update and is accepted once');
       args.secretsFd = parseSecretFd(rest[++index]);
     }
     else if (word === '--to' && op === 'update' && args.to === undefined) {
@@ -123,8 +126,9 @@ function parse(argv: readonly string[]): Args {
   }
   if (args.locator !== null && (!args.localOnly || args.op !== 'verify' || args.decl !== null))
     throw new KitchenError('E_CONTRACT', '--locator belongs to verify --local and cannot be combined with --decl');
+  if ((op === 'remote' || op === 'chat') && args.decl === null) args.decl = path.resolve('agent.yaml');
   if (args.decl === null && args.locator === null) throw new KitchenError('E_CONTRACT', '--decl is required');
-  if (args.op === 'login' && args.receipt) throw new KitchenError('E_CONTRACT', 'login writes only its stdout receipt');
+  if ((args.op === 'login' || args.op === 'remote' || args.op === 'chat') && args.receipt) throw new KitchenError('E_CONTRACT', args.op + ' writes only its stdout receipt');
   if (args.op !== 'verify' && args.localOnly) throw new KitchenError('E_CONTRACT', '--local belongs to verify');
   return args;
 }
@@ -142,6 +146,19 @@ export interface MainOptions {
 }
 
 export async function main(argv: readonly string[], options: MainOptions = {}): Promise<number> {
+  let terminal: number | undefined;
+  try {
+    if ((argv[0] === 'chat' || argv[0] === 'install') && isatty(0) && isatty(1) && isatty(2)) {
+      try { terminal = fs.openSync('/proc/self/fd/0', fs.constants.O_RDONLY | fs.constants.O_NOCTTY); }
+      catch { /* install can still complete without starting chat */ }
+    }
+    const term = process.env['TERM'] ?? '';
+    return await execute(argv, options, terminal, /^[a-zA-Z0-9._+-]{1,64}$/u.test(term) ? term : 'xterm');
+  } finally { if (terminal !== undefined) fs.closeSync(terminal); }
+}
+
+async function execute(argv: readonly string[], options: MainOptions, terminal: number | undefined, term: string): Promise<number> {
+  let openChat: string | undefined;
   let args: Args | null = null, ctx: Context | null = null, outcome: Outcome;
   let caller: Caller | null = null;
   let ui: KitchenUI | undefined;
@@ -168,18 +185,19 @@ export async function main(argv: readonly string[], options: MainOptions = {}): 
           try { distinctReceipt(args.decl!, args.receipt); }
           catch (error) { args.receipt = null; throw error; }
         }
-        if (args.op === 'fetch' || args.op === 'update' || args.op === 'install' || args.op === 'new') {
+        if (args.op === 'fetch' || args.op === 'update' || args.op === 'install' || args.op === 'chat' || args.op === 'new') {
           const startupOption = ['NODE_EXTRA_CA_CERTS', 'NODE_OPTIONS', 'NODE_USE_ENV_PROXY'].find(key => Object.hasOwn(process.env, key));
           if (startupOption !== undefined) throw new KitchenError('E_CONTRACT', args.op + ' cannot run with inherited ' + startupOption);
         }
       } finally { resetEnvironment(); }
       if (args.secretsFd !== null) descriptor = readSecretDescriptor(args.secretsFd, scrubber);
-      if (args.op === 'install' || args.op === 'login' || args.op === 'new' || args.interactive) ui = openKitchenUI(scrubber, noColor);
+      if (args.op === 'install' || args.op === 'login' || args.op === 'new' || args.op === 'remote' || args.interactive) ui = openKitchenUI(scrubber, noColor);
     } finally { nullStdin(); }
     const withScrubber = { ...options, scrubber };
     if (args.op === 'version') outcome = { core: { version: VERSION, contract: CLI_CONTRACT }, status: 0 };
     else if (args.op === 'new') outcome = await newDeclaration(args.newArgs!, options.newSeams, options.fetchSeams?.transport, ui);
     else if (args.op === 'install') outcome = await install(args.installArgs!, { callerOptions: options, scrubber, ui: ui!,
+      ...(terminal === undefined ? {} : { offerChat: (file: string) => { openChat = file; } }),
       ...(options.fetchSeams && { fetchSeams: options.fetchSeams }), ...(descriptor && { descriptor }) });
     else if (args.op === 'launch-check') outcome = launchCheck(args.locator!, args.build!, options.host, scrubber, { env: launcherEnv ?? {} });
     else if (args.locator !== null) outcome = verifyLocal(args.locator, options.host, scrubber);
@@ -195,6 +213,11 @@ export async function main(argv: readonly string[], options: MainOptions = {}): 
       caller = loadCaller(args.decl!, withScrubber, args.op === 'remove');
       if (args.localOnly) outcome = verifyLocal(locatorPath(caller.keep), caller.host, scrubber);
       else if (args.op === 'readback') outcome = await readback(caller);
+      else if (args.op === 'chat') {
+        if (terminal === undefined) throw new KitchenError('E_CONTRACT', 'kitchen chat needs an interactive terminal');
+        outcome = await chat(ctx = resolveCaller(caller), terminal, term, descriptor);
+      }
+      else if (args.op === 'remote') outcome = await remote(ctx = resolveCaller(caller), ui!);
       else if (args.op === 'login') outcome = await login(caller, ui!);
       else if (args.op === 'remove') outcome = remove(caller);
       else if (args.op === 'fetch') {
@@ -266,8 +289,12 @@ export async function main(argv: readonly string[], options: MainOptions = {}): 
       }
     }
   }
-  process.stdout.write(line);
-  if (args?.human) {
+  // The new foreground modes reserve an interactive terminal for chat and short instructions.
+  // Piped receipts (including redirected install stdout) keep the ordinary contract.
+  const interactive = isatty(1) && isatty(2) && (args?.op === 'chat' || args?.op === 'remote' ||
+    (args?.op === 'install' && typeof outcome.core['chat_command'] === 'string'));
+  if (!interactive || outcome.status !== 0) process.stdout.write(line);
+  if (args && (args.human || (interactive && outcome.status !== 0))) {
     const core = outcome.core as Record<string, unknown>;
     const checks = Array.isArray(core['checks']) ? core['checks'] as { name: string; ok: boolean; detail: string }[] : [];
     const lines = [`kitchen ${args.op}: exit ${outcome.status}${core['error_code'] ? ' ' + String(core['error_code']) + ': ' + String(core['msg']) : ''}`,
@@ -297,5 +324,7 @@ export async function main(argv: readonly string[], options: MainOptions = {}): 
       if (!scrubber.unsafe(raw) && !scrubber.unsafe(printable)) process.stderr.write(printable + '\n');
     }
   }
+  if (openChat && outcome.status === 0 && terminal !== undefined)
+    return execute(['chat', '--decl', openChat], options, terminal, term);
   return outcome.status;
 }

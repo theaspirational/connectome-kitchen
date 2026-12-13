@@ -628,9 +628,8 @@ function instanceFields(top: Obj) {
     stateKey(key, pointer);
     return sha256(entry, pointer);
   }));
-  // The per-agent opt-in to the stable launcher (src/stable-launch.ts). Absent (the default): the
-  // build-bound unit, as before. Kitchen accepts it only for an agent whose plugin names a Host admission preflight.
-  const launch = optional(top.launch, 'launch', (value, at) => choices(value, at, ['stable']));
+  // Omitted means a build-bound unit. Stable requires Host admission. TUI uses no service.
+  const launch = optional(top.launch, 'launch', (value, at) => choices(value, at, ['stable', 'tui']));
   return { name, user, home, paths, tools: { ...tools, ...cliTools }, inputs, ...(git === undefined ? {} : { git }),
     ...(settings === undefined ? {} : { settings }), ...(agreed === undefined ? {} : { agreed }), ...(launch === undefined ? {} : { launch }) };
 }
@@ -843,10 +842,13 @@ export function validateInstallAnswer(prompt: InstallPrompt, value: Json | undef
 }
 
 function installRecord(value: Json, at: string, template: ReturnType<typeof templateFields>) {
-  const record = closed(value, at, ['prompts']);
+  const record = closed(value, at, ['prompts'], ['remote', 'launch']);
+  const launch = optional(record.launch, 'install.launch', (v, k) => choices(v, k, ['tui']));
+  const remote = optional(record.remote, 'install.remote', stateKey);
+  if (remote && template.state?.[remote]?.kind !== 'git') throw new DeclError('install.remote', 'must name a Git state resource');
   const prompts = Object.entries(mapping(record.prompts, 'install.prompts'));
   if (prompts.length > 64) throw new DeclError('install.prompts', 'at most 64 prompts are allowed');
-  return { prompts: prompts.map(([key, entry]): InstallPrompt => {
+  return { ...(launch && { launch }), ...(remote && { remote }), prompts: prompts.map(([key, entry]): InstallPrompt => {
     const pointer = member('install.prompts', key);
     if (!promptDecoder(key, template)) throw new DeclError('install.prompts', 'target is not a promptable instance key');
     const p = closed(entry, pointer, ['label'], ['help', 'default', 'choices', 'validation', 'required']);

@@ -15,6 +15,7 @@ import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
 import { accepts, askAnswer, askModel, chooseBinding, field, noteJsonRewrite, readDocument, requiredAnswers, setField, type Document } from './install-answers.js';
 import { readBoundedFd, templateView } from './inputs.js';
+import { remote } from './remote.js';
 import { resolveTemplate, starterInstance, TOFU } from './new.js';
 import { callerFromBytes, DECL_LIMIT, declarationFailure, keepReceipt, resolveCaller, runOp,
   type Context, type Outcome } from './ops.js';
@@ -32,12 +33,14 @@ export interface InstallArgs {
   decl: string | null;
   answers: string | null;
   yes: boolean;
+  tui?: boolean;
   secretsFd: number | null;
 }
 
-type Step = 'template' | 'confirm' | 'answers' | 'secrets' | 'declaration' | 'fetch' | 'packages' | 'plan' | 'prepare' | 'verify' | 'login' | 'start';
+type Step = 'template' | 'confirm' | 'answers' | 'secrets' | 'declaration' | 'fetch' | 'packages' | 'plan' | 'prepare' | 'verify' | 'login' | 'start' | 'remote';
 type CallerOptions = NonNullable<Parameters<typeof callerFromBytes>[1]>;
 interface InstallOptions {
+  offerChat?: (file: string) => void;
   callerOptions: CallerOptions;
   scrubber: SecretScrubber;
   ui: KitchenUI;
@@ -242,7 +245,7 @@ function starterName(directory: string): string {
 }
 function resumeCommand(file: string, args: InstallArgs): string {
   return 'kitchen install --decl ' + quote(file) + (args.answers === null ? '' : ' --answers ' + quote(path.resolve(args.answers))) +
-    (args.secretsFd === null ? '' : ' --secrets-fd ' + args.secretsFd) + (args.yes ? ' --yes' : '');
+    (args.secretsFd === null ? '' : ' --secrets-fd ' + args.secretsFd) + (args.yes ? ' --yes' : '') + (args.tui ? ' --tui' : '');
 }
 
 function assertBindingForInstall(root: string, agent: Pick<Context['decl']['agent'], 'binding' | 'legacy_storage'>, uid: number): void {
@@ -330,6 +333,8 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     const starter = snapshot.bytes.equals(Buffer.from(encode(starterInstance(resolved.ref,
       starterName(path.dirname(snapshot.file)), username, homedir))));
     const candidate = await interview(doc, resolved.template, starter, args, options, retained);
+    if (args.tui && candidate.launch === 'stable') throw new KitchenError('E_DECL', '--tui cannot replace a stable service');
+    if ((args.tui || resolved.template.install?.launch === 'tui') && candidate.launch === undefined) candidate.launch = 'tui';
     const candidateInstance = () => {
       try { return validateInstanceDeclaration(candidate); }
       catch (error) { declarationFailure(error, 'invalid install answers'); }
@@ -386,7 +391,8 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     requireAncestors(secretPath, uid, realHost);
     if (secretPath === snapshot.file) throw new KitchenError('E_DECL', 'the secrets file cannot name the declaration');
     const secrets = await collectSecrets(secretPath, uid, secretNames(declaration), { ...options, multiline: fileSecretNames(declaration), rules: secretValueRules(declaration) });
-    questions?.close();
+    const interactive = questions && !args.yes && args.answers === null;
+    if (!interactive || (!resolved.template.install?.remote && declaration.launch !== 'tui')) questions?.close();
     if (scrubber.unsafe(bytes.toString('utf8'))) throw new KitchenError('E_DECL', 'the candidate declaration cannot be written safely');
 
     step = 'declaration';
@@ -422,6 +428,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
           steps.login = await bindCodex(loginContext, codex, ui, choice);
         } finally { changes.push(...loginContext.changes); }
       }
+      if (name === 'start' && declaration.launch === 'tui') break;
       step = name;
       assertDeclaration(snapshot);
       stopSpinner = ui.spinner('kitchen install: ' + name);
@@ -466,8 +473,34 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       }
     }
     assertDeclaration(snapshot);
-    ui.success('kitchen install: started');
-    return report();
+    ui.success(declaration.launch === 'tui' ? 'Agent ready for terminal chat' : 'kitchen install: started');
+    const resources = Object.entries(declaration.state ?? {}).filter(([, state]) => state.kind === 'git');
+    const key = resolved.template.install?.remote ?? (declaration.launch === 'tui' && resources.length === 1 ? resources[0]![0] : undefined);
+    if (key) {
+      const retry = 'kitchen remote --decl ' + quote(snapshot.file);
+      if (interactive) {
+        try {
+          const outcome = await remote(resolveCaller({ ...current, changes }), ui, key);
+          steps.remote = outcome;
+        } catch (error) {
+          steps.remote = operationFailure(error);
+          ui.note('Optional backup setup was interrupted. The installation is complete.');
+        }
+      }
+      if (!steps.remote || steps.remote.status || steps.remote.core['origin'] === 'skipped') ui.note('Set up Git backup later: ' + retry);
+    }
+    const result = report();
+    if (declaration.launch === 'tui') {
+      const command = 'kitchen chat --decl ' + quote(snapshot.file);
+      result.core['chat_command'] = command;
+      ui.note('Start a conversation any time: ' + command);
+      if (interactive && options.offerChat && !descriptor) {
+        try {
+          if (await questions!.confirm('Open chat now?')) options.offerChat(snapshot.file);
+        } catch { ui.note('Chat skipped. Your installation is ready.'); }
+      }
+    }
+    return result;
   } catch (error) {
     const result = operationFailure(error);
     steps[step] = result;

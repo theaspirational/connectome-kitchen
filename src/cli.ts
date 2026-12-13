@@ -3,8 +3,10 @@
  * The kitchen CLI, slice 2p (docs/kitchen-cli.md):
  *
  *   kitchen new <name> --from <source> [--commit <commit>] [--out <absolute path>] [--human]
- *   kitchen install --from <source> [--commit <commit>] [--dir <directory>] [--answers <file>] [--secrets-fd <n>] [--yes]
- *   kitchen install --decl <absolute agent.yaml> [--answers <file>] [--secrets-fd <n>] [--yes]
+ *   kitchen install --from <source> [--commit <commit>] [--dir <directory>] [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
+ *   kitchen install --decl <absolute agent.yaml> [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
+ *   kitchen chat [--decl <absolute agent.yaml>] [--secrets-fd <n>]
+ *   kitchen remote [--decl <absolute agent.yaml>]
  *   kitchen fetch|plan|prepare|verify|readback|remove --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
  *   kitchen verify --local --locator <absolute unit-locator>   (the unit's ExecStartPre=: no store, no engine)
  *   kitchen start [--secrets-fd <n>] --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]

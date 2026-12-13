@@ -11,7 +11,7 @@ import { authFile, checkCodexHome, cliChecks, codexEnv, type CliFact } from './a
 import { offersCodexLogin, unitName } from './decl.js';
 import { KitchenError } from './errors.js';
 import { guardArgv } from './guard.js';
-import { lockKitchen, matchingCliRelease, resolveCaller, type Caller, type Context, type Outcome } from './ops.js';
+import { requireForeground, lockKitchen, matchingCliRelease, resolveCaller, type Caller, type Context, type Outcome } from './ops.js';
 import { locatorPath, readCurrentRelease } from './release.js';
 import { terminalInputUnavailable, type KitchenUI } from './prompt.js';
 import { isObj } from './recipe.js';
@@ -63,6 +63,7 @@ function chatGptAuth(file: string, uid: number, importSource = false): Buffer | 
 }
 
 function confirmStopped(ctx: Context): void {
+  if (ctx.decl.launch === 'tui') return requireForeground(ctx);
   const { decl, unit } = ctx;
   const state = showUnitProperties(guardArgv(unit, decl.tools.systemctl, 'readonly', '/dev/null'),
     unit, ['ActiveState', 'SubState', 'MainPID']);
