@@ -1108,8 +1108,10 @@ interface LocalCheckRecord { schema: 'connectome.kitchen-local-check/v1'; file: 
 const localCheckRecordPath = (ctx: Context): string => path.join(ctx.keep, 'local-check.json');
 function readLocalCheckRecord(ctx: Context, file: string): LocalCheckRecord | null {
   try {
-    const data = JSON.parse(fs.readFileSync(localCheckRecordPath(ctx), 'utf8')) as LocalCheckRecord;
-    return data.schema === 'connectome.kitchen-local-check/v1' && data.file === file && Array.isArray(data.sha256s) && data.sha256s.every(entry => typeof entry === 'string') ? data : null;
+    const data = JSON.parse(openedBytes(localCheckRecordPath(ctx), ctx.uid, 0o600, 1 << 20).toString('utf8')) as LocalCheckRecord;
+    return Object.keys(data).length === 3 && data.schema === 'connectome.kitchen-local-check/v1' && data.file === file &&
+      Array.isArray(data.sha256s) && data.sha256s.length >= 1 && data.sha256s.length <= 8 &&
+      data.sha256s.every(entry => typeof entry === 'string' && /^[0-9a-f]{64}$/u.test(entry)) ? data : null;
   } catch { return null; }
 }
 /** Records `digest` as kitchen's; the write is an effect of the op the moment it is made (`changes`), whatever follows. */
@@ -1215,15 +1217,26 @@ function localCheckReport(ctx: Context): Check {
  * atomically (an operator saving it between kitchen's look and its rename would lose the edit), so that update is the
  * operator's. Only a first claim is published, with a no-replace rename.
  */
-function installLocalCheck(ctx: Context): void {
+function installLocalCheck(ctx: Context, { upgrade, stopped }: { upgrade: boolean; stopped: boolean }): void {
   const { file, body } = localCheckDropin(ctx);
   const before = dropinState(ctx);
   if (before.kind === 'unmanaged')
     throw new KitchenError('E_UNIT_CONFLICT', 'something kitchen did not write is at the drop-in path of the local check (' + LOCAL_CHECK_DROPIN + '): it is not replaced; nothing was written');
   if (before.kind === 'ours-other')
     throw new KitchenError('E_UNIT_CONFLICT', 'the drop-in of the local check (' + LOCAL_CHECK_DROPIN + ') is a body kitchen published earlier, not the one it would write now (the kitchen install, Node or the root moved): kitchen does not replace it; nothing was written. Update it as docs/kitchen-cli.md says ("Updating the local check")');
-  publishLocator(ctx.keep, ctx.decl, ctx.uid, change => ctx.changes.push(change));
-  if (before.kind === 'current') { claimLocalCheck(ctx, file, sha256(body)); return; }
+  if (upgrade) {
+    // Only the operator can move an earlier drop-in aside. Never adopt a file or
+    // recreate the locator during an upgrade, even if the unit is stopped.
+    const record = readLocalCheckRecord(ctx, file);
+    if (!record || !locatorMatches(ctx.keep, ctx.decl, ctx.uid) ||
+        (before.kind === 'current' && !record.sha256s.includes(sha256(body))))
+      throw new KitchenError('E_UNIT_CONFLICT', 'an upgrade requires the recorded local check and matching locator');
+    if (before.kind === 'current') return;
+    if (!stopped) throw new KitchenError('E_UNIT_CONFLICT', 'only a stopped upgrade may claim a missing local-check drop-in');
+  } else {
+    publishLocator(ctx.keep, ctx.decl, ctx.uid, change => ctx.changes.push(change));
+    if (before.kind === 'current') { claimLocalCheck(ctx, file, sha256(body)); return; }
+  }
   const directory = path.dirname(file);
   if (!occupied(directory)) { make_directory(directory); ctx.changes.push('directory ' + directory); }
   const info = fs.lstatSync(directory);
@@ -2129,8 +2142,8 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
       // The launch check locates the agent through the locator (it names no strategy, no release): publish it, or hold.
       try { publishLocator(ctx.keep, decl, ctx.uid, change => ctx.changes.push(change)); }
       catch (error) { installationFailure = error; throw new DeployError('locator installation failed'); }
-    } else if (!upgrade) {
-      try { installLocalCheck(ctx); localCheckInstalled = true; }
+    } else {
+      try { installLocalCheck(ctx, { upgrade, stopped }); localCheckInstalled = true; }
       catch (error) { installationFailure = error; throw new DeployError('local check installation failed'); }
     }
     if (!stable && upgrade && !localCheckOnDisk(ctx))

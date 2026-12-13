@@ -41,7 +41,8 @@ different bytes, symlink destinations and a launcher it cannot prove it wrote.
 It records the launcher path and byte digest in `<base>/.kitchen/launcher.json`
 and prints the installed executable's digest for `pins.node.sha256`.
 A new installation path changes the drop-in: keep the old installation until
-you follow **Updating the local check** below.
+you follow **Updating the local check** below. For an incompatible release,
+see [Moving an agent from an older Kitchen](#moving-an-agent-from-an-older-kitchen) instead.
 
 The launcher starts Node with `--max-old-space-size=2048`: Kitchen's archive
 reader requires a V8 heap limit of 2,048 MiB, and on a host with less than
@@ -1348,6 +1349,23 @@ Opt-in per agent: the instance declaration says `launch: stable`. Absent, nothin
   confirmation, the stopped-unit guard of a binding switch, and `remove` learn `current`/`admitted` and the unit file;
   none of them expects a unit link, a drop-in or an `EnvironmentFile`.
 
+## Moving an agent from an older Kitchen
+
+For releases that recorded `tools.python3` instead of `tools.bun`, use a first start, not an
+in-place upgrade. This works for standalone agents and `launch: stable` template instances.
+The agent is down from the old Kitchen's `remove` until the new Kitchen's `start` confirms.
+This is not a zero-downtime update.
+
+1. Make sure [host Bun](#atomic-publication) and the pinned inputs are available. With the
+   **old Kitchen**, run `kitchen remove --decl <decl>` and wait for `confirmed: true`.
+   If `<root>/state/secret-files/` contains files, the new Kitchen's `start` refuses to run until you
+   inspect and remove them as described in the [retirement notes](#retiring-a-deployed-unit).
+2. Keep the same declaration, root, state paths and `paths.data_dir` (`DATA_DIR`). Leave `<root>/kitchen/` intact:
+   its state records establish ownership, and the retired records in `releases/` do not block a first start.
+3. With the **new Kitchen**, run `kitchen prepare --decl <decl>`,
+   then `kitchen verify --decl <decl>`. Check that existing state reports `created: false` in the
+   prepare receipt. Once verification passes, run `kitchen start --decl <decl>` and verify again.
+
 ## Retiring a deployed unit
 
 Run `kitchen remove --decl /absolute/path/to/agent.yaml` as the deploying account. This does not need the
@@ -1510,8 +1528,9 @@ The blocking check is exercised against a stand-in manager; real-manager restart
 `<root>/kitchen/local-check.json`: the digests of the bodies kitchen published there, the next one written before it is
 published. Writing the record is an effect of `start` and is listed in its `changes` (`ownership record <path>`) the
 moment it is written, even if publication fails. A first claim (nothing at the path) is published with a
-no-replace rename. A file with exactly the body kitchen would write is recorded as kitchen's, including on
-a running unit. **Kitchen never replaces a
+no-replace rename. On first or same-release start, a file with exactly the body kitchen would write is recorded
+as kitchen's, including on a running unit. A build upgrade requires an existing ownership record and matching
+locator; it never adopts an unrecorded drop-in. **Kitchen never replaces a
 file at that path**: not an operator's drop-in, a directory or another account's file, and not a body kitchen itself
 published earlier for another kitchen install, Node or root either. Kitchen cannot replace a file conditionally and
 atomically (an operator saving it between kitchen's look and the rename would lose the edit), so each of these refuses
@@ -1565,8 +1584,10 @@ its rollback runs**.
    `sha256s` in `<root>/kitchen/local-check.json`. If it is not, it is someone's edit: keep it, under another drop-in
    name, and decide about it first.
 3. Move it out of the drop-in directory (for instance into a 0700 backup directory); do not edit it in place.
-4. `kitchen start --decl <decl>`: a first claim, published with a no-replace rename, then the reload, the
-   uptake check, and the start of the stopped unit.
+4. `kitchen start --decl <decl>` records and publishes the new drop-in without replacement, reloads the manager,
+   checks uptake and starts the stopped unit. This also works when upgrading to a newly prepared build.
+5. Run `kitchen verify --decl <decl>` again. Before the update, only `unit.local_check` should have been red;
+   now it should be green too.
 
 ### Start, rotation and upgrades
 
@@ -1582,7 +1603,8 @@ its rollback runs**.
    Changing `agreed` after launch is a separate explicit policy change, allowed only while positively stopped.
    If the frozen list changes, an agreement under the new list is required. Kitchen never reseeds or migrates state.
 3. The deployed unit must be active or positively stopped, and the manager must show the deployed fragment.
-   The drop-in and locator stay byte-identical through upgrades. Kitchen reloads a stale manager view and refuses
+   The locator stays byte-identical, as does the drop-in unless you follow *Updating the local check* above.
+   Kitchen reloads a stale manager view and refuses
    if the existing check still is not taken up. The engine installs the candidate, reloads and only then starts
    its unit. It never starts the old release on the way to the new one. Same-release starts also go through the
    engine: stopped units start after a reload even if nothing else differs; an unchanged running unit does not

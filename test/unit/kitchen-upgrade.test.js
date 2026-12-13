@@ -6,7 +6,7 @@ import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { treeInventory } from '../../dist/kitchen/state.js';
 import { parseDeclaration } from '../../dist/kitchen/yaml.js';
-import { bindRecipe, kitchen, privateScratch, putObject, ROOT, sha256, world } from '../kitchen/world.mjs';
+import { bindRecipe, BUNDLE_CLI, kitchen, privateScratch, putObject, ROOT, sha256, world } from '../kitchen/world.mjs';
 import { write } from '../kitchen/fetch-world.mjs';
 
 const scratch = privateScratch('upgrade'), node = process.execPath;
@@ -326,6 +326,68 @@ Deployment.prototype._install = function (units, oldUnits, build, planned, servi
     assert.deepEqual(events(w, 1).map(row => row.build), [b.build_dir]);
   });
 }
+
+test('a stopped build upgrade can update the local check after the Kitchen CLI moves', () => {
+  const w = fixture('upgrade-moved-cli'), a = ok(w, 'prepare');
+  // Both releases use today's format. Only the CLI path and the agent model change.
+  const earlier = path.join(w.tools, 'kitchen.mjs');
+  fs.copyFileSync(BUNDLE_CLI, earlier);
+  const first = result(kitchen(w, node, ['start', '--decl', w.decl], {
+    cli: earlier, extraEnv: { XDG_RUNTIME_DIR: path.join(w.scratch, 'xdg') },
+  }));
+  assert.equal(first.request_id, a.request_id);
+  const b = variant(w, 'next-model');
+  const verify = result(run(w, 'verify'), 3, 'E_CHECK');
+  assert.deepEqual(verify.checks.filter(c => !c.ok).map(c => c.name), ['unit.local_check']);
+  const file = dropin(w), saved = path.join(w.home, 'local-check.conf');
+  const recorded = () => JSON.parse(read(keep(w, 'local-check.json'))).sha256s;
+  askStop(w);
+  const oldBody = read(file);
+  assert.ok(oldBody.includes(earlier));
+  assert.ok(recorded().includes(sha256(oldBody)));
+  result(run(w, 'start'), 1, 'E_UNIT_CONFLICT');
+  assert.equal(read(file), oldBody);
+  fs.renameSync(file, saved);
+  const upgraded = ok(w, 'start');
+  assert.equal(upgraded.previous, a.build_dir);
+  assert.equal(upgraded.request_id, b.request_id);
+  assert.equal(upgraded.local_check.loaded, true);
+  assert.equal(read(saved), oldBody);
+  assert.ok(read(file).includes(BUNDLE_CLI));
+  assert.ok(recorded().includes(sha256(read(file))));
+  assert.equal(ok(w, 'verify').ok, true);
+  assert.equal(ok(w, 'start').activation, 'same_release');
+  assert.equal(ok(w, 'remove').confirmed, true);
+  assert.equal(fs.existsSync(file), false);
+});
+
+test('only a stopped upgrade with a recorded local check can claim an absent drop-in', () => {
+  const w = fixture('upgrade-claim'), a = deploy(w);
+  variant(w, 'next-model');
+  const file = dropin(w), saved = path.join(w.home, 'local-check.conf');
+  const record = keep(w, 'local-check.json'), original = read(record);
+  const refused = () => {
+    const before = actions(w).length;
+    result(run(w, 'start'), 1, 'E_UNIT_CONFLICT');
+    assertNoSwitch(w, a, before);
+  };
+  fs.renameSync(file, saved);
+  refused(); // Still running.
+  assert.equal(fs.existsSync(file), false);
+  askStop(w);
+  const foreign = '[Service]\nTimeoutStopSec=17\n';
+  fs.writeFileSync(file, foreign);
+  refused();
+  assert.equal(read(file), foreign);
+  assert.equal(read(record), original);
+  fs.unlinkSync(file);
+  fs.unlinkSync(record);
+  refused(); // No ownership history.
+  assert.equal(fs.existsSync(file), false);
+  fs.renameSync(saved, file);
+  refused(); // Even the expected bytes cannot be adopted during an upgrade.
+  assert.equal(fs.existsSync(record), false);
+});
 
 test('2j reports a missing deployed locator without promising start will repair it', () => {
   const w = fixture('missing-locator'), a = deploy(w), before = actions(w).length;
