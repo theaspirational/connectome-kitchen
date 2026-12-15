@@ -143,6 +143,7 @@ export interface MainOptions {
   secretSeams?: NonNullable<Context['secretSeams']>;
   retireCheckpoint?: NonNullable<Context['retireCheckpoint']>;
   updateCheckpoint?: NonNullable<UpdateOptions['checkpoint']>;
+  hostGitSeams?: NonNullable<Context['hostGitSeams']>;
 }
 
 export async function main(argv: readonly string[], options: MainOptions = {}): Promise<number> {

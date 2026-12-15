@@ -120,6 +120,12 @@ const retireCheckpoint = retireFault ? (point, file) => {
   if (retireFault.replace) fs.appendFileSync(retireFault.replace, '# foreign change after stop\n');
   else process.exit(99); // abrupt death, not a JavaScript exception caught by retirement
 } : undefined;
+// KITCHEN_TEST_HOST_GIT (test/unit/kitchen-host-git.test.js, scripts/kitchen-host-git-e2e.mjs): {"<declared https URL>":
+// "<file:// URL of a local bare repository>"}, the fixture that stands in for the Git-form Host's source. Only this
+// driver reads it and hands it to `main` (MainOptions.hostGitSeams); the shipped CLI reads no such variable and never
+// fetches a file:// source.
+const hostSources = process.env.KITCHEN_TEST_HOST_GIT ? JSON.parse(process.env.KITCHEN_TEST_HOST_GIT) : null;
+const hostGitSeams = hostSources ? { source: declared => Object.hasOwn(hostSources, declared) ? hostSources[declared] : undefined } : undefined;
 const concurrentDeclaration = process.env.KITCHEN_TEST_UPDATE_EDIT;
 const updateCheckpoint = concurrentDeclaration ? step => {
   if (step === 'declaration') fs.appendFileSync(concurrentDeclaration, '\n# concurrent operator edit\n');
@@ -165,6 +171,6 @@ const host = {
     return realHost.lstat(path);
   },
 };
-process.exitCode = await main(argv, { adapter: [process.execPath, seam], host, stateSeams, secretSeams, fetchSeams, retireCheckpoint, updateCheckpoint });
+process.exitCode = await main(argv, { adapter: [process.execPath, seam], host, stateSeams, secretSeams, fetchSeams, retireCheckpoint, updateCheckpoint, hostGitSeams });
 if (secretsFile) record({ secretOpens });
 if (forbiddenOpens !== 0) process.exitCode = 90; // Detect attempted opens even if kitchen caught the seam error.

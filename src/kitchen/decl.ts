@@ -305,6 +305,35 @@ function commitPin(value: Json | undefined, at: string) {
   const record = closed(value, at, [...PIN_FIELDS, 'commit'], ['url']);
   return { ...pinnedInput(record, at), commit: commit(record.commit, join(at, 'commit')) };
 }
+/** `pins.host` as a bundle in the content store (the original form). */
+export type BundleHostPin = ReturnType<typeof commitPin>;
+/** `pins.host` as an exact commit and its tree, fetched over HTTPS by Kitchen into a private repository of the agent. */
+export type GitHostPin = { git: string; commit: string; tree: string };
+export type HostPin = BundleHostPin | GitHostPin;
+export const isGitHost = (pin: HostPin): pin is GitHostPin => Object.hasOwn(pin, 'git');
+const OBJECT_ID = /^[0-9a-f]{40}$/u;
+function objectId(value: Json | undefined, at: string, what: string): string {
+  if (typeof value === 'string' && /^[0-9a-f]{64}$/u.test(value))
+    throw new DeclError(at, 'a SHA-256 ' + what + ' id is not supported: the Git form takes only SHA-1 ids (40 lowercase hex digits), as the engine, lock and pinned Cook do');
+  const text = string(value, at, OBJECT_ID, 'a full SHA-1 ' + what + ' id (40 lowercase hex digits; no ranges, tags or "latest")');
+  if (/^0+$/u.test(text)) throw new DeclError(at, 'must not be the all-zero ' + what);
+  return text;
+}
+/**
+ * `pins.host` takes one of two forms, never both: the bundle form `{input, sha256, commit, url?}`, or the Git form
+ * `{git, commit, tree}`, where `git` is an https URL. A Git-form commit and tree are SHA-1 ids (40 hex): the engine,
+ * lock and pinned Cook take SHA-1 commits only, so a SHA-256 id is refused here rather than at build.
+ */
+function hostPin(value: Json | undefined, at: string): HostPin {
+  const record = mapping(value, at);
+  if (!Object.hasOwn(record, 'git')) return commitPin(value, at);
+  for (const key of [...PIN_FIELDS, 'url']) if (Object.hasOwn(record, key))
+    throw new DeclError(join(at, key), 'not with pins.host.git: the Git form {git, commit, tree} excludes the bundle form {input, sha256, url}');
+  const git = closed(record, at, ['git', 'commit', 'tree']);
+  const pin = { git: httpsUrl(git.git!, join(at, 'git')), commit: objectId(git.commit, join(at, 'commit'), 'commit'),
+    tree: objectId(git.tree, join(at, 'tree'), 'tree') };
+  return pin;
+}
 function pinsOf(value: Json | undefined) {
   const top = closed(value, 'pins', ['node', 'bun', 'cook', 'host', 'packages']);
   const node = closed(top.node, 'pins.node', ['version', 'sha256']);
@@ -328,7 +357,7 @@ function pinsOf(value: Json | undefined) {
   return {
     node: { version: NODE_VERSION, sha256: sha256(node.sha256, 'pins.node.sha256') },
     bun: { ...pinnedInput(bun, 'pins.bun'), version: exactVersion(bun.version, 'pins.bun.version') },
-    cook: commitPin(top.cook, 'pins.cook'), host: commitPin(top.host, 'pins.host'), packages,
+    cook: commitPin(top.cook, 'pins.cook'), host: hostPin(top.host, 'pins.host'), packages,
   };
 }
 

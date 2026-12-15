@@ -102,6 +102,11 @@ agent:
   secrets: [PROVIDER_API_KEY]
 ```
 
+Instead of a bundle, `pins.host` may name an exact commit of an HTTPS Git repository and that commit's tree:
+`host: {git: https://<host>/<org>/connectome-host.git, commit: <40-hex commit>, tree: <40-hex tree>}`. `kitchen fetch`
+and `prepare` fetch that commit into a private repository of the agent and check its tree before Cook uses it; `plan`
+only states what it expects. See [Host from Git](docs/kitchen-cli.md#host-from-git-pinshostgit) for its limits.
+
 Your agent's `agent.yaml` inherits that pinned base and sets only what differs for your instance:
 
 ```yaml

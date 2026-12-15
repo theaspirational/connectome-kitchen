@@ -101,7 +101,8 @@ The tracked `scripts/` tools, by purpose:
   `scripts/kitchen-fetch-e2e.mjs`, `scripts/kitchen-new-e2e.mjs`,
   `scripts/kitchen-upgrade-e2e.mjs`, `scripts/kitchen-install-e2e.mjs`,
   `scripts/kitchen-agent-cli-e2e.mjs` (Codex provisioning and CLI-free API providers),
-  `scripts/kitchen-real-codex-e2e.mjs` (opt-in real Codex binary witness).
+  `scripts/kitchen-real-codex-e2e.mjs` (opt-in real Codex binary witness),
+  `scripts/kitchen-host-git-e2e.mjs` (the Git-form Host on a disposable stand).
 - The CLI tests keep the reference manager policy in `scripts/takeover/systemctl-guard`.
   The pre-CLI migration runners and private corpus importers were retired.
 

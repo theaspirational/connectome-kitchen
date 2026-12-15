@@ -452,7 +452,8 @@ keys are accepted. The resolved form after merging an instance and template must
 | `parameters?` | `{<name>: {kind, default?}}`; name matches `^[a-z][a-z0-9_]{0,31}$`, kind is `word`, `text`, or `sha256`; default, when supplied, follows that kind |
 | `pins.node` | `{version, sha256}`: `24.14.0` and digest of the Node **executable** |
 | `pins.bun` | `{version, input, sha256, url?}` |
-| `pins.cook`, `pins.host` | `{commit, input, sha256, url?}` |
+| `pins.cook` | `{commit, input, sha256, url?}` |
+| `pins.host` | Either the bundle form `{commit, input, sha256, url?}`, or the Git form `{git, commit, tree}` (never both; see [Host from Git](#host-from-git-pinshostgit)) |
 | `pins.packages` | `{<key>: {name, version, input, sha256, commit?, url?}}`; distinct npm package names; required entry `agent-framework` names @animalabs/agent-framework; omitting `commit` pins the archive as an artifact, not as verified source provenance |
 | `agent_clis?` | An optional `codex` policy for a local Codex subscription; see [Agent CLIs](#agent-clis-and-codex-login). A standalone declaration uses exact pins. |
 | `agent` | `{provider, model, recipe, secrets?, bindings?, params?, binding?, auth?, legacy_storage?}`; resolved `auth: api-key` records the explicit Codex-template alternative; provider/model are words, recipe is `{input, sha256, url?}`, secrets is a list of distinct logical names, bindings is a list of `{at, value}` |
@@ -762,6 +763,71 @@ be absent. Store ancestors must be real directories of the account or root, not 
   sibling is an abandoned fetch directory, the operator may remove it. Do not edit or replace the store and
   its ancestors while fetching; the inode checks detect accidental replacements, not a hostile writer of the
   same account.
+
+### Host from Git (`pins.host.git`)
+
+Instead of a Git bundle in the store, a template or standalone declaration may pin the Host as an exact commit of an
+HTTPS Git repository:
+
+```yaml
+pins:
+  host:
+    git: https://git.example.com/example-org/connectome-host.git
+    commit: 0123456789abcdef0123456789abcdef01234567
+    tree: 89abcdef0123456789abcdef0123456789abcdef
+```
+
+- The form is closed: exactly `git`, `commit` and `tree`. `input`, `sha256` or `url` beside `git` is refused
+  (`E_DECL`); the bundle form `{commit, input, sha256, url?}` is unchanged. `git` follows the rules of a pin's `url`: an
+  HTTPS URL with a lowercase DNS host and a path, no port, user, query, fragment or IP literal. `file://`, a local path,
+  `http`, `ssh` and scp-style sources are not accepted. `commit` and `tree` are full SHA-1 object ids
+  (40 lowercase hex, not all zero): `tree` is the tree of `commit` (`git rev-parse <commit>^{tree}`). SHA-256
+  repositories are not supported in this form: a 64-hex `commit` or `tree` is refused at declaration (`E_DECL`).
+- The Host is then no object of `inputs.dir`: `inputs` receipts and `verify` have no store row for it.
+  `kitchen fetch` and `prepare` fetch exactly that commit and its history (`git fetch --no-tags <url> <commit>`, no
+  depth; where the server refuses a want by id, its branches and tags, then the commit alone into a clean repository)
+  into `<paths.base>/.kitchen/host-v2/<commit>.git`: a bare repository of the agent account with that commit and its
+  whole history (never shallow), one branch `refs/heads/kitchen-host` at the commit, no other ref or tag, no remote,
+  no hooks, no alternates, every file private with a single name. Cook needs the history: besides its `--depth=1`
+  engine check, its host-dependency preflight fetches the commit from this repository with `git fetch --tags -- origin
+  <commit>`, which Git refuses at a shallow root (the fetch exits 0 without `FETCH_HEAD`; Cook reports
+  `E_HOST_DEPENDENCY_SOURCE`). Git runs as for templates: no caller or system configuration, no credential helper or prompt,
+  no redirects, HTTPS only, objects checked on receipt (`transfer.fsckObjects`). The fetch is made in a scratch
+  directory beside it (`.<commit prefix>.kitchen-new-*`) and published by a no-replace rename.
+- After every fetch, and before every use, Kitchen checks the repository: real directories and single-name regular
+  files of this account that others cannot write (no symbolic link, hard link or alternates; parents real directories
+  of the account or root), the commit is a commit, its tree is `pins.host.tree`, every object of that tree is present,
+  the repository is not shallow and every object of the commit's history is present, and the branch is at the commit.
+  A copy that fails (a shallow one too) is refused and **never repaired, replaced or removed**: remove it to fetch
+  again. A fetch never publishes over anything: where a concurrent fetch published first, its copy is used after the
+  same check (and refused if it fails it), and this fetch removes only its own scratch.
+- The directory is versioned (`host-v2`). An earlier Kitchen of this form fetched `--depth=1` into
+  `<paths.base>/.kitchen/host/<commit>.git`; Cook cannot use such a shallow copy. This Kitchen never reads, uses, moves
+  or removes anything under `.kitchen/host/`: it fetches a complete copy into `host-v2` (`kitchen fetch`, or `prepare`
+  with `build.network: public`). Until then, offline `prepare` refuses with `E_OFFLINE` and `verify` reports
+  `input.pins.host` red, both saying there is no fetched copy and, where the old copy is there, naming it as not used
+  and left as it is. Remove the old directory yourself once nothing needs it.
+- Cook gets that private repository as `cook.host_repo` and the commit as `--ch-ref`; it never gets the declared URL.
+  The release identity binds commit and tree: the declaration (with `git`, `commit` and `tree`) is in the release
+  policy, and the profile records `{commit, tree}` (the URL, like a bundle's `input` and `url`, is provenance only).
+  The private path is part of the build request (`cook.host_repo`), as a bundle's input path is: a build prepared by
+  an earlier Kitchen of the Git form (from `.kitchen/host/`) has another request id and is not reused; `prepare` makes a
+  new one. The bundle form's request is unchanged.
+- `plan` fetches and checks nothing: its `host_git` says `commit_expected`, `tree_expected`, the path and
+  `checked: false`. `prepare` and `kitchen fetch` report `host_git` with `verified: true` only after the check above
+  in that op, and `fetched` (whether this op fetched). `verify` (and `start`, which runs it) reports
+  `input.pins.host` from a check of the copy that is there, without the network; a missing copy is red.
+- Network: `kitchen fetch` always may fetch the commit (it is the explicit network step). `prepare` fetches only with
+  `build.network: public`; with `none` it uses only a copy already in the agent's store (from `kitchen fetch` or an
+  earlier prepare) and otherwise refuses with `E_OFFLINE`, before anything is written. `verify` and `start` never fetch.
+- Refusals: `E_FETCH` (the source did not supply the commit or its whole history: missing, unreachable, refused, or
+  a shallow source), `E_INPUT_DIGEST` (not a commit, the wrong tree, missing objects of the tree or the history),
+  `E_INPUT_STORE` (an unsafe or linked repository or parent), `E_OFFLINE` (no copy in `host-v2` and no network for
+  prepare). A refused fetch publishes nothing and removes the directories it
+  made. Each Git fetch may take at most 10 minutes; there is no idle limit or signal forwarding as for template Git.
+  A scratch left by a killed fetch is not removed; `uncertain_temporary_left` counts those beside it.
+- Pinning a commit and tree proves which source Cook builds, not that the source is reviewed or safe. A private
+  repository needing credentials is not supported (no credential helper runs); there is no SSH form.
 
 ### Terminal chat
 
@@ -2285,6 +2351,9 @@ already made (a cache hit: no cook ran in this prepare), so an offline declarati
 not make.
 `build.network: none` runs cook in a network namespace of its own (`unshare --map-current-user --net`). Where the host
 cannot make one, `prepare` refuses with `E_OFFLINE` before it writes anything.
+A [Git-form Host](#host-from-git-pinshostgit) follows the same policy: with `none`, `prepare` fetches nothing and uses
+only a copy `kitchen fetch` (or an earlier prepare) left in the agent's store, and otherwise refuses with `E_OFFLINE`
+before it writes anything.
 
 ## Paths the engine refuses
 
@@ -2382,6 +2451,21 @@ node scripts/kitchen-e2e.mjs --scratch "$HOME/kitchen-smoke" \
   and runs the lifecycle under `unshare --net` (with a user namespace if needed). If namespaces are forbidden,
   the test uses an inherited Linux seccomp filter that denies all new non-UNIX sockets and `io_uring_setup`,
   and verifies the filter denies IPv4 and IPv6 before each operation.
+- `test/unit/kitchen-host-git.test.js` covers the Git-form Host: the closed form and its https-only source, the
+  unchanged bundle form (profile and release-policy digests of a fixed declaration), the private repository (exact
+  commit, wrong tree, missing commit, SHA-256, symbolic link/hard link/alternates/writable refusals, a tampered copy,
+  `build.network: none` with and without a copy, the whole history with the pinned Cook's two fetch shapes run against
+  it, an earlier Kitchen's shallow copy in the old layout left exactly as it was offline, online and when a fetch or
+  publication fails, a shallow copy or a missing or moved branch in `host-v2` refused and not replaced, a copy missing
+  history, a shallow source, competing publishers: a complete or bad winner kept and used or refused, a failed late
+  publication), and plan/prepare/verify/start and fetch through the driver with a
+  local bare repository standing in for the https source.
+- `scripts/kitchen-host-git-e2e.mjs` runs the same on a disposable stand and keeps the receipts:
+  `node scripts/kitchen-host-git-e2e.mjs --scratch "$HOME/kitchen-host-git" --evidence "$PWD/.cache/host-git-evidence"`,
+  then again with `--network none` where `unshare --map-current-user --net true` works. It uses a plain agent with the
+  mock provider and the stand-in service manager (no systemd unit, no network), and checks that plan only expects, a
+  wrong tree is refused with nothing written, prepare hands cook the private repository, both of the pinned Cook's
+  fetches from it (shallow, and full-history with `FETCH_HEAD`) give the pinned commit and tree, verify and start are green, and a tampered copy is red and not repaired.
 - `test/unit/kitchen-review*.test.js` cover regressions in pack validation, local checks and reloads, provenance
   reporting, receipt handling and rollback. They exercise the fresh-deployment procedure below as written.
   Their sandboxes are fresh 0700 directories under the account's home because the unit's own `verify --local`
@@ -2501,6 +2585,10 @@ that resets the blocking local check still prevents activation.
   update launcher, and code inside or before the Host get the whole environment; see
   [the Gate route's boundary](#the-codex-gate-route-what-is-isolated). After `remove`, the kept connector secret files
   need a manual deletion before the next `start`.
+- **A Git-form Host is HTTPS only and public.** `pins.host.git` takes no credentials, SSH or local source; a
+  `file://` repository is reachable only through the in-process test seam of `test/kitchen/driver.mjs`
+  (`KITCHEN_TEST_HOST_GIT`), never from a declaration or the shipped CLI. `scripts/kitchen-host-git-e2e.mjs` therefore
+  runs through that driver and its adapter seam, not the no-seam bundle with a real cook.
 - **No real-systemd qualification yet.** In-tree checks exercise the packaged CLI and a stand-in
   manager, not a boot or a restart by real systemd. The [maintainer checklist](qualification/README.md)
   tracks the pending disposable-VM qualification.

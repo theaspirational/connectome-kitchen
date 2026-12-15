@@ -30,7 +30,7 @@ import { canonical, dict } from '../pylike/pydump.js';
 import { loads } from '../pylike/pyjson.js';
 import type { PyDict, PyValue } from '../pylike/py.js';
 import { cliChecks, codexHome, provisionAgentClis, resolveAgentClis, type CliFacts, type CliSystemSkips } from './agent-cli.js';
-import { DeclError, chosenBinding, directSecretNames, fileSecretNames, implicitBinding, secretValueRules, offersCodexLogin, readCallerDeclaration, readTemplateDeclaration, resolveDeclarations, secretFiles, secretNames, unitName } from './decl.js';
+import { DeclError, chosenBinding, isGitHost, directSecretNames, fileSecretNames, implicitBinding, secretValueRules, offersCodexLogin, readCallerDeclaration, readTemplateDeclaration, resolveDeclarations, secretFiles, secretNames, unitName } from './decl.js';
 import type { Declaration } from './decl.js';
 import { KitchenError, REVERSE_ADOPTION_HINT } from './errors.js';
 import { releaseSecretsLeft, removeOwnedBuildEnvironment, sweepBuildEnvironments } from './owned-build.js';
@@ -47,6 +47,8 @@ import { git, checkStore, journaledScratch, occupied, prepareState, recoverScrat
   stateChecks, stateTargets, statePreflight, readbackResources, writePrivate, treeInventory, snapshot, copyIsPrivate, type Check, type StateSeams } from './state.js';
 import { credential_shaped } from '../lock.js';
 import { runHostAdmission, runtimeRecipePath } from './host-admission.js';
+import { checkHostRepository, ensureHostRepository, hostRepoPath, hostRepositoryCheck, plannedHostGit } from './host-git.js';
+import type { HostGitSeams } from './host-git.js';
 import type { HostAdmissionRequest, HostAdmissionSchema, HostAdmissionVerdict } from './host-admission.js';
 import { ADMITTED, COOK_RUN_ARGS, formerUnitText, HOLD, launcherText, unitText, type StableLaunch } from '../stable-launch.js';
 import { parseJson, UNSAFE_INTEGER } from './yaml.js';
@@ -110,6 +112,8 @@ export interface Context {
   host?: Host;
   /** Test-only prepare transaction boundaries; never set by CLI or environment. */
   stateSeams?: StateSeams;
+  /** In-process tests only: a local fixture repository in place of the Git-form Host's https source. Never set by the CLI. */
+  hostGitSeams?: HostGitSeams;
   retireCheckpoint?: NonNullable<RetireOptions['checkpoint']>;
   /**
    * The engine's `stable_launch` option for this op, once `stableLaunchOf` has resolved the declaration's
@@ -119,7 +123,7 @@ export interface Context {
 }
 
 export type Caller = Omit<Context, 'decl' | 'release' | 'template'> & { layer: ReturnType<typeof readCallerDeclaration> };
-type OpOptions = Pick<Context, 'adapter' | 'host' | 'stateSeams' | 'secretSeams' | 'retireCheckpoint'> & { scrubber?: SecretScrubber };
+type OpOptions = Pick<Context, 'adapter' | 'host' | 'stateSeams' | 'secretSeams' | 'retireCheckpoint' | 'hostGitSeams'> & { scrubber?: SecretScrubber };
 
 export function declarationFailure(error: unknown, utf8: string, extra: Record<string, unknown> = {}): never {
   if (error instanceof DeclError) {
@@ -597,6 +601,11 @@ function canIsolateNetwork(): boolean {
 // The engine request (docs/plans/kitchen-cli.md §3.4; DATA_DIR, the store, is the engine's state_dir)
 
 const cookCheckout = (decl: Declaration): string => path.join(decl.paths.base, '.kitchen', 'cook', decl.pins.cook.commit);
+/** `plan` names the Git-form Host's expected commit and tree, and says it neither fetched nor checked them. */
+const hostGitPlan = (decl: Declaration): { host_git?: Record<string, unknown> } => {
+  const planned = plannedHostGit(decl);
+  return planned ? { host_git: planned } : {};
+};
 
 function externalDataArgs(decl: Declaration, recipe: RecipeFacts) {
   return Object.keys(decl.externals ?? {}).sort().flatMap(server => {
@@ -642,7 +651,8 @@ export function engineRequest(ctx: Context, recipe: RecipeFacts, guardMode: Guar
       ...(data.length ? { external_data_args: data } : {}),
       recipe_file: { path: recipePath(ctx.keep, recipe.sha256), sha256: recipe.sha256 },
       cook: {
-        host_repo: inputPath(decl, decl.pins.host), connector_state: {},
+        // The Git form: the agent's private repository of the pinned commit, never the declared source (host-git.ts).
+        host_repo: isGitHost(decl.pins.host) ? hostRepoPath(decl, decl.pins.host) : inputPath(decl, decl.pins.host), connector_state: {},
         host_dependencies: Object.keys(decl.pins.packages).sort().map(key => decl.pins.packages[key]!).map(entry => ({
           name: entry.name, archive: inputPath(decl, entry), sha256: entry.sha256, version: entry.version,
           ...(entry.commit === undefined ? { kind: 'artifact' } : { kind: 'git_commit', commit: entry.commit }),
@@ -1370,7 +1380,7 @@ export async function plan(ctx: Context, previewStore?: string): Promise<Outcome
     ...(Object.keys(clis).length ? { agent_clis: clis } : {}),
     ...cliSkipReceipt(ctx),
     ...(ctx.stable ? { launch: { stable: true, check: ctx.stable.check } } : {}),
-    engine: { plan: engine }, inputs: inputs.map(inputView), host, state: resources, network: networkOf(ctx, named.request_id),
+    engine: { plan: engine }, inputs: inputs.map(inputView), ...hostGitPlan(decl), host, state: resources, network: networkOf(ctx, named.request_id),
     linger: decl.launch === 'tui' ? { required: false } : lingerPlan(decl),
     cook: { checkout: cookCheckout(decl), commit: decl.pins.cook.commit, reviewed_tree_of: COOK_COMMIT } };
   if (secret && !secret.ok) return { core: { ...core, error_code: 'E_SECRETS', msg: secret.detail }, status: 2 };
@@ -1485,6 +1495,10 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
     throw new KitchenError('E_OFFLINE', 'build.network is none, and this build exists without a record of being made offline: it cannot be called offline now; nothing was written');
   existingRelease(ctx.keep, named.request_id, ctx.release!, named.cook_identity!, bytes, ctx.uid);
   existingRecipe(ctx.keep, recipe.bytes, recipe.sha256, ctx.uid);
+  // The Git-form Host, before anything else is written: fetched only where build.network is public; with none, only
+  // a copy already in the agent's store, else E_OFFLINE. Checked (commit, tree, every object) before it is used.
+  const hostGit = isGitHost(decl.pins.host) ? ensureHostRepository(decl, ctx.uid, { network: decl.build.network === 'public',
+    ...(ctx.hostGitSeams && { seams: ctx.hostGitSeams }), host: ctx.host ?? realHost, note: change => ctx.changes.push(change) }) : null;
   const linger = decl.launch === 'tui' ? { required: false, ran: false } : lingerStep(decl);
   if (linger.ran) ctx.changes.push('user linger enabled');
   ensureKeep(ctx);
@@ -1510,6 +1524,11 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
     publishRelease(ctx.keep, named.request_id!, ctx.release!, named.cook_identity!, bytes, ctx.uid, note);
     publishRecipe(decl.tools.bun, ctx.keep, recipe.bytes, recipe.sha256, ctx.uid, note);
     const cook = layOutCook(ctx, log);
+    if (hostGit) {
+      // Again under the kitchen lock, just before the engine hands it to cook.
+      const again = checkHostRepository(decl, ctx.uid, ctx.host ?? realHost);
+      if (again.state !== 'ok') throw new KitchenError(again.state === 'missing' ? 'E_INPUT_STORE' : again.code, 'pins.host.git: ' + again.detail, { host_git: { ...hostGit, verified: false } });
+    }
     const secrets = ensureSecretsFile(ctx);
     if (secrets === 'created') ctx.changes.push('secrets file ' + decl.paths.secrets_file);
     const secretSource = secretsFile(ctx), secret = secretsCheck(secretSource);
@@ -1540,7 +1559,7 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
       ctx.changes.push('build record ' + requestId);
     }
     const core = { externals: externalsReceipt(ctx, external), changed: ctx.changes.length > 0, changes: ctx.changes,
-      request_id: requestId, build_dir: prepared?.['build_dir'] ?? null, engine, inputs: inputs.map(inputView), host,
+      request_id: requestId, build_dir: prepared?.['build_dir'] ?? null, engine, inputs: inputs.map(inputView), ...(hostGit && { host_git: hostGit }), host,
       ...(Object.keys(clis).length ? { agent_clis: clis } : {}),
       ...cliSkipReceipt(ctx),
       state: staged.resources,
@@ -1730,6 +1749,7 @@ async function verification(ctx: Context, source?: ValidSecretFile, log?: Return
   stableLaunchOf(ctx, plugin?.bytes ?? null);
   const inputs = checkInputs(decl, ctx.uid, plugin?.row);
   for (const row of inputs) checks.push({ name: 'input.' + row.key, ok: row.ok, detail: row.ok ? 'the pinned bytes' : row.why! });
+  if (isGitHost(decl.pins.host)) checks.push(hostRepositoryCheck(decl, ctx.uid, ctx.host ?? realHost));
   let recipe: RecipeFacts | null = null;
   if (inputs.every(row => row.ok || row.key === 'plugin')) {
     try { recipe = checkRecipe(decl); checks.push({ name: 'recipe', ok: true, detail: 'pinned recipe matches the declaration' }); }

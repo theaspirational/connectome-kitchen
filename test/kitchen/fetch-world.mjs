@@ -27,7 +27,7 @@ export function repo(dir, files, objectFormat) {
   return commit(dir);
 }
 export function pins(decl) {
-  return [decl.pins.bun, decl.pins.cook, decl.pins.host, ...Object.values(decl.pins.packages), decl.agent.recipe,
+  return [decl.pins.bun, decl.pins.cook, ...(decl.pins.host.git ? [] : [decl.pins.host]), ...Object.values(decl.pins.packages), decl.agent.recipe,
     ...Object.values(decl.state ?? {}).flatMap(entry => entry.kind === 'git' ? [entry.seed] : []), ...(decl.plugin ? [decl.plugin] : []),
     ...Object.values(decl.agent.model_bindings ?? {}).flatMap(route => [route.recipe, route.plugin].filter(Boolean))];
 }

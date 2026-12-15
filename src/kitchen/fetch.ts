@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { realHost } from '../io/host.js';
-import { readTemplateDeclaration, resolveDeclarations } from './decl.js';
+import { isGitHost, readTemplateDeclaration, resolveDeclarations } from './decl.js';
+import { ensureHostRepository } from './host-git.js';
 import type { Declaration } from './decl.js';
 import { CLI_ARCHIVE_LIMIT } from './cli-pins.js';
 import { download, INPUT_LIMIT, systemTransport } from './download.js';
@@ -489,8 +490,12 @@ export async function fetchInputs(caller: Caller, facts: FetchFacts, reserveRece
         if (!have?.equals(indexBytes)) throw storeError('SHA256SUMS changed before confirmation');
         for (const item of items.values()) if (!lines.has(line(item)) || !checkObject(store, item, uid, false)) throw digestError(item);
         if (!preview) ensureKeep({ ...caller, decl, changes: [] });
+        // The Git-form Host is no object of this store. fetch is the explicit network step: it fetches the pinned
+        // commit into the agent's private repository (whatever build.network says of cook), for prepare to use offline.
+        const hostGit = !preview && isGitHost(decl.pins.host) ? ensureHostRepository(decl, uid, { network: true,
+          ...(caller.hostGitSeams && { seams: caller.hostGitSeams }), note: change => changes.push(change) }) : null;
         return { core: { changed: changes.length > 0, changes: [...changes], ok: true, profile: profileOf(decl),
-          ...sharedReceipt(decl, packages, missingPackages), ...gitUsage(decl) }, status: 0 };
+          ...(hostGit && { host_git: hostGit }), ...sharedReceipt(decl, packages, missingPackages), ...gitUsage(decl) }, status: 0 };
       } finally {
         try {
           if (!own.empty) {

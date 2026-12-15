@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import type { Declaration, InputPin, TemplateReference } from './decl.js';
-import { CLI_NAMES } from './decl.js';
+import { CLI_NAMES, isGitHost } from './decl.js';
 import { CLI_ARCHIVE_LIMIT, cliInput } from './cli-pins.js';
 import { KitchenError } from './errors.js';
 
@@ -18,7 +18,8 @@ export function pinnedInputs(decl: Declaration): Pin[] {
   return [
     { key: 'pins.bun', ...decl.pins.bun, executable: true },
     { key: 'pins.cook', ...decl.pins.cook },
-    { key: 'pins.host', ...decl.pins.host },
+    // The Git form is no object of this store: Kitchen fetches it into a private repository (host-git.ts).
+    ...(isGitHost(decl.pins.host) ? [] : [{ key: 'pins.host', ...decl.pins.host }]),
     ...Object.entries(decl.pins.packages).map(([key, pin]) => ({ key: 'pins.packages.' + key, ...pin })),
     { key: 'agent.recipe', ...decl.agent.recipe },
     ...Object.entries(decl.state ?? {}).flatMap(([key, entry]) => entry.kind === 'git' ? [{ key: 'state.' + key + '.seed', ...entry.seed }] : []),
