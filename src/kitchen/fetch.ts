@@ -36,6 +36,7 @@ export interface FetchSeams extends TemplateGitSeams {
 type Source = { bytes: Buffer } | { blob: Blob } | { url: string } | { staged: true } | { cache: string };
 
 interface FetchOptions {
+  bundle?: string | undefined;
   checkout?: { git: Awaited<ReturnType<typeof openTemplateGit>>; entry: Blob; manifest: Buffer };
   /** Update preflight only. Writes no live store, provenance, or deployment metadata. */
   preview?: { store: string; transitionOnly: boolean };
@@ -279,7 +280,7 @@ function privateMkdir(dir: string, uid: number): Stats {
 }
 
 export async function fetchInputs(caller: Caller, facts: FetchFacts, reserveReceipt: () => string, seams: FetchSeams = {},
-  { checkout, preview }: FetchOptions = {}): Promise<Outcome> {
+  { checkout, preview, bundle }: FetchOptions = {}): Promise<Outcome> {
   const { layer, uid, keep, changes } = caller, store = preview?.store ?? layer.inputs.dir;
   const prefix = '.' + path.basename(store) + '.kitchen-new-', parent = path.dirname(store);
   const leftovers = new Set(facts.scratch_not_owned);
@@ -288,6 +289,7 @@ export async function fetchInputs(caller: Caller, facts: FetchFacts, reserveRece
   };
   const reference = 'extends' in layer ? layer.extends : null;
   facts.template = reference && templateView(reference, false);
+  if (bundle && !reference) throw new KitchenError('E_DECL', '--bundle requires an instance declaration');
   let git: Awaited<ReturnType<typeof openTemplateGit>> | undefined;
   try {
     // F1: only validate and inventory. F2 resolves the remote tree, not the local cache.
@@ -301,7 +303,7 @@ export async function fetchInputs(caller: Caller, facts: FetchFacts, reserveRece
     if ('extends' in layer) {
       if (checkout && (checkout.git.commit !== layer.extends.commit || checkout.entry.path !== 'template.yaml'))
         throw new KitchenError('E_TEMPLATE', 'the private checkout does not match the candidate reference');
-      git = checkout?.git ?? await openTemplateGit(layer.tools.git, layer.extends.source, layer.extends.commit, uid, seams);
+      git = checkout?.git ?? await openTemplateGit(layer.tools.git, layer.extends.source, layer.extends.commit, uid, seams, bundle);
       const entry = checkout?.entry ?? git.entry('template.yaml', TEMPLATE_LIMIT);
       blobs.set(entry.path, entry);
       manifest = checkout?.manifest ?? await git.manifest(entry);
@@ -318,7 +320,7 @@ export async function fetchInputs(caller: Caller, facts: FetchFacts, reserveRece
     const packages = preview ? [] : sharedPackages(decl);
     const missingPackages = packages.filter(pkg => !installed(pkg.tree_sha256));
     // Keep template observations stable across installation, even on a hit that needs no archive bytes.
-    if (git) for (const pkg of packages) if (!pkg.url) blobs.set(pkg.input, git.entry(pkg.input, INPUT_LIMIT));
+    if (git) for (const pkg of packages) if (!pkg.url || reference?.source.startsWith('bundle:')) blobs.set(pkg.input, git.entry(pkg.input, INPUT_LIMIT));
     inputs.push(...missingPackages);
     const pins = [...(reference ? [{ key: 'extends', input: 'template.yaml', sha256: reference.sha256 }] : []), ...inputs] as Pin[];
     for (const pin of pins) {
@@ -326,7 +328,8 @@ export async function fetchInputs(caller: Caller, facts: FetchFacts, reserveRece
       const limit = pin.key === 'extends' ? TEMPLATE_LIMIT : pin.key === 'agent.recipe' ? RECIPE_LIMIT : pin.key.startsWith('agent_clis.') ? CLI_ARCHIVE_LIMIT : INPUT_LIMIT;
       const item: Item = { pin, inputs: new Set([pin.input]), limit, recipe: pin.key === 'agent.recipe', ...(pin.key === 'agent.recipe' && { decl }) };
       if (pin.key === 'extends') source = { bytes: manifest! };
-      else if (pin.url) source = { url: pin.url };
+      // A bundle is self-contained: even a pin with a registry URL must be a blob.
+      else if (pin.url && !reference?.source.startsWith('bundle:')) source = { url: pin.url };
       else if (git) {
         const blob = blobs.get(pin.input) ?? git.entry(pin.input, limit);
         if (blob.size > limit) throw new KitchenError('E_TEMPLATE', pin.input + ': template blob exceeds the size limit for its role');

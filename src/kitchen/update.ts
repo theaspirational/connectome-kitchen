@@ -26,6 +26,7 @@ import { terminalInputUnavailable, type KitchenUI } from './prompt.js';
 
 type Step = 'deployed' | 'fetch' | 'transition' | 'declaration' | 'credentials' | 'login' | 'plan' | 'prepare' | 'verify' | 'start' | 'restore';
 export interface UpdateOptions {
+  bundle?: string;
   to: string | null;
   model?: string;
   binding?: string;
@@ -50,7 +51,7 @@ function pinView(decl: Declaration, template: VerifiedTemplate) {
   const { host, node, bun, cook, packages } = decl.pins;
   const { plugin } = decl;
   return {
-    host, runtime: { node, bun, cook }, host_packages: packages,
+    host, runtime: { node, bun, ...(cook && { cook }) }, host_packages: packages ?? {},
     connectors: Object.fromEntries(Object.entries(decl.externals ?? {}).map(([name, v]) =>
       [name, { source: 'external', command: v.command, ...(v.script === undefined ? {} : { script: v.script }), commit: v.commit, sha256: v.sha256, ...(v.package && { package: v.package }) }])),
     plugin: plugin ? { input: plugin.input, sha256: plugin.sha256, capabilities: plugin.capabilities, readback: plugin.readback ?? [], ...(plugin.url ? { url: plugin.url } : {}) } : null,
@@ -165,7 +166,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
       throw new KitchenError('E_DECL', 'this commit has multiple retained CLI selections; use update --to <build-id>',
         { retained_build_ids: candidates.map(release => release.id) });
     const rollback = exactBuild ?? candidates.find(release => release.id === deployed.id) ?? candidates[0];
-    git = await openTemplateGit(layer.tools.git, layer.extends.source, rollback?.policy.template?.commit ?? options.to, uid, options.fetchSeams);
+    git = await openTemplateGit(layer.tools.git, layer.extends.source, rollback?.policy.template?.commit ?? options.to, uid, options.fetchSeams, options.bundle);
     const entry = git.entry('template.yaml', TEMPLATE_LIMIT), manifest = await git.manifest(entry);
     const checkout = { git, entry, manifest };
     target = { source: layer.extends.source, commit: git.commit, sha256: sha256(manifest) };
@@ -207,6 +208,8 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     const explicit = table !== undefined;
     const wasExplicit = !implicitBinding(previousBinding);
     const oldAgent = deployed.decl.agent;
+    if (options.bundle && (options.model !== undefined || options.binding !== undefined || targetTemplate.pins.cook))
+      throw new KitchenError('E_DECL', 'bundle update requires a prebuilt Host and keeps the deployed model and binding');
     const sameModel = options.model === undefined || options.model === oldAgent.model;
     const reversingAdoption = !explicit && oldAgent.legacy_storage === true && options.to !== null;
     if (!table && !reversingAdoption && (wasExplicit || options.binding !== undefined))
@@ -217,7 +220,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
           !(oldAgent.legacy_storage && implicitBinding(layer.agent.binding))) ||
          (layer.agent?.model && layer.agent.model !== oldAgent.model)))
       throw new KitchenError('E_DECL', 'keep the deployed binding/model or use stopped update --model explicitly');
-    if (options.model !== undefined || explicit) setField(expected, 'agent.model', options.model ?? oldAgent.model);
+    if (options.model !== undefined || explicit || options.bundle) setField(expected, 'agent.model', options.model ?? oldAgent.model);
     if (expected.agent) {
       const { binding: _binding, legacy_storage: _storage, auth, ...editable } = expected.agent;
       expected.agent = { ...editable, ...(!table && auth && { auth }) };
@@ -270,6 +273,8 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
       declarationFailure(error, 'invalid update declaration');
     }
     targetBinding = route.agent.binding;
+    if (options.bundle && (targetBinding !== previousBinding || route.agent.model !== oldAgent.model || trackingNames(route).length))
+      throw new KitchenError('E_DECL', 'bundle update requires the same model and binding and exact CLI pins');
     if (exactBuild && (chosenBinding(exactBuild.decl.agent) !== targetBinding || exactBuild.decl.agent.model !== route.agent.model))
       throw new KitchenError('E_DECL', 'the retained build uses another binding or model; select its exact model and binding with --model and --binding');
     setField(expected, 'agent.binding', targetBinding);
@@ -307,6 +312,12 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     let declaration: Declaration;
     try { declaration = resolveDeclarations(validateInstanceDeclaration(expected), targetTemplate); }
     catch (error) { declarationFailure(error, 'template: template.yaml is not UTF-8'); }
+    if (options.bundle) {
+      // The new seed belongs to future fresh installs. Do not silently drop, add or retype a live resource.
+      const resources = (d: Declaration) => Object.fromEntries(Object.entries(d.state ?? {}).map(([key, r]) => [key, r.kind]));
+      if (!same(resources(deployed.decl), resources(declaration)))
+        throw new KitchenError('E_DECL', 'bundle update requires the same state resources');
+    }
     if (relabeling && (declaration.paths.secrets_file !== deployed.decl.paths.secrets_file ||
         codexHome(declaration) !== codexHome(deployed.decl)))
       throw new KitchenError('E_DECL', 'legacy binding adoption requires unchanged credential and Codex home paths');
@@ -349,7 +360,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     });
     const agentChanged = canonicalJson({ ...deployed.decl.agent, binding: previousBinding }) !==
       canonicalJson({ ...declaration.agent, binding: targetBinding });
-    const selectionChanged = (explicit || reversingAdoption || options.model !== undefined) &&
+    const selectionChanged = (!!options.bundle || explicit || reversingAdoption || options.model !== undefined) &&
       canonicalJson(layer.agent ?? null) !== canonicalJson(expected.agent ?? null);
     const alreadyDeployed = sameTemplate && !agentChanged && !summary['agent_clis'] && sameSystem && (!rollback || rollback.id === deployed.id);
     if (alreadyDeployed) {

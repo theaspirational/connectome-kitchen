@@ -19,9 +19,18 @@ class GitInterrupted extends KitchenError {
   override get status(): number { return this.signal === 'SIGINT' ? 130 : 143; }
 }
 
-export async function openTemplateGit(git: string, source: string, commit: string | null, uid: number, seams: TemplateGitSeams = {}) {
+export async function openTemplateGit(git: string, source: string, commit: string | null, uid: number, seams: TemplateGitSeams = {}, bundle?: string) {
+  const offline = source.startsWith('bundle:');
+  if (offline !== (bundle !== undefined)) throw gitError('bundle:<channel> and --bundle <absolute file> must be used together');
+  if (bundle !== undefined) {
+    if (!commit) throw gitError('a bundle requires an exact template commit (--commit or update --to)');
+    try {
+      const info = fs.lstatSync(bundle);
+      if (!info.isFile() || fs.realpathSync(bundle) !== bundle) throw new Error();
+    } catch { throw gitError('--bundle must be a regular file at a canonical absolute path'); }
+  }
   const local = source.startsWith('/');
-  const protocol = local ? 'file' : 'https';
+  const protocol = local || offline ? 'file' : 'https';
   if (local) {
     try {
       const repo = fs.lstatSync(source);
@@ -152,7 +161,12 @@ export async function openTemplateGit(git: string, source: string, commit: strin
     output(['init', '--bare', '--template=' + empty, '--object-format=' + (pinned.length === 64 ? 'sha256' : 'sha1')],
       'could not initialize the private template repository');
     const detail = 'could not fetch the pinned template commit from extends.source';
-    try {
+    if (bundle !== undefined) {
+      // Unbundle only into the new, empty repository. No origin, URL or fallback.
+      const refs = await collect(['bundle', 'unbundle', bundle], 'cannot import a complete Git bundle', SMALL_OUTPUT);
+      if (!refs.toString('utf8').split('\n').includes(pinned + ' refs/heads/' + source.slice('bundle:'.length)))
+        throw gitError('the bundle does not advertise this channel at the requested commit');
+    } else try {
       await collect(['fetch', '--progress', '--no-tags', '--depth=1', '--', url, pinned], detail, SMALL_OUTPUT);
     } catch (error) {
       if (!(error instanceof KitchenError) || error instanceof GitInterrupted) throw error;

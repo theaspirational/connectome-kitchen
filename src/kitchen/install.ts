@@ -5,7 +5,7 @@ import path from 'node:path';
 import { realHost } from '../io/host.js';
 import { SECRET_LIMIT, type ValueRules } from '../io/secret-environment.js';
 import { chosenBinding, fileSecretNames, implicitBinding, secretValueRules, modelBindings, offersCodexLogin, resolveDeclarations, secretNames, TOOL_DEFAULTS, validateAgentName, validateInstanceDeclaration, validateTemplateReference,
-  type CliPins, type InstallPrompt, type TemplateDeclaration } from './decl.js';
+  type CliPins, type InstallPrompt, type TemplateDeclaration, type TemplateReference } from './decl.js';
 import { resolveLatest, trackingNames } from './cli-pins.js';
 import { authFile, type CliFacts, type CliSystemSkips } from './agent-cli.js';
 import { bindCodex, chooseCodexAuth, type LoginChoice } from './login.js';
@@ -27,6 +27,7 @@ import { activationSecrets, readKitchenSecrets, type SecretScrubber } from './se
 import { occupied, renameNoReplace, requireAncestors } from './state.js';
 
 export interface InstallArgs {
+  bundle?: string;
   source: string | null;
   commit: string | null;
   dir: string | null;
@@ -248,6 +249,13 @@ export function publishNewFile(file: string, content: string, prefix: string, bu
   }
 }
 
+/** A new install never takes over a deployed agent (docs/kitchen-cli.md, "Install and update a friend's template"). */
+function deployedRootRefusal(root: string): KitchenError {
+  return new KitchenError('E_STATE_EXISTS', 'an agent is already deployed at ' + root + ' (its current release is present). ' +
+    'A new install does not take over or start an existing agent, and wrote nothing. Use the declaration that agent was installed with: ' +
+    'kitchen update --decl /absolute/path/to/its/agent.yaml (or start, readback or chat with that --decl). ' +
+    'To install a separate agent, answer with another agent name, or another paths.base where the starter prompts for it; the root is derived from them.');
+}
 const quote = (word: string) => "'" + word.replaceAll("'", "'\\''") + "'";
 const encode = (doc: Document) => JSON.stringify(doc, null, 2) + '\n';
 function starterName(directory: string): string {
@@ -255,14 +263,18 @@ function starterName(directory: string): string {
   catch { return 'my-agent'; }
 }
 function resumeCommand(file: string, args: InstallArgs): string {
-  return 'kitchen install --decl ' + quote(file) + (args.answers === null ? '' : ' --answers ' + quote(path.resolve(args.answers))) +
+  return 'kitchen install --decl ' + quote(file) + (args.bundle ? ' --bundle ' + quote(args.bundle) : '') + (args.answers === null ? '' : ' --answers ' + quote(path.resolve(args.answers))) +
     (args.secretsFd === null ? '' : ' --secrets-fd ' + args.secretsFd) + (args.yes ? ' --yes' : '') + (args.tui ? ' --tui' : '');
 }
 
-function assertBindingForInstall(root: string, agent: Pick<Context['decl']['agent'], 'binding' | 'legacy_storage'>, uid: number): void {
+function assertBindingForInstall(root: string, ref: TemplateReference, agent: Pick<Context['decl']['agent'], 'binding' | 'legacy_storage'>, uid: number): void {
   let deployed;
   try { deployed = readCurrentRelease(locatorPath(path.join(root, 'kitchen')), uid, realHost); }
   catch { throw new KitchenError('E_NOT_PREPARED', 'install cannot confirm the existing release; use update'); }
+  const current = deployed.policy.template;
+  if ((ref.source.startsWith('bundle:') || current?.source.startsWith('bundle:')) &&
+      (current?.source !== ref.source || current.commit !== ref.commit || current.sha256 !== ref.sha256))
+    throw new KitchenError('E_DECL', 'install cannot replace the deployed template with another bundle or source; update requires the same source');
   if (chosenBinding(deployed.decl.agent) !== chosenBinding(agent) || deployed.decl.agent.legacy_storage !== agent.legacy_storage)
     throw new KitchenError('E_DECL', 'install cannot change the deployed route; ' +
       (deployed.decl.agent.legacy_storage && implicitBinding(chosenBinding(agent)) ? REVERSE_ADOPTION_HINT
@@ -275,12 +287,12 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
   const questions = ui.interview;
   let step: Step = 'template', snapshot: DeclarationSnapshot | undefined;
   let template: ReturnType<typeof templateView> | undefined;
-  let warning: string | undefined;
+  let warning: string | undefined, resumable = true;
   let cliPins: CliPins | undefined, bindingId: string | undefined;
   let stopSpinner: ((ok: boolean) => void) | undefined;
   const changes: string[] = [], retained: string[] = [], steps: Partial<Record<Step, Outcome>> = {};
   const report = (failure?: Outcome): Outcome => {
-    const resume = failure && snapshot ? resumeCommand(snapshot.file, args) : undefined;
+    const resume = failure && snapshot && resumable ? resumeCommand(snapshot.file, args) : undefined;
     if (failure) {
       stopSpinner?.(false);
       ui.failure('kitchen install stopped at ' + step + ': see the receipt for the refusal.');
@@ -297,13 +309,15 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     if (uid === 0) throw new KitchenError('E_HOST_PREREQ', "kitchen never runs as root: run it as the agent's own account");
     ui.section('Trust the template');
     let doc: Document, resolved: Awaited<ReturnType<typeof resolveTemplate>>;
+    // The --from form publishes its starter only once the answers name a root it may install (see below).
+    let pending: { directory: string; file: string; bytes: Buffer } | undefined;
     if (args.decl !== null) {
       snapshot = snapshotDeclaration(args.decl);
       doc = readDocument(snapshot.bytes);
       let pin;
       try { pin = validateInstanceDeclaration(doc).extends; }
       catch (error) { declarationFailure(error, 'invalid instance declaration'); }
-      resolved = await resolveTemplate(pin.source, pin.commit, uid, options.fetchSeams);
+      resolved = await resolveTemplate(pin.source, pin.commit, uid, options.fetchSeams, args.bundle);
       if (resolved.ref.sha256 !== pin.sha256 || resolved.ref.commit !== pin.commit)
         throw new KitchenError('E_INPUT_DIGEST', 'the pinned template no longer matches the declaration');
     } else {
@@ -311,16 +325,13 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       const file = path.join(directory, 'agent.yaml');
       requireAncestors(file, uid, realHost);
       if (occupied(file)) throw new KitchenError('E_DECL_EXISTS', 'agent.yaml already exists; resume with --decl instead');
-      resolved = await resolveTemplate(args.source!, args.commit, uid, options.fetchSeams);
+      // An existing directory must already be usable; a missing one is created only at publication.
+      if (occupied(directory)) safeDirectory(directory, uid, false);
+      resolved = await resolveTemplate(args.source!, args.commit, uid, options.fetchSeams, args.bundle);
       doc = starterInstance(resolved.ref, starterName(directory), username, homedir);
       try { validateInstanceDeclaration(doc); }
       catch (error) { declarationFailure(error, 'cannot create a starter instance'); }
-      safeDirectory(directory, uid, false);
-      if (!publishNewFile(file, encode(doc), '.kitchen-install-'))
-        throw new KitchenError('E_DECL_EXISTS', 'agent.yaml already exists; resume with --decl instead');
-      changes.push('declaration ' + file);
-      snapshot = snapshotDeclaration(file);
-      syncDeclarationDirectory(file);
+      pending = { directory, file, bytes: Buffer.from(encode(doc)) };
     }
     template = templateView(resolved.ref);
     step = 'confirm';
@@ -339,13 +350,16 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
 
     step = 'answers';
     ui.section('Configure the instance');
-    // A byte-identical starter left by a cancelled interview still needs the
+    // A byte-identical starter left by an interrupted install still needs the
     // author's defaults. An edited declaration offers its accepted values first.
-    const starter = snapshot.bytes.equals(Buffer.from(encode(starterInstance(resolved.ref,
-      starterName(path.dirname(snapshot.file)), username, homedir))));
+    const starter = (snapshot?.bytes ?? pending!.bytes).equals(Buffer.from(encode(starterInstance(resolved.ref,
+      starterName(path.dirname(snapshot?.file ?? pending!.file)), username, homedir))));
     const candidate = await interview(doc, resolved.template, starter, args, options, retained);
     if (args.tui && candidate.launch === 'stable') throw new KitchenError('E_DECL', '--tui cannot replace a stable service');
     if ((args.tui || resolved.template.install?.launch === 'tui') && candidate.launch === undefined) candidate.launch = 'tui';
+    // A release's stable default (prebuilt Host only; docs/prebuilt-host.md) fills only the starter of a --from install,
+    // or its untouched copy: a declaration the operator wrote or edited keeps its own launch (absent: build-bound).
+    if (resolved.template.install?.launch === 'stable' && candidate.launch === undefined && starter) candidate.launch = 'stable';
     const candidateInstance = () => {
       try { return validateInstanceDeclaration(candidate); }
       catch (error) { declarationFailure(error, 'invalid install answers'); }
@@ -355,12 +369,28 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       catch (error) { declarationFailure(error, 'invalid install answers'); }
     };
     const instance = candidateInstance();
+    // A starter (this install's own, or the untouched copy an interrupted one left) declares a new agent. If its
+    // answers name a root that is already deployed, install refuses before it writes anything or runs any step
+    // against that agent; only an established declaration (answered or edited) resumes onto a deployed root.
+    if (starter && occupied(path.join(instance.paths.root, 'current'))) {
+      resumable = false;
+      throw deployedRootRefusal(instance.paths.root);
+    }
     let route = await resolveCandidateAgent(instance);
     if (occupied(path.join(instance.paths.root, 'current')))
-      assertBindingForInstall(instance.paths.root, route.agent, uid);
+      assertBindingForInstall(instance.paths.root, resolved.ref, route.agent, uid);
     if (typeof field(doc, 'agent.binding') === 'string' && field(doc, 'agent.binding') !== route.agent.binding) delete candidate.cli_pins;
     for (const dir of [instance.paths.base, instance.paths.unit_dir, instance.paths.data_dir, instance.paths.state, instance.inputs.dir])
       requireAncestors(path.join(dir, '.install-check'), uid, realHost);
+    if (!snapshot) {
+      const { directory, file, bytes } = pending!;
+      safeDirectory(directory, uid, false);
+      if (!publishNewFile(file, bytes.toString('utf8'), '.kitchen-install-'))
+        throw new KitchenError('E_DECL_EXISTS', 'agent.yaml already exists; resume with --decl instead');
+      changes.push('declaration ' + file);
+      snapshot = snapshotDeclaration(file);
+      syncDeclarationDirectory(file);
+    }
     ui.success('Answers accepted');
 
     step = 'secrets';
@@ -370,11 +400,13 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     // contact the CLI registry just to opt out of Codex.
     if (offersCodexLogin(route) && questions && !occupied(authFile({ ...instance, agent: route.agent }))) {
       const login = await chooseCodexAuth(ui, !modelBindings(resolved.template));
+      if (args.bundle && login.method === 'device-code')
+        throw new KitchenError('E_OFFLINE', 'device login requires a network; use existing local credentials');
       if (login.method === 'api-key') {
         setField(candidate, 'agent.auth', 'api-key');
         delete (candidate.agent as Document).binding;
         route = await resolveCandidateAgent(candidateInstance());
-        if (occupied(path.join(instance.paths.root, 'current'))) assertBindingForInstall(instance.paths.root, route.agent, uid);
+        if (occupied(path.join(instance.paths.root, 'current'))) assertBindingForInstall(instance.paths.root, resolved.ref, route.agent, uid);
       } else choice = login;
     }
 
@@ -384,6 +416,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       setField(candidate, 'agent.binding', bindingId);
       if (modelBindings(resolved.template)) setField(candidate, 'agent.model', route.agent.model);
       if (offersCodexLogin(route) && candidate.cli_pins === undefined && trackingNames(route).length) {
+        if (args.bundle) throw new KitchenError('E_OFFLINE', 'bundle installs require exact CLI pins');
         const pins = await resolveLatest(route, options.fetchSeams?.transport);
         candidate.cli_pins = pins;
         ui.note('CLI registry pins (trust on first use): ' + JSON.stringify(pins));
@@ -402,7 +435,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     requireAncestors(secretPath, uid, realHost);
     if (secretPath === snapshot.file) throw new KitchenError('E_DECL', 'the secrets file cannot name the declaration');
     const secrets = await collectSecrets(secretPath, uid, secretNames(declaration), { ...options, multiline: fileSecretNames(declaration), rules: secretValueRules(declaration) });
-    const interactive = questions && !args.yes && args.answers === null;
+    const interactive = questions && !args.bundle && !args.yes && args.answers === null;
     if (!interactive || (!resolved.template.install?.remote && declaration.launch !== 'tui' && !resolved.template.install?.chat)) questions?.close();
     if (scrubber.unsafe(bytes.toString('utf8'))) throw new KitchenError('E_DECL', 'the candidate declaration cannot be written safely');
 
@@ -448,7 +481,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       let result: Outcome;
       let context: Context | undefined;
       try {
-        result = name === 'fetch' ? await fetchInputs(caller, facts, () => fetchCheckpoint(caller, facts), options.fetchSeams)
+        result = name === 'fetch' ? await fetchInputs(caller, facts, () => fetchCheckpoint(caller, facts), options.fetchSeams, { bundle: args.bundle })
           : await runOp(name, context = resolveCaller(caller), descriptor && name === 'start' ? { descriptor } : {});
       } catch (error) { result = operationFailure(error, name, context); }
       if (context) {

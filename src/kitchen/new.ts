@@ -42,14 +42,14 @@ function writeDeclaration(out: string, text: string): void {
   }
 }
 
-export async function resolveTemplate(sourceArg: string, commitArg: string | null, uid: number, seams?: TemplateGitSeams):
+export async function resolveTemplate(sourceArg: string, commitArg: string | null, uid: number, seams?: TemplateGitSeams, bundle?: string):
 Promise<{ ref: TemplateReference; template: TemplateDeclaration }> {
   let source: string, commit: string | null;
   try {
     source = validateTemplateSource(sourceArg);
     commit = commitArg === null ? null : validateTemplateCommit(commitArg);
   } catch (error) { declarationFailure(error, 'template arguments must be valid strings'); }
-  const git = await openTemplateGit(TOOL_DEFAULTS.git, source, commit, uid, seams);
+  const git = await openTemplateGit(TOOL_DEFAULTS.git, source, commit, uid, seams, bundle);
   let bytes: Buffer;
   try { bytes = await git.manifest(git.entry('template.yaml', TEMPLATE_LIMIT)); }
   finally { git.close(); }

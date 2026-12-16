@@ -44,7 +44,8 @@ class Manifest {
     const info = fs.lstatSync(file), directory = info.isDirectory();
     requirePackage(directory || (name && info.isFile()), 'expected directory or plain file');
     const mode = directory || (info.mode & 0o111) ? 0o755 : 0o644;
-    if (!packing) requirePackage(info.uid === process.geteuid!() && (info.mode & 0o7777) === mode, 'unexpected ownership or permissions');
+    if (!packing) requirePackage(info.uid === process.geteuid!() && (info.mode & 0o7777) === mode &&
+      (directory || info.nlink === 1), 'unexpected ownership, link or permissions');
     if (name) {
       this.limits.add(name, directory ? -1 : info.size);
       if (packing) yield line([name, mode, directory ? -1 : info.size]);
@@ -80,7 +81,7 @@ class Manifest {
   }
 }
 
-function treeDigest(root: string) {
+export function treeDigest(root: string) {
   const tree = new Manifest();
   for (const _chunk of tree.walk(root, false)) throw new Error('unexpected archive output');
   return tree.digest();

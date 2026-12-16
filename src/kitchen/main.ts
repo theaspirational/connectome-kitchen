@@ -31,7 +31,7 @@ import { launchCheck, launcherEnvironment } from './launch-check.js';
 
 export { CLI_CONTRACT };
 
-interface Args { op: Op | 'new' | 'install' | 'login' | 'remote' | 'chat' | 'version' | 'launch-check'; build?: string; decl: string | null; locator: string | null; receipt: string | null; human: boolean; secretsFd: number | null; localOnly: boolean; newArgs?: NewArgs; installArgs?: InstallArgs; to?: string; model?: string; binding?: string; planOnly?: boolean; interactive?: boolean; }
+interface Args { bundle?: string; op: Op | 'new' | 'install' | 'login' | 'remote' | 'chat' | 'version' | 'launch-check'; build?: string; decl: string | null; locator: string | null; receipt: string | null; human: boolean; secretsFd: number | null; localOnly: boolean; newArgs?: NewArgs; installArgs?: InstallArgs; to?: string; model?: string; binding?: string; planOnly?: boolean; interactive?: boolean; }
 
 function parseSecretFd(word: string | undefined): number {
   if (word === undefined || !/^\d+$/u.test(word)) throw new KitchenError('E_SECRETS', 'descriptor');
@@ -60,6 +60,7 @@ function parse(argv: readonly string[]): Args {
       if (!value || value.startsWith('--') || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value))
         throw new KitchenError('E_CONTRACT', 'install option requires one usable value');
       if (flag === '--secrets-fd' && settings.secretsFd === null) settings.secretsFd = parseSecretFd(value);
+      else if (flag === '--bundle' && settings.bundle === undefined && path.isAbsolute(value)) settings.bundle = value;
       else if (flag === '--from' && settings.source === null) settings.source = value;
       else if (flag === '--commit' && settings.commit === null) settings.commit = value;
       else if (flag === '--dir' && settings.dir === null) settings.dir = value;
@@ -98,6 +99,10 @@ function parse(argv: readonly string[]): Args {
       const key = word === '--decl' ? 'decl' : word === '--locator' ? 'locator' : 'receipt';
       if (value === undefined || !path.isAbsolute(value) || args[key] !== null) throw new KitchenError('E_CONTRACT', word + ' takes one absolute path, once');
       args[key] = value;
+    } else if (word === '--bundle' && (op === 'update' || op === 'fetch') && args.bundle === undefined) {
+      const file = rest[++index];
+      if (!file || !path.isAbsolute(file)) throw new KitchenError('E_CONTRACT', '--bundle requires an absolute Git bundle path');
+      args.bundle = file;
     } else if (word === '--human' && !args.human) args.human = true;
     else if (word === '--secrets-fd') {
       if ((op !== 'start' && op !== 'update' && op !== 'chat') || args.secretsFd !== null) throw new KitchenError('E_CONTRACT', '--secrets-fd belongs to start, chat or update and is accepted once');
@@ -205,7 +210,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
     else if (args.op === 'update') {
       const original = snapshotDeclaration(args.decl!);
       caller = callerFromBytes(original.bytes, withScrubber);
-      outcome = await update(caller, original, { to: args.to ?? null, planOnly: args.planOnly === true, ...(args.model !== undefined && { model: args.model }), ...(args.binding !== undefined && { binding: args.binding }),
+      outcome = await update(caller, original, { to: args.to ?? null, ...(args.bundle && { bundle: args.bundle }), planOnly: args.planOnly === true, ...(args.model !== undefined && { model: args.model }), ...(args.binding !== undefined && { binding: args.binding }),
         ...(ui && { ui }),
         ...(descriptor === undefined ? {} : { descriptor }),
         ...(options.fetchSeams ? { fetchSeams: options.fetchSeams } : {}),
@@ -223,7 +228,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
       else if (args.op === 'remove') outcome = remove(caller);
       else if (args.op === 'fetch') {
         const current = caller;
-        outcome = await fetchInputs(current, fetchFacts, () => fetchCheckpoint(current, fetchFacts), options.fetchSeams);
+        outcome = await fetchInputs(current, fetchFacts, () => fetchCheckpoint(current, fetchFacts), options.fetchSeams, { bundle: args.bundle });
       } else {
         ctx = resolveCaller(caller);
         outcome = await runOp(args.op, ctx, descriptor === undefined ? {} : { descriptor });

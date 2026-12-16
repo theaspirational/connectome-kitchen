@@ -80,15 +80,16 @@ the empty lock directory with `rmdir`. Keep the digest-named installations.
 kitchen new <name> --from <source> [--commit <commit>] [--out <absolute path>] [--model <id>] [--human]
 kitchen chat [--decl <absolute agent.yaml>] [--secrets-fd <n>]
 kitchen remote [--decl <absolute agent.yaml>]
-kitchen install --from <source> [--commit <commit>] [--dir <directory>] [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
-kitchen install --decl <absolute agent.yaml> [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
-kitchen fetch|plan|prepare|verify|readback|remove --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
+kitchen install --from <source> [--commit <commit>] [--bundle <absolute file>] [--dir <directory>] [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
+kitchen install --decl <absolute agent.yaml> [--bundle <absolute file>] [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
+kitchen fetch --decl <absolute agent.yaml> [--bundle <absolute file>] [--receipt <absolute path>] [--human]
+kitchen plan|prepare|verify|readback|remove --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
 kitchen verify --local --locator <absolute unit-locator> [--receipt <absolute path>] [--human]
 kitchen verify --local --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
 kitchen launch-check --locator <absolute unit-locator> <absolute build directory>
 kitchen start --decl <absolute agent.yaml> [--secrets-fd <n>] [--receipt <absolute path>] [--human]
 kitchen login --decl <absolute agent.yaml> [--human]
-kitchen update --decl <absolute agent.yaml> [--to <commit-or-build-id>] [--model <id>] [--binding <id>] [--plan-only] [--interactive] [--secrets-fd <n>] [--receipt <absolute path>] [--human]
+kitchen update --decl <absolute agent.yaml> [--to <commit-or-build-id>] [--bundle <absolute file>] [--model <id>] [--binding <id>] [--plan-only] [--interactive] [--secrets-fd <n>] [--receipt <absolute path>] [--human]
 kitchen version
 ```
 
@@ -193,12 +194,32 @@ kitchen update --decl "$HOME/my-agent/agent.yaml" --human
 Install resolves the source like [new](#starting-from-a-template). Compare the
 displayed commit and SHA-256 of `template.yaml` with the author's published
 values before answering `y`. Even with an explicit commit, use only a source
-you trust: `plan` can run its pinned plugin. The installer writes a pinned
-starter `agent.yaml` before asking, but does not fetch pinned inputs, run
-template code or write a secrets file if you decline. `--dir` places this
+you trust: `plan` can run its pinned plugin. The installer writes nothing
+before your answers are accepted: if you decline or cancel, it has not
+written `agent.yaml` (or created `--dir`), fetched pinned inputs, run
+template code or written a secrets file. `--dir` places this
 declaration (default: the working directory); it does not relocate the
 deployment home or root. Kitchen will not replace an existing `agent.yaml`
 on the `--from` form.
+
+**A new install never takes over a deployed agent.** The `--from` form (and
+a resumed starter that is still byte-for-byte what an interrupted install
+wrote) declares a new agent. If its answers resolve to an agent root whose
+`current` is present, the agent is already deployed, whether it is running
+or stopped. Install then stops at `answers` with `E_STATE_EXISTS`. The
+message names that root. Install has published no declaration or secrets
+file, created no `--dir` and run no step: it does not fetch, prepare or
+start, so it does not restart a running agent or start a stopped one. The
+receipt has no resume hint. Kitchen does not record where that agent's
+declaration lives. Use the `agent.yaml` it was installed with for its
+supported lifecycle: `kitchen update --decl …` (or `start`, `readback` or
+`chat` with that `--decl`). To install a separate agent, answer with
+another agent name, or another `paths.base` where the starter prompts for
+it; the root is derived from them. A root that was only prepared and never
+started has no `current` and is installed as new. A declaration you answered
+or edited (including one that `install` itself completed) is not a starter.
+`install --decl` resumes it onto its deployed root as before, within the
+usual checks of that root's template and route.
 
 Answer the ordinary questions in the terminal. For choices, use the up/down
 arrows and Return, or enter the option number; Return alone accepts a
@@ -214,9 +235,12 @@ It publishes the answers and the private secrets file, then runs
 the receipt names `failed_step` and includes completed operation results
 under `steps`.
 
-**Resume.** Ctrl+C, EOF at a question or declining trust leaves the pinned
-starter and no partially entered secrets file. Answers still in the
-interview have not been committed. A later refusal normally leaves the
+**Resume.** Ctrl+C, EOF at a question or declining trust leaves no
+starter and no partially entered secrets file: run the same `--from`
+command again. Answers still in the interview have not been committed.
+Once the answers are accepted, install writes the pinned starter;
+if it stops before publishing the answers (for example, while it asks for
+secrets), the starter remains and the receipt's resume hint uses it. A later refusal normally leaves the
 completed declaration and private file. Fix the reason in the receipt
 and run its `kitchen install --decl /absolute/path/to/agent.yaml` hint.
 Resume uses the same commit and checks its digest again, not the source's
@@ -312,6 +336,12 @@ install:
   name or home recomputes unchanged generated starter paths; explicitly
   chosen paths are not automatically moved. For portable templates, prefer
   Kitchen's layout defaults unless the operator needs to choose a path.
+- `launch` (optional) is a default for the instance `install` creates. `tui`:
+  see [Standalone terminal](#standalone-terminal). `stable`: only for a
+  [prebuilt Host release](prebuilt-host.md). Install writes `launch: stable`
+  into the starter it creates. Every route's plugin must have the
+  `host_admission` capability. A template with a Cook (Git) Host refuses this
+  value.
 - Declare credential **names** in the existing `agent.secrets` list.
   Never include credential values in the template, prompt metadata or
   answers file. There is no install-specific secret schema. The prompt
@@ -341,7 +371,10 @@ Use `schema: connectome.kitchen-agent/v1` in UTF-8 JSON or the strict YAML subse
 A leading byte order mark (BOM) is refused in both the caller declaration and the template. No anchors,
 aliases, tags, block scalars, duplicate keys, ambiguous scalars or credential-shaped strings.
 The standalone form combines the instance and template fields below, without `extends`.
-An instance has `extends: {source, commit, sha256}`: a host/path (no scheme) or canonical absolute local path,
+An instance has `extends: {source, commit, sha256}`: a host/path (no scheme), canonical absolute local path or
+`bundle:<channel>` (only for [prebuilt Host releases](prebuilt-host.md); moving an agent from a Git source
+to a `bundle:` source is not supported, including through low-level `fetch`/`prepare`/`start` on a hand-edited
+`extends`, which do not guard it: see [No Git rc.1 migration](prebuilt-host.md#install-a-then-update-to-b)),
 an exact Git object ID (40 or 64 lowercase hex digits), and the lowercase SHA-256 of the **bytes** of `template.yaml`.
 
 - Run `fetch` to populate the store. You can also stage verified objects manually for offline use: the manifest
@@ -446,15 +479,15 @@ keys are accepted. The resolved form after merging an instance and template must
 | `inputs` | `{dir}`: absolute store directory |
 | `git?` | `{name, email}`: plain Git identity, required if any resource is `git`. Otherwise it is unused |
 | `settings?`, `agreed?` | Map from declared parameter to value, and from declared state key to a SHA-256 digest, respectively |
-| `launch?` | Instance only: `stable` opts this agent in to [the stable launcher](#the-stable-launcher-launch-stable). Absent (the default): the build-bound unit and its local check, unchanged (its rollback stop is proven first: [A first start that failed](#operations)) |
-| `build?` | `{network?}`: `public` (default) or `none` (isolation policy, not a guarantee of an offline install) |
+| `launch?` | Instance only: `stable` opts this agent in to [the stable launcher](#the-stable-launcher-launch-stable). Absent (the default): the build-bound unit and its local check, unchanged (its rollback stop is proven first: [A first start that failed](#operations)). `install` writes `stable` into its own starter for a prebuilt release whose template sets `install.launch: stable` ([prebuilt-host.md](prebuilt-host.md)) |
+| `build?` | `{network?}`: for prebuilt Host only `none` (default); for Cook, `public` (default) or `none` (isolation policy, not a guarantee of an offline install) |
 | `profile?` | `{id, version}`: one profile, ID is a word and version a positive safe integer |
 | `parameters?` | `{<name>: {kind, default?}}`; name matches `^[a-z][a-z0-9_]{0,31}$`, kind is `word`, `text`, or `sha256`; default, when supplied, follows that kind |
 | `pins.node` | `{version, sha256}`: `24.14.0` and digest of the Node **executable** |
 | `pins.bun` | `{version, input, sha256, url?}` |
-| `pins.cook` | `{commit, input, sha256, url?}` |
-| `pins.host` | Either the bundle form `{commit, input, sha256, url?}`, or the Git form `{git, commit, tree}` (never both; see [Host from Git](#host-from-git-pinshostgit)) |
-| `pins.packages` | `{<key>: {name, version, input, sha256, commit?, url?}}`; distinct npm package names; required entry `agent-framework` names @animalabs/agent-framework; omitting `commit` pins the archive as an artifact, not as verified source provenance |
+| `pins.cook` | Cook only: `{commit, input, sha256, url?}` |
+| `pins.host` | [Prebuilt](prebuilt-host.md) `{commit, input, sha256, tree_sha256}`; otherwise Cook takes either the source bundle form `{commit, input, sha256, url?}`, or the Git form `{git, commit, tree}` (never both; see [Host from Git](#host-from-git-pinshostgit)) |
+| `pins.packages` | Cook only: `{<key>: {name, version, input, sha256, commit?, url?}}`; distinct npm package names; required entry `agent-framework` names @animalabs/agent-framework; omitting `commit` pins the archive as an artifact, not as verified source provenance |
 | `agent_clis?` | An optional `codex` policy for a local Codex subscription; see [Agent CLIs](#agent-clis-and-codex-login). A standalone declaration uses exact pins. |
 | `agent` | `{provider, model, recipe, secrets?, bindings?, params?, binding?, auth?, legacy_storage?}`; resolved `auth: api-key` records the explicit Codex-template alternative; provider/model are words, recipe is `{input, sha256, url?}`, secrets is a list of distinct logical names, bindings is a list of `{at, value}` |
 | `state?` | `{<key>: {kind: git, seed, frozen?}}` or `{<key>: {kind: empty, frozen?}}`, mixed kinds allowed. Seed is `{input, sha256, commit, url?}`. A resource lives at `<paths.state>/<key>` |
@@ -867,6 +900,18 @@ deployed-release updates, service readback and service removal are not a
 lifecycle for terminal profiles. Preparation still needs the pinned tools,
 external packages and normal input and state checks.
 
+`--tui` is therefore a separate foreground lifecycle, not a terminal on a
+service. `kitchen update` does not cover it: with no deployed release it stops
+at `deployed` with `E_NOT_PREPARED`, changing nothing. Kitchen offers no
+locator or service for a terminal profile to make it updateable. For an agent
+you want both to update and to chat with at a terminal, install the service
+(without `--tui`; for a [prebuilt release](prebuilt-host.md), one whose
+template sets `install.launch: stable`) and attach to it with `kitchen chat
+--decl /absolute/path/to/agent.yaml` ([Terminal chat](#terminal-chat)). A
+template with `install.chat: true` offers that attachment at the end of an
+interactive install. `kitchen update` then moves the service, and the next
+`kitchen chat` attaches to the updated Host.
+
 ### Optional private Git backup
 
 A template can set `install.remote` to a Git state key to offer setup at
@@ -1216,6 +1261,10 @@ outside the schema is refused too. A state or milestone
 hook needs a nonempty list of declared resource keys or `data_dir` in `readback`. A milestone hook also
 needs a name. Optional `config` is a data mapping, not a place for credentials or live state paths.
 
+The dependency paragraph below describes Cook builds. For [prebuilt releases](prebuilt-host.md),
+the release tree supplies these dependencies and Kitchen re-hashes the tree before readback.
+The same plugin trust and no-write requirements apply.
+
 - **A plugin is trusted code.** It runs as the agent's account, with that account's rights to read and write files,
   open sockets and start processes. Pinning makes sure kitchen runs the bytes the template's author published. It
   says nothing about what those bytes do.
@@ -1256,7 +1305,7 @@ affirmative `compatibility` result naming both requested digests and a basis, wi
 
 ## The stable launcher (`launch: stable`)
 
-Opt-in per agent: the instance declaration says `launch: stable`. Absent, nothing changes (the build-bound unit, its drop-in and `50-kitchen-local-check.conf`); its stops are proven as the stable unit's are (*A first start that failed*, below).
+Opt-in per agent: the instance declaration says `launch: stable` (written by `install` for a [prebuilt release](prebuilt-host.md) whose template sets `install.launch: stable`). Absent, nothing changes (the build-bound unit, its drop-in and `50-kitchen-local-check.conf`); its stops are proven as the stable unit's are (*A first start that failed*, below).
 
 - **Opt-in.** Refused (`E_DECL`, `launch: stable is refused: ...`, before anything is written, by `plan`, `prepare`,
   `verify` and `start` alike) unless the agent's plugin has the `host_admission` capability and declares a check
@@ -1707,6 +1756,8 @@ kitchen update --decl /path/to/agent.yaml --to <previous-commit>
 ```
 
 Use the same instance declaration and template source as the deployed release.
+For a `bundle:` source, rollback offline needs `--bundle` media carrying the target release at
+`refs/heads/<channel>` and a current state compatible with it ([Rollback](prebuilt-host.md#install-a-then-update-to-b)).
 By default, `update` follows the source's current `HEAD` like `new`.
 `--to` takes a full lowercase Git commit ID (40 digits for SHA-1 or 64 for
 SHA-256), or a retained 64-hex build ID, not a branch, tag or abbreviation. Kitchen fetches the exact commit
@@ -2333,6 +2384,12 @@ provider; for other names Kitchen declares them to Cook in the effective recipe 
 
 ## Network
 
+[Prebuilt releases](prebuilt-host.md) use `--bundle` with an exact commit instead of network
+fetches. Their v2 build record and `network.provenance` identify a verified release import
+and local materialization, not an isolated build (`isolated: null`). No Cook or unshare runs.
+
+### Cook builds
+
 `build.network: public` (the default) means that cook's install may fetch public dependencies from their registries
 (backlog B26). Every receipt then says `"offline": false`, and such a build is never called offline. `build.network` is
 in the release policy, not the profile. The policy requests isolation; kitchen records how each build was actually made:
@@ -2560,7 +2617,7 @@ that resets the blocking local check still prevents activation.
   `NODE_OPTIONS` and Node's command line, and unset `NODE_USE_SYSTEM_CA`. The startup loader can
   race the replacement of fd 0 with `/dev/null`; scrubbing the environment after Node starts is
   not enough.
-- **Offline `prepare` is not supported in 0.1.0** (owner decision O6). `build.network: public`
+- **Offline Cook builds are not guaranteed.** Use a [prebuilt release](prebuilt-host.md) instead. `build.network: public`
   can reach package registries. Pinning and fetching Kitchen's inputs do not provide Cook's whole
   package closure, and `build.network: none` only enforces isolation. Offline CLI installation
   and store-only checks are separate from building the Host.

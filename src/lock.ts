@@ -251,6 +251,8 @@ const TWO = new Int(2n);
 const REQUIRED = new Set(['version', 'backend', 'cook', 'recipe', 'recipePath', 'createdAt', 'connectomeHost', 'components', 'localExtensions', 'requirements', 'build', 'credentials', 'outputs', 'launch']);
 const OPTIONAL = new Set(['state', 'layout', 'engines', 'hostDependencies', 'incomplete', 'units', 'health', 'external', 'agent_clis', 'agent_binding']);
 const SUPPORTED = new Set([...REQUIRED, ...OPTIONAL]);
+const IMPORT_REQUIRED = new Set([...REQUIRED].filter(key => key !== 'cook').concat('prebuiltHost'));
+const IMPORT_SUPPORTED = new Set([...IMPORT_REQUIRED, ...OPTIONAL]);
 const ID_DIR = new Set(['id', 'dir']);
 const COOK_FIELDS = new Set(['version', 'commit']);
 const PATH_SHA256 = new Set(['path', 'sha256']);
@@ -311,9 +313,10 @@ function mapLock(data: PyValue, build: string, options: LockOptions, frame: numb
   // row 4 lock.schema.top: exact backend. lock.py:124
   require(eq(get(lock, 'backend'), 'host'), 'host lock v2 required');
   // row 4 lock.schema.top: every required key. lock.py:129
-  require(keysInclude(lock, REQUIRED), 'lock missing required v2 fields');
+  const imported = isDict(config) && config.has('prebuilt_host');
+  require(keysInclude(lock, imported ? IMPORT_REQUIRED : REQUIRED), 'lock missing required v2 fields');
   // row 4 lock.schema.top: no key outside the required and optional sets. lock.py:130
-  require(keysWithin(lock, SUPPORTED), 'lock contains unsupported fields');
+  require(keysWithin(lock, imported ? IMPORT_SUPPORTED : SUPPORTED), 'lock contains unsupported fields');
   // row 2 lock.names-only: the whole document, keys included. lock.py:131
   namesOnly(lock, frame + 1);
   // row 5 lock.incomplete: an incomplete install is refused. lock.py:132
@@ -323,13 +326,20 @@ function mapLock(data: PyValue, build: string, options: LockOptions, frame: numb
   require(isDict(identity) && keysEqual(identity, ID_DIR)
     && digest(item(identity, 'id')) && text(item(identity, 'dir')) && pathlib.isAbsolute(item(identity, 'dir') as string)
     && pathlib.resolve(item(identity, 'dir') as string) === pathlib.resolve(root), 'lock build identity/directory mismatch');
-  const cook = item(lock, 'cook');
-  // row 59 lock.schema.cook: closed cook record with a concrete version. lock.py:137-138
-  require(isDict(cook) && keysWithin(cook, COOK_FIELDS)
-    && version(get(cook, 'version')), 'lock cook provenance required');
-  if ((cook as PyDict).has('commit')) {
-    // row 59 lock.schema.cook: a recorded commit is a full id. lock.py:140
-    require(digest(item(cook as PyDict, 'commit'), 40), 'invalid cook commit');
+  if (imported) {
+    const pin = item(lock, 'prebuiltHost');
+    require(isDict(pin) && keysEqual(pin, new Set(['commit', 'sha256', 'tree_sha256'])) &&
+      digest(item(pin, 'sha256')) && digest(item(pin, 'tree_sha256')) && eq(pin, item(config, 'prebuilt_host')),
+    'prebuilt Host differs from request');
+  } else {
+    const cook = item(lock, 'cook');
+    // row 59 lock.schema.cook: closed cook record with a concrete version. lock.py:137-138
+    require(isDict(cook) && keysWithin(cook, COOK_FIELDS)
+      && version(get(cook, 'version')), 'lock cook provenance required');
+    if ((cook as PyDict).has('commit')) {
+      // row 59 lock.schema.cook: a recorded commit is a full id. lock.py:140
+      require(digest(item(cook as PyDict, 'commit'), 40), 'invalid cook commit');
+    }
   }
   const recipe = item(lock, 'recipe');
   // row 59 lock.schema.recipe: closed recipe provenance, equal to recipePath. lock.py:142-145
@@ -374,8 +384,11 @@ function mapLock(data: PyValue, build: string, options: LockOptions, frame: numb
   }
   const host = item(lock, 'connectomeHost');
   // row 8 lock.pin-names-external: closed host record whose commit is the requested pin. lock.py:165-168
-  require(isDict(host) && keysWithin(host, HOST_FIELDS)
-    && repository(get(host, 'url')) && text(get(host, 'ref')) && digest(get(host, 'commit'), 40)
+  require(isDict(host) && (imported
+    ? keysEqual(host, new Set(['commit', 'path'])) && eq(item(host, 'commit'), subscript(item(lock, 'prebuiltHost'), 'commit'))
+      && item(host, 'path') === pathlib.joinPath(root, 'app')
+    : keysWithin(host, HOST_FIELDS) && repository(get(host, 'url')) && text(get(host, 'ref')))
+    && digest(get(host, 'commit'), 40)
     && (!host.has('path') || text(item(host, 'path')))
     && (host_pin === null || eq(item(host, 'commit'), host_pin)), 'lock host pin differs from request');
   const requirements = item(lock, 'requirements');

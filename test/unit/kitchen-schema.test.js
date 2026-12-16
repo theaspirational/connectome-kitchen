@@ -438,3 +438,51 @@ test('both README YAML examples parse, validate in their own layer, and merge wi
   assert.equal(resolved.git.name, 'My Agent');
   assert.deepEqual(resolved, validateResolvedDeclaration(resolved));
 });
+
+test('prebuilt Host is a separate, closed pin and cannot silently replace a Git template', () => {
+  const agent = instance(), t = template();
+  const { cook, packages, host } = t.pins;
+  delete t.pins.cook;
+  delete t.pins.packages;
+  t.pins.host = { ...host, tree_sha256: digest };
+  assert.throws(() => mergeDeclarations(agent, t), /bundle source/u);
+  agent.extends.source = 'bundle:demo';
+  const d = mergeDeclarations(agent, t);
+  assert.equal(d.pins.cook, undefined);
+  assert.equal(d.build.network, 'none');
+  assert.throws(() => mergeDeclarations(agent, template()), /prebuilt Host/u);
+  for (const extra of [{ cook }, { packages }, { host }, { host: { ...t.pins.host, tree_sha256: 'bad' } },
+    { host: { ...t.pins.host, git: 'https://example.invalid/repo' } }])
+    assert.throws(() => validateTemplateDeclaration({ ...t, pins: { ...t.pins, ...extra } }), DeclError);
+  assert.throws(() => validateTemplateDeclaration({ ...t, build: { network: 'public' } }), DeclError);
+});
+
+test('install.launch: stable is a prebuilt release default that needs a Host admission plugin; Git templates refuse it', () => {
+  const admission = { ...pin('plugin.mjs'), capabilities: ['check', 'host_admission'] };
+  const prebuilt = () => {
+    const t = template();
+    delete t.pins.cook;
+    delete t.pins.packages;
+    t.pins.host = { ...t.pins.host, tree_sha256: digest };
+    return { ...t, plugin: admission, install: { launch: 'stable', prompts: {} } };
+  };
+  assert.equal(validateTemplateDeclaration(prebuilt()).install.launch, 'stable');
+  // A Cook (Git) template: refused, as before this default existed; its tui default is unchanged.
+  assert.throws(() => validateTemplateDeclaration({ ...template(), plugin: admission, install: { launch: 'stable', prompts: {} } }),
+    err => err instanceof DeclError && /prebuilt Host/u.test(err.message));
+  assert.equal(validateTemplateDeclaration({ ...template(), install: { launch: 'tui', prompts: {} } }).install.launch, 'tui');
+  for (const plugin of [undefined, { ...admission, capabilities: ['check'] }]) {
+    const t = prebuilt();
+    if (plugin) t.plugin = plugin; else delete t.plugin;
+    assert.throws(() => validateTemplateDeclaration(t), err => err instanceof DeclError && /host_admission/u.test(err.message));
+  }
+  // An explicit model table: every route's plugin must name the check.
+  const routes = plugins => {
+    const { agent, plugin: _plugin, ...t } = prebuilt();
+    return { ...t, agent: { recipe: agent.recipe, model: 'example/default-model', model_bindings: Object.fromEntries(plugins.map((plugin, i) =>
+      ['route-' + i, { provider: 'live', models: ['example/' + (i ? 'other' : 'default-model')], secrets: [], ...(plugin && { plugin }) }])) } };
+  };
+  assert.equal(validateTemplateDeclaration(routes([admission, admission])).install.launch, 'stable');
+  assert.throws(() => validateTemplateDeclaration(routes([admission, undefined])), /host_admission/u);
+  assert.throws(() => validateTemplateDeclaration({ ...prebuilt(), install: { launch: 'service', prompts: {} } }), DeclError);
+});

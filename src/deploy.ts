@@ -23,7 +23,7 @@ import type { KitchenSecretsPolicy } from './io/secret-environment.js';
 import { isStopped, pidGone, RELEASE_PROPERTIES, releaseLinkMatches, showsRelease, showUnit, showUnitProperties } from './io/unit-state.js';
 import * as inputs from './inputs.js';
 import { standaloneNames, verifyStandaloneRuntime } from './standalone-stdio.js';
-import { LockError, read_lock } from './lock.js';
+import { digest, LockError, read_lock } from './lock.js';
 import { agreed_drift } from './drift.js';
 import type { AgreedDrift } from './drift.js';
 import { SafeError, adapter_envelope, cook_exit, diagnostic } from './errors.js';
@@ -38,7 +38,7 @@ import * as pathio from './pylike/pathio.js';
 import * as pathlib from './pylike/pathlib.js';
 import {
   PyAttributeError, PyKeyError, PyOSError, PyTypeError, PyValueError,
-  dictGet, eq, isDict, isList, isStr, item, iterate, strIn, subscript, truthy, typeName,
+  dictGet, eq, keysEqual, isDict, isList, isStr, item, iterate, strIn, subscript, truthy, typeName,
 } from './pylike/py.js';
 import type { PyDict, PyValue } from './pylike/py.js';
 import { canonical, dict } from './pylike/pydump.js';
@@ -898,6 +898,16 @@ export function resolve_pins(config: PyValue, versions: PyValue): PyDict {
     }
     connectors.set(name, value);
   }
+  if (strIn('prebuilt_host', config)) {
+    const host = dictGet(config, 'prebuilt_host');
+    if (!isDict(host) || !keysEqual(host, new Set(['commit', 'sha256', 'tree_sha256'])) ||
+        !isDict(runtime) || !keysEqual(runtime, new Set(['connectome-host'])) ||
+        !eq(item(host, 'commit'), item(runtime, 'connectome-host')) || !strIn('recipe_file', config) || strIn('cook', config) ||
+        !digest(item(host, 'commit'), 40) || item(host, 'commit') === '0'.repeat(40) ||
+        !digest(item(host, 'sha256')) || !digest(item(host, 'tree_sha256')))
+      throw new DeployError('invalid prebuilt Host pins');
+    return result;
+  }
   const cook = dictGet(config, 'cook', EMPTY);
   // Only the modern recipe path with an explicit framework artifact can omit a source commit.
   // The artifact SHA-256 lives in config, not in the commit-only runtime pin map.
@@ -979,6 +989,8 @@ export interface DeploymentOptions {
    * what stands for cook in the request identity (deploy.py:482), unless `cook_identity` is given.
    */
   cook_command: PyValue;
+  /** Kitchen-only: populate a fresh engine-owned build instead of spawning an adapter. */
+  materialize?: (build: string) => void;
   /**
    * What stands for cook in the request identity in place of `cook_command`. Not in the oracle (ruling D5): `src/engine.ts`
    * gives the adapter's contract name here, where the command names the paths of Node and of the adapter. It is never started.
@@ -1019,6 +1031,7 @@ export class Deployment {
   readonly host: Host; readonly runner: Run;
   readonly base: string; readonly root: string; readonly unit_dir: string;
   readonly config: PyDict; readonly activation: PyValue; readonly operator_files: PyValue; readonly pins: PyDict;
+  readonly materialize: DeploymentOptions['materialize'];
   readonly cook_command: PyValue; readonly systemctl: string[]; readonly analyze_command: readonly string[] | null; readonly check: boolean;
   rendered_units = new Map<string, string>();
   /**
@@ -1057,7 +1070,7 @@ export class Deployment {
   /** stable_launch: when this activation's nonce was written (the file's change time), for _other_checks. */
   _nonce_mtime: bigint | null = null;
 
-  constructor({ root, unit_dir, config, versions, cook_command, cook_identity, release_policy, retire_only = false, kitchen_secrets, systemctl = null, check = false, base = null, operator_files = null, analyze_command = null, host = realHost, run: runner = run, agreed_drift: drift = null, stable_launch = null }: DeploymentOptions) {
+  constructor({ root, unit_dir, config, versions, cook_command, cook_identity, materialize, release_policy, retire_only = false, kitchen_secrets, systemctl = null, check = false, base = null, operator_files = null, analyze_command = null, host = realHost, run: runner = run, agreed_drift: drift = null, stable_launch = null }: DeploymentOptions) {
     // This constructor must stay mutation-free: the caller creates the root/serialization lock only AFTER all identifiers are validated.
     this.host = host; this.runner = runner; this.kitchen_secrets = kitchen_secrets;
     validate_config(config);
@@ -1070,6 +1083,7 @@ export class Deployment {
     this.operator_files = operator_files;
     this.pins = retire_only ? new Map() : resolve_pins(settings, versions);
     this.cook_command = cook_command;
+    this.materialize = materialize;
     this.systemctl = truthy(systemctl) ? iterate(systemctl) as string[] : ['systemctl', '--user'];
     // None discovers the host verifier; an explicit argv is injectable like cook/systemctl. An empty argv models an unavailable optional verifier.
     this.analyze_command = analyze_command;
@@ -1486,7 +1500,8 @@ export class Deployment {
       throw error;
     }
     if (this.check) return this.prepared(true, drift);
-    if (!truthy(this.cook_command)) throw new DeployError('configure a pinned cook adapter command');
+    if (this.config.has('prebuilt_host') !== !!this.materialize) throw new DeployError('missing or unexpected Host materializer');
+    if (!this.materialize && !truthy(this.cook_command)) throw new DeployError('configure a pinned cook adapter command');
     if (supplied) this._ensure_state();
     if (pathlib.isSymlink(this.current) && pathlib.resolve(this.current) === this.build) throw new DeployError('refusing to rebuild active directory');
     // stable_launch: the release a launcher's run may still read (`admitted` names it) is never discarded either.
@@ -1517,7 +1532,8 @@ export class Deployment {
     const recipe = inside(this.build, 'deployment.json');
     atomic_write(recipe, canonical(this.spec));
     if (supplied) this._write_input(pathlib.joinPath(this.build, 'cook-recipe.json'), payloads.get('cook-recipe.json')!, 0o600);
-    this.runner(cook_argv(this.cook_command, this.build, this.state_dir), { cwd: this.build, adapter: true });
+    if (this.materialize) this.materialize(this.build);
+    else this.runner(cook_argv(this.cook_command, this.build, this.state_dir), { cwd: this.build, adapter: true });
     const provenance = ['agent_clis', 'agent_binding'].filter(key => this.config.has(key));
     if (provenance.length) {
       // Cook keeps its lock identity; Kitchen adds its selection before marking the build prepared.

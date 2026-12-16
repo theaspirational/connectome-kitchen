@@ -1,3 +1,4 @@
+import { MATERIALIZER, checkPrebuiltRecipe, hostBun, runtimePin, stageHost, verifyHost } from './prebuilt.js';
 import { serviceChat } from './service-chat.js';
 /**
  * Kitchen: `plan | prepare | verify | start | readback` for one declaration, on the engine's
@@ -160,6 +161,8 @@ export function callerFromBytes(bytes: Buffer, options: OpOptions = {}, retiring
   } catch (error) { declarationFailure(error, 'the declaration is not UTF-8'); }
   const uid = process.geteuid!();
   if (uid === 0) throw new KitchenError('E_HOST_PREREQ', 'kitchen never runs as root: run it as the agent\'s own account');
+  if (!('extends' in layer) && !layer.pins.cook && !retiring)
+    throw new KitchenError('E_DECL', 'a prebuilt Host requires an instance pinned to a bundle release');
   if (os.userInfo().username !== layer.user) throw new KitchenError('E_DECL', 'user is not the account kitchen runs as');
   if (!isAccountHome(layer.home))
     throw new KitchenError('E_DECL', 'home must be the account home or a private subtree of it');
@@ -216,7 +219,7 @@ export function checkRecipe(decl: Declaration): RecipeFacts {
     throw new KitchenError('E_RECIPE', 'the recipe must not declare secret requirements; declare environment names in agent.secrets');
   // Only the effective copy (parsed from the pinned bytes above) gains entries, and only when Cook walks no recipe but
   // this one (cookRequirements): the block above is empty, so no entry Cook merges with is replaced or shadowed.
-  const added = cookRequirements(decl, recipe);
+  const added = decl.pins.cook ? cookRequirements(decl, recipe) : {};
   if (Object.keys(added).length) recipe.requirements = { ...((operator ?? {}) as Obj), ...added };
   const effective = Buffer.from(canonicalJson(recipe));
   if (effective.length > RECIPE_LIMIT) throw new KitchenError('E_RECIPE', 'the effective recipe exceeds the size limit');
@@ -364,6 +367,10 @@ function cookUndeclared(decl: Declaration, recipe: Obj): string[] {
 
 function effectiveFacts(decl: Declaration, r: Obj, bytes: Buffer, digest: string): RecipeFacts {
   const need = (condition: boolean, message: string): void => { if (!condition) throw new KitchenError('E_RECIPE', message); };
+  if (!decl.pins.cook) {
+    if (walksChildRecipes(r)) throw new KitchenError('E_RECIPE', 'prebuilt Host does not walk fleet children');
+    checkPrebuiltRecipe(r);
+  }
   const requirements = r.requirements;
   // Absent, empty, or exactly the block checkRecipe adds for this declaration and this recipe: nothing else.
   need(requirements === undefined || (isObj(requirements) && (Object.keys(requirements).length === 0
@@ -545,10 +552,28 @@ export function lingerStep(decl: Declaration) {
   return { state_before: state, command, ran: true, state_after: 'yes' };
 }
 
-function networkLabel(decl: Declaration): Record<string, unknown> {
-  return decl.build.network === 'public'
-    ? { declared: 'public', offline: false, label: 'first build may fetch public dependencies from their registries (B26); it is not an offline build' }
-    : { declared: 'none', offline: true, label: 'cook runs in a network namespace with no interface; an install that needs the network fails' };
+function importRecord(ctx: Context, request_id: string, made_at: string) {
+  const { decl, template } = ctx;
+  if (!template) throw new Error('missing release pin');
+  return { schema: 'connectome.kitchen-build/v2', request_id, made_at, materializer: MATERIALIZER, template: template.pin,
+    runtime: { ...runtimePin(decl), source: 'release', archive_verified: true, tree_verified: true, commit_verified: false },
+    local_action: 'materialization', adapter_calls: 0, isolated: null };
+}
+
+function recordedImport(ctx: Context, id: string) {
+  try {
+    const data = parseJson(openedBytes(buildRecordPath(ctx, id), ctx.uid, 0o600, 4096).toString());
+    if (!isObj(data) || typeof data.made_at !== 'string') return null;
+    const expected = importRecord(ctx, id, data.made_at);
+    return canonicalJson(data) === canonicalJson(expected) ? expected : null;
+  } catch { return null; }
+}
+
+function importCheck(ctx: Context, build: string, recipe: RecipeFacts | null): Check {
+  const ok = !!recipe && !!recordedImport(ctx, path.basename(build)) &&
+    verifyHost(ctx.decl, build, ctx.uid, recipe.bytes, ctx.agentClis);
+  return { name: 'host.prebuilt', ok, detail: ok ? 'verified release tree and local materialization'
+    : 'the prebuilt Host, local materialization or import record does not match the release' };
 }
 /**
  * How one build was made, observed when cook ran for it (`<root>/kitchen/builds/<request_id>.json`, one per build):
@@ -572,8 +597,16 @@ function writeBuildRecord(ctx: Context, record: BuildRecord): void { writePrivat
  * with no record is never called offline.
  */
 function networkOf(ctx: Context, requestId: unknown): Record<string, unknown> {
-  const record = readBuildRecord(ctx, requestId);
   const built = typeof requestId === 'string' && /^[0-9a-f]{64}$/u.test(requestId) && builtAlready(ctx, requestId);
+  if (!ctx.decl.pins.cook) {
+    const imported = built ? recordedImport(ctx, requestId) : null;
+    return { declared: 'none', made_with: imported ? MATERIALIZER : null, isolated: null, built,
+      record: imported ? 'present' : built ? 'missing' : 'not built', offline: !!imported,
+      ...(imported && { provenance: imported }),
+      label: imported ? 'release archive and Host tree verified; local materialization only, no Cook or build isolation'
+        : built ? 'no matching Host import record' : 'prebuilt Host requested; no local build' };
+  }
+  const record = readBuildRecord(ctx, requestId);
   if (record === null) {
     // `built` is whether the build is there; `record` whether kitchen knows how it was made. A build made before kitchen
     // kept records, or by another caller of the engine, is built with its record missing.
@@ -590,7 +623,34 @@ function networkOf(ctx: Context, requestId: unknown): Record<string, unknown> {
 /** Whether the build is already made: then prepare runs no cook for it, and an offline label needs its record. */
 const builtAlready = (ctx: Context, requestId: string): boolean => fs.existsSync(path.join(ctx.decl.paths.root, 'builds', requestId, '.prepared'));
 /** An offline declaration for a build that exists and was not observed made offline: prepare refuses it (E_OFFLINE). */
-const offlineRefused = (ctx: Context, requestId: string): boolean => ctx.decl.build.network === 'none' && builtAlready(ctx, requestId) && readBuildRecord(ctx, requestId)?.isolated !== true;
+const offlineRefused = (ctx: Context, requestId: string): boolean => ctx.decl.build.network === 'none' && builtAlready(ctx, requestId) &&
+  (ctx.decl.pins.cook ? readBuildRecord(ctx, requestId)?.isolated !== true : !recordedImport(ctx, requestId) && !strandedImport(ctx, requestId));
+/**
+ * A prebuilt build marked prepared with no import record file at all: an import interrupted before its record was
+ * written (an older Kitchen wrote the record only after the engine's `.prepared`). It is not trusted, and prepare
+ * materializes it again from the verified release, but only while neither `current` nor `admitted` names it: a
+ * build that may run is never rewritten. A record that is present and does not match is refused, never replaced.
+ */
+function strandedImport(ctx: Context, requestId: string): boolean {
+  if (ctx.decl.pins.cook || !/^[0-9a-f]{64}$/u.test(requestId) || !builtAlready(ctx, requestId) || occupied(buildRecordPath(ctx, requestId))) return false;
+  const root = ctx.decl.paths.root, build = path.join(root, 'builds', requestId);
+  try {
+    // Never activated: the engine's manifest owns the build directory and nothing in it (no unit file), and no
+    // environment file was delivered into it. Anything else is not an interrupted import; it is left as it is.
+    const manifest = parseJson(openedBytes(path.join(root, 'state', 'ownership.json'), ctx.uid, 0o600, RELEASE_RECORD_LIMIT).toString('utf8'));
+    if (!isObj(manifest) || !Array.isArray(manifest.entries)) return false;
+    const mine = manifest.entries.filter(entry => !isObj(entry) || typeof entry.path !== 'string' ||
+      entry.path === build || entry.path.startsWith(build + '/'));
+    if (mine.length !== 1 || !isObj(mine[0]) || mine[0].path !== build || mine[0].kind !== 'directory' ||
+        occupied(path.join(build, 'secrets.env'))) return false;
+    const real = fs.realpathSync(build);
+    if (occupied(path.join(root, 'current')) && fs.realpathSync(path.join(root, 'current')) === real) return false;
+    if (!occupied(path.join(root, ADMITTED))) return true;
+    // An unreadable admitted record may name this build: keep it.
+    const admitted = readAdmitted(root, ctx.uid);
+    return admitted !== null && ![build, real].includes(path.resolve(admitted.release));
+  } catch { return false; }
+}
 const UNSHARE = ['/usr/bin/unshare', '--map-current-user', '--net', '--'];
 function canIsolateNetwork(): boolean {
   const done = spawnSync(UNSHARE[0]!, [...UNSHARE.slice(1), '/bin/true'], { stdio: 'ignore', env: { PATH: '/usr/bin:/bin' }, timeout: 10000 });
@@ -600,7 +660,7 @@ function canIsolateNetwork(): boolean {
 // ---------------------------------------------------------------------------------------------------------------------
 // The engine request (docs/plans/kitchen-cli.md §3.4; DATA_DIR, the store, is the engine's state_dir)
 
-const cookCheckout = (decl: Declaration): string => path.join(decl.paths.base, '.kitchen', 'cook', decl.pins.cook.commit);
+const cookCheckout = (decl: Declaration): string => path.join(decl.paths.base, '.kitchen', 'cook', decl.pins.cook!.commit);
 /** `plan` names the Git-form Host's expected commit and tree, and says it neither fetched nor checked them. */
 const hostGitPlan = (decl: Declaration): { host_git?: Record<string, unknown> } => {
   const planned = plannedHostGit(decl);
@@ -640,6 +700,7 @@ export function engineRequest(ctx: Context, recipe: RecipeFacts, guardMode: Guar
   const data = externalDataArgs(decl, recipe);
   const clis = ctx.agentClis ?? {};
   releaseOptions(ctx, recipe);
+  const { cook, packages } = decl.pins;
   const request = {
     base: decl.paths.base, root: decl.paths.root, unit_dir: decl.paths.unit_dir,
     config: {
@@ -650,17 +711,18 @@ export function engineRequest(ctx: Context, recipe: RecipeFacts, guardMode: Guar
       ...(secretFiles(decl).length ? { secret_files: secretFiles(decl) } : {}),
       ...(data.length ? { external_data_args: data } : {}),
       recipe_file: { path: recipePath(ctx.keep, recipe.sha256), sha256: recipe.sha256 },
-      cook: {
+      ...(cook ? { cook: {
         // The Git form: the agent's private repository of the pinned commit, never the declared source (host-git.ts).
         host_repo: isGitHost(decl.pins.host) ? hostRepoPath(decl, decl.pins.host) : inputPath(decl, decl.pins.host), connector_state: {},
-        host_dependencies: Object.keys(decl.pins.packages).sort().map(key => decl.pins.packages[key]!).map(entry => ({
+        host_dependencies: Object.keys(packages).sort().map(key => packages[key]!).map(entry => ({
           name: entry.name, archive: inputPath(decl, entry), sha256: entry.sha256, version: entry.version,
           ...(entry.commit === undefined ? { kind: 'artifact' } : { kind: 'git_commit', commit: entry.commit }),
         })),
-      },
+      } } : { prebuilt_host: runtimePin(decl) }),
     },
-    versions: { runtime: { 'connectome-host': decl.pins.host.commit, 'agent-framework': decl.pins.packages['agent-framework']!.commit, cook: decl.pins.cook.commit } },
-    engines: { cook: { entrypoint: path.join(cookCheckout(decl), 'bin', 'cook'), runtime: bun, bun, node: process.execPath } },
+    versions: { runtime: { 'connectome-host': decl.pins.host.commit,
+      ...(cook && { 'agent-framework': packages['agent-framework']!.commit, cook: cook.commit }) } },
+    engines: cook ? { cook: { entrypoint: path.join(cookCheckout(decl), 'bin', 'cook'), runtime: bun, bun, node: process.execPath } } : {},
     systemctl: guardArgv(ctx.unit, ctx.decl.tools.systemctl, guardMode, guardLog),
   };
   const body = loads(JSON.stringify(request)) as Map<string, PyValue>;
@@ -676,8 +738,8 @@ export function engineRequest(ctx: Context, recipe: RecipeFacts, guardMode: Guar
  */
 export function nameBuild(ctx: Context, body: Map<string, PyValue>): { request_id: string | null; error_code?: string; cook_identity?: string[] } {
   try {
-    const words = cook_words(item(item(body, 'engines') as PyDict, 'cook') as PyDict);
-    const cook_identity = [adapterContract(item(body, 'config')), ...words] as string[];
+    const words = ctx.decl.pins.cook ? cook_words(item(item(body, 'engines') as PyDict, 'cook') as PyDict) : [];
+    const cook_identity = ctx.decl.pins.cook ? [adapterContract(item(body, 'config')), ...words] as string[] : [MATERIALIZER];
     const dep = new Deployment({ root: item(body, 'root') as string, unit_dir: item(body, 'unit_dir') as string, config: item(body, 'config'), versions: item(body, 'versions'),
       cook_command: words, cook_identity, ...releaseOptions(ctx), kitchen_secrets: ctx.scrubber, check: true, base: item(body, 'base') as string, host: ctx.host ?? realHost,
       ...(ctx.stable ? { stable_launch: ctx.stable } : {}) });
@@ -704,7 +766,7 @@ interface EngineCall { status: number; core: PyDict; receipt: PyDict; activation
   /** What the engine's undo of its own secret files did when the activation failed before its rollback began. */
   secretsUndo?: SecretsUndo; }
 
-function callEngine(ctx: Context, command: 'plan' | 'apply', body: Map<string, PyValue>, options: Pick<EngineOptions, 'start_inactive' | 'restore_inactive' | 'check_activation'> & { preparationOnly?: boolean; secrets?: Map<string, string>; run?: Run; adapterBuild?: string; health?: RunPermit['health'];
+function callEngine(ctx: Context, command: 'plan' | 'apply', body: Map<string, PyValue>, options: Pick<EngineOptions, 'start_inactive' | 'restore_inactive' | 'check_activation'> & { preparationOnly?: boolean; secrets?: Map<string, string>; run?: Run; adapterBuild?: string; materialize?: (build: string) => void; health?: RunPermit['health'];
     gate?: (verb: string, invoke: () => void) => void; log?: (line: Record<string, unknown>) => void } = {}): EngineCall {
   let activationFailure: ActivationFailed | undefined, secretFileRefusal: string | undefined, secretsUndo: SecretsUndo | undefined;
   let hostRefusal: string | undefined;
@@ -717,7 +779,7 @@ function callEngine(ctx: Context, command: 'plan' | 'apply', body: Map<string, P
   const guard = item(body, 'systemctl') as string[];
   const build = options.adapterBuild;
   const permit: RunPermit = { guard, ...(options.health ? { health: options.health } : {}),
-    ...(build === undefined ? {} : { adapter: { cwd: build,
+    ...(build === undefined || !ctx.decl.pins.cook ? {} : { adapter: { cwd: build,
       argv: cook_argv([...adapter, ...cook_words(item(item(body, 'engines') as PyDict, 'cook') as PyDict)], build, ctx.decl.paths.data_dir) } }) };
   ctx.secretSeams?.engineRequest?.(request);
   const [receipt, status] = dispatch(request, options.secrets ?? null, {
@@ -725,6 +787,7 @@ function callEngine(ctx: Context, command: 'plan' | 'apply', body: Map<string, P
     host: ctx.host ?? realHost,
     ...releaseOptions(ctx),
     adapter,
+    ...(!ctx.decl.pins.cook && { prebuilt: { identity: MATERIALIZER, ...(options.materialize && { materialize: options.materialize }) } }),
     run: boundary(permit, options.run ?? engineRun, options.gate),
     ...(options.start_inactive ? { start_inactive: true } : {}),
     ...(options.restore_inactive ? { restore_inactive: true } : {}),
@@ -890,7 +953,7 @@ function environmentCheck(ctx: Context, build: string): Check[] {
 
 function preparePreflight(ctx: Context): ReturnType<typeof statePreflight> {
   const { decl, uid } = ctx, host = ctx.host ?? realHost;
-  for (const directory of [decl.paths.root, ctx.keep, decl.paths.unit_dir, path.dirname(cookCheckout(decl))])
+  for (const directory of [decl.paths.root, ctx.keep, decl.paths.unit_dir, ...(decl.pins.cook ? [path.dirname(cookCheckout(decl))] : [])])
     requireAncestors(path.join(directory, '.path-check'), uid, host);
   const entries = statePreflight(decl, uid, host);
   const file = decl.paths.secrets_file, parent = path.dirname(file);
@@ -1072,7 +1135,7 @@ function prepareAdmission(ctx: Context, id: string, build: string, pluginBytes: 
     for (const name of directSecretNames(decl)) { const value = values.get(name); if (value !== undefined) env[name] = value; }
     for (const file of secretFiles(decl)) env[file.env] = secretFilePath(decl, file.env, build);
     try {
-      verdict = runHostAdmission({ bun: inputPath(decl, decl.pins.bun), app: hostAppDir(build, readLock(build, ctx.uid), ctx.uid),
+      verdict = runHostAdmission({ ...(!decl.pins.cook && { prebuilt: true }), bun: hostBun(decl, build), app: hostAppDir(build, readLock(build, ctx.uid), ctx.uid),
         script: preflight.script, schema: preflight.schema, dataDir: decl.paths.data_dir, recipe: runtimeRecipePath(decl.paths.root, id), env });
     } catch { verdict = { ok: false, reason: 'start-failed', status: null, codes: [], checks: [] }; }
   }
@@ -1376,13 +1439,14 @@ export async function plan(ctx: Context, previewStore?: string): Promise<Outcome
   const prepare = (engine['prepare'] ?? null) as Record<string, unknown> | null;
   const checks = [...(secret ? [secret] : []), ...externalChecks(ctx, null, verified), ...checkPlugin(ctx, plugin?.bytes ?? null, recipe, 'plan')];
   const core = { externals: externalsReceipt(ctx, checks), checks, changed: false, ...(preview ? { preview_inputs: true } : {}), request_id: named.request_id, build_dir: named.request_id === null ? null : path.join(decl.paths.root, 'builds', named.request_id),
-    would_prepare: prepare ? prepare['changed'] === true || resources.some(resource => resource.would === 'create') : true, secrets_file: secret ?? { values: 'invalid', detail: 'absent: prepare creates {}' },
+    would_prepare: prepare ? prepare['changed'] === true || resources.some(resource => resource.would === 'create')
+      || (named.request_id !== null && strandedImport(ctx, named.request_id)) : true, secrets_file: secret ?? { values: 'invalid', detail: 'absent: prepare creates {}' },
     ...(Object.keys(clis).length ? { agent_clis: clis } : {}),
     ...cliSkipReceipt(ctx),
     ...(ctx.stable ? { launch: { stable: true, check: ctx.stable.check } } : {}),
     engine: { plan: engine }, inputs: inputs.map(inputView), ...hostGitPlan(decl), host, state: resources, network: networkOf(ctx, named.request_id),
     linger: decl.launch === 'tui' ? { required: false } : lingerPlan(decl),
-    cook: { checkout: cookCheckout(decl), commit: decl.pins.cook.commit, reviewed_tree_of: COOK_COMMIT } };
+    cook: decl.pins.cook ? { checkout: cookCheckout(decl), commit: decl.pins.cook.commit, reviewed_tree_of: COOK_COMMIT } : null };
   if (secret && !secret.ok) return { core: { ...core, error_code: 'E_SECRETS', msg: secret.detail }, status: 2 };
   if (checks.some(check => !check.ok && check.name.startsWith('template.')))
     return { core: { ...core, error_code: 'E_CHECK', msg: 'a template check is red' }, status: 3 };
@@ -1395,21 +1459,22 @@ export async function plan(ctx: Context, previewStore?: string): Promise<Outcome
 
 function layOutCook(ctx: Context, log: (line: Record<string, unknown>) => void = () => {}): Record<string, unknown> {
   const { decl } = ctx;
+  const pin = decl.pins.cook!;
   const target = cookCheckout(decl);
-  const bundle = inputPath(decl, decl.pins.cook);
+  const bundle = inputPath(decl, pin);
   const verifyCheckout = (directory: string): boolean => {
     const head = git(decl.tools.git, ['-C', directory, 'rev-parse', 'HEAD']);
     const status = git(decl.tools.git, ['-C', directory, 'status', '--porcelain', '--untracked-files=normal']);
-    return head.status === 0 && head.stdout.trim() === decl.pins.cook.commit && status.status === 0 && status.stdout.trim() === '' && fs.existsSync(path.join(directory, 'bin', 'cook'));
+    return head.status === 0 && head.stdout.trim() === pin.commit && status.status === 0 && status.stdout.trim() === '' && fs.existsSync(path.join(directory, 'bin', 'cook'));
   };
   const parent = path.dirname(target);
-  const prefix = '.' + decl.pins.cook.commit.slice(0, 12) + '.kitchen-new-';
+  const prefix = '.' + pin.commit.slice(0, 12) + '.kitchen-new-';
   if (occupied(target)) {
     if (!verifyCheckout(target)) throw new KitchenError('E_INPUT_DIGEST', 'the laid-out cook checkout is not pins.cook.commit, or not clean; not repaired');
     // As for the pack: a layout interrupted after publication leaves a journaled scratch, recovered or counted on reuse.
     const recovery = recoverScratch(decl, parent, prefix, ctx.uid, log);
     if (recovery.recovered) ctx.changes.push('removed ' + recovery.recovered + ' temporary cook checkout(s) of an interrupted prepare');
-    return { path: target, created: false, commit: decl.pins.cook.commit, recovered_temporary: recovery.recovered, uncertain_temporary_left: recovery.uncertain };
+    return { path: target, created: false, commit: pin.commit, recovered_temporary: recovery.recovered, uncertain_temporary_left: recovery.uncertain };
   }
   if (!occupied(parent)) ctx.changes.push('directory ' + parent);
   fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
@@ -1418,7 +1483,7 @@ function layOutCook(ctx: Context, log: (line: Record<string, unknown>) => void =
   const scratch = temporary.dir;
   try {
     for (const args of [['clone', '--quiet', '--no-checkout', '--no-hardlinks', bundle, scratch + '/c'], ['-C', scratch + '/c', 'bundle', 'verify', '--quiet', bundle],
-      ['-C', scratch + '/c', 'checkout', '--quiet', '--detach', decl.pins.cook.commit]]) {
+      ['-C', scratch + '/c', 'checkout', '--quiet', '--detach', pin.commit]]) {
       if (git(decl.tools.git, args).status !== 0) throw new KitchenError('E_INPUT_DIGEST', 'the cook bundle does not give pins.cook.commit');
     }
     if (!verifyCheckout(scratch + '/c')) throw new KitchenError('E_INPUT_DIGEST', 'the cook bundle does not give a clean checkout of pins.cook.commit with bin/cook');
@@ -1428,7 +1493,7 @@ function layOutCook(ctx: Context, log: (line: Record<string, unknown>) => void =
   } finally { temporary.release(); }
   if (recovery.recovered) ctx.changes.push('removed ' + recovery.recovered + ' temporary cook checkout(s) of an interrupted prepare');
   ctx.changes.push('cook checkout ' + target);
-  return { path: target, created: true, commit: decl.pins.cook.commit, recovered_temporary: recovery.recovered, uncertain_temporary_left: recovery.uncertain };
+  return { path: target, created: true, commit: pin.commit, recovered_temporary: recovery.recovered, uncertain_temporary_left: recovery.uncertain };
 }
 
 const CHILD_TREE_REFUSAL = 'the recipe names fleet child recipes (modules.fleet.children), which Cook walks and Kitchen does not: '
@@ -1483,7 +1548,7 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
   const host = hostChecks(ctx, false);
   const badHost = host.find(check => !check.ok);
   if (badHost) throw new KitchenError('E_HOST_PREREQ', badHost.detail, { host });
-  if (decl.build.network === 'none' && !canIsolateNetwork())
+  if (decl.pins.cook && decl.build.network === 'none' && !canIsolateNetwork())
     throw new KitchenError('E_OFFLINE', 'build.network is none, and this host cannot give cook a network namespace of its own (unshare --map-current-user --net); declare build.network: public to build with public dependencies, labelled not offline');
   // Do not record (let alone run) linger until every preflight has passed.
   preparePreflight(ctx);
@@ -1504,6 +1569,7 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
   ensureKeep(ctx);
   const fd = updateLockHeld ? null : lockKitchen(ctx);
   const log = privateLog(ctx);
+  let stagedHost: Awaited<ReturnType<typeof stageHost>> | undefined;
   try {
     log({ op: 'prepare', step: 'start', decl_sha256: ctx.declSha256 });
     // Again under the kitchen lock: a prepare that finished while this one waited for the lock may have made the build.
@@ -1511,6 +1577,13 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
       throw new KitchenError('E_OFFLINE', 'build.network is none, and this build exists without a record of being made offline (it was made while this prepare waited for the kitchen lock): it cannot be called offline now', { network: networkOf(ctx, named.request_id) });
     existingRelease(ctx.keep, named.request_id, ctx.release!, named.cook_identity!, bytes, ctx.uid);
     existingRecipe(ctx.keep, recipe.bytes, recipe.sha256, ctx.uid);
+    const buildPath = path.join(decl.paths.root, 'builds', named.request_id);
+    const stranded = strandedImport(ctx, named.request_id);
+    if (!decl.pins.cook) {
+      if (!builtAlready(ctx, named.request_id) || stranded) stagedHost = await stageHost(decl, ctx.keep, ctx.uid, buildPath, recipe.bytes);
+      else if (!importCheck(ctx, buildPath, recipe).ok)
+        throw new KitchenError('E_INPUT_DIGEST', 'the prepared Host differs from its verified release; not replaced');
+    }
     const preflight = preparePreflight(ctx);
     if (updateLockHeld) requireExistingState(ctx, preflight);
     const staged = prepareState(decl, ctx.uid, preflight, view =>
@@ -1523,7 +1596,7 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
     await provisionAgentClis(decl, clis, ctx.keep, ctx.uid, note);
     publishRelease(ctx.keep, named.request_id!, ctx.release!, named.cook_identity!, bytes, ctx.uid, note);
     publishRecipe(decl.tools.bun, ctx.keep, recipe.bytes, recipe.sha256, ctx.uid, note);
-    const cook = layOutCook(ctx, log);
+    const cook = decl.pins.cook ? layOutCook(ctx, log) : null;
     if (hostGit) {
       // Again under the kitchen lock, just before the engine hands it to cook.
       const again = checkHostRepository(decl, ctx.uid, ctx.host ?? realHost);
@@ -1533,6 +1606,14 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
     if (secrets === 'created') ctx.changes.push('secrets file ' + decl.paths.secrets_file);
     const secretSource = secretsFile(ctx), secret = secretsCheck(secretSource);
     if (!secret.ok) throw new KitchenError('E_SECRETS', secret.detail, { secrets_file: secret });
+    if (stranded) {
+      // Again just before the engine: still stranded under the lock. Without its marker the engine discards the
+      // inactive build and materializes it afresh; the record then comes from that materialization only.
+      if (!strandedImport(ctx, named.request_id)) throw new KitchenError('E_INPUT_DIGEST', 'the prepared Host changed during prepare; not replaced');
+      fs.unlinkSync(path.join(buildPath, '.prepared'));
+      log({ op: 'prepare', step: 'rematerialize', request_id: named.request_id });
+      ctx.changes.push('interrupted Host import ' + named.request_id + ' discarded for materialization');
+    }
     const planned = callEngine(ctx, 'plan', engineRequest(ctx, recipe, 'readonly', '/dev/null'), { log });
     if (planned.status !== 0) throw new KitchenError('E_ENGINE', planned.secretFileRefusal ?? planned.hostRefusal ?? 'the engine refused the plan', { engine: { plan: plain(planned.core) } });
     // What the build's network was, observed: every adapter call (the one that runs cook) is counted, and those wrapped in a namespace.
@@ -1541,9 +1622,17 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
       if (options.adapter) { observed.adapter++; if (decl.build.network === 'none') observed.isolated++; }
       return engineRun(options.adapter && decl.build.network === 'none' ? [...UNSHARE, ...argv] : argv, options);
     };
-    const buildPath = path.join(decl.paths.root, 'builds', named.request_id);
+    let imported = false;
     const previousBuild = occupied(buildPath);
-    const applied = callEngine(ctx, 'apply', (() => { const body = engineRequest(ctx, recipe, 'readonly', path.join(ctx.keep, 'systemctl-calls.log')); body.set('phase', 'prepare'); return body; })(), { run, log, adapterBuild: buildPath });
+    const applied = callEngine(ctx, 'apply', (() => { const body = engineRequest(ctx, recipe, 'readonly', path.join(ctx.keep, 'systemctl-calls.log')); body.set('phase', 'prepare'); return body; })(), { run, log, adapterBuild: buildPath,
+      ...(stagedHost && { materialize(build: string) {
+        stagedHost!.materialize(build);
+        imported = true;
+        // Recorded from this materialization, before the engine marks the build prepared: an interruption after
+        // `.prepared` can no longer leave a prepared import without its record.
+        writePrivate(buildRecordPath(ctx, path.basename(build)), JSON.stringify(importRecord(ctx, path.basename(build), new Date().toISOString())) + '\n');
+        ctx.changes.push('Host import record ' + path.basename(build));
+      } }) });
     const engine = { plan: plain(planned.core), apply: plain(applied.core) };
     const store = checkStore(decl.paths.data_dir, ctx.uid, applied.status === 0);
     const prepared = (engine.apply as Record<string, unknown>)['prepare'] as Record<string, unknown> | undefined;
@@ -1551,9 +1640,13 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
     if (prepared && named.request_id !== path.basename(String(prepared['build_dir'])))
       throw new KitchenError('E_ENGINE', 'the engine named the build otherwise than kitchen does: kitchen and the engine disagree on the request words', { engine });
     const requestId = prepared ? path.basename(String(prepared['build_dir'])) : null;
-    // And on an engine cache hit: no cook ran here, so an offline declaration holds only for a build recorded isolated.
-    const cacheHitRefused = applied.status === 0 && requestId !== null && decl.build.network === 'none' && observed.adapter === 0 && readBuildRecord(ctx, requestId)?.isolated !== true;
-    // The build's record, only where cook ran for it in this prepare: a cache hit labels nothing.
+    // A hit needs its own matching record; never infer import or isolation from the current policy.
+    const cacheHitRefused = applied.status === 0 && requestId !== null && !imported && observed.adapter === 0 && offlineRefused(ctx, requestId);
+    if (applied.status === 0 && requestId && !decl.pins.cook) {
+      if (!verifyHost(decl, buildPath, ctx.uid, recipe.bytes, clis))
+        throw new KitchenError('E_INPUT_DIGEST', 'the prepared Host or local materialization differs from the release');
+    }
+    // Cook records remain v1.
     if (applied.status === 0 && requestId !== null && observed.adapter > 0) {
       writeBuildRecord(ctx, { schema: 'connectome.kitchen-build/v1', request_id: requestId, requested: decl.build.network, isolated: observed.isolated === observed.adapter, adapter_calls: observed.adapter, made_at: new Date().toISOString() });
       ctx.changes.push('build record ' + requestId);
@@ -1597,6 +1690,7 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
     return { core, status: 0 };
   } finally {
     if (fd !== null) fs.closeSync(fd);
+    stagedHost?.close();
   }
 }
 
@@ -1810,7 +1904,8 @@ async function verification(ctx: Context, source?: ValidSecretFile, log?: Return
   // A stable unit has no local-check drop-in: its ExecCondition runs the release's launch check on every start.
   if (currentPresent) checks.push(ctx.stable ? stableUnitReport(ctx) : localCheckReport(ctx));
   if (ctx.stable && prepared && requestId !== null) checks.push(admissionCheck(ctx, requestId));
-  if (requestId !== null) {
+  if (requestId && buildDir && !decl.pins.cook) checks.push(importCheck(ctx, buildDir, recipe));
+  else if (requestId !== null) {
     const record = readBuildRecord(ctx, requestId);
     const ok = decl.build.network === 'public' || record?.isolated === true;
     checks.push({ name: 'build.network', ok,
@@ -1853,6 +1948,7 @@ export function verifyLocal(locator: string, host: Host = realHost, scrubber = n
 export function releaseLocalCheck(release: ReturnType<typeof readCurrentRelease>, uid: number, host: Host, scrubber: SecretScrubber, bound: string): Outcome {
   const { decl, keep, build: current, id, policy } = release;
   const ctx: Context = { decl, keep, unit: unitName(decl), uid, host, scrubber, changes: [], declSha256: sha256(canonicalJson(decl)) };
+  if (policy.template && release.templateBytes) ctx.template = { pin: policy.template, bytes: release.templateBytes };
   const checks: Check[] = [{ name: 'unit.release', ok: true, detail: bound }];
   let recipe: RecipeFacts | null = null;
   try {
@@ -1863,6 +1959,7 @@ export function releaseLocalCheck(release: ReturnType<typeof readCurrentRelease>
   } catch (error) {
     checks.push({ name: 'recipe', ok: false, detail: error instanceof KitchenError ? error.detail : 'the build has no readable private copy of its recipe' });
   }
+  if (!decl.pins.cook) checks.push(importCheck({ ...ctx, ...(policy.agent_clis && { agentClis: policy.agent_clis }) }, current, recipe));
   for (const server of Object.keys(decl.externals ?? {})) checks.push(externalInstalled(ctx, server));
   const standalone = Object.keys(decl.externals ?? {}).filter(name => decl.externals![name]!.script === undefined);
   if (standalone.length && recipe) {
@@ -1877,7 +1974,7 @@ export function releaseLocalCheck(release: ReturnType<typeof readCurrentRelease>
   const ok = checks.every(check => check.ok);
   const core = { ...(policy.agent_clis && { agent_clis: policy.agent_clis }), externals: externalsReceipt(ctx, checks), profile: policy.profile, binding: chosenBinding(decl.agent), ...gitUsage(decl),
     template: policy.template === null ? null : observationView(keep, policy.template, uid), secrets_file: secretsCheck(secret), changed: false, ok, local_only: true,
-    request_id: id, policy_sha256: release.sha256, current, checks };
+    request_id: id, policy_sha256: release.sha256, current, checks, ...(!decl.pins.cook && { network: networkOf(ctx, id) }) };
   return ok ? { core, status: 0 } : { core: { ...core, error_code: 'E_CHECK', msg: 'not every local check is green: ' + checks.filter(check => !check.ok).map(check => check.name).join(', ') }, status: 3 };
 }
 
@@ -2403,8 +2500,20 @@ type MilestoneSection = { status: SectionStatus | MilestoneResult['status']; nam
 export function hostAdmissionRequest(release: ReturnType<typeof readCurrentRelease>, uid: number, script: string,
   schema: HostAdmissionSchema): Omit<HostAdmissionRequest, 'env'> {
   const { decl, build, id } = release;
-  return { bun: inputPath(decl, decl.pins.bun), app: hostAppDir(build, readLock(build, uid), uid), script, schema,
+  return { ...(!decl.pins.cook && { prebuilt: true }), bun: hostBun(decl, build), app: hostAppDir(build, readLock(build, uid), uid), script, schema,
     dataDir: decl.paths.data_dir, recipe: runtimeRecipePath(decl.paths.root, id) };
+}
+
+/** Readback hooks and the native client can also execute code from app/. */
+function deployedImportCheck(ctx: Context, release: Deployed): Check {
+  const { decl, policy, build, templateBytes } = release;
+  try {
+    if (!templateBytes || !policy.template) throw new Error();
+    const bytes = openedBytes(path.join(build, 'cook-recipe.json'), ctx.uid, 0o600, RECIPE_LIMIT);
+    if (sha256(bytes) !== policy.recipe_sha256) throw new Error();
+    return importCheck({ ...ctx, decl, template: { pin: policy.template, bytes: templateBytes },
+      ...(policy.agent_clis && { agentClis: policy.agent_clis }) }, build, effectiveFacts(decl, parseRecipe(bytes), bytes, policy.recipe_sha256));
+  } catch { return { name: 'host.prebuilt', ok: false, detail: 'cannot verify the prebuilt release' }; }
 }
 
 function readLock(build: string, uid: number): Obj {
@@ -2422,6 +2531,7 @@ function lockFacts(lock: Obj | null) {
     && !credential_shaped(value) ? value : null;
   return {
     ...(lock.agent_binding !== undefined && { agent_binding: word(lock.agent_binding) }),
+    ...(lock.prebuiltHost && { prebuilt_tree_sha256: word(field(lock.prebuiltHost, 'tree_sha256')) }),
     cook: word(field(lock.cook, 'version')),
     connectome_host: word(field(lock.connectomeHost, 'commit')),
     host_dependencies: Array.isArray(lock.hostDependencies) ? lock.hostDependencies.map(dep => ({
@@ -2489,6 +2599,8 @@ async function readbackLocked(caller: Caller): Promise<Outcome> {
   } };
   // The caller locates this unit; its policy must not override the deployed unit's tools, paths, or plugin.
   const ctx: Context = deployed ? { ...caller, decl: deployed.decl, unit: unitName(deployed.decl) } : candidate!;
+  if (deployed?.policy.template && deployed.templateBytes)
+    ctx.template = { pin: deployed.policy.template, bytes: deployed.templateBytes };
   const { decl, uid } = ctx, checks: Check[] = [];
   const secret = secretsCheck(secretsFile(ctx));
   checks.push(secret);
@@ -2501,6 +2613,11 @@ async function readbackLocked(caller: Caller): Promise<Outcome> {
       const recorded = readLock(deployed.build, uid);
       if (canonicalJson(recorded.agent_clis ?? null) === canonicalJson(deployed.policy.agent_clis ?? null)) lock = recorded;
     } catch { /* red below */ }
+    if (!decl.pins.cook) {
+      const check = deployedImportCheck(ctx, deployed);
+      checks.push(check);
+      if (!check.ok) lock = null;
+    }
     checks.push({ name: 'build.records', ok: lock !== null, detail: lock ? 'deployment.json and connectome.lock read' : 'the build lock is not readable' });
   }
   const unit = unitState(ctx), answered = ['ActiveState', 'SubState', 'MainPID'].every(key => !!unit[key]);
@@ -2584,7 +2701,8 @@ async function readbackLocked(caller: Caller): Promise<Outcome> {
     ActiveState: unit['ActiveState'], SubState: unit['SubState'], MainPID: unit['MainPID'], local_check_taken_up: local?.ok ?? false,
     ...(decl.launch === 'stable' ? { launch: launchView(ctx) } : {}) }, milestone };
   const ok = checks.every(check => check.ok);
-  const core = { externals: externalsReceipt(ctx, checks), ...gitUsage(decl), binding: chosenBinding(decl.agent), template, changed: false, ok, current, secrets_file: secret, readback, checks, receipts };
+  const core = { externals: externalsReceipt(ctx, checks), ...gitUsage(decl), binding: chosenBinding(decl.agent), template, changed: false, ok, current, secrets_file: secret, readback, checks, receipts,
+    ...(!decl.pins.cook && { network: networkOf(ctx, deployed?.id) }) };
   return ok ? { core, status: 0 } : { core: { ...core, error_code: 'E_CHECK', msg: 'not every readback check is green: ' + checks.filter(check => !check.ok).map(check => check.name).join(', ') }, status: 3 };
 }
 
@@ -2685,6 +2803,8 @@ export async function chat(ctx: Context, terminal: number, term: string, descrip
       deployed = readCurrentRelease(locatorPath(ctx.keep), ctx.uid, ctx.host ?? realHost);
       app = hostAppDir(deployed.build, readLock(deployed.build, ctx.uid), ctx.uid);
     } catch { throw new KitchenError('E_NOT_PREPARED', 'No active Host release. Start the agent before opening chat.'); }
+    if (!deployed.decl.pins.cook && !deployedImportCheck(ctx, deployed).ok)
+      throw new KitchenError('E_CHECK', 'the prebuilt Host differs from the release');
     const pid = showUnit(guardArgv(ctx.unit, deployed.decl.tools.systemctl, 'readonly', '/dev/null'), ctx.unit, 'MainPID');
     if (!pid || !/^[1-9][0-9]*$/u.test(pid) || pointer(ctx) !== deployed.build)
       throw new KitchenError('E_UNIT', 'No running Host. Check systemctl --user status ' + ctx.unit);
@@ -2725,7 +2845,7 @@ export async function chat(ctx: Context, terminal: number, term: string, descrip
     if (decl.plugin?.capabilities.includes('host_admission')) {
       const preflight = namedPreflight(decl, v.pluginBytes);
       if (!preflight) throw new KitchenError('E_CHECK', 'missing Host preflight');
-      const verdict = runHostAdmission({ bun: inputPath(decl, decl.pins.bun), app: hostAppDir(build, readLock(build, ctx.uid), ctx.uid),
+      const verdict = runHostAdmission({ ...(!decl.pins.cook && { prebuilt: true }), bun: hostBun(decl, build), app: hostAppDir(build, readLock(build, ctx.uid), ctx.uid),
         script: preflight.script, schema: preflight.schema, dataDir: decl.paths.data_dir, recipe: runtimeRecipePath(decl.paths.root, v.requestId), env });
       if (!verdict.ok) throw new KitchenError('E_CHECK', 'Host preflight refused chat: ' + verdict.reason, { codes: verdict.codes });
     }

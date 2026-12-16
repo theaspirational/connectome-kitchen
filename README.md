@@ -18,6 +18,7 @@ The CLI uses Node 24 and a host installation of Bun with `bun:ffi` on Linux with
 Install Bun at `/usr/local/bin/bun` or beside the user installation of Node before the first
 fetch. See [atomic publication](docs/kitchen-cli.md#atomic-publication).
 
+For an offline install or update without building the Host, see [prebuilt Host releases](docs/prebuilt-host.md).
 
 ### 1. Create an agent from a template
 
@@ -155,7 +156,7 @@ Each agent keeps its own state and credentials. See [Shared external packages](d
 ## How it works
 
 1. **Strict declaration and input verification.** `kitchen` parses JSON or a strict block-YAML subset (no anchors, tags, duplicate keys, or ambiguous scalars), resolves any pinned `extends` template, enforces a closed schema, refuses to run as root, and hashes every declared input in `inputs.dir` against its SHA-256 before reading it.
-2. **Content-addressed, isolated builds.** Under a per-agent `flock`, `kitchen` calls its deployment engine (`connectome.kitchen/v1`) to build into `<root>/builds/<request_id>/`, where `<request_id>` is derived from the canonical configuration and pins. Each build uses its own empty Bun cache; setting `build.network: none` runs the build step inside an isolated Linux network namespace (`unshare --map-current-user --net`) and records whether every build call ran isolated.
+2. **Content-addressed builds and imports.** Under a per-agent `flock`, `kitchen` calls its deployment engine (`connectome.kitchen/v1`) to prepare `<root>/builds/<request_id>/`, where `<request_id>` is derived from the canonical configuration and pins. Each Cook build uses its own empty Bun cache; setting `build.network: none` runs Cook inside an isolated Linux network namespace (`unshare --map-current-user --net`). Prebuilt releases skip Cook and record verified runtime bytes and local materialization, not isolation.
 3. **Protected state and verified service starts.** `prepare` initializes fresh agent memory/state from the template without touching `~/.gitconfig` or existing directories, and enables user linger when needed. `start` verifies all checks under lock, installs the `connectome-<name>.service` systemd user unit alongside kitchen's `50-kitchen-local-check.conf` `ExecStartPre=` drop-in, confirms systemd loaded the blocking check before starting the unit, and records numbered `0600` receipts under `<root>/kitchen/receipts/`. `readback` inspects the deployed build, unit state, and (only from a verified temporary copy while the unit is positively stopped) persistent state. `remove` stops and retires only the unit artifacts kitchen owns, leaving builds, secrets, and agent state untouched.
 
 ## Development

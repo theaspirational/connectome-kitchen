@@ -35,6 +35,8 @@ const TOOLS = new Set(['entrypoint', 'runtime', 'bun', 'node']);
 export class ContractError extends Error {}
 
 export interface EngineOptions {
+  /** Internal, not a wire command. No adapter argv or Cook identity for these requests. */
+  prebuilt?: { identity: string; materialize?: (build: string) => void };
   host?: Host;
   /**
    * The first words of the cook command, `[interpreter, ...its options, adapter script]`: what is started. Default: this
@@ -110,23 +112,27 @@ export function dispatch(data: PyValue, secrets: PyValue = null, options: Engine
   if (!(phase === 'prepare' || phase === 'activate' || phase === 'both' || phase === 'retire' && command === 'retire')) throw new ContractError();
   if (request.has('layers') === request.has('config')) throw new ContractError();
   const engines = get(request, 'engines');
-  if (!isDict(engines) || !keysEqual(engines, COOK)) throw new ContractError();
-  const cook = item(engines, 'cook');
-  if (!isDict(cook) || !keysEqual(cook, TOOLS)) throw new ContractError();
-  if ([...cook.values()].some(value => !isStr(value) || !value.startsWith('/'))) throw new ContractError();
-  // This is the existing adapter's literal CLI, with no free-form shell command.
-  const words = cook_words(cook);
+  const prebuilt = options.prebuilt;
+  if (!isDict(engines) || (prebuilt ? engines.size !== 0 : !keysEqual(engines, COOK))) throw new ContractError();
+  let words: PyValue[] = [];
+  if (!prebuilt) {
+    const cook = item(engines, 'cook');
+    if (!isDict(cook) || !keysEqual(cook, TOOLS)) throw new ContractError();
+    if ([...cook.values()].some(value => !isStr(value) || !value.startsWith('/'))) throw new ContractError();
+    words = cook_words(cook);
+  }
   // What is started names this Node and this install. What the build is named by does not (ruling D5): the oracle's shim
   // hashes its interpreter and script path there (deploy.py:482), and every other word is the same in both.
-  const argv: PyValue[] = [...(options.adapter ?? adapter_command()), ...words];
+  const argv: PyValue[] = prebuilt ? [] : [...(options.adapter ?? adapter_command()), ...words];
   const host = options.host ?? realHost;
   let core: PyDict;
   try {
     const config = request.has('config') ? item(request, 'config') : merge_layers(item(request, 'layers'));
-    const identity: PyValue[] = [...(options.identity ?? [adapterContract(config)]), ...words];
+    if (isDict(config) && config.has('prebuilt_host') !== !!prebuilt) throw new ContractError();
+    const identity: PyValue[] = prebuilt ? [prebuilt.identity] : [...(options.identity ?? [adapterContract(config)]), ...words];
     const dep = new Deployment({
       root: item(request, 'root') as string, unit_dir: item(request, 'unit_dir') as string, config, versions: item(request, 'versions'),
-      cook_command: argv, cook_identity: identity, systemctl: get(request, 'systemctl'), check: command === 'plan', base: get(request, 'base') as string | null,
+      cook_command: argv, cook_identity: identity, ...(prebuilt?.materialize && { materialize: prebuilt.materialize }), systemctl: get(request, 'systemctl'), check: command === 'plan', base: get(request, 'base') as string | null,
       operator_files: get(request, 'operator_files'), retire_only: command === 'retire', host, ...(options.run ? { run: options.run } : {}),
       ...(options.kitchen_secrets === undefined ? {} : { kitchen_secrets: options.kitchen_secrets }),
       ...(options.release_policy === undefined ? {} : { release_policy: options.release_policy }),

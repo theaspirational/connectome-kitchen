@@ -9,7 +9,7 @@
 // only through the driver's test-only allowlist override (KITCHEN_TEST_PYTHON_BUILDS -> MainOptions.stateSeams), and the
 // tests under "The interpreter allowlist" show that without it the same runtimes are refused before exec. The real
 // allowlisted build is exercised only when external fixtures are provided (see the positive control below).
-// No network, no keys, no agent start.
+// No network or keys. Only the offline bundle fixture starts a synthetic Host.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -17,8 +17,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { world, kitchen, privateScratch, PACK_FILES, dnaOf, DNA_FILES } from '../kitchen/world.mjs';
+import { world, kitchen, git, privateScratch, PACK_FILES, dnaOf, DNA_FILES } from '../kitchen/world.mjs';
 import { releaseWorld } from '../kitchen/upgrade-world.mjs';
+import { offlineReleases, DEPENDENCY } from '../kitchen/offline-release.mjs';
+import { treeInventory } from '../../dist/kitchen/state.js';
 import { parseDeclaration } from '../../dist/kitchen/yaml.js';
 import { validateResolvedDeclaration } from '../../dist/kitchen/decl.js';
 import { runtimeManifest, okfyInvocation, OKFY_CONTRACT, readInterpreterImage, bindInterpreter, verifyRuntime, runOkfy, SUPPORTED_PYTHON } from '../../dist/kitchen/okfy-init.js';
@@ -1200,4 +1202,222 @@ test('positive control: the allowlisted CPython 3.12.16 with its real stdlib run
   });
   assert.notEqual(uids[0], uids[1]);
   assert.deepEqual(seededContent(worlds[0].paths.pack), seededContent(worlds[1].paths.pack));
+});
+
+test('offline Git bundles: install and update a prebuilt Host without Cook, keep the real pack and minted UID', { skip }, async () => {
+  reset(shared);
+  const { w, a } = releaseWorld({ scratch: fs.mkdtempSync(path.join(scratch, 'offline-')), packInit: shared.pin });
+  w.rt = shared;
+  const { first, second } = await offlineReleases(w, a);
+  fs.writeFileSync(w.decl, JSON.stringify({ ...a.instance, extends: first.ref }));
+  const denied = path.join(w.tools, 'download-attempt');
+  const offline = (...argv) => kitchen(w, process.execPath, [...argv, '--decl', w.decl], {
+    driver, shell: 'exec /usr/bin/python3 -I "' + path.resolve('test/kitchen/offline.py') + '" "$@"',
+    extraEnv: { ...shared.env, KITCHEN_TEST_DENY_TRANSPORT: denied },
+  });
+  const current = () => fs.readlinkSync(path.join(w.root, 'current'));
+  const journal = () => fs.readFileSync(path.join(w.tools, 'fake-systemd', w.unit + '.journal'), 'utf8');
+  assert.equal(fs.existsSync(w.inputs), false);
+  assert.equal(offline('install', '--bundle', second.file, '--yes').receipt.core.error_code, 'E_TEMPLATE');
+  const installed = core(offline('install', '--bundle', first.file, '--yes'));
+  const A = current(), uid = uidIn(purpose(w)), before = marker(w), inode = identity(w.paths.pack);
+  assert.match(uid, UUID4);
+  assert.equal(before.init.okfy.bundle_uid, uid);
+  assert.match(journal(), /loaded fixture dependency 1/u);
+  const record = () => path.join(w.root, 'kitchen/builds', path.basename(current()) + '.json');
+  const provenance = JSON.parse(fs.readFileSync(record()));
+  assert.deepEqual(provenance.template, first.ref);
+  assert.equal(provenance.runtime.tree_sha256, first.tree);
+  assert.equal(provenance.runtime.tree_verified, true);
+  assert.equal(provenance.isolated, null);
+  assert.equal(provenance.adapter_calls, 0);
+  assert.equal(provenance.local_action, 'materialization');
+  assert.deepEqual(installed.steps.prepare.core.network.provenance, provenance);
+  assert.equal(installed.steps.prepare.core.cook, null);
+  assert.equal(fs.existsSync(path.join(w.paths.base, '.kitchen/cook')), false);
+  fs.unlinkSync(first.file);
+  const binding = read(w).agent.binding;
+  fs.writeFileSync(path.join(w.paths.pack, 'notes/user.md'), 'mine', { mode: 0o600 });
+  fs.writeFileSync(path.join(w.paths.store, 'live'), 'preserve', { mode: 0o600 });
+  const inventory = () => [w.paths.pack, w.paths.store, w.paths.state].map(dir => treeInventory(dir));
+  const state = inventory();
+  const update = ['update', '--bundle', second.file, '--to', second.ref.commit];
+  assert.equal(offline(...update, '--model', 'other').receipt.core.error_code, 'E_DECL');
+  const preview = core(offline(...update, '--plan-only'));
+  // An import interrupted after the engine's `.prepared` and before its record (the order of an older Kitchen):
+  // B prepared through the low-level steps, never activated, then left without its record file.
+  const recordOf = build => path.join(w.root, 'kitchen/builds', path.basename(build) + '.json');
+  const snapshot = root => {
+    const rows = [];
+    const walk = relative => {
+      const full = path.join(root, relative), info = fs.lstatSync(full, { bigint: true });
+      rows.push([relative, info.ino, info.mtimeNs, info.ctimeNs, info.mode,
+        info.isFile() ? hash(fs.readFileSync(full)) : null].map(String).join(' '));
+      if (info.isDirectory()) for (const leaf of fs.readdirSync(full).sort()) walk(path.join(relative, leaf));
+    };
+    walk('.');
+    return rows;
+  };
+  const instanceA = fs.readFileSync(w.decl), treeA = snapshot(A);
+  fs.writeFileSync(w.decl, JSON.stringify({ ...read(w), extends: second.ref }));
+  core(offline('fetch', '--bundle', second.file));
+  const stranded = path.join(w.root, 'builds', core(offline('prepare')).request_id);
+  assert.equal(stranded, path.join(w.root, 'builds', preview.steps.plan.core.request_id));
+  const strandedApp = fs.statSync(path.join(stranded, 'app')).ino;
+  fs.unlinkSync(recordOf(stranded));
+  assert.equal(fs.existsSync(path.join(stranded, '.prepared')), true);
+  const planned = core(offline('plan'));
+  assert.equal(planned.would_prepare, true);
+  assert.equal(planned.network.record, 'missing');
+  assert.equal(planned.network.offline, false);
+  fs.writeFileSync(w.decl, instanceA);
+  assert.equal(current(), A);
+  assert.deepEqual(snapshot(A), treeA);
+  const moved = path.join(w.home, 'relocated.bundle');
+  fs.renameSync(second.file, moved);
+  update[2] = moved;
+  const result = core(offline(...update));
+  assert.equal(result.activation, 'active');
+  // update recovered the interrupted import by itself: discarded, materialized afresh, recorded from that materialization.
+  const changes = result.steps.prepare.core.changes;
+  assert.ok(changes.includes('interrupted Host import ' + path.basename(stranded) + ' discarded for materialization'), changes.join());
+  assert.ok(changes.includes('Host import record ' + path.basename(stranded)), changes.join());
+  assert.equal(current(), stranded);
+  assert.notEqual(fs.statSync(path.join(stranded, 'app')).ino, strandedApp);
+  // The record now precedes the engine's `.prepared`.
+  const mtime = file => fs.statSync(file, { bigint: true }).mtimeNs;
+  assert.ok(mtime(recordOf(stranded)) <= mtime(path.join(stranded, '.prepared')));
+  assert.deepEqual(JSON.parse(fs.readFileSync(recordOf(stranded))), result.steps.prepare.core.network.provenance);
+  assert.equal(preview.steps.plan.core.request_id, path.basename(current()));
+  assert.notEqual(current(), A);
+  assert.equal(read(w).agent.binding, binding);
+  assert.equal(read(w).agent.model, 'mock-model');
+  assert.deepEqual(read(w).extends, second.ref);
+  assert.match(journal(), /loaded fixture dependency 2/u);
+  assert.equal(result.steps.prepare.core.network.provenance.runtime.tree_sha256, second.tree);
+  assert.equal(result.steps.prepare.core.state.find(x => x.key === 'pack').bundle_uid, uid);
+  assert.deepEqual(inventory(), state);
+  assert.deepEqual(identity(w.paths.pack), inode);
+  assert.deepEqual(marker(w), before);
+  assert.equal(uidIn(purpose(w)), uid);
+  assert.equal(calls(w).length, 1);
+  assert.equal(fs.existsSync(denied), false);
+  fs.unlinkSync(moved);
+  assert.equal(core(offline('prepare')).changed, false);
+  assert.equal(core(offline('verify', '--local')).ok, true);
+  assert.deepEqual(core(offline('readback')).network.provenance, result.steps.prepare.core.network.provenance);
+  const saved = fs.readFileSync(record());
+  fs.writeFileSync(record(), JSON.stringify({ ...JSON.parse(saved), isolated: true }));
+  assert.equal(offline('prepare').receipt.core.error_code, 'E_OFFLINE');
+  assert.equal(core(offline('verify', '--local'), 3).network.offline, false);
+  fs.writeFileSync(record(), saved);
+  fs.renameSync(w.inputs, w.inputs + '.aside');
+  assert.equal(core(offline('verify', '--local')).ok, true);
+  fs.renameSync(w.inputs + '.aside', w.inputs);
+  const B = current();
+  // The current build is never rewritten: without its record, plan and prepare refuse (E_OFFLINE) and leave every byte.
+  const recordB = fs.readFileSync(recordOf(B)), treeB = snapshot(B);
+  fs.unlinkSync(recordOf(B));
+  assert.equal(offline('prepare').receipt.core.error_code, 'E_OFFLINE');
+  assert.equal(core(offline('plan'), 1).error_code, 'E_OFFLINE');
+  assert.equal(current(), B);
+  assert.deepEqual(snapshot(B), treeB);
+  assert.equal(fs.existsSync(recordOf(B)), false);
+  fs.writeFileSync(recordOf(B), recordB, { mode: 0o600, flag: 'wx' });
+  assert.equal(core(offline('verify', '--local')).ok, true);
+  fs.appendFileSync(path.join(current(), 'app', DEPENDENCY), '// drift');
+  for (const args of [[], ['--local']])
+    assert.equal(core(offline('verify', ...args), 3).checks.find(row => row.name === 'host.prebuilt').ok, false);
+  assert.equal(offline('prepare').receipt.core.error_code, 'E_INPUT_DIGEST');
+});
+
+// The user path of docs/prebuilt-host.md, with no hand-written instance: `install --from bundle:<channel>` with answers
+// and --yes writes the starter, takes `launch: stable` from the release's install.launch, and starts the stable unit;
+// `update --bundle … --to <B>` (preview, then apply) moves it to B with the same pack, state, minted UID and model.
+test('offline Git bundles through the user path: install --from makes a stable instance that update moves to B', { skip }, async () => {
+  reset(shared);
+  const { w, a } = releaseWorld({ scratch: fs.mkdtempSync(path.join(scratch, 'offline-user-')), packInit: shared.pin, admission: true });
+  w.rt = shared;
+  const prompts = { home: { label: 'Home', required: true }, 'tools.systemctl': { label: 'Service manager', required: true },
+    'tools.loginctl': { label: 'Linger tool', required: true } };
+  const { first, second } = await offlineReleases(w, a, { model: 'changed-default-1', stable: true, install: { launch: 'stable', prompts } });
+  // Nothing hand-written: the world's own declaration goes, and install writes the only instance.
+  fs.rmSync(w.decl);
+  const dir = path.join(w.home, w.name), store = path.join(w.home, 'kitchen-inputs');
+  w.decl = path.join(dir, 'agent.yaml');
+  const answers = path.join(w.work, 'answers.json');
+  fs.writeFileSync(answers, JSON.stringify({ home: w.home, 'tools.systemctl': path.join(w.tools, 'systemctl'),
+    'tools.loginctl': path.join(w.tools, 'loginctl'), 'git.name': 'Fixture Agent', 'git.email': 'fixture@example.invalid' }));
+  const denied = path.join(w.tools, 'download-attempt');
+  const offline = (...argv) => kitchen(w, process.execPath, argv, {
+    driver, shell: 'exec /usr/bin/python3 -I "' + path.resolve('test/kitchen/offline.py') + '" "$@"',
+    extraEnv: { ...shared.env, KITCHEN_TEST_DENY_TRANSPORT: denied },
+  });
+  const current = () => fs.readlinkSync(path.join(w.root, 'current'));
+  const admitted = () => fs.readFileSync(path.join(w.root, 'admitted'), 'utf8').split('\n')[0];
+  const journal = () => fs.readFileSync(path.join(w.tools, 'fake-systemd', w.unit + '.journal'), 'utf8');
+  const unitFile = path.join(w.paths.unit_dir, w.unit);
+  assert.equal(fs.existsSync(store), false);
+  assert.equal(fs.existsSync(dir), false);
+
+  const installed = core(offline('install', '--from', 'bundle:main', '--commit', first.ref.commit, '--bundle', first.file,
+    '--dir', dir, '--answers', answers, '--yes'));
+  assert.deepEqual(Object.keys(installed.steps), ['fetch', 'plan', 'prepare', 'verify', 'start']);
+  const instance = read(w);
+  assert.equal(instance.launch, 'stable');
+  assert.deepEqual(instance.extends, first.ref);
+  assert.equal(instance.agent.model, undefined, 'the starter keeps the release default model');
+  assert.equal(installed.steps.prepare.core.launch.stable, true);
+  assert.equal(installed.steps.prepare.core.launch.host_admission.ok, true);
+  assert.equal(installed.steps.verify.core.checks.find(row => row.name === 'host.admission').ok, true);
+  // The stable unit: one file of the root (no link into a build), its launch check admitted the release current names.
+  assert.equal(fs.lstatSync(unitFile).isFile(), true);
+  assert.match(fs.readFileSync(unitFile, 'utf8'), new RegExp('^ExecCondition=' + path.join(w.root, 'launch') + ' check$', 'mu'));
+  assert.equal(fs.existsSync(unitFile + '.d'), false);
+  const A = current();
+  assert.equal(admitted(), A);
+  assert.match(journal(), /loaded fixture dependency 1/u);
+  const uid = uidIn(purpose(w)), before = marker(w), inode = identity(w.paths.pack);
+  assert.match(uid, UUID4);
+  assert.equal(before.init.okfy.bundle_uid, uid);
+  const provenance = installed.steps.prepare.core.network.provenance;
+  assert.deepEqual(provenance.template, first.ref);
+  assert.deepEqual([provenance.local_action, provenance.adapter_calls, provenance.isolated], ['materialization', 0, null]);
+  assert.equal(installed.steps.prepare.core.cook, null);
+
+  fs.unlinkSync(first.file);
+  fs.writeFileSync(path.join(w.paths.pack, 'notes/user.md'), 'mine', { mode: 0o600 });
+  fs.writeFileSync(path.join(w.paths.store, 'live'), 'preserve', { mode: 0o600 });
+  const inventory = () => [w.paths.pack, w.paths.store, w.paths.state].map(directory => treeInventory(directory));
+  const state = inventory(), declared = fs.readFileSync(w.decl);
+  const update = ['update', '--decl', w.decl, '--bundle', second.file, '--to', second.ref.commit];
+  const preview = core(offline(...update, '--plan-only'));
+  assert.deepEqual(preview.target_extends, second.ref);
+  assert.equal(current(), A);
+  assert.deepEqual(fs.readFileSync(w.decl), declared);
+  const result = core(offline(...update));
+  assert.deepEqual(Object.keys(result.steps), ['deployed', 'transition', 'declaration', 'fetch', 'plan', 'prepare', 'verify', 'start']);
+  const B = current();
+  assert.notEqual(B, A);
+  assert.equal(path.basename(B), preview.steps.plan.core.request_id);
+  assert.equal(admitted(), B);
+  assert.equal(result.steps.prepare.core.launch.host_admission.ok, true);
+  assert.equal(result.steps.start.core.compatibility.basis, 'host_admission');
+  assert.match(journal(), /loaded fixture dependency 2/u);
+  const after = read(w);
+  assert.equal(after.launch, 'stable');
+  assert.deepEqual(after.extends, second.ref);
+  assert.equal(after.agent.model, 'changed-default-1', 'update keeps the deployed model, not B\'s new default');
+  assert.equal(after.agent.binding, instance.agent.binding);
+  assert.equal(result.steps.prepare.core.network.provenance.runtime.tree_sha256, second.tree);
+  assert.equal(result.steps.prepare.core.state.find(x => x.key === 'pack').bundle_uid, uid);
+  assert.deepEqual(inventory(), state);
+  assert.deepEqual(identity(w.paths.pack), inode);
+  assert.deepEqual(marker(w), before);
+  assert.equal(uidIn(purpose(w)), uid);
+  assert.equal(calls(w).length, 1);
+  assert.equal(fs.existsSync(denied), false);
+  fs.unlinkSync(second.file);
+  assert.equal(core(offline('verify', '--local', '--decl', w.decl)).ok, true);
+  assert.deepEqual(core(offline('readback', '--decl', w.decl)).network.provenance, result.steps.prepare.core.network.provenance);
 });

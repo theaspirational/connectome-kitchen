@@ -2032,7 +2032,8 @@ uses the same pinned resolution as `new` and calls the existing five lifecycle
 ops. The template-only `install` block constrains non-secret instance answers;
 it is not merged into the resolved declaration. The operator's private file or
 the existing start descriptor remains the only installer route for secret values.
-A cancelled interview leaves its pinned starter. Updating to a different commit
+A cancelled interview leaves no starter: install publishes it only once the answers name a
+root that no deployed agent holds (a starter never takes over a deployed agent). Updating to a different commit
 checks its required prompts before publication and can collect missing answers on
 an explicitly requested terminal.
 

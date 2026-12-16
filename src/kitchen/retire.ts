@@ -86,7 +86,7 @@ export function remove(caller: Caller): Outcome {
     data_dir: paths.data_dir, state: paths.state,
     resources: 'extends' in layer ? [] : stateTargets(layer).filter(target => target.kind !== 'data_dir').map(target => target.path),
     secrets_file: paths.secrets_file, store: layer.inputs.dir,
-    cook_checkout: path.join(paths.base, '.kitchen', 'cook', ...('extends' in layer ? [] : [layer.pins.cook.commit])),
+    cook_checkout: path.join(paths.base, '.kitchen', 'cook', ...('extends' in layer || !layer.pins.cook ? [] : [layer.pins.cook.commit])),
   };
   const fd = onDisk(keep) ? lockKitchen(caller) : null;
   try {

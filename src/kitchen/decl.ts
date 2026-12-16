@@ -266,6 +266,7 @@ function webPath(value: string, at: string): string {
 }
 function templateSource(value: Json | undefined, at: string): string {
   const source = string(value, at);
+  if (/^bundle:[a-z][a-z0-9-]{0,62}$/u.test(source)) return source;
   if (source.startsWith('/')) return absolute(source, at); // Realpath, owner and repository checks belong to the caller.
   relative(webPath(source, at).slice(1), at, SOURCE_COMPONENT);
   return source;
@@ -309,7 +310,9 @@ function commitPin(value: Json | undefined, at: string) {
 export type BundleHostPin = ReturnType<typeof commitPin>;
 /** `pins.host` as an exact commit and its tree, fetched over HTTPS by Kitchen into a private repository of the agent. */
 export type GitHostPin = { git: string; commit: string; tree: string };
-export type HostPin = BundleHostPin | GitHostPin;
+export type PrebuiltHostPin = BundleHostPin & { tree_sha256: string };
+export type HostPin = BundleHostPin | GitHostPin | PrebuiltHostPin;
+export const isPrebuilt = (pin: HostPin | undefined): pin is PrebuiltHostPin => !!pin && Object.hasOwn(pin, 'tree_sha256');
 export const isGitHost = (pin: HostPin): pin is GitHostPin => Object.hasOwn(pin, 'git');
 const OBJECT_ID = /^[0-9a-f]{40}$/u;
 function objectId(value: Json | undefined, at: string, what: string): string {
@@ -320,11 +323,11 @@ function objectId(value: Json | undefined, at: string, what: string): string {
   return text;
 }
 /**
- * `pins.host` takes one of two forms, never both: the bundle form `{input, sha256, commit, url?}`, or the Git form
+ * A Cook `pins.host` takes one of two forms, never both: the bundle form `{input, sha256, commit, url?}`, or the Git form
  * `{git, commit, tree}`, where `git` is an https URL. A Git-form commit and tree are SHA-1 ids (40 hex): the engine,
  * lock and pinned Cook take SHA-1 commits only, so a SHA-256 id is refused here rather than at build.
  */
-function hostPin(value: Json | undefined, at: string): HostPin {
+function hostPin(value: Json | undefined, at: string): BundleHostPin | GitHostPin {
   const record = mapping(value, at);
   if (!Object.hasOwn(record, 'git')) return commitPin(value, at);
   for (const key of [...PIN_FIELDS, 'url']) if (Object.hasOwn(record, key))
@@ -335,9 +338,24 @@ function hostPin(value: Json | undefined, at: string): HostPin {
   return pin;
 }
 function pinsOf(value: Json | undefined) {
-  const top = closed(value, 'pins', ['node', 'bun', 'cook', 'host', 'packages']);
+  const host = mapping(value, 'pins').host;
+  const prebuilt = host && typeof host === 'object' && Object.hasOwn(host, 'tree_sha256');
+  const top = closed(value, 'pins', prebuilt ? ['node', 'bun', 'host'] : ['node', 'bun', 'cook', 'host', 'packages']);
   const node = closed(top.node, 'pins.node', ['version', 'sha256']);
   const bun = closed(top.bun, 'pins.bun', [...PIN_FIELDS, 'version'], ['url']);
+  if (node.version !== NODE_VERSION) throw new DeclError('pins.node.version', 'must be the qualified Node ' + NODE_VERSION);
+  const engines = {
+    node: { version: NODE_VERSION, sha256: sha256(node.sha256, 'pins.node.sha256') },
+    bun: { ...pinnedInput(bun, 'pins.bun'), version: exactVersion(bun.version, 'pins.bun.version') },
+  };
+  if (prebuilt) {
+    const pin = closed(host, 'pins.host', [...PIN_FIELDS, 'commit', 'tree_sha256']);
+    const result: typeof engines & { host: PrebuiltHostPin; cook?: never; packages?: never } = {
+      ...engines, host: { ...pinnedInput(pin, 'pins.host'), commit: commit(pin.commit, 'pins.host.commit'),
+        tree_sha256: sha256(pin.tree_sha256, 'pins.host.tree_sha256') },
+    };
+    return result;
+  }
   const npmNames = new Set<string>();
   const packages = map(top.packages!, 'pins.packages', (entry, at, key) => {
     string(key, at, PACKAGE_KEY, 'a package key');
@@ -353,11 +371,8 @@ function pinsOf(value: Json | undefined) {
       ...(revision === undefined ? {} : { commit: revision }) };
   });
   if (!Object.hasOwn(packages, 'agent-framework')) throw new DeclError('pins.packages.agent-framework', 'missing key');
-  if (node.version !== NODE_VERSION) throw new DeclError('pins.node.version', 'must be the qualified Node ' + NODE_VERSION);
   return {
-    node: { version: NODE_VERSION, sha256: sha256(node.sha256, 'pins.node.sha256') },
-    bun: { ...pinnedInput(bun, 'pins.bun'), version: exactVersion(bun.version, 'pins.bun.version') },
-    cook: commitPin(top.cook, 'pins.cook'), host: hostPin(top.host, 'pins.host'), packages,
+    ...engines, cook: commitPin(top.cook, 'pins.cook'), host: hostPin(top.host, 'pins.host'), packages,
   };
 }
 
@@ -690,7 +705,9 @@ function profileRecord(value: Json, at: string) {
 function templateFields(top: Obj) {
   const pins = pinsOf(top.pins);
   const spec = closed(top.build === undefined ? {} : top.build, 'build', [], ['network']);
-  const build = { network: spec.network === undefined ? 'public' as const : choices(spec.network, 'build.network', ['public', 'none']) };
+  if (!pins.cook && spec.network !== undefined && spec.network !== 'none')
+    throw new DeclError('build.network', 'a prebuilt Host takes no public build');
+  const build = { network: spec.network === undefined ? (pins.cook ? 'public' as const : 'none' as const) : choices(spec.network, 'build.network', ['public', 'none']) };
   const profile = optional(top.profile, 'profile', profileRecord);
   const parameters = optional(top.parameters, 'parameters', (value, at) => map(value, at, parameter));
   const state = optional(top.state, 'state', (value, at) => map(value, at, resource));
@@ -890,7 +907,7 @@ export function validateInstallAnswer(prompt: InstallPrompt, value: Json | undef
 
 function installRecord(value: Json, at: string, template: ReturnType<typeof templateFields>) {
   const record = closed(value, at, ['prompts'], ['remote', 'launch', 'chat']);
-  const launch = optional(record.launch, 'install.launch', (v, k) => choices(v, k, ['tui']));
+  const launch = optional(record.launch, 'install.launch', (v, k) => choices(v, k, ['tui', 'stable']));
   const remote = optional(record.remote, 'install.remote', stateKey);
   if (remote && template.state?.[remote]?.kind !== 'git') throw new DeclError('install.remote', 'must name a Git state resource');
   const prompts = Object.entries(mapping(record.prompts, 'install.prompts'));
@@ -955,11 +972,18 @@ export function validateTemplateDeclaration(data: Json) {
     const fields = templateFields(top);
     const install = optional(top.install, 'install', (v, at) => installRecord(v, at, fields));
     const common = { schema: DECL_SCHEMA, ...fields, ...(install && { install }) } as const;
+    if (install?.launch === 'stable' && !isPrebuilt(fields.pins.host))
+      throw new DeclError('install.launch', 'stable is a default of prebuilt Host releases (bundle: sources) only');
+    const stablePlugins = (plugins: readonly ({ capabilities: readonly string[] } | undefined)[]) => {
+      if (install?.launch === 'stable' && plugins.some(plugin => !plugin?.capabilities.includes('host_admission')))
+        throw new DeclError('install.launch', 'stable needs the plugin of every route to have the host_admission capability');
+    };
     if (explicit) {
       for (const key of ['profile', 'plugin', 'agent_clis'])
         if (top[key] !== undefined) throw new DeclError(key, 'declare this on each applicable model binding');
       const bindings = optional(record.bindings, 'agent.bindings', (v, at) => list(v, at, binding));
       const model_bindings = modelTable(record.model_bindings!, fields);
+      stablePlugins(Object.values(model_bindings).map(route => route.plugin));
       if (model && !Object.values(model_bindings).some(b => b.models.some(m => matchesModel(m, model))))
         throw new DeclError('agent.model', 'the default must match a declared model binding: ' + bindingOptions(model_bindings));
       if (install?.prompts.some(prompt => prompt.key === 'agent.model'))
@@ -968,6 +992,7 @@ export function validateTemplateDeclaration(data: Json) {
     }
     const agent = { ...agentFields(record, 'agent'), recipe, ...(model && { model }) };
     checkCliRoute(agent, fields.agent_clis);
+    stablePlugins([fields.plugin]);
     return { ...common, agent };
   });
 }
@@ -1032,6 +1057,8 @@ export function resolveDeclarations(instance: InstanceDeclaration, template: Tem
   const { extends: _ref, agent: override, cli_pins, ...instanceFields } = instance;
   const { agent: _agent, install: _install, agent_clis: _clis, profile: _profile, plugin: _plugin, ...templateFields } = template;
   const { agent, agent_clis, profile, plugin } = selectAgent(override, template);
+  if (_ref.source.startsWith('bundle:') !== isPrebuilt(template.pins.host))
+    throw new DeclError('pins.host', 'a bundle source and a prebuilt Host must be used together');
   const policies: CliPolicies = { ...agent_clis };
   for (const name of CLI_NAMES) {
     const policy = policies[name], pin = policy?.pin, frozen = cli_pins?.[name];

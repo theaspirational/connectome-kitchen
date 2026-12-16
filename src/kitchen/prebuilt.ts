@@ -1,0 +1,172 @@
+/** The release supplies only app/. Kitchen owns every other byte of the installation. */
+import fs from 'node:fs';
+import path from 'node:path';
+import { directSecretNames, isPrebuilt, secretFiles, unitName, type Declaration } from './decl.js';
+import { KitchenError } from './errors.js';
+import { runtimeRecipePath } from './host-admission.js';
+import { digestFd, inputPath, openObject } from './inputs.js';
+import { canonicalJson, isObj, sha256, type Obj } from './recipe.js';
+import { openedBytes, RECIPE_LIMIT, RELEASE_RECORD_LIMIT } from './release.js';
+import { occupied, renameNoReplace } from './state.js';
+import { treeDigest, unpack } from './store.js';
+import { parseJson } from './yaml.js';
+import type { CliFacts } from './agent-cli.js';
+
+export const MATERIALIZER = 'kitchen-prebuilt-host/1';
+export const hostBun = (decl: Declaration, build: string) =>
+  isPrebuilt(decl.pins.host) ? path.join(build, 'bun') : inputPath(decl, decl.pins.bun);
+export function runtimePin(decl: Declaration) {
+  const pin = decl.pins.host;
+  if (!isPrebuilt(pin)) throw new Error('not a prebuilt Host');
+  return { commit: pin.commit, sha256: pin.sha256, tree_sha256: pin.tree_sha256 };
+}
+
+function checkTree(app: string, decl: Declaration) {
+  if (treeDigest(app) !== runtimePin(decl).tree_sha256 || !fs.lstatSync(path.join(app, 'src/index.ts')).isFile())
+    throw new Error('invalid Host tree');
+}
+
+/** Keep asynchronous bounded decoding outside the synchronous engine. Bind both reads to one opened object.
+ * The scratch parent is private; only the checked app moves, and only into a fresh engine-owned build. */
+export async function stageHost(decl: Declaration, keep: string, uid: number, expectedBuild: string, recipe: Buffer) {
+  const pin = decl.pins.host;
+  if (!isPrebuilt(pin)) throw new Error('not a prebuilt Host');
+  const scratch = fs.mkdtempSync(path.join(keep, '.host-')), app = path.join(scratch, 'app');
+  const close = () => fs.rmSync(scratch, { recursive: true, force: true });
+  try {
+    const fd = openObject(decl, { key: 'pins.host', ...pin }, uid);
+    try {
+      if (digestFd(fd, 1 << 30) !== pin.sha256) throw new Error('archive changed');
+      fs.mkdirSync(app, 0o755);
+      fs.chmodSync(app, 0o755);
+      await unpack('/proc/self/fd/' + fd, app);
+    } finally { fs.closeSync(fd); }
+    checkTree(app, decl);
+  } catch {
+    close();
+    throw new KitchenError('E_INPUT_DIGEST', 'pins.host: not the pinned kitchen package tree with src/index.ts');
+  }
+  return { close, materialize(build: string) {
+    if (build !== expectedBuild || renameNoReplace(decl.tools.bun, app, path.join(build, 'app')) !== 'renamed')
+      throw new Error('unexpected prebuilt destination');
+    // The local launch check and the service must not depend on the input store.
+    const bun = hostBun(decl, build);
+    const fd = openObject(decl, { key: 'pins.bun', ...decl.pins.bun, executable: true }, uid);
+    try { fs.copyFileSync('/proc/self/fd/' + fd, bun, fs.constants.COPYFILE_EXCL); }
+    finally { fs.closeSync(fd); }
+    fs.chmodSync(bun, 0o500);
+    // The bytes that landed in the build, not only the store input, are the pinned Bun.
+    const copied = fs.openSync(bun, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    try {
+      if (!fs.fstatSync(copied).isFile() || digestFd(copied, 1 << 30) !== decl.pins.bun.sha256)
+        throw new KitchenError('E_INPUT_DIGEST', 'pins.bun: the copy in the build is not the pinned Bun');
+    } finally { fs.closeSync(copied); }
+    const { files, lock } = artifacts(decl, build, recipe, new Date().toISOString());
+    for (const { file, mode, text } of files) {
+      // The per-request configuration is outside the build; never replace a foreign entry on retry.
+      if (path.dirname(file) !== build) {
+        configDirectories(decl, build, uid, true);
+        if (occupied(file)) {
+          if (openedBytes(file, uid, mode, RECIPE_LIMIT).equals(Buffer.from(text))) continue;
+          throw new Error('runtime recipe conflict');
+        }
+      }
+      fs.writeFileSync(file, text, { flag: 'wx', mode });
+    }
+    fs.writeFileSync(path.join(build, 'connectome.lock'), canonicalJson(lock), { flag: 'wx', mode: 0o600 });
+  } };
+}
+
+function configDirectories(decl: Declaration, build: string, uid: number, create: boolean) {
+  const root = decl.paths.root, config = path.join(root, 'cook-config'), release = path.join(config, path.basename(build));
+  for (const dir of [path.join(root, 'workspace'), config, release, path.join(release, 'recipes')]) {
+    if (create && !occupied(dir)) fs.mkdirSync(dir, 0o700);
+    const info = fs.lstatSync(dir);
+    if (!info.isDirectory() || info.uid !== uid || (info.mode & 0o022)) throw new Error('unsafe config directory');
+  }
+}
+
+// Single, Host-ready recipe. External launchers are already pinned and bound by effectiveFacts;
+// no clone, install, overlays or child recipes. Keep standalone stdio free of build metadata.
+export function checkPrebuiltRecipe(recipe: Obj) {
+  if (recipe.extensions !== undefined && (!isObj(recipe.extensions) || Object.values(recipe.extensions).some(e =>
+    !isObj(e) || e.source !== undefined || e.sourceMeta !== undefined || typeof e.path !== 'string' ||
+    !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$/u.test(e.path))))
+    throw new KitchenError('E_RECIPE', 'prebuilt extensions require plain entry paths relative to the verified Host app, without source');
+  if (recipe.modules !== undefined && (!isObj(recipe.modules) ||
+      (recipe.modules.workspace !== undefined && typeof recipe.modules.workspace !== 'boolean')))
+    throw new KitchenError('E_RECIPE', 'prebuilt Host supports only default or disabled workspace mounts');
+  if (recipe.services !== undefined || recipe.credentialFiles !== undefined || recipe.containerTemplateFiles !== undefined)
+    throw new KitchenError('E_RECIPE', 'prebuilt Host requires a runtime-ready recipe without Cook sources or services');
+}
+
+function artifacts(decl: Declaration, build: string, bytes: Buffer, createdAt: string) {
+  const id = path.basename(build), root = decl.paths.root, state = decl.paths.data_dir;
+  const recipe = JSON.parse(bytes.toString()) as Obj;
+  delete recipe.requirements;
+  const modules = (recipe.modules ??= {}) as Obj;
+  if (modules.workspace !== false) modules.workspace = { mounts: [
+    { name: 'input', path: path.join(root, 'workspace/input'), mode: 'read-only' },
+    { name: 'products', path: path.join(root, 'workspace/output'), mode: 'read-write' },
+  ] };
+  for (const entry of Object.values((recipe.extensions ?? {}) as Obj)) {
+    const extension = entry as Obj;
+    extension.path = path.join(build, 'app', extension.path as string);
+    if (!fs.lstatSync(extension.path).isFile()) throw new Error('missing packaged extension');
+  }
+  const external = Object.keys(decl.externals ?? {}).sort().map(name => {
+    const pin = decl.externals![name]!, server = (recipe.mcpServers as Obj)[name] as Obj;
+    delete server.source;
+    if (pin.script) server.sourceMeta = { external: true };
+    return { name, command: pin.command };
+  });
+  const script = path.join(build, 'run.sh'), unit = path.join(build, unitName(decl));
+  const runtime = runtimeRecipePath(root, id), bun = hostBun(decl, build);
+  const files = [
+    { file: runtime, mode: 0o600, text: canonicalJson(recipe) },
+    { file: script, mode: 0o700, text: [
+      '#!/bin/bash', 'set -eu', 'umask 077', 'unset BUN_OPTIONS',
+      'export CONNECTOME_UPDATE_CHECK=0 NO_UPDATE_NOTIFIER=1',
+      "export DATA_DIR='" + state + "'", "export WORKSPACE_DIR='" + path.join(root, 'workspace') + "'", 'cd "$DATA_DIR"',
+      "exec '" + bun + "' --no-install --no-env-file --config=/dev/null '" + path.join(build, 'app/src/index.ts') + "' '" + runtime + "' \"$@\"", '',
+    ].join('\n') },
+    { file: unit, mode: 0o600, text: [
+      '[Unit]', 'Description=Connectome agent', '[Service]', 'Type=simple', 'WorkingDirectory=' + state,
+      'ExecStart=/bin/bash "' + script + '" --headless', 'Restart=on-failure', 'RestartSec=5s', 'UMask=0077',
+      '[Install]', 'WantedBy=default.target', '',
+    ].join('\n') },
+  ];
+  const names = [...directSecretNames(decl), ...secretFiles(decl).map(file => file.env)].sort();
+  const recipePath = path.join(build, 'cook-recipe.json');
+  const lock = {
+    version: 2, backend: 'host', prebuiltHost: runtimePin(decl), createdAt, build: { id, dir: build },
+    connectomeHost: { commit: decl.pins.host.commit, path: path.join(build, 'app') },
+    recipePath, recipe: { path: recipePath, sha256: sha256(bytes) }, state: { path: state },
+    components: [], localExtensions: [], credentials: [],
+    requirements: names.map(name => ({ name, envName: name, origin: 'unresolved' })),
+    ...(external.length && { external }),
+    outputs: files.map(({ file, mode, text }) => ({ path: path.relative(build, file), mode, sha256: sha256(text) })),
+    launch: { kind: 'script', script, userUnit: unit },
+  };
+  return { files, lock };
+}
+
+/** Recompute, don't take paths, hashes or launcher contents from a mutable lock. */
+export function verifyHost(decl: Declaration, build: string, uid: number, recipe: Buffer, clis?: CliFacts) {
+  try {
+    checkTree(path.join(build, 'app'), decl);
+    configDirectories(decl, build, uid, false);
+    const fd = fs.openSync(hostBun(decl, build), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    try {
+      const st = fs.fstatSync(fd);
+      if (!st.isFile() || st.uid !== uid || st.nlink !== 1 || (st.mode & 0o7777) !== 0o500 ||
+          digestFd(fd, 1 << 30) !== decl.pins.bun.sha256) return false;
+    } finally { fs.closeSync(fd); }
+    const recorded = parseJson(openedBytes(path.join(build, 'connectome.lock'), uid, 0o600, RELEASE_RECORD_LIMIT).toString());
+    if (!isObj(recorded) || typeof recorded.createdAt !== 'string') return false;
+    const { files, lock } = artifacts(decl, build, recipe, recorded.createdAt);
+    return canonicalJson(recorded) === canonicalJson({ ...lock, ...(decl.agent.binding && { agent_binding: decl.agent.binding }),
+      ...(clis && Object.keys(clis).length && { agent_clis: clis }) })
+      && files.every(({ file, mode, text }) => openedBytes(file, uid, mode, RECIPE_LIMIT).equals(Buffer.from(text)));
+  } catch { return false; }
+}

@@ -83,6 +83,8 @@ export function launchCheck(locator: string, build: string, host: Host = realHos
   const local = releaseLocalCheck(release, uid, host, scrubber, 'the launched build is a prepared build bound to this release policy');
   const { current: _current, error_code: _code, msg: _msg, ...core } = local.core as Record<string, unknown>;
   const checks = [...core['checks'] as { name: string; ok: boolean; detail: string }[]];
+  // Never run an admission CLI (with the service environment) out of a failed import.
+  if (!release.decl.pins.cook && !local.core['ok']) return local;
   let preflight: HostPreflight | null = null;
   try { preflight = (options.preflight ?? releasePreflight(uid))(release); }
   catch { checks.push({ name: 'host.admission', ok: false, detail: 'the Host preflight of this build could not be named' }); }

@@ -17,10 +17,10 @@ export interface InputRow extends Pin { path: string; ok: boolean; why?: 'E_INPU
 export function pinnedInputs(decl: Declaration): Pin[] {
   return [
     { key: 'pins.bun', ...decl.pins.bun, executable: true },
-    { key: 'pins.cook', ...decl.pins.cook },
+    ...(decl.pins.cook ? [{ key: 'pins.cook', ...decl.pins.cook }] : []),
     // The Git form is no object of this store: Kitchen fetches it into a private repository (host-git.ts).
     ...(isGitHost(decl.pins.host) ? [] : [{ key: 'pins.host', ...decl.pins.host }]),
-    ...Object.entries(decl.pins.packages).map(([key, pin]) => ({ key: 'pins.packages.' + key, ...pin })),
+    ...Object.entries(decl.pins.packages ?? {}).map(([key, pin]) => ({ key: 'pins.packages.' + key, ...pin })),
     { key: 'agent.recipe', ...decl.agent.recipe },
     ...Object.entries(decl.state ?? {}).flatMap(([key, entry]) => entry.kind === 'git' ? [{ key: 'state.' + key + '.seed', ...entry.seed }] : []),
     ...CLI_NAMES.flatMap(name => {

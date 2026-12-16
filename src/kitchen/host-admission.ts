@@ -59,6 +59,7 @@ export function runtimeRecipePath(root: string, id: string): string {
 }
 
 export interface HostAdmissionRequest {
+  readonly prebuilt?: boolean;
   /** The pinned Bun executable: canonical absolute path of a regular file (not a symlink). */
   readonly bun: string;
   /** The build's Host app directory (the Host tree the build will start): absolute, normal form, a real directory. */
@@ -115,15 +116,15 @@ export type HostAdmissionVerdict =
       readonly codes: readonly string[]; readonly checks: readonly HostAdmissionCheck[] };
 
 /** The argv the check runs (the first word is the executable). */
-export function hostAdmissionArgv(request: Pick<HostAdmissionRequest, 'bun' | 'app' | 'script' | 'recipe'>): string[] {
-  return [request.bun, ...HOST_ADMISSION_BUN_FLAGS, path.join(request.app, request.script), '--admission-only', '--json', request.recipe];
+export function hostAdmissionArgv(request: Pick<HostAdmissionRequest, 'bun' | 'app' | 'script' | 'recipe' | 'prebuilt'>): string[] {
+  return [request.bun, ...(request.prebuilt ? ['--no-install'] : []), ...HOST_ADMISSION_BUN_FLAGS, path.join(request.app, request.script), '--admission-only', '--json', request.recipe];
 }
 
 /** The complete environment of the check. */
-export function hostAdmissionEnv(request: Pick<HostAdmissionRequest, 'dataDir' | 'env'>): Record<string, string> {
+export function hostAdmissionEnv(request: Pick<HostAdmissionRequest, 'dataDir' | 'env' | 'prebuilt'>): Record<string, string> {
   return {
     PATH: '/usr/bin:/bin', HOME: os.userInfo().homedir, ...request.env,
-    DATA_DIR: request.dataDir, CONNECTOME_UPDATE_CHECK: '0', NO_UPDATE_NOTIFIER: '1', BUN_OPTIONS: HOST_ADMISSION_BUN_FLAGS.join(' '),
+    DATA_DIR: request.dataDir, CONNECTOME_UPDATE_CHECK: '0', NO_UPDATE_NOTIFIER: '1', BUN_OPTIONS: (request.prebuilt ? '--no-install ' : '') + HOST_ADMISSION_BUN_FLAGS.join(' '),
   };
 }
 
