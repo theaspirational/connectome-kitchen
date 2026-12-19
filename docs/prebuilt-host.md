@@ -38,7 +38,10 @@ identity and network/isolation rules remain separate.
    (`tools.bun`, by default the first `bun` on PATH) into each build, recording its
    version and digest in the build's lock as `runtimeBun`. Both are checked before
    anything is written. A Codex route takes the system CLI policy
-   `agent_clis: {codex: {source: system, min_version: <x.y.z>}}`.
+   `agent_clis: {codex: {source: system, min_version: <x.y.z>}}`. `kitchen install`
+   writes the Bun and the Codex CLI it found on the PATH it was started with into
+   the declaration as `tools.bun` and `tools.codex`, so a later PATH does not move
+   the agent to other executables.
 
    For a service agent, also set the release's launch default so that `kitchen
    install` writes `launch: stable` (the [stable

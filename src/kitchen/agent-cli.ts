@@ -8,6 +8,7 @@ import { CLI_EXECUTABLE_LIMIT, CODEX_MEMBER } from './cli-pins.js';
 import { CLI_NAMES, chosenBinding, usesLegacyStorage, localCodex, offersCodexLogin, type CliName, type CliPin, type Declaration } from './decl.js';
 import { KitchenError } from './errors.js';
 import { CODEX_INSTALL } from './system-tools.js';
+import { accountPath } from './account-path.js';
 import { digestFd, readBoundedFd } from './inputs.js';
 import { sha256 } from './recipe.js';
 import { occupied, renameNoReplace, requireAncestors, type Check } from './state.js';
@@ -69,7 +70,7 @@ export function systemCli(name: CliName, decl: Declaration, uid: number, minimum
   skipped?: (reason: SystemSkip) => void): CliFact | undefined {
   const tool = decl.tools[name];
   // tools.<name> overrides the search; otherwise the account's PATH (absolute entries), then the fixed system path.
-  const dirs = [...(process.env['PATH'] ?? '').split(':').filter(dir => path.isAbsolute(dir)), ...SYSTEM_PATH.split(':')];
+  const dirs = [...accountPath().split(':').filter(dir => path.isAbsolute(dir)), ...SYSTEM_PATH.split(':')];
   const candidates = tool ? [tool] : [...new Set(dirs.map(dir => path.join(dir, name)))];
   let first: SystemSkip | undefined;
   for (const file of candidates) {

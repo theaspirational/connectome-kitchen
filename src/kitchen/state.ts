@@ -9,6 +9,7 @@ import { realHost, type Host } from '../io/host.js';
 import { credential_shaped, repository } from '../lock.js';
 import type { Declaration } from './decl.js';
 import { digestFd, inputPath } from './inputs.js';
+import { BUN_INSTALL, bunVersion, KITCHEN_BUN, versionAtLeast } from './system-tools.js';
 import { KitchenError } from './errors.js';
 import { markerInitValid, mintInScratch, recordedUid, type MarkerInit } from './okfy-init.js';
 
@@ -67,9 +68,13 @@ function mkdirOwned(directory: string, made: string[] = []): string[] {
 export function renameNoReplace(bun: string, from: string, to: string): 'renamed' | 'exists' {
   const result = atomicRename(bun, from, to, 'publish');
   if (result === 'renamed' || result === 'exists') return result;
-  throw new KitchenError('E_HOST_PREREQ', result === 'unknown'
+  // Name the Bun when it is what failed: a missing executable, or one that is no Bun this Kitchen is qualified on.
+  const version = bunVersion(bun);
+  const which = version === undefined ? bun + ' does not run as Bun' : versionAtLeast(version, KITCHEN_BUN) ? '' : bun + ' is Bun ' + version;
+  const tool = which ? '; ' + which + ': Kitchen needs Bun ' + KITCHEN_BUN + ' or newer (install it from ' + BUN_INSTALL + ', or set tools.bun)' : '';
+  throw new KitchenError('E_HOST_PREREQ', (result === 'unknown'
     ? 'atomic publication could not be confirmed, inspect the destination before retrying'
-    : 'atomic publication requires Bun with bun:ffi and Linux renameat2 RENAME_NOREPLACE');
+    : 'atomic publication requires Bun with bun:ffi and Linux renameat2 RENAME_NOREPLACE') + tool);
 }
 
 /**

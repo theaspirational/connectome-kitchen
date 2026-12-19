@@ -95,28 +95,30 @@ test('Codex: a system policy finds codex on PATH, refuses a missing or older one
   const decl = (provider = 'openai-codex', secrets = [], tools = {}) => ({ name: 'demo', user: os.userInfo().username, home: dir,
     paths: { state: path.join(dir, 'state'), root: dir }, tools,
     agent: { provider, secrets, binding: 'codex' }, agent_clis: { codex: { source: 'system', min_version: '0.177.4' } } });
-  const saved = process.env.PATH;
-  try {
-    process.env.PATH = bin + ':/usr/bin:/bin';
-    const skips = {};
-    await assert.rejects(resolveAgentClis(decl(), uid, keep, skips), error => {
+  const remedy = /Install it from https:\/\/www\.npmjs\.com\/package\/@openai\/codex \(npm install -g @openai\/codex\) so that `codex` is on PATH, or set tools\.codex/u;
+  // This process's PATH has no codex (Kitchen reads the PATH it was started with: src/kitchen/account-path.ts).
+  if (!(process.env.PATH ?? '').split(':').some(d => fs.existsSync(path.join(d, 'codex'))) && !fs.existsSync('/usr/local/bin/codex') && !fs.existsSync('/usr/bin/codex'))
+    await assert.rejects(resolveAgentClis(decl(), uid, keep, {}), error => {
       assert.equal(error.code, 'E_HOST_PREREQ');
       assert.match(error.message, /the Codex CLI 0\.177\.4 or newer is required for the local Codex subscription route \(codex\): none was found on PATH/u);
-      assert.match(error.message, /Install it from https:\/\/www\.npmjs\.com\/package\/@openai\/codex \(npm install -g @openai\/codex\) so that `codex` is on PATH, or set tools\.codex/u);
+      assert.match(error.message, remedy);
       return true;
     });
-    // Claude, and the Codex Gate, use no local Codex CLI: nothing is required of the machine.
-    assert.deepEqual(await resolveAgentClis({ ...decl('anthropic', ['ANTHROPIC_AUTH_TOKEN']), agent_clis: undefined }, uid, keep, {}), {});
-    assert.deepEqual(await resolveAgentClis({ ...decl('openai-codex', ['CODEX_GATE_TOKEN', 'CODEX_BASE_URL']), agent_clis: undefined }, uid, keep, {}), {});
-    script(bin, 'codex', 'echo "codex-cli 0.120.0"');
-    await assert.rejects(resolveAgentClis(decl(), uid, keep, {}), /0\.177\.4 or newer is required .*: it is older than that/u);
-    const codex = script(bin, 'codex', 'echo "codex-cli 0.180.1"');
-    const facts = await resolveAgentClis(decl(), uid, keep, {});
-    assert.deepEqual({ ...facts.codex, sha256: undefined }, { path: codex, version: '0.180.1', sha256: undefined, source: 'system', reproducible: false });
-    // tools.codex overrides the search.
-    const other = script(path.join(dir, 'other'), 'codex', 'echo "codex-cli 0.200.0"');
-    assert.equal(systemCli('codex', decl('openai-codex', [], { codex: other }), uid, '0.177.4').path, other);
-  } finally { process.env.PATH = saved; }
+  // Claude, and the Codex Gate, use no local Codex CLI: nothing is required of the machine.
+  assert.deepEqual(await resolveAgentClis({ ...decl('anthropic', ['ANTHROPIC_AUTH_TOKEN']), agent_clis: undefined }, uid, keep, {}), {});
+  assert.deepEqual(await resolveAgentClis({ ...decl('openai-codex', ['CODEX_GATE_TOKEN', 'CODEX_BASE_URL']), agent_clis: undefined }, uid, keep, {}), {});
+  const old = script(path.join(dir, 'old'), 'codex', 'echo "codex-cli 0.120.0"');
+  await assert.rejects(resolveAgentClis(decl('openai-codex', [], { codex: old }), uid, keep, {}),
+    error => /0\.177\.4 or newer is required .*: it is older than that \(tools\.codex: /u.test(error.message) && remedy.test(error.message));
+  const codex = script(bin, 'codex', 'echo "codex-cli 0.180.1"');
+  const facts = await resolveAgentClis(decl('openai-codex', [], { codex }), uid, keep, {});
+  assert.deepEqual({ ...facts.codex, sha256: undefined }, { path: codex, version: '0.180.1', sha256: undefined, source: 'system', reproducible: false });
+  // With no tools.codex, the PATH the process was started with is searched, before the fixed system directories.
+  const probe = path.join(dir, 'probe.mjs');
+  fs.writeFileSync(probe, 'import { systemCli } from ' + JSON.stringify(path.resolve('dist/kitchen/agent-cli.js')) + ';\n' +
+    'console.log(systemCli("codex", JSON.parse(process.argv[2]), process.geteuid(), "0.177.4")?.path ?? "none");\n');
+  const found = spawnSync(process.execPath, [probe, JSON.stringify(decl())], { env: { PATH: 'relative:' + bin + ':/usr/bin:/bin', HOME: dir }, encoding: 'utf8' });
+  assert.equal(found.stdout.trim(), codex, found.stderr);
 });
 
 // The packaged CLI against a prebuilt release whose template ships no Bun: the build copies the machine's Bun.
@@ -136,12 +138,12 @@ async function systemRelease(label, { node = { min_version: '24.14.0' }, bun = {
   const commit = repo(source, { 'template.yaml': manifest, 'recipe.json': fs.readFileSync(w.objects['recipe.json']), 'host.gz': fs.readFileSync(archive) });
   git(['bundle', 'create', bundle, 'main'], source);
   fs.rmSync(source, { recursive: true });
-  const install = (answers, extra = {}) => {
+  const install = (answers, extraEnv = {}) => {
     const file = path.join(base, 'answers.json'), directory = path.join(w.home, 'fresh-demo');
     fs.writeFileSync(file, JSON.stringify({ home: w.home, ...answers }));
     return { directory, result: kitchen(w, process.execPath, ['install', '--tui', '--from', 'bundle:main', '--commit', commit,
       '--bundle', bundle, '--dir', directory, '--answers', file, '--yes'], {
-      shell: 'exec /usr/bin/python3 -I "' + path.resolve('test/kitchen/offline.py') + '" "$@"', ...extra }) };
+      shell: 'exec /usr/bin/python3 -I "' + path.resolve('test/kitchen/offline.py') + '" "$@"', extraEnv }) };
   };
   return { w, base, manifest, commit, install };
 }
@@ -152,6 +154,10 @@ test('offline install with a system Node and Bun: no Bun in the release, the bui
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const decl = JSON.parse(fs.readFileSync(path.join(directory, 'agent.yaml')));
   assert.deepEqual(decl.extends, { source: 'bundle:main', commit: r.commit, sha256: sha256(r.manifest) });
+  // The Bun found at install is written into the declaration: a later PATH does not move the agent to another Bun.
+  assert.equal(decl.tools.bun, fs.realpathSync(decl.tools.bun));
+  assert.equal(sha256(fs.readFileSync(decl.tools.bun)), sha256(fs.readFileSync(path.join(decl.paths.root, 'builds',
+    fs.readdirSync(path.join(decl.paths.root, 'builds'))[0], 'bun'))));
   const host = result.receipt.core.steps.prepare.core.host ?? result.receipt.core.steps.plan?.core.host;
   const names = (host ?? []).map(check => check.name);
   if (host) for (const name of ['host.node', 'host.bun']) assert.ok(names.includes(name), names.join());
@@ -181,4 +187,13 @@ test('offline install refuses a too-old system Bun or Node before writing a buil
     const root = path.join(r.w.home, 'fresh-demo');
     assert.ok(!fs.existsSync(path.join(root, 'builds')) || fs.readdirSync(path.join(root, 'builds')).length === 0);
   }
+});
+
+test('offline install refuses a too-old Bun first on PATH before it writes the declaration', async () => {
+  const r = await systemRelease('system-path-bun');
+  const old = script(path.join(r.base, 'old-bin'), 'bun', 'echo 1.1.0');
+  const { directory, result } = r.install({}, { PATH: path.dirname(old) + ':/usr/bin:/bin' });
+  assert.notEqual(result.status, 0, result.stdout);
+  assert.match(JSON.stringify(result.receipt), new RegExp('E_HOST_PREREQ.*Bun 1\\.4\\.4 or newer is required to run the Host; ' + old + ' is Bun 1\\.1\\.0'));
+  assert.equal(fs.existsSync(path.join(directory, 'agent.yaml')), false);
 });

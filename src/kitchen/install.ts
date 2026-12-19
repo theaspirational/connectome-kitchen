@@ -7,7 +7,10 @@ import { SECRET_LIMIT, type ValueRules } from '../io/secret-environment.js';
 import { chosenBinding, fileSecretNames, implicitBinding, secretValueRules, modelBindings, offersCodexLogin, resolveDeclarations, secretNames, TOOL_DEFAULTS, validateAgentName, validateInstanceDeclaration, validateTemplateReference,
   type CliPins, type InstallPrompt, type TemplateDeclaration, type TemplateReference } from './decl.js';
 import { resolveLatest, trackingNames } from './cli-pins.js';
-import { authFile, type CliFacts, type CliSystemSkips } from './agent-cli.js';
+import { authFile, systemCli, systemCliRefusal, type CliFacts, type CliSystemSkips } from './agent-cli.js';
+import { defaultBun } from './atomic.js';
+import { isSystemEngine, localCodex } from './decl.js';
+import { nodeCheck, requireSystemBun } from './system-tools.js';
 import { bindCodex, chooseCodexAuth, type LoginChoice } from './login.js';
 import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclarationDirectory,
   type DeclarationSnapshot } from './decl-edit.js';
@@ -235,6 +238,20 @@ export async function collectSecrets(file: string, uid: number, names: readonly 
 
 // The scratch stays in the destination's directory. When this holds secrets,
 // that directory has already been checked for exact 0700 ownership/mode.
+/** Checks the system Node and Bun of a template with system pins; returns the Bun to publish files with. */
+function systemTools(candidate: Document, template: TemplateDeclaration): string {
+  if (isSystemEngine(template.pins.node)) {
+    const node = nodeCheck(template);
+    if (!node.ok) throw new KitchenError('E_HOST_PREREQ', node.detail);
+  }
+  if (!isSystemEngine(template.pins.bun)) return TOOL_DEFAULTS.bun;
+  const tools = (candidate.tools ?? {}) as Document;
+  const declared = typeof tools.bun === 'string' ? tools.bun : undefined;
+  const bun = requireSystemBun({ pins: template.pins, tools: { ...TOOL_DEFAULTS, bun: declared ?? defaultBun() } });
+  if (declared === undefined) candidate.tools = { ...tools, bun: bun.path };
+  return declared ?? bun.path;
+}
+
 export function publishNewFile(file: string, content: string, prefix: string, bun = TOOL_DEFAULTS.bun): boolean {
   const scratch = fs.mkdtempSync(path.join(path.dirname(file), prefix));
   const staged = path.join(scratch, 'value');
@@ -360,6 +377,9 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     // A release's stable default (prebuilt Host only; docs/prebuilt-host.md) fills only the starter of a --from install,
     // or its untouched copy: a declaration the operator wrote or edited keeps its own launch (absent: build-bound).
     if (resolved.template.install?.launch === 'stable' && candidate.launch === undefined && starter) candidate.launch = 'stable';
+    // A release that ships no Node or Bun (system pins): both are checked before anything is written, and the Bun
+    // found is written into the declaration, so a later PATH change does not move the agent to another Bun.
+    const bunTool = systemTools(candidate, resolved.template);
     const candidateInstance = () => {
       try { return validateInstanceDeclaration(candidate); }
       catch (error) { declarationFailure(error, 'invalid install answers'); }
@@ -385,7 +405,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     if (!snapshot) {
       const { directory, file, bytes } = pending!;
       safeDirectory(directory, uid, false);
-      if (!publishNewFile(file, bytes.toString('utf8'), '.kitchen-install-'))
+      if (!publishNewFile(file, bytes.toString('utf8'), '.kitchen-install-', bunTool))
         throw new KitchenError('E_DECL_EXISTS', 'agent.yaml already exists; resume with --decl instead');
       changes.push('declaration ' + file);
       snapshot = snapshotDeclaration(file);
@@ -425,6 +445,17 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       }
       declaration = resolveDeclarations(candidateInstance(), resolved.template);
     } catch (error) { declarationFailure(error, 'invalid install answers'); }
+    // The local Codex route with a system CLI policy: the CLI found (PATH, or tools.codex) is checked now and written
+    // into the declaration. Claude and the Gate need no Codex CLI.
+    const codexPolicy = declaration.agent_clis?.codex;
+    if (localCodex(declaration) && codexPolicy?.source === 'system' && !declaration.tools.codex) {
+      let reason: Parameters<typeof systemCliRefusal>[3];
+      const found = systemCli('codex', declaration, uid, codexPolicy.min_version, skip => { reason = skip; });
+      if (!found) throw new KitchenError('E_HOST_PREREQ', systemCliRefusal('codex', codexPolicy.min_version, undefined, reason));
+      candidate.tools = { ...(candidate.tools as Document | undefined), codex: found.path };
+      try { declaration = resolveDeclarations(candidateInstance(), resolved.template); }
+      catch (error) { declarationFailure(error, 'invalid install answers'); }
+    }
     const bytes = JSON.stringify(candidate) === JSON.stringify(doc) ? snapshot.bytes : Buffer.from(encode(candidate));
     if (bytes.length > DECL_LIMIT) throw new KitchenError('E_DECL', 'the candidate declaration exceeds 1 MiB');
     // Never spread interview state (especially the descriptor map) into the

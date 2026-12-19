@@ -13,6 +13,8 @@ import { STEPWISE_RUNTIMES } from '../pylike/tarfile.js';
 
 export const NODE_INSTALL = 'https://nodejs.org/en/download';
 export const BUN_INSTALL = 'https://bun.com';
+/** The Bun Kitchen's own file publication (bun:ffi renameat2) is qualified on. */
+export const KITCHEN_BUN = '1.4.4';
 export const CODEX_INSTALL = 'https://www.npmjs.com/package/@openai/codex (npm install -g @openai/codex)';
 
 const VERSION = /^v?([0-9]+)\.([0-9]+)\.([0-9]+)/u;
