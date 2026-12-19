@@ -886,14 +886,15 @@ export function state(request: StateRequest) {
 // never whether a check is named. A release whose Host app lacks the script is refused (`script-missing`: not
 // activatable), and one whose CLI answers outside this schema is refused too (`unparsable`); no pin is a key here.
 
-const HOST_ADMISSION_SCRIPT = 'scripts/pilot/preflight-bundle-memory.ts';
+const HOST_ADMISSION_SCRIPT = 'extensions/bundle-memory/scripts/preflight-bundle-memory.ts';
 const NO_FACTS: [string[], string[]] = [[], []];
 const codeTable = (list: string[], facts: Record<string, [string[], string[]]> = {}) =>
   Object.fromEntries(list.map(code => [code, facts[code] ?? NO_FACTS]));
 /**
  * The verdict schema of that CLI, as at connectome-host a7e82f562e0ae68e7e43766d29ae53e6abdde195: the fixed codes each
  * admission-only check can report (scripts/pilot/preflight-bundle-memory-report.ts CODE_TEXT, by the check in
- * preflight-bundle-memory-check.ts runPreflight that raises them), the facts each carries, the fact order and types
+ * preflight-bundle-memory-check.ts runPreflight that raises them; in the Host's extension-only layout, from
+ * 9e8c99c9, the same files with the same table are under extensions/bundle-memory/scripts/), the facts each carries, the fact order and types
  * (FACT_TYPES) and the CLI's own refusals (RUN_FAILURE_TEXT). The same table test/unit/kitchen-host-admission.test.js
  * holds against the real Host.
  */

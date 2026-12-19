@@ -66,7 +66,7 @@ const newHostPin = (w, label) => {
   fs.writeFileSync(w.decl, text.replace(pinned, '  host: {commit: ' + commit + ', input: connectome-host.bundle, sha256: ' + sha256(bytes) + '}'));
   return commit;
 };
-const SCRIPT = 'scripts/pilot/preflight-bundle-memory.ts';
+const SCRIPT = 'extensions/bundle-memory/scripts/preflight-bundle-memory.ts';
 
 test('opt-in: refused before anything is written unless the plugin declares a Host admission check (no pin is required)', () => {
   const none = fixture('no-preflight', { stable: { plugin: false } });
@@ -271,7 +271,7 @@ test('prepare: a red Host admission is recorded and the release is not activatab
 });
 
 test('prepare: a build whose Host app lacks the named preflight script is not activatable (script-missing)', () => {
-  const w = stableWorld('script-missing', { config: { script: 'scripts/pilot/preflight-bundle-memory.ts' } });
+  const w = stableWorld('script-missing', { config: { script: 'extensions/bundle-memory/scripts/preflight-bundle-memory.ts' } });
   const core = expect(launch(w, ['prepare']), 3, 'E_CHECK');
   assert.match(core.msg, /refused \(script-missing\): the build's Host has no supported admission preflight: not activatable$/u);
   assert.deepEqual(admissions(w), [], 'nothing was started');
@@ -311,7 +311,7 @@ test('bundle-memory plugin: declares one check (script and verdict schema) for a
   const ask = commit => runPlugin(process.execPath, bytes, sha256(bytes), { protocol: PROTOCOL, hook: 'host_admission', config: {}, host: { commit } });
   const named = ask('a7e82f562e0ae68e7e43766d29ae53e6abdde195');
   assert.ok('result' in named, JSON.stringify(named));
-  assert.equal(named.result.preflight.script, 'scripts/pilot/preflight-bundle-memory.ts');
+  assert.equal(named.result.preflight.script, 'extensions/bundle-memory/scripts/preflight-bundle-memory.ts');
   assert.deepEqual(named.result.preflight.schema.facts.map(([name]) => name),
     ['extensions', 'migrationPending', 'sessionIds', 'notOptedIn', 'memoryConnectors', 'connectors']);
   assert.ok(Object.hasOwn(named.result.preflight.schema.codes['host-isolation'], 'connector-tool-prefix'));
@@ -320,21 +320,21 @@ test('bundle-memory plugin: declares one check (script and verdict schema) for a
 });
 
 test('bundle-memory plugin at a new pin (not a7e82f56): a target Host that carries the script is accepted and admitted', () => {
-  const w = stableWorld('bundle-memory-new-pin', { plugin: 'bundle-memory', hostScripts: ['scripts/pilot/preflight-bundle-memory.ts'] });
+  const w = stableWorld('bundle-memory-new-pin', { plugin: 'bundle-memory', hostScripts: ['extensions/bundle-memory/scripts/preflight-bundle-memory.ts'] });
   assert.notEqual(hostCommit(w), 'a7e82f562e0ae68e7e43766d29ae53e6abdde195');
   const prepared = expect(launch(w, ['prepare']));
   const build = prepared.build_dir;
   assert.equal(prepared.launch.host_admission.ok, true);
   const record = JSON.parse(fs.readFileSync(prepared.launch.host_admission.record, 'utf8'));
-  assert.equal(record.script, 'scripts/pilot/preflight-bundle-memory.ts');
+  assert.equal(record.script, 'extensions/bundle-memory/scripts/preflight-bundle-memory.ts');
   assert.equal(record.host_commit, hostCommit(w));
-  assert.equal(admissions(w).at(-1).script, path.join(build, 'app', 'scripts/pilot/preflight-bundle-memory.ts'), 'the release\'s own Host app');
+  assert.equal(admissions(w).at(-1).script, path.join(build, 'app', 'extensions/bundle-memory/scripts/preflight-bundle-memory.ts'), 'the release\'s own Host app');
   secretsIn(w);
   const started = expect(launch(w, ['start']));
   assert.equal(started.launch.admitted.release, build);
   assert.equal(admitted(w), build);
   assert.equal(admissions(w).length, 2, 'the start\'s own launch check ran the same check again');
-  assert.equal(admissions(w).at(-1).script, path.join(build, 'app', 'scripts/pilot/preflight-bundle-memory.ts'));
+  assert.equal(admissions(w).at(-1).script, path.join(build, 'app', 'extensions/bundle-memory/scripts/preflight-bundle-memory.ts'));
   assert.deepEqual(hostRuns(w), [build]);
 });
 

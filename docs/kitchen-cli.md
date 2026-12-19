@@ -1255,7 +1255,8 @@ Host's admission CLI as a plain relative path inside the Host app and its closed
 codes of the `recipe` and `host-isolation` checks with the facts each carries, the CLI's own `errors`), or `null`:
 Kitchen's core names no strategy. The Host commit in the request is information only: the pin fixes which release is
 checked, never whether a check is named, and Kitchen keys nothing on it. The shipped bundle-memory plugin names
-`scripts/pilot/preflight-bundle-memory.ts` (with the verdict schema as at connectome-host a7e82f56) for every Host
+`extensions/bundle-memory/scripts/preflight-bundle-memory.ts` (with the verdict schema as at connectome-host a7e82f56,
+which the Host's extension-only layout keeps unchanged; the Host moved the CLI there from `scripts/pilot/`) for every Host
 commit; a release whose Host app lacks that script is refused at prepare (`script-missing`), and one whose CLI answers
 outside the schema is refused too. A state or milestone
 hook needs a nonempty list of declared resource keys or `data_dir` in `readback`. A milestone hook also
