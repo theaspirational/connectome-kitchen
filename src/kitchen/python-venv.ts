@@ -100,9 +100,10 @@ export function probePython(file: string): PythonFacts | undefined {
 }
 
 /** Why `facts` cannot build this release's venv, in the user's terms; undefined when it can. */
-export function pythonProblem(file: string, facts: PythonFacts | undefined, minVersion: string, tags: readonly string[]): string | undefined {
+export function pythonProblem(file: string, facts: PythonFacts | undefined, minVersion: string, tags: readonly string[],
+  where = 'it must be on PATH, or set tools.python in the declaration to its absolute path'): string | undefined {
   const need = 'Python ' + minVersion + ' or newer with its venv module is required for the Python packages of this template (the memory tools)';
-  const fix = '. Install it (' + PYTHON_INSTALL + '); it must be on PATH, or set tools.python in the declaration to its absolute path';
+  const fix = '. Install it (' + PYTHON_INSTALL + '); ' + where;
   if (!facts) return need + '; ' + file + ' does not report a Python version' + fix;
   const found = file + ' is ' + (facts.implementation === 'cpython' ? 'Python' : facts.implementation) + ' ' + facts.version;
   if (facts.implementation !== 'cpython') return need + '; ' + found + ', not CPython' + fix;
@@ -110,7 +111,7 @@ export function pythonProblem(file: string, facts: PythonFacts | undefined, minV
   if (!tags.includes(cpythonTag(facts.version)))
     return need + '; ' + found + ', and this release ships its Python wheels for CPython ' + tags.map(t => '3.' + TAG.exec(t)![1]).join(', ') + ' only' + fix;
   if (!facts.venv || !facts.ensurepip) return need + '; ' + found + ' without its ' + (facts.venv ? 'ensurepip' : 'venv') +
-    ' module. Install python' + facts.version.split('.').slice(0, 2).join('.') + '-venv (Ubuntu), or set tools.python to a Python that has it';
+    ' module. Install python' + facts.version.split('.').slice(0, 2).join('.') + '-venv (Ubuntu); ' + where.replace(/^it must be/u, 'the Python must be');
   return undefined;
 }
 
@@ -242,7 +243,8 @@ export function ensureVenv(tree: string, venvStore: string, python: string | und
   if (chosen === undefined) return no('no Python found at ' + STORE_PYTHONS(tags).join(', ') + '. Python ' + spec.min_version + ' or newer is required for the package\'s venv (' + PYTHON_INSTALL + ')');
   if (!path.isAbsolute(chosen)) no('--python must be an absolute path');
   const real = rootControlled(chosen);
-  const problem = pythonProblem(chosen, probePython(real), spec.min_version, tags);
+  const problem = pythonProblem(chosen, probePython(real), spec.min_version, tags,
+    'pass a root-controlled one to kitchen-store install with --python, or leave --python out to use /usr/local/bin or /usr/bin');
   if (problem) no(problem);
   const temp = fs.mkdtempSync(path.join(venvStore, '.build-'));
   try {
@@ -259,6 +261,13 @@ export function ensureVenv(tree: string, venvStore: string, python: string | und
     for (const leaf of fs.readdirSync(path.join(venv, 'bin'))) {
       const file = path.join(venv, 'bin', leaf), st = fs.lstatSync(file);
       if (!(st.isSymbolicLink() && (leaf === exe || fs.readlinkSync(file) === exe))) fs.rmSync(file, { recursive: true });
+    }
+    // pip's RECORD files also list the removed console scripts, with hashes of their build-path shebangs: drop those rows.
+    const site = path.join(venv, 'lib', exe, 'site-packages');
+    for (const leaf of fs.readdirSync(site).filter(name => name.endsWith('.dist-info'))) {
+      const record = path.join(site, leaf, 'RECORD');
+      const rows = fs.readFileSync(record, 'utf8').split('\n').filter(row => !row.startsWith('../../../bin/'));
+      fs.writeFileSync(record, rows.join('\n'));
     }
     fs.rmSync(path.join(venv, 'include'), { recursive: true, force: true });
     fs.rmSync(path.join(venv, 'lib64'), { force: true });
