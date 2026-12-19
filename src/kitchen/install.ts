@@ -10,7 +10,7 @@ import { resolveLatest, trackingNames } from './cli-pins.js';
 import { authFile, systemCli, systemCliRefusal, type CliFacts, type CliSystemSkips } from './agent-cli.js';
 import { defaultBun } from './atomic.js';
 import { isSystemEngine, localCodex } from './decl.js';
-import { defaultPython, nodeCheck, requireSystemBun, requireSystemPython } from './system-tools.js';
+import { nodeCheck, requireSystemBun, requireSystemPython } from './system-tools.js';
 import { bindCodex, chooseCodexAuth, type LoginChoice } from './login.js';
 import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclarationDirectory,
   type DeclarationSnapshot } from './decl-edit.js';
@@ -249,7 +249,7 @@ function systemTools(candidate: Document, template: TemplateDeclaration): string
   if (template.pins.python) {
     const tools = (candidate.tools ?? {}) as Document;
     const declared = typeof tools.python === 'string' ? tools.python : undefined;
-    const python = requireSystemPython({ pins: template.pins, tools: { python: declared ?? defaultPython(template.pins.python.tags) } });
+    const python = requireSystemPython({ pins: template.pins, tools: declared === undefined ? {} : { python: declared } });
     if (declared === undefined) candidate.tools = { ...tools, python: python.path };
   }
   if (!isSystemEngine(template.pins.bun)) return TOOL_DEFAULTS.bun;
