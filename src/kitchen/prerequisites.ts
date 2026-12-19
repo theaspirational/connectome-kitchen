@@ -53,6 +53,8 @@ export interface Found {
   installable: boolean;
   /** Python: the CPython wheel tags the template supports. */
   tags?: string[];
+  /** What is needed, when "<minimum> or newer" does not say it (Python: the minor versions the wheels are for). */
+  needs?: string;
   version?: string;
   path?: string;
   detail: string;
@@ -157,7 +159,8 @@ function checkBun(min: string, need: Need, seams: CheckSeams): Found {
       found.state = 'unusable';
       found.detail = problem.replace(/\. Install Bun from .*$/u, '') + '. The root-owned ' + copy.path + ' is Bun ' + copy.version +
         ': set tools.bun in the declaration to ' + copy.path + ', or put its directory first on PATH';
-    } else if (problem && copy.state !== 'ok') found.notes = [problem.replace(/\. Install Bun from .*$/u, '')];
+    } else if (problem && copy.state !== 'ok' && !(seams.dirs ?? ['/usr/local/bin', '/usr/bin']).includes(path.dirname(chosen)))
+      found.notes = [problem.replace(/\. Install Bun from .*$/u, '')];
     else if (bun && resolved(bun.path) !== resolved(copy.path ?? '')) found.notes = ['The agent runs Bun ' + bun.version + ' at ' + bun.path];
   }
   return found;
@@ -178,7 +181,8 @@ function checkPython(pin: PythonPin, need: Need, platform: Platform, seams: Chec
   const dirs = seams.dirs ?? ['/usr/local/bin', '/usr/bin'];
   const file = need.scope === 'agent' ? (need.tools?.python ?? defaultPython(pin.tags)) : defaultPython(pin.tags, { PATH: dirs.join(':') });
   const title = 'Python ' + pin.tags.map(tag => '3.' + tag.slice(3)).join('/');
-  const found: Found = { tool: 'python', title, minimum: pin.min_version, tags: [...pin.tags], required: true, state: 'ok', installable: false, detail: '' };
+  const found: Found = { tool: 'python', title, minimum: pin.min_version, tags: [...pin.tags], required: true, state: 'ok', installable: false, detail: '',
+    needs: 'CPython ' + pin.tags.map(tag => '3.' + tag.slice(3) + '.x').join(' or ') + ' at least ' + pin.min_version + ', with venv' };
   let facts: PythonFacts | undefined, exists = true;
   try { const info = fs.statSync(file); exists = info.isFile() && (info.mode & 0o111) !== 0; } catch { exists = false; }
   if (exists) facts = probePython(resolved(file));
@@ -188,8 +192,10 @@ function checkPython(pin: PythonPin, need: Need, platform: Platform, seams: Chec
     found.detail = problem!.replace(/ \(tools\.python is [^)]*\)/u, '');
     if (exists) found.path = file;
     if (facts) found.version = facts.version;
-    found.state = !exists ? 'missing' : facts && facts.implementation === 'cpython' &&
-      (!versionAtLeast(facts.version, pin.min_version) || !pin.tags.includes(cpythonTag(facts.version))) ? 'old' : 'unusable';
+    // A Python of another minor version (3.13 where the wheels are for 3.12) means the right one is missing.
+    found.state = !exists ? 'missing' : facts && facts.implementation === 'cpython' && !versionAtLeast(facts.version, pin.min_version) ? 'old'
+      : facts && facts.implementation === 'cpython' && !pin.tags.includes(cpythonTag(facts.version)) ? 'missing' : 'unusable';
+    if (found.state === 'missing') { delete found.path; delete found.version; }
   }
   // apt fixes it when its own interpreter (/usr/bin/python3.M) is missing or lacks venv/ensurepip.
   const apt = aptPython(pin, platform);
@@ -420,7 +426,7 @@ const pad = (text: string, width: number) => text.length >= width ? text + ' ' :
 export function showFound(ui: KitchenUI, found: readonly Found[]): void {
   for (const f of found) {
     ui.note(pad(f.title, 12) + pad(STATE_WORD[f.state], 11) + (f.version ?? '-') + (f.path ? ' at ' + f.path : '') +
-      (f.state === 'ok' ? '' : '  (needs ' + f.minimum + ' or newer)'));
+      (f.state === 'ok' ? '' : '  (needs ' + (f.needs ?? f.minimum + ' or newer') + ')'));
     if (f.state !== 'ok') ui.note('    ' + f.detail);
     for (const note of f.notes ?? []) ui.note('    ' + note);
   }

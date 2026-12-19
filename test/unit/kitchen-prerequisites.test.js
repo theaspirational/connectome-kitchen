@@ -337,3 +337,16 @@ test('a refusal from the install checks gains the commands that would fix it', (
   assert.equal(withInstallCommands(other, { scope: 'agent' }), other);
   assert.deepEqual(installCommands([found('codex', 'optional')], UBUNTU, false), []);
 });
+
+test('detection: Python of another minor version is the 3.12 the wheels need missing; an older one is too old', (t) => {
+  const pin = { min_version: '3.12.0', tags: ['cp312'] };
+  const check = file => checkPrerequisites({ scope: 'agent', python: pin, tools: { python: file } }, UBUNTU, {})[0];
+  for (const [file, state] of [['/usr/bin/python3.13', 'missing'], ['/usr/bin/python3.11', 'old'], ['/usr/bin/python3.12', 'ok']]) {
+    if (!fs.existsSync(file)) { t.diagnostic('skipped ' + file + ': not on this machine'); continue; }
+    const found = check(file);
+    assert.equal(found.state, state, file + ': ' + found.detail);
+    assert.equal(found.needs, 'CPython 3.12.x at least 3.12.0, with venv');
+    if (state === 'missing') assert.equal(found.path, undefined);
+  }
+  assert.equal(check(path.join(scratch, 'no-python')).state, 'missing');
+});
