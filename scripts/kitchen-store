@@ -1,3 +1,7 @@
 #!/bin/sh
-# Administrator-installed launcher. Keep the executable and bundle under root control.
-exec /usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent LC_ALL=C /usr/local/bin/node /usr/local/libexec/kitchen-store.mjs "$@"
+# Administrator-installed launcher. Keep the executables, the bundle and their ancestors under root control.
+# It runs the machine's own Node and Bun from the fixed system paths only, never from a caller's PATH.
+for node in /usr/local/bin/node /usr/bin/node; do [ -x "$node" ] && break; done
+for bun in /usr/local/bin/bun /usr/bin/bun; do [ -x "$bun" ] && break; done
+[ -x "$node" ] || { echo 'kitchen-store: Node 24.14.0 or newer is required at /usr/local/bin/node or /usr/bin/node' >&2; exit 1; }
+exec /usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent LC_ALL=C KITCHEN_STORE_BUN="$bun" "$node" /usr/local/libexec/kitchen-store.mjs "$@"

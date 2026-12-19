@@ -32,6 +32,14 @@ identity and network/isolation rules remain separate.
    build: {network: none}
    ```
 
+   A release that ships neither Node nor Bun uses the system form instead,
+   `node: {min_version: 24.14.0}` and `bun: {min_version: 1.4.4}`, and no `bun`
+   file: Kitchen then runs on the machine's own Node, and copies the machine's Bun
+   (`tools.bun`, by default the first `bun` on PATH) into each build, recording its
+   version and digest in the build's lock as `runtimeBun`. Both are checked before
+   anything is written. A Codex route takes the system CLI policy
+   `agent_clis: {codex: {source: system, min_version: <x.y.z>}}`.
+
    For a service agent, also set the release's launch default so that `kitchen
    install` writes `launch: stable` (the [stable
    launcher](kitchen-cli.md#the-stable-launcher-launch-stable)) into the instance

@@ -365,7 +365,7 @@ export class Run {
     );
     need(!(await this.outbound()), 'bootstrap requires registry egress cut');
     need(
-      !this.command('sealed-bootstrap', ['/bin/sh', join(this.kit, 'kitchen-bootstrap.sh'), this.base]).status,
+      !this.command('sealed-bootstrap', ['/usr/bin/env', 'KITCHEN_NODE=' + join(this.kit, 'node'), '/bin/sh', join(this.kit, 'kitchen-bootstrap.sh'), this.base]).status,
       'sealed offline bootstrap failed',
     );
     this.cli('version', ['version']);

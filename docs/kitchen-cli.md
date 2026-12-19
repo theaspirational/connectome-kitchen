@@ -20,26 +20,27 @@ with Node's module parser and a restricted linker, with no extra npm dependency.
 Plugins are separately pinned inputs, not part of the CLI bundle.
 
 For a qualified release, maintainers seal `kitchen-bootstrap.sh` with the
-SHA-256 digests of the Linux x64 Node tarball and the bundle. The release
+SHA-256 digest of the bundle. The release
 artifacts are the bundle, sealed bootstrap and `SHA256SUMS`; the annotated
 tag carries those same checksums. **Before executing** the bootstrap, verify its
 digest against the trusted repository's tag (trust on first use of the
 repository). The source-tree bootstrap is deliberately unsealed and refuses to
 install. This implementation does not publish a tag or release.
 
-Put the verified bootstrap, `kitchen-0.1.0.mjs` and
-`node-v24.14.0-linux-x64.tar.xz` in one directory. As the agent account, run:
+Put the verified bootstrap and `kitchen-0.1.0.mjs` in one directory. As the agent account, run:
 
 ```sh
 sh kitchen-bootstrap.sh "$HOME/.local/share/connectome"
 ```
 
-There is no download. The script verifies both inputs with `sha256sum -c`
-and installs only the Node executable from the archive plus the 0444 bundle.
-Each is in its own digest-named directory under `<base>/.kitchen/`. It refuses
+There is no download. The script verifies the bundle with `sha256sum -c`
+and installs the 0444 bundle in its own digest-named directory under `<base>/.kitchen/`.
+Kitchen runs on the machine's own Node: `KITCHEN_NODE` if set, else the first `node` on PATH,
+24.14.0 or newer; the script refuses a missing or older Node before writing anything and names
+it in the launcher by its canonical path. It refuses
 different bytes, symlink destinations and a launcher it cannot prove it wrote.
 It records the launcher path and byte digest in `<base>/.kitchen/launcher.json`
-and prints the installed executable's digest for `pins.node.sha256`.
+and prints the Node it chose. Run it again after moving to another Node.
 A new installation path changes the drop-in: keep the old installation until
 you follow **Updating the local check** below. For an incompatible release,
 see [Moving an agent from an older Kitchen](#moving-an-agent-from-an-older-kitchen) instead.
@@ -483,8 +484,8 @@ keys are accepted. The resolved form after merging an instance and template must
 | `build?` | `{network?}`: for prebuilt Host only `none` (default); for Cook, `public` (default) or `none` (isolation policy, not a guarantee of an offline install) |
 | `profile?` | `{id, version}`: one profile, ID is a word and version a positive safe integer |
 | `parameters?` | `{<name>: {kind, default?}}`; name matches `^[a-z][a-z0-9_]{0,31}$`, kind is `word`, `text`, or `sha256`; default, when supplied, follows that kind |
-| `pins.node` | `{version, sha256}`: `24.14.0` and digest of the Node **executable** |
-| `pins.bun` | `{version, input, sha256, url?}` |
+| `pins.node` | `{version, sha256}`: `24.14.0` and digest of the Node **executable**; or the system form `{min_version}`: the Node running Kitchen must be that version or newer (a Cook build also needs a Node its archive reader is verified on, 24.14.0) |
+| `pins.bun` | `{version, input, sha256, url?}`; or the system form `{min_version}`: the machine's Bun, `tools.bun` (by default the first `bun` on PATH, else `/usr/local/bin/bun`, one beside Node, or `~/.bun/bin/bun`), at that version or newer. A prebuilt build copies it and records its digest; Cook runs it in place |
 | `pins.cook` | Cook only: `{commit, input, sha256, url?}` |
 | `pins.host` | [Prebuilt](prebuilt-host.md) `{commit, input, sha256, tree_sha256}`; otherwise Cook takes either the source bundle form `{commit, input, sha256, url?}`, or the Git form `{git, commit, tree}` (never both; see [Host from Git](#host-from-git-pinshostgit)) |
 | `pins.packages` | Cook only: `{<key>: {name, version, input, sha256, commit?, url?}}`; distinct npm package names; required entry `agent-framework` names @animalabs/agent-framework; omitting `commit` pins the archive as an artifact, not as verified source provenance |
@@ -697,9 +698,9 @@ digests. Use HTTPS for large archives to skip transferring them on subsequent in
 template repository itself can still transfer Git objects.
 
 **Administrators** install the reviewed helper once from a trusted checkout. It requires Linux with
-glibc and `renameat2`. The launcher expects trusted Node 24 and Bun executables at
-`/usr/local/bin/node` and `/usr/local/bin/bun`. Keep both binaries, the launcher, the bundle
-and all their ancestors under root control. Build as a normal user before installation.
+glibc and `renameat2`. The launcher expects the machine's trusted Node (24.14.0 or newer) and Bun
+(1.4.4 or newer) at `/usr/local/bin/node` or `/usr/bin/node` and `/usr/local/bin/bun` or `/usr/bin/bun`.
+Keep both binaries, the launcher, the bundle and all their ancestors under root control. Build as a normal user before installation.
 
 ```sh
 npm run build

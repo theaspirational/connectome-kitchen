@@ -1,15 +1,16 @@
 #!/bin/sh
-# Offline release installer for Linux x64. The maintainers fill these two
-# digests at release time. An unsealed source-tree script cannot install.
+# Offline release installer for Linux x64. The maintainers fill the Kitchen
+# bundle digest at release time. An unsealed source-tree script cannot install.
+# Kitchen runs on the machine's own Node: KITCHEN_NODE if set, else the first
+# `node` on PATH, at min_node or newer. The launcher names that Node by path.
 set -eu
+user_path=${PATH-}
 PATH=/usr/bin:/bin
 export PATH
 umask 077
 
-node_sha=UNSET
 bundle_sha=UNSET
-node_dir=node-v24.14.0-linux-x64
-archive=$node_dir.tar.xz
+min_node=24.14.0
 bundle=kitchen-0.1.0.mjs
 
 die() { printf 'kitchen-bootstrap: %s\n' "$*" >&2; exit 1; }
@@ -18,7 +19,7 @@ is_digest() { [ "${#1}" -eq 64 ] && case $1 in *[!0-9a-f]*) return 1 ;; esac; }
 
 [ "$(id -u)" != 0 ] || die 'refusing to run as root'
 [ "$#" = 1 ] || die 'usage: sh kitchen-bootstrap.sh <absolute base>'
-is_digest "$node_sha" && is_digest "$bundle_sha" || die 'this bootstrap has not been sealed for a release'
+is_digest "$bundle_sha" || die 'this bootstrap has not been sealed for a release'
 base=$1
 home=${HOME:?HOME is required}
 # These paths are written to a shell launcher and a closed JSON record. The
@@ -33,10 +34,34 @@ store=$base/.kitchen
 bindir=$home/.local/bin
 launcher=$bindir/kitchen
 record=$store/launcher.json
-node_target=$store/node/$node_sha
 bundle_target=$store/kitchen/$bundle_sha
 script=$bundle_target/kitchen.mjs
-node=$node_target/bin/node
+
+# The system Node, checked before anything is written.
+need_node="Node $min_node or newer is required to run Kitchen; install it from https://nodejs.org/en/download and put node on PATH, or set KITCHEN_NODE to its absolute path"
+node=${KITCHEN_NODE-}
+if [ -z "$node" ]; then
+  old_ifs=$IFS; IFS=:
+  for dir in $user_path; do
+    case $dir in /*) if [ -f "$dir/node" ] && [ -x "$dir/node" ]; then node=$dir/node; break; fi ;; esac
+  done
+  IFS=$old_ifs
+fi
+[ -n "$node" ] || die "no node on PATH. $need_node"
+case $node in /*) ;; *) die "KITCHEN_NODE must be an absolute path. $need_node" ;; esac
+node=$(realpath -e -- "$node") || die "$node does not exist. $need_node"
+[ -f "$node" ] && [ -x "$node" ] || die "$node is not an executable file. $need_node"
+case $node in *[!A-Za-z0-9_./@+-]*) die "the Node path $node has spaces or shell metacharacters; set KITCHEN_NODE to a plain path" ;; esac
+node_version=$("$node" -e 'if (process.versions.bun || process.versions.deno) process.exit(1); console.log(process.versions.node)' 2>/dev/null) ||
+  die "$node is not Node.js. $need_node"
+at_least() {
+  # x.y.z >= x.y.z, numerically
+  old_ifs=$IFS; IFS=.; set -- $1 $2; IFS=$old_ifs
+  case "$1$2$3$4$5$6" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$1" -gt "$4" ] || { [ "$1" -eq "$4" ] && { [ "$2" -gt "$5" ] || { [ "$2" -eq "$5" ] && [ "$3" -ge "$6" ]; }; }; }
+}
+case $node_version in *.*.*) ;; *) die "$node does not report a Node version. $need_node" ;; esac
+at_least "${node_version%%[!0-9.]*}" "$min_node" || die "$node is Node $node_version. $need_node"
 
 mkdir -p -- "$base"
 safe_dir() {
@@ -58,31 +83,19 @@ trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 scratch=$(mktemp -d "$store/.bootstrap.XXXXXX")
 
-# Authenticate the exact copies we will install, before extracting or publishing.
-cp -- "$release/$archive" "$release/$bundle" "$scratch/" || die 'the release files must be beside this script'
-(cd "$scratch" && printf '%s  %s\n' "$node_sha" "$archive" "$bundle_sha" "$bundle" | sha256sum -c --status -) || die 'release digest mismatch'
-mkdir -- "$scratch/node" "$scratch/node/bin" "$scratch/kitchen"
-tar -xOf "$scratch/$archive" "$node_dir/bin/node" >"$scratch/node/bin/node" || die 'Node archive does not contain bin/node'
-[ -s "$scratch/node/bin/node" ] || die 'empty Node executable'
-chmod 0555 "$scratch/node/bin/node"
+# Authenticate the exact copy we will install, before publishing.
+cp -- "$release/$bundle" "$scratch/" || die 'the release files must be beside this script'
+(cd "$scratch" && printf '%s  %s\n' "$bundle_sha" "$bundle" | sha256sum -c --status -) || die 'release digest mismatch'
+mkdir -- "$scratch/kitchen"
 mv -- "$scratch/$bundle" "$scratch/kitchen/kitchen.mjs"
 chmod 0444 "$scratch/kitchen/kitchen.mjs"
 
-# Refuse before publishing either object if an existing directory is different.
+# Refuse before publishing the object if an existing directory is different.
 one_leaf() { [ "$(find "$1" -mindepth 1 -maxdepth 1 -printf x)" = x ]; }
 regular() { [ ! -L "$1" ] && [ -f "$1" ]; }
 present() { [ -e "$1" ] || [ -L "$1" ]; }
-safe_dir "$store/node"
 safe_dir "$store/kitchen"
-node_installed=no
 bundle_installed=no
-if present "$node_target"; then
-  [ ! -L "$node_target" ] && [ -d "$node_target" ] && one_leaf "$node_target" &&
-    [ ! -L "$node_target/bin" ] && [ -d "$node_target/bin" ] && one_leaf "$node_target/bin" &&
-    regular "$node" && [ "$(stat -c %a -- "$node")" = 555 ] &&
-    cmp -s -- "$node" "$scratch/node/bin/node" || die "different bytes or layout at $node_target"
-  node_installed=yes
-fi
 if present "$bundle_target"; then
   [ ! -L "$bundle_target" ] && [ -d "$bundle_target" ] && one_leaf "$bundle_target" &&
     regular "$script" && [ "$(stat -c %a -- "$script")" = 444 ] &&
@@ -119,7 +132,6 @@ publish_new() {
   mv -T -n -- "$1" "$2"
   [ ! -e "$1" ] || die "destination appeared: $2"
 }
-[ "$node_installed" = yes ] || publish_new "$scratch/node" "$node_target"
 [ "$bundle_installed" = yes ] || publish_new "$scratch/kitchen" "$bundle_target"
 case $launcher_action in
   replace)
@@ -134,4 +146,4 @@ case $launcher_action in
     ln -T -- "$launcher_tmp" "$launcher" || die 'launcher appeared before publication'
     publish_new "$scratch/launcher.json" "$record" ;;
 esac
-printf 'pins.node.sha256: %s\n' "$(digest "$node")"
+printf 'node: %s (Node %s)\n' "$node" "$node_version"

@@ -18,6 +18,7 @@ import { ActivationFailed, DeployError, Deployment, freshOutcome, LAUNCH_REFUSAL
 import { SafeError } from '../errors.js';
 import * as cookFailure from '../cook-failure.js';
 import { HEAP_FLAG, heapRefusal } from '../pylike/tarfile.js';
+import { bunCheck, nodeAccepted, nodeCheck, systemBunPath } from './system-tools.js';
 import { item } from '../pylike/py.js';
 import type { ActivationCheck, Run, RunOptions } from '../deploy.js';
 import type { RetireOptions } from '../retire.js';
@@ -31,7 +32,7 @@ import { canonical, dict } from '../pylike/pydump.js';
 import { loads } from '../pylike/pyjson.js';
 import type { PyDict, PyValue } from '../pylike/py.js';
 import { cliChecks, codexHome, provisionAgentClis, resolveAgentClis, type CliFacts, type CliSystemSkips } from './agent-cli.js';
-import { DeclError, chosenBinding, isGitHost, directSecretNames, fileSecretNames, implicitBinding, secretValueRules, offersCodexLogin, readCallerDeclaration, readTemplateDeclaration, resolveDeclarations, secretFiles, secretNames, unitName } from './decl.js';
+import { DeclError, chosenBinding, isGitHost, isSystemEngine, directSecretNames, fileSecretNames, implicitBinding, secretValueRules, offersCodexLogin, readCallerDeclaration, readTemplateDeclaration, resolveDeclarations, secretFiles, secretNames, unitName } from './decl.js';
 import type { Declaration } from './decl.js';
 import { KitchenError, REVERSE_ADOPTION_HINT } from './errors.js';
 import { releaseSecretsLeft, removeOwnedBuildEnvironment, sweepBuildEnvironments } from './owned-build.js';
@@ -485,8 +486,10 @@ function hostChecks(ctx: Context, withLinger: boolean): Check[] {
   const { decl } = ctx;
   const checks: Check[] = [];
   checks.push({ name: 'host.platform', ok: process.platform === 'linux' && process.arch === 'x64', detail: process.platform + ' ' + process.arch });
-  const node = process.version === 'v' + decl.pins.node.version, nodeSha = sha256File(process.execPath);
-  checks.push({ name: 'host.node', ok: node && nodeSha === decl.pins.node.sha256, detail: process.version + (nodeSha === decl.pins.node.sha256 ? ', the pinned executable' : ', not the pinned executable (pins.node.sha256)') });
+  checks.push({ name: 'host.node', ...nodeCheck(decl) });
+  // A system Bun (pins.bun: {min_version}) is checked by version before anything is written.
+  const bun = bunCheck(decl);
+  if (bun) checks.push({ name: 'host.bun', ...bun });
   if (decl.launch === 'tui') {
     const missing = [decl.tools.git, decl.tools.bun, FLOCK].filter(tool => !executable(tool));
     checks.push({ name: 'host.tools', ok: !missing.length, detail: missing.length ? 'not executable: ' + missing.join(', ') : 'git, Bun, flock' });
@@ -696,7 +699,7 @@ export const cliSkipReceipt = (ctx: Context) => ctx.cliSystemSkips && Object.key
 export function engineRequest(ctx: Context, recipe: RecipeFacts, guardMode: GuardMode, guardLog: string): Map<string, PyValue> {
   const { decl } = ctx;
   if (decl.agent_clis && !ctx.agentClis) throw new Error('select agent CLIs before naming the engine request');
-  const bun = inputPath(decl, decl.pins.bun);
+  const bun = isSystemEngine(decl.pins.bun) ? systemBunPath(decl) : inputPath(decl, decl.pins.bun);
   const data = externalDataArgs(decl, recipe);
   const clis = ctx.agentClis ?? {};
   releaseOptions(ctx, recipe);
@@ -1366,11 +1369,8 @@ function lingerPlan(decl: Declaration): Record<string, unknown> {
     : { state: 'no', step: { op: 'prepare', command: lingerCommand(decl), run: 'when prepare preflight is green' } };
 }
 
-/** The runtime is this process's executable; pins.node has no executable-path field. */
-function pinnedNode(decl: Declaration): boolean {
-  try { return process.version === 'v' + decl.pins.node.version && sha256File(process.execPath) === decl.pins.node.sha256; }
-  catch { return false; }
-}
+/** The runtime is this process's executable; pins.node has no executable-path field. Either form (system-tools.ts). */
+const pinnedNode = (decl: Declaration): boolean => nodeAccepted(decl);
 
 function pluginAgent(decl: Declaration) {
   const { provider, model, binding } = decl.agent;

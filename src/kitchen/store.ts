@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { atomicRename, SYSTEM_BUN } from './atomic.js';
 
 const STORE = '/opt/connectome/store/sha256';
+const SYSTEM_BUNS = [SYSTEM_BUN, '/usr/bin/bun'];
 const MAGIC = Buffer.from('connectome.kitchen-package/v1\n');
 const MAX_ARCHIVE = 2 ** 30;
 const line = (record: unknown) => Buffer.from(JSON.stringify(record) + '\n');
@@ -228,7 +229,10 @@ export async function runStore(args: string[]) {
     requirePackage(process.geteuid!() === 0, 'install requires root');
     process.umask(0o022);
     prepareStore();
-    for (const spec of inputs) console.log(await installOne(spec, STORE, 0, SYSTEM_BUN));
+    // The administrator's launcher (scripts/kitchen-store) names one of the fixed system Bun paths; nothing else is taken.
+    const named = process.env['KITCHEN_STORE_BUN'];
+    const bun = named !== undefined && SYSTEM_BUNS.includes(named) ? named : SYSTEM_BUN;
+    for (const spec of inputs) console.log(await installOne(spec, STORE, 0, bun));
     requirePackage(fs.readSync(0, Buffer.alloc(1)) === 0, 'unexpected trailing input');
   } else throw new Error('usage: kitchen-store pack SOURCE OUTPUT | install SIZE,ARCHIVE_SHA256,TREE_SHA256 ...');
 }

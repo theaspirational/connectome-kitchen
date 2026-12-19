@@ -341,13 +341,7 @@ function pinsOf(value: Json | undefined) {
   const host = mapping(value, 'pins').host;
   const prebuilt = host && typeof host === 'object' && Object.hasOwn(host, 'tree_sha256');
   const top = closed(value, 'pins', prebuilt ? ['node', 'bun', 'host'] : ['node', 'bun', 'cook', 'host', 'packages']);
-  const node = closed(top.node, 'pins.node', ['version', 'sha256']);
-  const bun = closed(top.bun, 'pins.bun', [...PIN_FIELDS, 'version'], ['url']);
-  if (node.version !== NODE_VERSION) throw new DeclError('pins.node.version', 'must be the qualified Node ' + NODE_VERSION);
-  const engines = {
-    node: { version: NODE_VERSION, sha256: sha256(node.sha256, 'pins.node.sha256') },
-    bun: { ...pinnedInput(bun, 'pins.bun'), version: exactVersion(bun.version, 'pins.bun.version') },
-  };
+  const engines = { node: nodePin(top.node), bun: bunPin(top.bun) };
   if (prebuilt) {
     const pin = closed(host, 'pins.host', [...PIN_FIELDS, 'commit', 'tree_sha256']);
     const result: typeof engines & { host: PrebuiltHostPin; cook?: never; packages?: never } = {
@@ -374,6 +368,31 @@ function pinsOf(value: Json | undefined) {
   return {
     ...engines, cook: commitPin(top.cook, 'pins.cook'), host: hostPin(top.host, 'pins.host'), packages,
   };
+}
+
+/**
+ * Node and Bun come in one of two forms. The pinned form names exact bytes: `pins.node: {version, sha256}` (the Node
+ * that runs Kitchen) and `pins.bun: {input, sha256, version, url?}` (a Bun input of the template). The system form
+ * `{min_version}` takes the machine's own Node and Bun at that version or newer (src/kitchen/system-tools.ts): Node is
+ * the one running Kitchen, Bun is `tools.bun`, by default the first `bun` on PATH.
+ */
+export type SystemEngine = { min_version: string };
+export type NodePin = ReturnType<typeof nodePin>;
+export type BunPin = ReturnType<typeof bunPin>;
+export const isSystemEngine = <T extends object>(pin: T | SystemEngine): pin is SystemEngine => Object.hasOwn(pin, 'min_version');
+function systemEngine(value: Json | undefined, at: string): SystemEngine {
+  return { min_version: exactVersion(closed(value, at, ['min_version']).min_version, join(at, 'min_version')) };
+}
+function nodePin(value: Json | undefined): { version: string; sha256: string } | SystemEngine {
+  if (Object.hasOwn(mapping(value, 'pins.node'), 'min_version')) return systemEngine(value, 'pins.node');
+  const node = closed(value, 'pins.node', ['version', 'sha256']);
+  if (node.version !== NODE_VERSION) throw new DeclError('pins.node.version', 'must be the qualified Node ' + NODE_VERSION);
+  return { version: NODE_VERSION, sha256: sha256(node.sha256, 'pins.node.sha256') };
+}
+function bunPin(value: Json | undefined) {
+  if (Object.hasOwn(mapping(value, 'pins.bun'), 'min_version')) return systemEngine(value, 'pins.bun');
+  const bun = closed(value, 'pins.bun', [...PIN_FIELDS, 'version'], ['url']);
+  return { ...pinnedInput(bun, 'pins.bun'), version: exactVersion(bun.version, 'pins.bun.version') };
 }
 
 function exactVersion(value: Json | undefined, at: string): string {

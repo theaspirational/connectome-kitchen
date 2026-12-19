@@ -127,11 +127,12 @@ function stage(a, scratch, out, { cook, host, verifyBun }) {
     'wrong Node version',
   );
   const cli = copy(join(root, 'dist/kitchen-0.1.0.mjs'), out);
+  // The bootstrap runs Kitchen on the machine's Node; the kit hands it this verified one (KITCHEN_NODE, qual-steps).
+  fs.copyFileSync(node, join(out, 'node'));
+  fs.chmodSync(join(out, 'node'), 0o555);
   fs.writeFileSync(
     join(out, 'kitchen-bootstrap.sh'),
-    read(join(root, 'kitchen-bootstrap.sh'))
-      .replace('node_sha=UNSET', 'node_sha=' + sha(archive))
-      .replace('bundle_sha=UNSET', 'bundle_sha=' + sha(cli)),
+    read(join(root, 'kitchen-bootstrap.sh')).replace('bundle_sha=UNSET', 'bundle_sha=' + sha(cli)),
   );
   const pins = { node: { version: '24.14.0', sha256: sha(node) }, packages: {} };
   for (const [role, id] of Object.entries({ cook, host }))

@@ -252,7 +252,8 @@ const REQUIRED = new Set(['version', 'backend', 'cook', 'recipe', 'recipePath', 
 const OPTIONAL = new Set(['state', 'layout', 'engines', 'hostDependencies', 'incomplete', 'units', 'health', 'external', 'agent_clis', 'agent_binding']);
 const SUPPORTED = new Set([...REQUIRED, ...OPTIONAL]);
 const IMPORT_REQUIRED = new Set([...REQUIRED].filter(key => key !== 'cook').concat('prebuiltHost'));
-const IMPORT_SUPPORTED = new Set([...IMPORT_REQUIRED, ...OPTIONAL]);
+// A prebuilt build that runs the machine's own Bun records the copy it made (src/kitchen/prebuilt.ts).
+const IMPORT_SUPPORTED = new Set([...IMPORT_REQUIRED, ...OPTIONAL, 'runtimeBun']);
 const ID_DIR = new Set(['id', 'dir']);
 const COOK_FIELDS = new Set(['version', 'commit']);
 const PATH_SHA256 = new Set(['path', 'sha256']);
@@ -331,6 +332,11 @@ function mapLock(data: PyValue, build: string, options: LockOptions, frame: numb
     require(isDict(pin) && keysEqual(pin, new Set(['commit', 'sha256', 'tree_sha256'])) &&
       digest(item(pin, 'sha256')) && digest(item(pin, 'tree_sha256')) && eq(pin, item(config, 'prebuilt_host')),
     'prebuilt Host differs from request');
+    if (lock.has('runtimeBun')) {
+      const bun = item(lock, 'runtimeBun');
+      require(isDict(bun) && keysEqual(bun, new Set(['version', 'sha256'])) && version(item(bun, 'version'))
+        && digest(item(bun, 'sha256')), 'invalid runtime Bun record');
+    }
   } else {
     const cook = item(lock, 'cook');
     // row 59 lock.schema.cook: closed cook record with a concrete version. lock.py:137-138

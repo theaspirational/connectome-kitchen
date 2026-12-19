@@ -1,7 +1,7 @@
 /** The release supplies only app/. Kitchen owns every other byte of the installation. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { directSecretNames, isPrebuilt, secretFiles, unitName, type Declaration } from './decl.js';
+import { directSecretNames, isPrebuilt, isSystemEngine, secretFiles, unitName, type Declaration } from './decl.js';
 import { KitchenError } from './errors.js';
 import { runtimeRecipePath } from './host-admission.js';
 import { digestFd, inputPath, openObject } from './inputs.js';
@@ -11,10 +11,23 @@ import { occupied, renameNoReplace } from './state.js';
 import { treeDigest, unpack } from './store.js';
 import { parseJson } from './yaml.js';
 import type { CliFacts } from './agent-cli.js';
+import { bunVersion, requireSystemBun, systemBunPath, versionAtLeast } from './system-tools.js';
 
 export const MATERIALIZER = 'kitchen-prebuilt-host/1';
-export const hostBun = (decl: Declaration, build: string) =>
-  isPrebuilt(decl.pins.host) ? path.join(build, 'bun') : inputPath(decl, decl.pins.bun);
+/** The Bun a build runs its Host with: the build's own copy for a prebuilt Host, else the pinned input or the system Bun. */
+export const hostBun = (decl: Declaration, build: string) => {
+  const pin = decl.pins.bun;
+  return isPrebuilt(decl.pins.host) ? path.join(build, 'bun') : isSystemEngine(pin) ? systemBunPath(decl) : inputPath(decl, pin);
+};
+/** A system Bun copied into a prebuilt build: its version and digest, recorded in the build's lock as `runtimeBun`. */
+type RuntimeBun = { version: string; sha256: string };
+const isRuntimeBun = (value: unknown): value is RuntimeBun => {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return Object.keys(record).sort().join() === 'sha256,version'
+    && typeof record.version === 'string' && /^[0-9]+\.[0-9]+\.[0-9]+$/u.test(record.version)
+    && typeof record.sha256 === 'string' && /^[0-9a-f]{64}$/u.test(record.sha256);
+};
 export function runtimePin(decl: Declaration) {
   const pin = decl.pins.host;
   if (!isPrebuilt(pin)) throw new Error('not a prebuilt Host');
@@ -50,18 +63,29 @@ export async function stageHost(decl: Declaration, keep: string, uid: number, ex
     if (build !== expectedBuild || renameNoReplace(decl.tools.bun, app, path.join(build, 'app')) !== 'renamed')
       throw new Error('unexpected prebuilt destination');
     // The local launch check and the service must not depend on the input store.
-    const bun = hostBun(decl, build);
-    const fd = openObject(decl, { key: 'pins.bun', ...decl.pins.bun, executable: true }, uid);
+    const bun = hostBun(decl, build), pin = decl.pins.bun;
+    // The pinned form copies the template's Bun input; the system form copies the machine's Bun (tools.bun), so a
+    // later Bun upgrade on the machine does not change what this build runs.
+    const system = isSystemEngine(pin) ? requireSystemBun(decl) : undefined;
+    const fd = system ? fs.openSync(system.path, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK)
+      : openObject(decl, { key: 'pins.bun', ...(pin as Exclude<typeof pin, { min_version: string }>), executable: true }, uid);
     try { fs.copyFileSync('/proc/self/fd/' + fd, bun, fs.constants.COPYFILE_EXCL); }
     finally { fs.closeSync(fd); }
     fs.chmodSync(bun, 0o500);
-    // The bytes that landed in the build, not only the store input, are the pinned Bun.
+    // The bytes that landed in the build, not only the store input, are the pinned Bun (or the checked system Bun).
     const copied = fs.openSync(bun, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    let runtimeBun: RuntimeBun | undefined;
     try {
-      if (!fs.fstatSync(copied).isFile() || digestFd(copied, 1 << 30) !== decl.pins.bun.sha256)
+      const digest = fs.fstatSync(copied).isFile() ? digestFd(copied, 1 << 30) : '';
+      if (system) {
+        const version = bunVersion(bun);
+        if (!version || !versionAtLeast(version, (pin as { min_version: string }).min_version))
+          throw new KitchenError('E_HOST_PREREQ', 'pins.bun: the system Bun copied into the build is not Bun ' + (pin as { min_version: string }).min_version + ' or newer');
+        runtimeBun = { version, sha256: digest };
+      } else if (digest !== (pin as { sha256: string }).sha256)
         throw new KitchenError('E_INPUT_DIGEST', 'pins.bun: the copy in the build is not the pinned Bun');
     } finally { fs.closeSync(copied); }
-    const { files, lock } = artifacts(decl, build, recipe, new Date().toISOString());
+    const { files, lock } = artifacts(decl, build, recipe, new Date().toISOString(), runtimeBun);
     for (const { file, mode, text } of files) {
       // The per-request configuration is outside the build; never replace a foreign entry on retry.
       if (path.dirname(file) !== build) {
@@ -100,7 +124,7 @@ export function checkPrebuiltRecipe(recipe: Obj) {
     throw new KitchenError('E_RECIPE', 'prebuilt Host requires a runtime-ready recipe without Cook sources or services');
 }
 
-function artifacts(decl: Declaration, build: string, bytes: Buffer, createdAt: string) {
+function artifacts(decl: Declaration, build: string, bytes: Buffer, createdAt: string, runtimeBun?: RuntimeBun) {
   const id = path.basename(build), root = decl.paths.root, state = decl.paths.data_dir;
   const recipe = JSON.parse(bytes.toString()) as Obj;
   delete recipe.requirements;
@@ -147,6 +171,7 @@ function artifacts(decl: Declaration, build: string, bytes: Buffer, createdAt: s
     ...(external.length && { external }),
     outputs: files.map(({ file, mode, text }) => ({ path: path.relative(build, file), mode, sha256: sha256(text) })),
     launch: { kind: 'script', script, userUnit: unit },
+    ...(runtimeBun && { runtimeBun }),
   };
   return { files, lock };
 }
@@ -156,15 +181,19 @@ export function verifyHost(decl: Declaration, build: string, uid: number, recipe
   try {
     checkTree(path.join(build, 'app'), decl);
     configDirectories(decl, build, uid, false);
+    const recorded = parseJson(openedBytes(path.join(build, 'connectome.lock'), uid, 0o600, RELEASE_RECORD_LIMIT).toString());
+    if (!isObj(recorded) || typeof recorded.createdAt !== 'string') return false;
+    // A system Bun has no pin: the build's copy must still be the bytes recorded when it was made.
+    const pin = decl.pins.bun, runtimeBun = isSystemEngine(pin) ? recorded.runtimeBun : undefined;
+    if (isSystemEngine(pin) ? !isRuntimeBun(runtimeBun) || !versionAtLeast(runtimeBun.version, pin.min_version)
+      : recorded.runtimeBun !== undefined) return false;
     const fd = fs.openSync(hostBun(decl, build), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     try {
       const st = fs.fstatSync(fd);
       if (!st.isFile() || st.uid !== uid || st.nlink !== 1 || (st.mode & 0o7777) !== 0o500 ||
-          digestFd(fd, 1 << 30) !== decl.pins.bun.sha256) return false;
+          digestFd(fd, 1 << 30) !== (runtimeBun ? (runtimeBun as RuntimeBun).sha256 : (pin as { sha256: string }).sha256)) return false;
     } finally { fs.closeSync(fd); }
-    const recorded = parseJson(openedBytes(path.join(build, 'connectome.lock'), uid, 0o600, RELEASE_RECORD_LIMIT).toString());
-    if (!isObj(recorded) || typeof recorded.createdAt !== 'string') return false;
-    const { files, lock } = artifacts(decl, build, recipe, recorded.createdAt);
+    const { files, lock } = artifacts(decl, build, recipe, recorded.createdAt, runtimeBun as RuntimeBun | undefined);
     return canonicalJson(recorded) === canonicalJson({ ...lock, ...(decl.agent.binding && { agent_binding: decl.agent.binding }),
       ...(clis && Object.keys(clis).length && { agent_clis: clis }) })
       && files.every(({ file, mode, text }) => openedBytes(file, uid, mode, RECIPE_LIMIT).equals(Buffer.from(text)));

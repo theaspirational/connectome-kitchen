@@ -8,7 +8,7 @@ import type { Host } from '../io/host.js';
 import { canonical } from '../pylike/pydump.js';
 import { loads } from '../pylike/pyjson.js';
 import { isDict } from '../pylike/py.js';
-import { implicitBinding, isGitHost, modelBindings, offersCodexLogin, readOpsDeclaration, readTemplateDeclaration, selectAgent, unitName, validateTemplateReference } from './decl.js';
+import { implicitBinding, isGitHost, isSystemEngine, modelBindings, offersCodexLogin, readOpsDeclaration, readTemplateDeclaration, selectAgent, unitName, validateTemplateReference } from './decl.js';
 import type { Declaration } from './decl.js';
 import { KitchenError } from './errors.js';
 import { canonicalJson, isObj, sha256 } from './recipe.js';
@@ -33,7 +33,7 @@ export function profileOf(decl: Declaration) {
   };
   const { node, bun, host, cook, packages } = decl.pins;
   // A Git-form Host is its commit and tree; the URL, like a bundle's input name and url, is only where it came from.
-  const semantic = { pins: { node, bun: stackPin(bun), host: isGitHost(host) ? { commit: host.commit, tree: host.tree } : stackPin(host), ...(cook && { cook: stackPin(cook) }),
+  const semantic = { pins: { node, bun: isSystemEngine(bun) ? bun : stackPin(bun), host: isGitHost(host) ? { commit: host.commit, tree: host.tree } : stackPin(host), ...(cook && { cook: stackPin(cook) }),
     packages: Object.values(packages ?? {}).map(stackPin).sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1) },
     externals: Object.fromEntries(Object.entries(decl.externals ?? {}).map(([name, { data: _data, package: pkg, ...pin }]) =>
       [name, { ...pin, ...(pkg && { package: stackPin(pkg) }) }])) };
