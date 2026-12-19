@@ -81,6 +81,33 @@ test('offline bootstrap refuses a missing, old or non-Node system Node before wr
   assert.equal(fs.existsSync(relative.base), false);
 });
 
+test('without a terminal, a missing or old Node is refused with the install-node.sh commands beside the bootstrap', () => {
+  const w = fixture('node-commands');
+  fs.copyFileSync(path.join(ROOT, 'scripts/install-node.sh'), path.join(path.dirname(w.script), 'install-node.sh'));
+  fakeNode(w.bin, '22.23.5');
+  const result = w.invoke();
+  refused(result, /is Node 22\.23\.5\. Node 24\.14\.0 or newer is required to run Kitchen/u);
+  const ubuntu = /^ID=(ubuntu|debian)$/mu.test(fs.readFileSync('/etc/os-release', 'utf8')) && process.arch === 'x64';
+  if (ubuntu) {
+    assert.match(result.stderr, /install-node: To install Node\.js 24\.14\.0 \(the official archive from nodejs\.org, checked against its SHASUMS256\.txt\) into \/usr\/local, run/u);
+    for (const line of ['curl -fsSLO https://nodejs.org/dist/v24.14.0/node-v24.14.0-linux-x64.tar.gz', 'curl -fsSLO https://nodejs.org/dist/v24.14.0/SHASUMS256.txt',
+      "grep '  node-v24.14.0-linux-x64.tar.gz$' SHASUMS256.txt | sha256sum -c -",
+      'sudo tar -xzf node-v24.14.0-linux-x64.tar.gz -C /usr/local --strip-components=1 --no-same-owner --no-overwrite-dir node-v24.14.0-linux-x64/bin'])
+      assert.ok(result.stderr.includes('  ' + line), line + '\n' + result.stderr);
+  }
+  assert.equal(fs.existsSync(w.base), false);
+  // install-node.sh itself: a version argument only, and no terminal means the commands, not an install.
+  const script = path.join(ROOT, 'scripts/install-node.sh');
+  const run = args => spawnSync('/bin/sh', [script, ...args], { encoding: 'utf8', input: '' });
+  for (const args of [[], ['24'], ['24.14.0;id'], ['--print'], ['24.14.0', 'x']]) assert.equal(run(args).status, 2, args.join(' '));
+  if (ubuntu) {
+    const piped = run(['24.14.0']);
+    assert.equal(piped.status, 1);
+    assert.match(piped.stderr, /no terminal to confirm at|needs curl or wget/u);
+    assert.doesNotMatch(piped.stderr, /checksum OK|installed Node/u);
+  }
+});
+
 test('offline bootstrap takes a newer system Node, and KITCHEN_NODE over PATH', () => {
   const w = fixture('newer-node');
   const newer = fakeNode(path.join(w.root, 'newer'), '26.1.0');

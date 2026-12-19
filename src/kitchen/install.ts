@@ -11,6 +11,7 @@ import { authFile, systemCli, systemCliRefusal, type CliFacts, type CliSystemSki
 import { defaultBun } from './atomic.js';
 import { isSystemEngine, localCodex } from './decl.js';
 import { nodeCheck, requireSystemBun, requireSystemPython } from './system-tools.js';
+import { ensurePrerequisites, showInstallCommands, templateNeed, withInstallCommands, type OfferSeams } from './prerequisites.js';
 import { bindCodex, chooseCodexAuth, type LoginChoice } from './login.js';
 import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclarationDirectory,
   type DeclarationSnapshot } from './decl-edit.js';
@@ -41,7 +42,7 @@ export interface InstallArgs {
   secretsFd: number | null;
 }
 
-type Step = 'template' | 'confirm' | 'answers' | 'secrets' | 'declaration' | 'fetch' | 'packages' | 'plan' | 'prepare' | 'verify' | 'login' | 'start' | 'remote';
+type Step = 'template' | 'confirm' | 'prerequisites' | 'answers' | 'secrets' | 'declaration' | 'fetch' | 'packages' | 'plan' | 'prepare' | 'verify' | 'login' | 'start' | 'remote';
 type CallerOptions = NonNullable<Parameters<typeof callerFromBytes>[1]>;
 interface InstallOptions {
   offerChat?: (file: string) => void;
@@ -50,6 +51,8 @@ interface InstallOptions {
   ui: KitchenUI;
   descriptor?: ReadonlyMap<string, unknown>;
   fetchSeams?: FetchSeams;
+  /** Tests only: the prerequisite check's command runner, downloads and machine facts. */
+  prerequisiteSeams?: OfferSeams;
 }
 
 function answersFile(file: string | null): Document {
@@ -323,6 +326,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       ui.failure('kitchen install stopped at ' + step + ': see the receipt for the refusal.');
       if (typeof failure.core['msg'] === 'string') ui.note(failure.core['msg']);
       if (typeof failure.core['admin_command'] === 'string') ui.note(failure.core['admin_command']);
+      showInstallCommands(ui, failure.core['install_commands']);
     }
     if (resume) ui.note('Resume: ' + resume + (descriptor ? ' (supply the secrets descriptor again)' : ''));
     return { status: failure?.status ?? 0, core: { ...failure?.core, template, steps,
@@ -373,6 +377,16 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     }
     ui.success(args.yes ? 'Using the pin without confirmation (--yes)' : 'Pinned template accepted');
 
+    // At a terminal, the machine's own Node, Bun, Python (and the Codex CLI, optional until the route is chosen) are
+    // checked first, and missing or older ones are offered for installation (src/kitchen/prerequisites.ts). Without a
+    // terminal the checks below refuse, naming the commands.
+    const need = templateNeed(resolved.template, (doc.tools ?? undefined) as Record<string, unknown> | undefined);
+    if (questions && !ui.inputUnavailable && (need.node || need.bun || need.python || need.codex)) {
+      step = 'prerequisites';
+      ui.section('Check prerequisites');
+      await ensurePrerequisites(need, ui, options.prerequisiteSeams);
+    }
+
     step = 'answers';
     ui.section('Configure the instance');
     // A byte-identical starter left by an interrupted install still needs the
@@ -387,7 +401,9 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     if (resolved.template.install?.launch === 'stable' && candidate.launch === undefined && starter) candidate.launch = 'stable';
     // A release that ships no Node or Bun (system pins): both are checked before anything is written, and the Bun
     // found is written into the declaration, so a later PATH change does not move the agent to another Bun.
-    const bunTool = systemTools(candidate, resolved.template);
+    let bunTool: string;
+    try { bunTool = systemTools(candidate, resolved.template); }
+    catch (error) { throw withInstallCommands(error, templateNeed(resolved.template, (candidate.tools ?? undefined) as Record<string, unknown> | undefined, false), options.prerequisiteSeams); }
     const candidateInstance = () => {
       try { return validateInstanceDeclaration(candidate); }
       catch (error) { declarationFailure(error, 'invalid install answers'); }
@@ -458,8 +474,18 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     const codexPolicy = declaration.agent_clis?.codex;
     if (localCodex(declaration) && codexPolicy?.source === 'system' && !declaration.tools.codex) {
       let reason: Parameters<typeof systemCliRefusal>[3];
-      const found = systemCli('codex', declaration, uid, codexPolicy.min_version, skip => { reason = skip; });
-      if (!found) throw new KitchenError('E_HOST_PREREQ', systemCliRefusal('codex', codexPolicy.min_version, undefined, reason));
+      let found = systemCli('codex', declaration, uid, codexPolicy.min_version, skip => { reason = skip; });
+      const codexNeed = { scope: 'agent' as const, codex: { min: codexPolicy.min_version ?? '0.0.0', required: true } };
+      // At a terminal the local Codex route's CLI is offered for installation like the other prerequisites.
+      if (!found && questions && !ui.inputUnavailable) {
+        step = 'prerequisites';
+        ui.section('Check the Codex CLI for the local Codex route');
+        await ensurePrerequisites(codexNeed, ui, options.prerequisiteSeams);
+        step = 'secrets';
+        found = systemCli('codex', declaration, uid, codexPolicy.min_version, skip => { reason = skip; });
+      }
+      if (!found) throw withInstallCommands(new KitchenError('E_HOST_PREREQ', systemCliRefusal('codex', codexPolicy.min_version, undefined, reason)),
+        codexNeed, options.prerequisiteSeams);
       candidate.tools = { ...(candidate.tools as Document | undefined), codex: found.path };
       try { declaration = resolveDeclarations(candidateInstance(), resolved.template); }
       catch (error) { declarationFailure(error, 'invalid install answers'); }

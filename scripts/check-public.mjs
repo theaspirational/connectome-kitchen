@@ -27,6 +27,8 @@ const ALLOWED_REPOS = {
     'zulip_mcp',
   ],
   'antra-tess': ['zulip_mcp'],
+  // Bun's official release downloads (the prerequisite offer, src/kitchen/prerequisites.ts).
+  'oven-sh': ['bun'],
 };
 const EMAIL =
   /[A-Za-z0-9.!#$%&*+=?^_`{|}~-]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)*(?:[A-Za-z]{2,}|xn--[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)(?![A-Za-z0-9]|-[A-Za-z0-9]|\.[A-Za-z0-9-])/gu;

@@ -13,6 +13,8 @@ export interface Interview {
   select(label: string, choices: readonly string[], fallback?: string): Promise<string | null | undefined>;
   password(label: string): Promise<string>;
   confirm(label: string): Promise<boolean>;
+  /** Hands the terminal to a child (sudo's password prompt): line mode until the returned function restores it. */
+  release?(): () => void;
   close(): void;
 }
 
@@ -198,6 +200,12 @@ class TerminalInterview implements Interview {
   async confirm(label: string): Promise<boolean> {
     const value = await this.ask(label + ' [y/N] ', true);
     return /^y(?:es)?$/iu.test(value.trim());
+  }
+
+  release(): () => void {
+    const raw = !this.closed && this.input.isRaw;
+    if (raw) this.input.setRawMode(false);
+    return () => { if (raw && !this.closed) { try { this.input.setRawMode(true); } catch { /* the terminal went away */ } } };
   }
 
   close = (): void => {

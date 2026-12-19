@@ -37,8 +37,29 @@ record=$store/launcher.json
 bundle_target=$store/kitchen/$bundle_sha
 script=$bundle_target/kitchen.mjs
 
-# The system Node, checked before anything is written.
+# The system Node, checked before anything is written. At a terminal, a missing or older Node is offered for
+# installation with install-node.sh (beside this script): the official nodejs.org archive, checksum-checked, into
+# /usr/local; without one, the refusal prints the same commands.
 need_node="Node $min_node or newer is required to run Kitchen; install it from https://nodejs.org/en/download and put node on PATH, or set KITCHEN_NODE to its absolute path"
+at_least() {
+  # x.y.z >= x.y.z, numerically
+  old_ifs=$IFS; IFS=.; set -- $1 $2; IFS=$old_ifs
+  case "$1$2$3$4$5$6" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$1" -gt "$4" ] || { [ "$1" -eq "$4" ] && { [ "$2" -gt "$5" ] || { [ "$2" -eq "$5" ] && [ "$3" -ge "$6" ]; }; }; }
+}
+node_problem=
+inspect_node() {
+  node_problem=
+  case $node in /*) ;; *) node_problem='KITCHEN_NODE must be an absolute path'; return 0 ;; esac
+  resolved=$(realpath -e -- "$node" 2>/dev/null) || { node_problem="$node does not exist"; return 0; }
+  node=$resolved
+  [ -f "$node" ] && [ -x "$node" ] || { node_problem="$node is not an executable file"; return 0; }
+  case $node in *[!A-Za-z0-9_./@+-]*) die "the Node path $node has spaces or shell metacharacters; set KITCHEN_NODE to a plain path" ;; esac
+  node_version=$("$node" -e 'if (process.versions.bun || process.versions.deno) process.exit(1); console.log(process.versions.node)' 2>/dev/null) ||
+    { node_problem="$node is not Node.js"; return 0; }
+  case $node_version in *.*.*) ;; *) node_problem="$node does not report a Node version"; return 0 ;; esac
+  at_least "${node_version%%[!0-9.]*}" "$min_node" || node_problem="$node is Node $node_version"
+}
 node=${KITCHEN_NODE-}
 if [ -z "$node" ]; then
   old_ifs=$IFS; IFS=:
@@ -47,21 +68,19 @@ if [ -z "$node" ]; then
   done
   IFS=$old_ifs
 fi
-[ -n "$node" ] || die "no node on PATH. $need_node"
-case $node in /*) ;; *) die "KITCHEN_NODE must be an absolute path. $need_node" ;; esac
-node=$(realpath -e -- "$node") || die "$node does not exist. $need_node"
-[ -f "$node" ] && [ -x "$node" ] || die "$node is not an executable file. $need_node"
-case $node in *[!A-Za-z0-9_./@+-]*) die "the Node path $node has spaces or shell metacharacters; set KITCHEN_NODE to a plain path" ;; esac
-node_version=$("$node" -e 'if (process.versions.bun || process.versions.deno) process.exit(1); console.log(process.versions.node)' 2>/dev/null) ||
-  die "$node is not Node.js. $need_node"
-at_least() {
-  # x.y.z >= x.y.z, numerically
-  old_ifs=$IFS; IFS=.; set -- $1 $2; IFS=$old_ifs
-  case "$1$2$3$4$5$6" in ''|*[!0-9]*) return 1 ;; esac
-  [ "$1" -gt "$4" ] || { [ "$1" -eq "$4" ] && { [ "$2" -gt "$5" ] || { [ "$2" -eq "$5" ] && [ "$3" -ge "$6" ]; }; }; }
-}
-case $node_version in *.*.*) ;; *) die "$node does not report a Node version. $need_node" ;; esac
-at_least "${node_version%%[!0-9.]*}" "$min_node" || die "$node is Node $node_version. $need_node"
+if [ -n "$node" ]; then inspect_node; else node_problem='no node on PATH'; fi
+if [ -n "$node_problem" ]; then
+  if [ -z "${KITCHEN_NODE-}" ] && [ -t 0 ] && [ -t 2 ] && [ -f "$release/install-node.sh" ]; then
+    printf 'kitchen-bootstrap: %s. %s\n' "$node_problem" "$need_node" >&2
+    sh "$release/install-node.sh" "$min_node" || die "Node.js was not installed. $need_node"
+    node=/usr/local/bin/node
+    inspect_node
+    [ -z "$node_problem" ] || die "$node_problem. $need_node"
+  else
+    if [ -f "$release/install-node.sh" ]; then sh "$release/install-node.sh" --print "$min_node" || :; fi
+    die "$node_problem. $need_node"
+  fi
+fi
 
 mkdir -p -- "$base"
 safe_dir() {

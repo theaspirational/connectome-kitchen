@@ -180,6 +180,38 @@ made only where the build is a directory of the account with no symbolic link on
 yet; a link left at the name is not followed, and then the receipt names no file. The next `prepare` of the same
 request discards the incomplete build with it.
 
+## Machine prerequisites: checked first, offered for installation
+
+A template with the system forms of `pins.node`, `pins.bun` and `pins.python` (and a binding whose Codex CLI policy is
+`source: system`) runs on the machine's own tools. `kitchen install` at a terminal checks them right after the template
+is trusted, before the interview, and shows one line per tool: `OK`, `MISSING`, `TOO OLD`, `NOT USABLE` or `OPTIONAL`,
+with the version and path found. Node and Bun are checked where the administrator's package helper runs them (the first
+of `/usr/local/bin/<tool>`, `/usr/bin/<tool>`, root-owned, at the minimum), together with the Node running Kitchen and
+`tools.bun`; Python is `tools.python` (or the first `python3.M`/`python3` on PATH), root-controlled CPython with `venv`.
+The Codex CLI is shown as optional until the route is chosen; for the local Codex route it is checked again after the
+interview, and offered the same way.
+
+For each missing or older tool, on Ubuntu or Debian (x86-64), Kitchen shows the exact commands and runs nothing until the
+user chooses *Install all of them* or answers yes per tool (the default answer installs nothing):
+
+| Tool | Method | Verification |
+|---|---|---|
+| Node.js | `https://nodejs.org/dist/v<min>/node-v<min>-linux-x64.tar.gz`, unpacked root-owned into `/usr/local` (`tar --strip-components=1 --no-same-owner --no-overwrite-dir`, members `bin include lib share`) | SHA-256 against the release's `SHASUMS256.txt` |
+| Bun | `https://github.com/oven-sh/bun/releases/download/bun-v<min>/bun-linux-x64.zip` (`-baseline` without AVX2), `bun` installed with `install -D -o root -g root -m 0755` to `/usr/local/bin/bun` | SHA-256 against the release's `SHASUMS256.txt`, then the zip member's size and CRC-32 |
+| Python | `apt-get update`, `apt-get install -y python3.M python3.M-venv`, only where the release's default archive has that Python (Ubuntu 24.04 for 3.12); no other package archive is added | apt's signed archive |
+| Codex CLI | `npm install -g --prefix /usr/local @openai/codex@<min>` with the npm beside the root-owned Node | npm's registry integrity hash |
+
+Kitchen installs the minimum version the template names (the version it was verified with). Downloads go to a private
+scratch directory under `/tmp` and are refused on a checksum mismatch, before anything privileged runs; the scratch is
+removed afterwards. As the agent account the privileged commands run through `sudo` (`sudo -v` first; sudo asks for the
+password on the terminal, and Kitchen neither sees nor keeps it). Without `sudo`, when sudo refuses, when the user
+declines, on another system, or without a terminal, Kitchen refuses with `E_HOST_PREREQ` and the receipt's
+`install_commands`: the same steps as shell commands (`curl`, `sha256sum -c`, `sudo ...`) for an administrator. After
+installing it checks again and continues the install. `kitchen prerequisites --node <x.y.z> --bun <x.y.z> --python
+<x.y.z>:<cp3NN,...> [--codex <x.y.z>]` runs the same check and offer for the root-owned copies only (the release's
+`install-prerequisites.sh` uses it as root). `kitchen-bootstrap.sh` offers Node itself with `install-node.sh` (the same
+nodejs.org archive and check), since Kitchen cannot run without it.
+
 ## Install and update a friend's template
 
 After installing the verified Kitchen launcher and meeting the template's host prerequisites,

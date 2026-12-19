@@ -16,7 +16,10 @@ Running a self-hosted Connectome agent means coordinating pinned runtimes, packa
 
 The CLI uses Node 24 and a host installation of Bun with `bun:ffi` on Linux with glibc.
 Install Bun at `/usr/local/bin/bun` or beside the user installation of Node before the first
-fetch. See [atomic publication](docs/kitchen-cli.md#atomic-publication).
+fetch. See [atomic publication](docs/kitchen-cli.md#atomic-publication). For templates that take the machine's own Node, Bun, Python
+and Codex CLI, `kitchen install` at a terminal checks them first and offers to install missing or older ones
+(official, checksum-verified sources, only after you confirm); see
+[machine prerequisites](docs/kitchen-cli.md#machine-prerequisites-checked-first-offered-for-installation).
 
 For an offline install or update without building the Host, see [prebuilt Host releases](docs/prebuilt-host.md).
 

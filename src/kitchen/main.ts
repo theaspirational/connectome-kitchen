@@ -28,10 +28,11 @@ import { login } from './login.js';
 import { install, type InstallArgs } from './install.js';
 import { openKitchenUI, type KitchenUI } from './prompt.js';
 import { launchCheck, launcherEnvironment } from './launch-check.js';
+import { ensurePrerequisites, showInstallCommands, type Need } from './prerequisites.js';
 
 export { CLI_CONTRACT };
 
-interface Args { bundle?: string; op: Op | 'new' | 'install' | 'login' | 'remote' | 'chat' | 'version' | 'launch-check'; build?: string; decl: string | null; locator: string | null; receipt: string | null; human: boolean; secretsFd: number | null; localOnly: boolean; newArgs?: NewArgs; installArgs?: InstallArgs; to?: string; model?: string; binding?: string; planOnly?: boolean; interactive?: boolean; }
+interface Args { need?: Need; bundle?: string; op: Op | 'new' | 'install' | 'login' | 'remote' | 'chat' | 'version' | 'launch-check' | 'prerequisites'; build?: string; decl: string | null; locator: string | null; receipt: string | null; human: boolean; secretsFd: number | null; localOnly: boolean; newArgs?: NewArgs; installArgs?: InstallArgs; to?: string; model?: string; binding?: string; planOnly?: boolean; interactive?: boolean; }
 
 function parseSecretFd(word: string | undefined): number {
   if (word === undefined || !/^\d+$/u.test(word)) throw new KitchenError('E_SECRETS', 'descriptor');
@@ -48,7 +49,23 @@ function parse(argv: readonly string[]): Args {
       throw new KitchenError('E_CONTRACT', 'launch-check takes --locator <absolute file> <absolute build directory>');
     return { op, build: build!, decl: null, locator: locator!, receipt: null, human: false, secretsFd: null, localOnly: false };
   }
-  if (op !== 'new' && op !== 'install' && op !== 'login' && op !== 'remote' && op !== 'chat' && !OPS.includes(op as Op)) throw new KitchenError('E_CONTRACT', 'the first word must be one of new, install, login, remote, chat, ' + OPS.join(', ') + ', or version');
+  // The machine's tools for the administrator (install-prerequisites.sh, as root): check, and at a terminal offer to install.
+  if (op === 'prerequisites') {
+    const need: Need = { scope: 'system' };
+    const version = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/u;
+    for (let index = 0; index < rest.length; index += 2) {
+      const flag = rest[index], value = rest[index + 1] ?? '';
+      if (flag === '--node' && !need.node && version.test(value)) need.node = value;
+      else if (flag === '--bun' && !need.bun && version.test(value)) need.bun = value;
+      else if (flag === '--codex' && !need.codex && version.test(value)) need.codex = { min: value, required: true };
+      else if (flag === '--python' && !need.python && /^[0-9.]+:cp3[0-9]{1,2}(?:,cp3[0-9]{1,2})*$/u.test(value) && version.test(value.split(':')[0]!))
+        need.python = { min_version: value.split(':')[0]!, tags: value.split(':')[1]!.split(',') };
+      else throw new KitchenError('E_CONTRACT', 'prerequisites takes --node <x.y.z>, --bun <x.y.z>, --python <x.y.z>:<cp3NN,...> and --codex <x.y.z>, each once');
+    }
+    if (!need.node && !need.bun && !need.python && !need.codex) throw new KitchenError('E_CONTRACT', 'prerequisites needs at least one tool');
+    return { op, need, decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
+  }
+  if (op !== 'new' && op !== 'install' && op !== 'login' && op !== 'remote' && op !== 'chat' && !OPS.includes(op as Op)) throw new KitchenError('E_CONTRACT', 'the first word must be one of new, install, login, remote, chat, prerequisites, ' + OPS.join(', ') + ', or version');
   const args: Args = { op: op as Op | 'new' | 'install' | 'login' | 'remote' | 'chat', decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
   if (op === 'install') {
     const settings: InstallArgs = { source: null, commit: null, dir: null, decl: null, answers: null, secretsFd: null, yes: false };
@@ -197,7 +214,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
         }
       } finally { resetEnvironment(); }
       if (args.secretsFd !== null) descriptor = readSecretDescriptor(args.secretsFd, scrubber);
-      if (args.op === 'install' || args.op === 'login' || args.op === 'new' || args.op === 'remote' || args.interactive) ui = openKitchenUI(scrubber, noColor);
+      if (args.op === 'install' || args.op === 'login' || args.op === 'new' || args.op === 'remote' || args.op === 'prerequisites' || args.interactive) ui = openKitchenUI(scrubber, noColor);
     } finally { nullStdin(); }
     const withScrubber = { ...options, scrubber };
     if (args.op === 'version') outcome = { core: { version: VERSION, contract: CLI_CONTRACT }, status: 0 };
@@ -205,6 +222,16 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
     else if (args.op === 'install') outcome = await install(args.installArgs!, { callerOptions: options, scrubber, ui: ui!,
       ...(terminal === undefined ? {} : { offerChat: (file: string) => { openChat = file; } }),
       ...(options.fetchSeams && { fetchSeams: options.fetchSeams }), ...(descriptor && { descriptor }) });
+    else if (args.op === 'prerequisites') {
+      ui!.section('Check prerequisites');
+      try {
+        const found = await ensurePrerequisites(args.need!, ui!);
+        outcome = { core: { prerequisites: found.map(f => ({ tool: f.tool, state: f.state, ...(f.version && { version: f.version }), ...(f.path && { path: f.path }) })) }, status: 0 };
+      } catch (error) {
+        if (error instanceof KitchenError) showInstallCommands(ui!, error.extra['install_commands']);
+        throw error;
+      }
+    }
     else if (args.op === 'launch-check') outcome = launchCheck(args.locator!, args.build!, options.host, scrubber, { env: launcherEnv ?? {} });
     else if (args.locator !== null) outcome = verifyLocal(args.locator, options.host, scrubber);
     else if (args.op === 'update') {
