@@ -59,7 +59,7 @@ dir=$(mktemp -d /tmp/kitchen-node.XXXXXX)
 trap 'rm -rf "$dir"' EXIT
 trap 'exit 1' HUP INT TERM
 say "Node.js $version: the official binary archive from nodejs.org, checked against its SHASUMS256.txt, unpacked into /usr/local (root-owned)."
-say "Kitchen will run:"
+say "It will run:"
 printf '  %s\n' "$fetch_cmd $dir/SHASUMS256.txt $base/SHASUMS256.txt" "$fetch_cmd $dir/$archive $base/$archive" \
   "(cd $dir && grep '  $archive\$' SHASUMS256.txt | sha256sum -c -)   # refused on a mismatch" \
   "${sudo:+sudo }tar -xzf $dir/$archive -C /usr/local --strip-components=1 --no-same-owner --no-overwrite-dir $members" >&2
