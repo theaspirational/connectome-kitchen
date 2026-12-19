@@ -102,7 +102,7 @@ test('Codex: a system policy finds codex on PATH, refuses a missing or older one
     await assert.rejects(resolveAgentClis(decl(), uid, keep, skips), error => {
       assert.equal(error.code, 'E_HOST_PREREQ');
       assert.match(error.message, /the Codex CLI 0\.177\.4 or newer is required for the local Codex subscription route \(codex\): none was found on PATH/u);
-      assert.match(error.message, /Install it from https:\/\/github\.com\/openai\/codex \(npm install -g @openai\/codex\) so that `codex` is on PATH, or set tools\.codex/u);
+      assert.match(error.message, /Install it from https:\/\/www\.npmjs\.com\/package\/@openai\/codex \(npm install -g @openai\/codex\) so that `codex` is on PATH, or set tools\.codex/u);
       return true;
     });
     // Claude, and the Codex Gate, use no local Codex CLI: nothing is required of the machine.

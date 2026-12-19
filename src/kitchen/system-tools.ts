@@ -13,7 +13,7 @@ import { STEPWISE_RUNTIMES } from '../pylike/tarfile.js';
 
 export const NODE_INSTALL = 'https://nodejs.org/en/download';
 export const BUN_INSTALL = 'https://bun.com';
-export const CODEX_INSTALL = 'https://github.com/openai/codex (npm install -g @openai/codex)';
+export const CODEX_INSTALL = 'https://www.npmjs.com/package/@openai/codex (npm install -g @openai/codex)';
 
 const VERSION = /^v?([0-9]+)\.([0-9]+)\.([0-9]+)/u;
 /** x.y.z of a version string such as "1.4.4", "v24.14.0" or "1.4.5-canary.1+abc"; undefined if there is none. */
