@@ -12,6 +12,7 @@ import { treeDigest, unpack } from './store.js';
 import { parseJson } from './yaml.js';
 import type { CliFacts } from './agent-cli.js';
 import { bunVersion, requireSystemBun, systemBunPath, versionAtLeast } from './system-tools.js';
+import { sharedPackages, sharedVenv } from './shared-store.js';
 
 export const MATERIALIZER = 'kitchen-prebuilt-host/1';
 /** The Bun a build runs its Host with: the build's own copy for a prebuilt Host, else the pinned input or the system Bun. */
@@ -28,6 +29,28 @@ const isRuntimeBun = (value: unknown): value is RuntimeBun => {
     && typeof record.version === 'string' && /^[0-9]+\.[0-9]+\.[0-9]+$/u.test(record.version)
     && typeof record.sha256 === 'string' && /^[0-9a-f]{64}$/u.test(record.sha256);
 };
+/**
+ * The machine's Python behind each shared venv (pins.python), as the build found it: recorded in the lock as
+ * `runtimePython`, one entry per package tree with python/venv.json. The venvs themselves are checked on every use.
+ */
+type RuntimePython = { tree_sha256: string; path: string; version: string; sha256: string };
+const isRuntimePythons = (value: unknown): value is RuntimePython[] => Array.isArray(value) && value.length > 0 && value.every(entry => {
+  if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return false;
+  const record = entry as Record<string, unknown>;
+  return Object.keys(record).sort().join() === 'path,sha256,tree_sha256,version' && typeof record.path === 'string' && record.path.startsWith('/')
+    && typeof record.version === 'string' && /^[0-9]+\.[0-9]+\.[0-9]+$/u.test(record.version)
+    && typeof record.sha256 === 'string' && /^[0-9a-f]{64}$/u.test(record.sha256)
+    && typeof record.tree_sha256 === 'string' && /^[0-9a-f]{64}$/u.test(record.tree_sha256);
+});
+function runtimePythons(decl: Declaration): RuntimePython[] | undefined {
+  if (!decl.pins.python) return undefined;
+  const found: RuntimePython[] = [];
+  for (const pkg of sharedPackages(decl)) {
+    const venv = sharedVenv(pkg.tree_sha256);
+    if (venv) found.push({ tree_sha256: pkg.tree_sha256, path: venv.base, version: venv.version, sha256: venv.sha256 });
+  }
+  return found.length ? found.sort((a, b) => a.tree_sha256 < b.tree_sha256 ? -1 : 1) : undefined;
+}
 export function runtimePin(decl: Declaration) {
   const pin = decl.pins.host;
   if (!isPrebuilt(pin)) throw new Error('not a prebuilt Host');
@@ -85,7 +108,7 @@ export async function stageHost(decl: Declaration, keep: string, uid: number, ex
       } else if (digest !== (pin as { sha256: string }).sha256)
         throw new KitchenError('E_INPUT_DIGEST', 'pins.bun: the copy in the build is not the pinned Bun');
     } finally { fs.closeSync(copied); }
-    const { files, lock } = artifacts(decl, build, recipe, new Date().toISOString(), runtimeBun);
+    const { files, lock } = artifacts(decl, build, recipe, new Date().toISOString(), runtimeBun, runtimePythons(decl));
     for (const { file, mode, text } of files) {
       // The per-request configuration is outside the build; never replace a foreign entry on retry.
       if (path.dirname(file) !== build) {
@@ -124,7 +147,7 @@ export function checkPrebuiltRecipe(recipe: Obj) {
     throw new KitchenError('E_RECIPE', 'prebuilt Host requires a runtime-ready recipe without Cook sources or services');
 }
 
-function artifacts(decl: Declaration, build: string, bytes: Buffer, createdAt: string, runtimeBun?: RuntimeBun) {
+function artifacts(decl: Declaration, build: string, bytes: Buffer, createdAt: string, runtimeBun?: RuntimeBun, runtimePython?: RuntimePython[]) {
   const id = path.basename(build), root = decl.paths.root, state = decl.paths.data_dir;
   const recipe = JSON.parse(bytes.toString()) as Obj;
   delete recipe.requirements;
@@ -172,6 +195,7 @@ function artifacts(decl: Declaration, build: string, bytes: Buffer, createdAt: s
     outputs: files.map(({ file, mode, text }) => ({ path: path.relative(build, file), mode, sha256: sha256(text) })),
     launch: { kind: 'script', script, userUnit: unit },
     ...(runtimeBun && { runtimeBun }),
+    ...(runtimePython && { runtimePython }),
   };
   return { files, lock };
 }
@@ -193,7 +217,10 @@ export function verifyHost(decl: Declaration, build: string, uid: number, recipe
       if (!st.isFile() || st.uid !== uid || st.nlink !== 1 || (st.mode & 0o7777) !== 0o500 ||
           digestFd(fd, 1 << 30) !== (runtimeBun ? (runtimeBun as RuntimeBun).sha256 : (pin as { sha256: string }).sha256)) return false;
     } finally { fs.closeSync(fd); }
-    const { files, lock } = artifacts(decl, build, recipe, recorded.createdAt, runtimeBun as RuntimeBun | undefined);
+    // The Python record is what the build found; the venvs are checked live (shared packages) on every use.
+    const runtimePython = recorded.runtimePython;
+    if (runtimePython !== undefined && (!decl.pins.python || !isRuntimePythons(runtimePython))) return false;
+    const { files, lock } = artifacts(decl, build, recipe, recorded.createdAt, runtimeBun as RuntimeBun | undefined, runtimePython as RuntimePython[] | undefined);
     return canonicalJson(recorded) === canonicalJson({ ...lock, ...(decl.agent.binding && { agent_binding: decl.agent.binding }),
       ...(clis && Object.keys(clis).length && { agent_clis: clis }) })
       && files.every(({ file, mode, text }) => openedBytes(file, uid, mode, RECIPE_LIMIT).equals(Buffer.from(text)));

@@ -5,9 +5,12 @@
  * Each check refuses with the tool, the version found and where to get it, before anything is written.
  */
 import fs from 'node:fs';
+import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { isSystemEngine, type Declaration } from './decl.js';
+import { isSystemEngine, type Declaration, type PythonPin } from './decl.js';
+import { accountPath } from './account-path.js';
+import { probePython, pythonNames, pythonProblem, PYTHON_INSTALL, rootControlled } from './python-venv.js';
 import { KitchenError } from './errors.js';
 import { STEPWISE_RUNTIMES } from '../pylike/tarfile.js';
 
@@ -100,4 +103,57 @@ export function requireSystemBun(decl: Pick<Declaration, 'pins' | 'tools'>): Sys
   const { bun, problem } = inspectSystemBun(decl);
   if (!bun) throw new KitchenError('E_HOST_PREREQ', problem!);
   return bun;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The machine's Python (pins.python: {min_version, tags}): the shared venvs' interpreter (src/kitchen/python-venv.ts)
+
+/** The first python3.M (for each supported tag) or python3 on the caller's PATH, else at /usr/local/bin or /usr/bin. */
+export function defaultPython(tags: readonly string[], env: NodeJS.ProcessEnv = { PATH: accountPath() }): string {
+  const dirs = [...(env['PATH'] ?? '').split(':').filter(dir => path.isAbsolute(dir)), '/usr/local/bin', '/usr/bin'];
+  for (const name of pythonNames(tags)) for (const dir of dirs) {
+    const file = path.join(dir, name);
+    try { if (fs.statSync(file).isFile()) return file; } catch { /* next */ }
+  }
+  return '/usr/bin/' + pythonNames(tags)[0];
+}
+export const pythonOf = (decl: { pins: { python?: PythonPin }; tools: { python?: string } }): string =>
+  decl.tools.python ?? defaultPython(decl.pins.python?.tags ?? []);
+
+export interface SystemPython { path: string; version: string; sha256: string }
+
+/** `tools.python` against pins.python: root-controlled CPython, version, wheel tag and venv/ensurepip. */
+export function inspectSystemPython(decl: { pins: { python?: PythonPin }; tools: { python?: string } }): { python?: SystemPython; problem?: string } {
+  const pin = decl.pins.python;
+  if (!pin) throw new Error('no pins.python');
+  const file = pythonOf(decl);
+  let real: string;
+  try {
+    real = fs.realpathSync(file);
+    const info = fs.statSync(real);
+    if (!info.isFile() || (info.mode & 0o111) === 0) throw new Error();
+  } catch {
+    return { problem: 'Python ' + pin.min_version + ' or newer with its venv module is required for the Python packages of this template (the memory tools); there is no executable ' +
+      pythonNames(pin.tags).join(' or ') + ' on PATH' + (decl.tools.python ? ' (tools.python is ' + file + ')' : '') +
+      '. Install it (' + PYTHON_INSTALL + '); it must be on PATH, or set tools.python in the declaration to its absolute path' };
+  }
+  const facts = probePython(real);
+  const problem = pythonProblem(file, facts, pin.min_version, pin.tags);
+  if (problem) return { problem };
+  try { rootControlled(real); } catch {
+    return { problem: file + ' (' + real + ') is not root-controlled: the administrator\'s kitchen-store helper builds the shared venv with this Python as root, ' +
+      'so it must be a system Python owned by root, such as /usr/bin/python3.12 (' + PYTHON_INSTALL + '); set tools.python to one' };
+  }
+  return { python: { path: real, version: facts!.version, sha256: sha256File(real) } };
+}
+export function pythonCheck(decl: { pins: { python?: PythonPin }; tools: { python?: string } }): ToolCheck | null {
+  if (!decl.pins.python) return null;
+  const { python, problem } = inspectSystemPython(decl);
+  return python ? { ok: true, detail: 'Python ' + python.version + ' at ' + python.path + ', at least ' + decl.pins.python.min_version + ', with venv' }
+    : { ok: false, detail: problem! };
+}
+export function requireSystemPython(decl: { pins: { python?: PythonPin }; tools: { python?: string } }): SystemPython {
+  const { python, problem } = inspectSystemPython(decl);
+  if (!python) throw new KitchenError('E_HOST_PREREQ', problem!);
+  return python;
 }

@@ -18,7 +18,7 @@ import { ActivationFailed, DeployError, Deployment, freshOutcome, LAUNCH_REFUSAL
 import { SafeError } from '../errors.js';
 import * as cookFailure from '../cook-failure.js';
 import { HEAP_FLAG, heapRefusal } from '../pylike/tarfile.js';
-import { bunCheck, nodeAccepted, nodeCheck, systemBunPath } from './system-tools.js';
+import { bunCheck, nodeAccepted, nodeCheck, pythonCheck, systemBunPath } from './system-tools.js';
 import { item } from '../pylike/py.js';
 import type { ActivationCheck, Run, RunOptions } from '../deploy.js';
 import type { RetireOptions } from '../retire.js';
@@ -490,6 +490,9 @@ function hostChecks(ctx: Context, withLinger: boolean): Check[] {
   // A system Bun (pins.bun: {min_version}) is checked by version before anything is written.
   const bun = bunCheck(decl);
   if (bun) checks.push({ name: 'host.bun', ...bun });
+  // The machine's Python for the shared venvs (pins.python), by version, tag, venv module and root control.
+  const python = pythonCheck(decl);
+  if (python) checks.push({ name: 'host.python', ...python });
   if (decl.launch === 'tui') {
     const missing = [decl.tools.git, decl.tools.bun, FLOCK].filter(tool => !executable(tool));
     checks.push({ name: 'host.tools', ok: !missing.length, detail: missing.length ? 'not executable: ' + missing.join(', ') : 'git, Bun, flock' });

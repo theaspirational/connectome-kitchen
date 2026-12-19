@@ -486,6 +486,7 @@ keys are accepted. The resolved form after merging an instance and template must
 | `parameters?` | `{<name>: {kind, default?}}`; name matches `^[a-z][a-z0-9_]{0,31}$`, kind is `word`, `text`, or `sha256`; default, when supplied, follows that kind |
 | `pins.node` | `{version, sha256}`: `24.14.0` and digest of the Node **executable**; or the system form `{min_version}`: the Node running Kitchen must be that version or newer (a Cook build also needs a Node its archive reader is verified on, 24.14.0) |
 | `pins.bun` | `{version, input, sha256, url?}`; or the system form `{min_version}`: the machine's Bun, `tools.bun` (by default the first `bun` on PATH, else `/usr/local/bin/bun`, one beside Node, or `~/.bun/bin/bun`), at that version or newer. A prebuilt build copies it and records its digest; Cook runs it in place |
+| `pins.python?` | System form only: `{min_version, tags}`, the machine's CPython for shared packages with `python/venv.json` (`tools.python`, by default the first `python3.M` for each tag, then `python3`, on PATH); required with any `state.<key>.init`. See [State init](#state-init-a-fresh-bundle_uid-from-okfy) |
 | `pins.cook` | Cook only: `{commit, input, sha256, url?}` |
 | `pins.host` | [Prebuilt](prebuilt-host.md) `{commit, input, sha256, tree_sha256}`; otherwise Cook takes either the source bundle form `{commit, input, sha256, url?}`, or the Git form `{git, commit, tree}` (never both; see [Host from Git](#host-from-git-pinshostgit)) |
 | `pins.packages` | Cook only: `{<key>: {name, version, input, sha256, commit?, url?}}`; distinct npm package names; required entry `agent-framework` names @animalabs/agent-framework; omitting `commit` pins the archive as an artifact, not as verified source provenance |
@@ -652,8 +653,8 @@ There is no overwrite fallback.
 For the initial installation, install Bun at `/usr/local/bin/bun` or beside the Node
 executable of the user installation. An agent declaration can select another absolute
 path with `tools.bun`. Older `tools.python3` paths are accepted but unused. The host
-Bun must be available before fetching the template's pinned Cook runtime. The optional
-OKFy initializer still uses its own pinned CPython and checks its import state in that process.
+Bun must be available before fetching the template's pinned Cook runtime. A template with
+`pins.python` also needs the machine's root-controlled CPython (`tools.python`, see State init).
 
 ### Shared external packages
 
@@ -1010,16 +1011,18 @@ A Git state resource can opt in so that each fresh install of a template gets it
 copy of the seed's:
 
 ```yaml
+pins:
+  python: {min_version: 3.12.0, tags: [cp312]}   # the machine's own CPython; required with any state init
 state:
   pack:
     kind: git
     seed: {input: memory-seed.bundle, sha256: <64-hex>, commit: <40-hex>}
     init:
       okfy:
-        runtime: /opt/okfy            # a root-maintained prefix of the supported interpreter build, with OKFy installed
-        python: /opt/okfy/bin/python3 # inside the runtime; resolves to <runtime>/bin/python3.12 (the one supported build)
-        command: /opt/okfy/bin/okfy   # the console script, inside the runtime; run by `python`, never by its shebang
-        sha256: <64-hex>              # the digest of the whole runtime tree (below)
+        runtime: /opt/connectome/store/sha256/<tree>  # a shared package tree (externals.<name>.package) with python/venv.json
+        venv: /opt/connectome/venv/sha256/<tree>      # the venv kitchen-store built for that tree from the machine's Python
+        command: /opt/connectome/store/sha256/<tree>/bin/okfy  # the console script, inside the runtime; run by the venv's interpreter
+        sha256: <tree>                # the digest of the whole runtime tree (below)
         commit: <40-hex>              # OKFy's source commit: recorded in the marker, not verified
 ```
 
@@ -1029,108 +1032,50 @@ The order is: after the seed checkout and identity setup, before the inventory, 
 adopted pack, or a target that is already published. Declaring `init` later on an existing pack changes nothing in it. Plugin
 hooks stay read-only.
 
-**The runtime pin binds the whole runtime, not a wrapper.** Before anything of the runtime runs, Kitchen checks:
+**The machine's Python (`pins.python`, `tools.python`).** No interpreter is shipped. The package tree holds wheels
+(`python/wheels/`), a hash-pinned `python/requirements.txt` and `python/venv.json` (schema `connectome.python-venv/v1`:
+`min_version`, and for each CPython wheel tag such as `cp312` the wheels pip installs there, each with its `.dist-info`
+directory and the sha256 of every file it installs). `install` finds the machine's Python like Bun: `tools.python`, by
+default the first `python3.M` (for each tag of `pins.python.tags`) and then `python3` on the caller's PATH, else at
+`/usr/local/bin` or `/usr/bin`. Before anything is written it must be CPython at `pins.python.min_version` or newer, with
+one of the tags, with its `venv` and `ensurepip` modules (Ubuntu: `python3.12-venv`), and root-controlled (the file and
+every directory above it root's and not group/other-writable), because the administrator's helper runs it as root.
+`install` records it as `tools.python`; a declared `tools.python` is the user's override. `verify` repeats the check as
+`host.python`.
 
-- the runtime directory, its ancestors, the interpreter and the console script follow the engine's external-server rule:
-  root-maintained, not group/other-writable, readable by the agent account, with no link in the runtime's own path;
-- every entry in the tree is root's, not group/other-writable and without set-id bits. Every link resolves inside the tree;
-  special files, dangling links and non-UTF-8 names are refused;
-- the interpreter is the one supported build and is bound before it runs (see **Supported interpreter (v1)** below): it
-  resolves inside the tree to exactly `<runtime>/bin/python3.12`, the sha256 of its bytes is the allowlisted one, and its
-  own ELF bytes say it is that CPython 3.12 with libpython linked in;
-- the tree is the prefix that CPython 3.12's path calculation must pick: `lib/python3.12/os.py`,
-  `lib/python3.12/encodings/__init__.py` and `lib/python3.12/lib-dynload/` exist as a real file, file and directory;
-  `bin/lib` does not exist; nothing moves the path search (`pyvenv.cfg`, `bin/pyvenv.cfg`, `bin/pybuilddir.txt`,
-  `bin/Modules/Setup.local`, any `._pth` file); and no ancestor of the runtime holds `lib/python312.zip`, nor has a
-  `lib` directory that is not root-maintained. A virtual environment, whose standard library lies outside it, is not
-  accepted;
-- OKFy is installed into the prefix itself, as ordinary files. The one package directory is
-  `lib/python3.12/site-packages`: a real directory, or absent if OKFy sits in the standard library directory. Packages
-  anywhere else, a distribution's `dist-packages` included, are not on the path;
-- the tree holds no startup or editable-install hook anywhere: no `*.pth` file, no `__editable__*` entry (a PEP 660
-  editable install's `.pth` and finder), no `*.egg-link` and no `._pth`. Such a hook can make `import okfy` load code
-  from outside the tree, and hashing the hook does not hash what it points at. An editable or develop install is not
-  supported; a regular (non-editable) install of the same source is. Remove any other `.pth` file (setuptools'
-  `distutils-precedence.pth`, namespace `-nspkg.pth`) from the prefix before computing the digest;
-- `sha256` equals the digest of the tree's canonical manifest (`connectome.kitchen-runtime/v1`). The manifest is defined
-  below. A mismatch reports both digests.
+**The venv is part of the shared package.** The package's admin command passes `--python <tools.python>` to
+`kitchen-store install`. After it installs or reuses the tree, the helper (root) re-checks that Python (root-controlled,
+version, tag, venv module; without `--python` it takes the first of `/usr/local/bin/python3.M`, `/usr/bin/python3.M`,
+`/usr/local/bin/python3`, `/usr/bin/python3`), creates `/opt/connectome/venv/sha256/<tree>` with `python -I -m venv`,
+installs the package's wheels with `pip install --no-index --find-links python/wheels --only-binary :all: --no-deps
+--require-hashes --no-compile -r python/requirements.txt` (no network; the wheels are unpacked, none of their code runs),
+uninstalls pip, keeps only the interpreter links in `bin/`, checks the result like Kitchen does and publishes it with
+a no-replace rename. A package tree with `python/venv.json` counts as installed only with a venv that checks out:
 
-Each rule refuses with `E_STATE_INIT_PIN` ("OKFy was not run: ...") before any process is started.
+- the venv holds exactly `bin/`, `lib/` and `pyvenv.cfg`; `pyvenv.cfg` says `include-system-site-packages = false` and
+  the Python version; `bin/python3.M` links to a root-controlled base interpreter named `python3.M` in the `home` that
+  `pyvenv.cfg` names, and every other `bin/` entry links to `python3.M`;
+- the version is at least `min_version` and its tag (`cp3M`) is one `venv.json` lists;
+- `lib/python3.M/site-packages` holds exactly the files of that tag's wheels, each with its recorded sha256, plus pip's
+  `INSTALLER`, `RECORD` and `REQUESTED` in each `.dist-info`; no other file, no startup hook (`*.pth`, `__editable__*`,
+  `*.egg-link`, `._pth`), no link; every entry root's and not group/other-writable.
 
-**Supported interpreter (v1): exactly one build.** Kitchen v1 runs OKFy only with this interpreter binary:
+Kitchen checks this on every use of the package (`package.<tree>`), and the prebuilt build records the base interpreter
+it found (path, version, sha256 per package tree) in its lock as `runtimePython`.
 
-| Build | `bin/python3.12` sha256 | Verified |
-| --- | --- | --- |
-| Astral python-build-standalone CPython **3.12.16**, build **`20261211`**, Linux x86_64 | `9611777cf56ebf9c1bea796f5bbdce6aa00e9cfd19364171443449b55750b261` | `sys.platlibdir` is `lib`; libpython linked into the executable |
+**The runtime pin.** Before anything of the runtime runs, Kitchen checks:
 
-This is support for one known build, not hermeticity of the whole process (see **What the pin does not cover**).
-The list is `SUPPORTED_PYTHON.builds` in `src/kitchen/okfy-init.ts`, a frozen built-in constant. Each entry carries the
-version, the build id and `platlibdir: lib`. No declaration key, CLI argument or environment variable adds to it, so a
-new build is a reviewed code change. The build's compiled `platlibdir` decides which directory its path calculation
-searches (`<platlibdir>/python3.12`). It is verified for the listed build and never read from an arbitrary binary. A
-binary built with another `platlibdir` (`lib64` on Fedora/RHEL/SUSE builds) therefore cannot be accepted by mistake
-next to misleading `lib/python3.12` landmarks: its bytes are not on the list.
+- the runtime directory, its ancestors and the console script follow the engine's external-server rule: root-maintained,
+  not group/other-writable, readable by the agent account, with no link in the runtime's own path;
+- every entry in the tree is root's, not group/other-writable and without set-id bits; every link resolves inside the
+  tree; special files, dangling links, non-UTF-8 names and startup or editable-install hooks are refused;
+- `sha256` equals the digest of the tree's canonical manifest (`connectome.kitchen-runtime/v1`, below), which covers
+  `python/venv.json`, the requirements and the wheels. A mismatch reports both digests;
+- the tree has `python/venv.json`, and `venv` follows the external-server rule and checks out against it as above; its
+  `bin/python` is a root-maintained executable; the base interpreter lies in `<prefix>/bin/`.
 
-Before anything runs, Kitchen reads `<runtime>/bin/python3.12` **once**, through one descriptor that follows no link, into
-memory. The file must not change during the read. From those bytes:
-
-- their sha256 must be an entry of the list. Every other binary is refused here with `E_STATE_INIT_PIN` ("the
-  interpreter is not the supported build: ... has sha256 ..."), whatever its name, layout or ELF content. That includes
-  the host's own `python3.12`, any other 3.12 build, and a one-byte change to the listed one;
-- as a second layer, unchanged from earlier slices, the ELF file is read without running it. `Py_Version`, the
-  `const unsigned long` that CPython 3.11+ exports (stable ABI) with the value of `PY_VERSION_HEX`, must be defined in
-  the dynamic symbol table. Its major and minor must be 3 and 12, and its `major.minor.micro` must equal the entry's
-  version. The executable must not need a `libpython*` shared library (`DT_NEEDED`), which the dynamic loader would take
-  from the host. Every `DT_RPATH`/`DT_RUNPATH` entry must be `$ORIGIN`-relative and stay inside the tree. (The listed
-  build has `RPATH $ORIGIN/../lib` and needs only libc-family libraries.)
-
-The same bytes are bound to the pin and to the start:
-
-- the runtime manifest hashes `bin/python3.12` again with its own read. That digest and the file's identity (device,
-  inode, size, mtime, ctime) must equal those of the allowlisted read. So the pinned `sha256` covers exactly the
-  allowlisted bytes;
-- right before the start, Kitchen checks the file's identity again and refuses if it changed. The file and every
-  directory above it are root-maintained and not group/other-writable, so only root could replace it between this check
-  and the `exec`. Root is trusted here (it also maintains the loader and libc). Kitchen does not exec through a
-  descriptor: the interpreter's path calculation needs its real path in `bin/`.
-
-The layout is fixed: `bin/python3.12` (the declared `python` may be a link in the tree to it) and `lib/python3.12`.
-Kitchen never infers the version from a file name. A prefix that fails these checks is refused, never started.
-
-**Why startup cannot leave the tree once these checks pass.** With `-I` the interpreter ignores `PYTHONHOME`,
-`PYTHONPATH` and every other `PYTHON*` variable, so they cannot help or hurt. CPython 3.12 computes its prefixes in
-`getpath` (frozen into the hashed binary) from the executable's directory, `<runtime>/bin`. Kitchen passes that path as
-argv[0] after resolving every link. In order:
-
-1. A `pyvenv.cfg` in `bin/` or the runtime, or a build directory (`bin/pybuilddir.txt`, `bin/Modules/Setup.local`),
-   would redirect the search. All are refused, and so is any `._pth` file. A `home` is never set.
-2. **prefix**: first `lib/python312.zip` is searched **upward** from `bin/`: `bin/lib/python312.zip`,
-   `<runtime>/lib/python312.zip`, then every ancestor of the runtime up to `/`. `bin/lib` is refused, a zip at the
-   runtime is in the tree, and no ancestor may hold one or have a non-root-maintained `lib` where one could appear. Then
-   `lib/python3.12/os.py` (or `os.pyc`) is searched upward from `bin/`. `bin/lib` is absent, so the first candidate is
-   the tree's own `lib/python3.12/os.py`, which exists. Only when both searches fail does getpath fall back to the
-   compiled-in `PREFIX` (for example `/usr`). That fallback is how an interpreter starts from the host's standard
-   library. With the checks above, a `lib` build never reaches it.
-3. **exec_prefix**: `lib/python3.12/lib-dynload` is searched upward from `bin/` in the same way. The tree's directory is
-   the first candidate and exists, so the compiled-in `EXEC_PREFIX` is never used.
-4. On Linux, getpath is not told where libpython lies (only Windows DLL and macOS framework builds pass that path), and
-   libpython is in the executable anyway.
-5. `sys.path` is therefore `<runtime>/lib/python312.zip`, `<runtime>/lib/python3.12` and
-   `<runtime>/lib/python3.12/lib-dynload`. Startup's only path import, the `encodings` package and its codec, comes from
-   the tree. The other startup modules are frozen into the hashed binary or built in.
-
-These rules were checked against the supported build and, through a test-only allowlist entry that only an in-process
-test can pass, against the host's CPython 3.12.3 (`test/unit/kitchen-state-init.test.js`). The live controls there
-start the interpreter past Kitchen's checks. A missing `lib/python3.12`, a missing `os.py` or an ancestor
-`lib/python312.zip` each makes it run an `encodings` package **outside** the tree at startup. With Kitchen's checks, the
-same fixtures are refused and that code never runs.
-
-**What the allowlist does not claim.** It binds one interpreter binary. It does not make the process hermetic, and it
-says nothing about intent:
-
-- **Code the hashed tree runs on purpose.** The pin binds bytes, not intent. A hashed but malicious standard library or
-  OKFy can do anything; the bootstrap's checks are a second layer against accidents, not a sandbox.
-- **The host components listed below** (loader, shared libraries, kernel, Git) stay outside the pin.
+Each rule refuses with `E_STATE_INIT_PIN` ("OKFy was not run: ...") before any process is started. Right before the
+start, Kitchen checks again that the base interpreter is the file it hashed (device, inode, size, mtime, ctime).
 
 **The manifest, `connectome.kitchen-runtime/v1`.** It is UTF-8 text: the line `connectome.kitchen-runtime/v1`, then one
 line per entry of the tree, the runtime directory itself included. Every line, the last one too, ends in `\n`. Each entry
@@ -1154,36 +1099,34 @@ and its `okfy-1.0.dist-info/` interleave as `okfy`, `okfy-1.0.dist-info`, `okfy-
 directory's children gives a different digest for such trees. The digest is the lowercase hex SHA-256 of the whole
 text.
 
-**The call.** The interpreter runs with `-I -S -B -c <bootstrap>`: isolated (no environment, no user site, no script
-directory on the path), **without automatic site startup** (`-S`: no `site-packages` on the path, no `.pth` file read,
-no `sitecustomize`), and with no bytecode writes. Its environment is exactly `PATH=/usr/bin:/bin`, `HOME=/nonexistent`,
-`LC_ALL=C`, Kitchen's Git isolation variables, and `core.hooksPath=/dev/null` and `core.fsmonitor=false` through
-`GIT_CONFIG_COUNT`. Its working directory is `/`. The interpreter's own startup runs before the bootstrap: its frozen
-modules, and the standard-library `encodings` package that the static checks above confine to the tree. The bootstrap
-then checks, as a second layer, before any code of the console script runs:
+**The call.** Kitchen starts the venv's `bin/python` with `-I -S -B -c <bootstrap>`: isolated (no environment, no user
+site, no script directory on the path), **without automatic site startup** (`-S`: no `site-packages` on the path, no `.pth`
+file read, no `sitecustomize`), and with no bytecode writes. Its environment is exactly `PATH=/usr/bin:/bin`,
+`HOME=/nonexistent`, `LC_ALL=C`, Kitchen's Git isolation variables, and `core.hooksPath=/dev/null` and
+`core.fsmonitor=false` through `GIT_CONFIG_COUNT`. Its working directory is `/`. The interpreter's own startup (its
+frozen modules and the standard library's `encodings`) comes from the machine's root-controlled installation. The
+bootstrap then checks, before any code of the console script runs:
 
 - the flags (isolated, no environment, no user site, no site, no bytecode writes), that `site` was never imported, and
-  that the version is 3.12;
-- `sys.prefix`, `sys.exec_prefix`, their `base_` forms, the executable, every `sys.path` entry, every importer-cache
-  path and every module loaded so far lie inside the tree (normalised paths, no `.` or `..` components);
+  that the version is the venv's `major.minor`;
+- `sys.prefix`, `sys.exec_prefix` and their `base_` forms are the base interpreter's `<prefix>`, the executable lies in the
+  venv, and every `sys.path` entry, every importer-cache path and every module loaded so far lie in `<prefix>/lib` (the
+  standard library) or in the venv (normalised paths, no `.` or `..` components);
 - `sys.meta_path` is exactly the interpreter's stock `BuiltinImporter`, `FrozenImporter` and `PathFinder`.
   `sys.path_hooks` is exactly the stock `zipimporter` and `FileFinder` hook with the stock loaders, and the importer
   cache holds only stock finders. Nothing can map a module name to another place.
 
-It then appends `lib/python3.12/site-packages` to `sys.path` as a plain entry; no `.pth` file in it is read. It
-resolves `okfy`, the console script's module, through those stock finders without importing it. The module's file
-(and, for a package, its search locations) must lie inside the tree. Only then does it run the console script with the
-pinned interpreter, never through the script's shebang. If any check fails, the bootstrap prints
-`E_KITCHEN_RUNTIME_NOT_CONFINED <check>` and exits 125. If the scratch is untouched, the result is `E_STATE_INIT_PIN`
-naming the check, and OKFy's code has not run.
+It then appends the venv's `site-packages` to `sys.path` as a plain entry; no `.pth` file in it is read. It resolves
+`okfy`, the console script's module, through those stock finders without importing it. The module's file (and, for a
+package, its search locations) must lie in that `site-packages`. Only then does it run the console script from the
+runtime, never through a shebang. If any check fails, the bootstrap prints `E_KITCHEN_RUNTIME_NOT_CONFINED <check>` and
+exits 125. If the scratch is untouched, the result is `E_STATE_INIT_PIN` naming the check, and OKFy's code has not run.
 
-**What the pin does not cover.** It is not a hermetic build, and Kitchen does not claim one. The system's dynamic loader
-(the executable's `PT_INTERP`, with its own configuration such as `/etc/ld.so.preload`) and shared libraries stay
-outside it. The loader supplies libc, libm, libssl/libcrypto, libffi, zlib and the like to the interpreter and its
-extension modules from the host. So do the kernel, the host's `/usr/bin/git` (which OKFy runs), and anything OKFy opens by
-absolute path at run time. For the one supported build, the pin binds the interpreter binary and the Python files that
-startup and the bootstrap's path can import. A change to those host components
-does not change the digest.
+**What the pin does not cover.** It is not a hermetic build, and Kitchen does not claim one. The machine's Python (its
+binary, standard library and `lib-dynload`), the dynamic loader and shared libraries, the kernel and the host's
+`/usr/bin/git` (which OKFy runs) are the machine's own, trusted because root controls them; Kitchen records the base
+interpreter's version and digest, and a change to them does not change the package digest. The pin binds bytes, not
+intent: the bootstrap's checks are a second layer against accidents, not a sandbox.
 
 **The CLI contract** (agreed with OKFy; the argv and codes live in one place, `OKFY_CONTRACT` in
 `src/kitchen/okfy-init.ts`): `<okfy> migrate seed-uid <bundle>`.
@@ -2627,19 +2570,12 @@ that resets the blocking local check still prevents activation.
   [Shared external packages](#shared-external-packages) also pin all files under the package root.
   Kitchen leaves the source commit unverified. The separate `state.<key>.init.okfy` pin
   ([State init](#state-init-a-fresh-bundle_uid-from-okfy)) applies to the first prepare. It may point
-  into the same installed runtime when the layout and interpreter meet its requirements.
-  Its pin does not cover the shared libraries the
-  system's dynamic loader supplies (libc and the like), the host's Git, or other host files; it is not hermetic
-  ([what the pin does not cover](#state-init-a-fresh-bundle_uid-from-okfy)). It supports exactly one interpreter binary,
-  Astral CPython 3.12.16 build `20261211` (Linux x86_64), identified by the sha256 of its `bin/python3.12` before it
-  runs ([Supported interpreter (v1)](#state-init-a-fresh-bundle_uid-from-okfy)). Every other binary, including other
-  3.12 builds and builds with another `platlibdir`, is refused before exec. This is support for one known build, not
-  hermeticity of the whole process. If the supported interpreter fails the bootstrap's
-  isolation check, its startup (frozen modules and the tree's `encodings` package) has already run. Editable installs and `.pth` files in the runtime are refused. A fresh installation needs a pinned
-  distribution obtained separately, with instructions from the template author for verifying the
-  exact distribution (including the console script's shebang interpreter) and installing it at
-  root-maintained paths. A
-  pinned launcher alone is not a runtime installation.
+  into the same installed runtime: a package with `python/venv.json`, whose venv the helper builds from the machine's
+  Python. Its pin does not cover the machine's Python, the shared libraries the system's dynamic loader supplies (libc
+  and the like), the host's Git, or other host files; it is not hermetic
+  ([what the pin does not cover](#state-init-a-fresh-bundle_uid-from-okfy)). The venv holds exactly the pinned wheels'
+  files; if the machine's Python fails the bootstrap's isolation check, its own startup (frozen modules and the
+  standard library's `encodings`) has already run. Editable installs and `.pth` files in the runtime or the venv are refused.
 - **Connector secrets are isolated on the Codex Gate route only.** The local Codex login, a fleet module, the Host's
   update launcher, and code inside or before the Host get the whole environment; see
   [the Gate route's boundary](#the-codex-gate-route-what-is-isolated). After `remove`, the kept connector secret files

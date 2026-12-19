@@ -520,12 +520,6 @@ export interface StateSeams {
   step?(moment: Moment, target: Target, scratch: string): void;
   /** Called inside the transitional check, not between the check's return and the next inventory. */
   duringCheck?(view: PrepareView): Check[] | void;
-  /**
-   * In-process tests only: the interpreter allowlist in place of SUPPORTED_PYTHON.builds, so the synthetic runtime can
-   * use a copy of the host's CPython 3.12. Reached only through `main`'s second argument (MainOptions.stateSeams), which
-   * the CLI entry never passes; no declaration key, argument or environment variable sets it.
-   */
-  pythonBuilds?: NonNullable<Parameters<typeof mintInScratch>[7]>;
 }
 interface StateNotes {
   note(change: string): void;
@@ -636,8 +630,7 @@ export function prepareState(
         // OKFy mints the bundle_uid (state.<key>.init.okfy, src/kitchen/okfy-init.ts): a fresh target only, inside this
         // scratch, before inventory, check, marker and publication. One call per scratch: any failure throws, and the
         // finally below discards the scratch through the journal.
-        minted = mintInScratch(t.key, t.init, root, t.seed!.commit, args => git(decl.tools.git, ['-C', root, ...args]), notes.host ?? realHost, notes.log,
-          notes.seams?.pythonBuilds);
+        minted = mintInScratch(t.key, t.init, root, t.seed!.commit, args => git(decl.tools.git, ['-C', root, ...args]), notes.host ?? realHost, notes.log);
         uids.set(t.key, recordedUid({ init: minted })!);
         step('state-init', s);
       }

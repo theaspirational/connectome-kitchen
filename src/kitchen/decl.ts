@@ -340,8 +340,9 @@ function hostPin(value: Json | undefined, at: string): BundleHostPin | GitHostPi
 function pinsOf(value: Json | undefined) {
   const host = mapping(value, 'pins').host;
   const prebuilt = host && typeof host === 'object' && Object.hasOwn(host, 'tree_sha256');
-  const top = closed(value, 'pins', prebuilt ? ['node', 'bun', 'host'] : ['node', 'bun', 'cook', 'host', 'packages']);
-  const engines = { node: nodePin(top.node), bun: bunPin(top.bun) };
+  const top = closed(value, 'pins', prebuilt ? ['node', 'bun', 'host'] : ['node', 'bun', 'cook', 'host', 'packages'], ['python']);
+  const python = optional(top.python, 'pins.python', pythonPin);
+  const engines = { node: nodePin(top.node), bun: bunPin(top.bun), ...(python === undefined ? {} : { python }) };
   if (prebuilt) {
     const pin = closed(host, 'pins.host', [...PIN_FIELDS, 'commit', 'tree_sha256']);
     const result: typeof engines & { host: PrebuiltHostPin; cook?: never; packages?: never } = {
@@ -393,6 +394,22 @@ function bunPin(value: Json | undefined) {
   if (Object.hasOwn(mapping(value, 'pins.bun'), 'min_version')) return systemEngine(value, 'pins.bun');
   const bun = closed(value, 'pins.bun', [...PIN_FIELDS, 'version'], ['url']);
   return { ...pinnedInput(bun, 'pins.bun'), version: exactVersion(bun.version, 'pins.bun.version') };
+}
+
+/**
+ * `pins.python: {min_version, tags}`: the machine's own CPython, at `min_version` or newer and with one of the CPython
+ * wheel tags (`cp312`) the shared packages ship wheels for. It is `tools.python`, by default the first python3.M (for each
+ * tag) or python3 on PATH; it must be root-controlled, because the kitchen-store helper builds the shared venv with it
+ * (src/kitchen/python-venv.ts).
+ */
+export type PythonPin = { min_version: string; tags: string[] };
+function pythonPin(value: Json, at: string): PythonPin {
+  const record = closed(value, at, ['min_version', 'tags']);
+  const tags = record.tags;
+  if (!Array.isArray(tags) || !tags.length || tags.length > 8 || new Set(tags).size !== tags.length)
+    throw new DeclError(join(at, 'tags'), 'must be a list of distinct CPython wheel tags');
+  return { min_version: exactVersion(record.min_version, join(at, 'min_version')),
+    tags: tags.map((tag, i) => string(tag, join(join(at, 'tags'), String(i)), /^cp3[0-9]{1,2}$/u, 'a CPython wheel tag such as cp312')) };
 }
 
 function exactVersion(value: Json | undefined, at: string): string {
@@ -461,21 +478,20 @@ function resource(value: Json, at: string, key: string) {
   return { ...fields, kind, seed: commitPin(record.seed, join(at, 'seed')), ...(init === undefined ? {} : { init }) };
 }
 /**
- * `init: {okfy: {runtime, python, command, sha256, commit}}`: the pinned OKFy CLI mints the pack's bundle_uid at the
- * first prepare of a fresh target only (src/kitchen/okfy-init.ts). `runtime` is a root-maintained, self-contained
- * Python prefix; `python` and `command` (the console script, run by that interpreter) lie inside it; `sha256` is the
- * digest of the whole tree's canonical manifest; `commit` is the source commit, recorded, not verified.
+ * `init: {okfy: {runtime, venv, command, sha256, commit}}`: the pinned OKFy CLI mints the pack's bundle_uid at the
+ * first prepare of a fresh target only (src/kitchen/okfy-init.ts). `runtime` is a root-maintained package tree with
+ * python/venv.json; `command` (the console script, run by the venv's interpreter) lies inside it; `venv` is the venv the
+ * kitchen-store helper built for that tree from the machine's Python; `sha256` is the digest of the whole tree's
+ * canonical manifest; `commit` is the source commit, recorded, not verified.
  */
 function stateInit(value: Json, at: string) {
   const record = closed(value, at, ['okfy']);
-  const pointer = join(at, 'okfy'), pin = closed(record.okfy, pointer, ['runtime', 'python', 'command', 'sha256', 'commit']);
-  const runtime = absolute(pin.runtime, join(pointer, 'runtime'));
-  const inside = (field: 'python' | 'command'): string => {
-    const file = absolute(pin[field], join(pointer, field));
-    if (!file.startsWith(runtime + '/')) throw new DeclError(join(pointer, field), 'must lie inside the runtime');
-    return file;
-  };
-  return { okfy: { runtime, python: inside('python'), command: inside('command'), sha256: sha256(pin.sha256, join(pointer, 'sha256')), commit: commit(pin.commit, join(pointer, 'commit')) } };
+  const pointer = join(at, 'okfy'), pin = closed(record.okfy, pointer, ['runtime', 'venv', 'command', 'sha256', 'commit']);
+  const runtime = absolute(pin.runtime, join(pointer, 'runtime')), venv = absolute(pin.venv, join(pointer, 'venv'));
+  const command = absolute(pin.command, join(pointer, 'command'));
+  if (!command.startsWith(runtime + '/')) throw new DeclError(join(pointer, 'command'), 'must lie inside the runtime');
+  if (venv === runtime || venv.startsWith(runtime + '/') || runtime.startsWith(venv + '/')) throw new DeclError(join(pointer, 'venv'), 'must lie outside the runtime');
+  return { okfy: { runtime, venv, command, sha256: sha256(pin.sha256, join(pointer, 'sha256')), commit: commit(pin.commit, join(pointer, 'commit')) } };
 }
 
 const word = (value: Json | undefined, at: string) => string(value, at, WORD, 'a word matching ' + WORD.source);
@@ -693,9 +709,11 @@ function instanceFields(top: Obj) {
   const inputs = { dir: absolute(closed(top.inputs, 'inputs', ['dir']).dir, 'inputs.dir') };
   checkPathLayout(home, paths, inputs.dir);
   const tools = { ...TOOL_DEFAULTS };
-  const declared = closed(top.tools === undefined ? {} : top.tools, 'tools', [], [...Object.keys(tools), ...CLI_NAMES, 'python3']);
+  const declared = closed(top.tools === undefined ? {} : top.tools, 'tools', [], [...Object.keys(tools), ...CLI_NAMES, 'python3', 'python']);
   // Accept older declarations without using their interpreter for filesystem operations.
   optional(declared.python3, 'tools.python3', absolute);
+  // The machine's Python for pins.python (src/kitchen/python-venv.ts); install writes the one it found on PATH.
+  const python = optional(declared.python, 'tools.python', absolute);
   const cliTools = cliTable(Object.fromEntries(CLI_NAMES.flatMap(name => declared[name] === undefined ? [] : [[name, declared[name]]])), 'tools', absolute);
   for (const key of Object.keys(tools) as (keyof typeof tools)[]) {
     tools[key] = optional(declared[key], join('tools', key), absolute) ?? tools[key];
@@ -711,7 +729,7 @@ function instanceFields(top: Obj) {
   }));
   // Omitted means a build-bound unit. Stable requires Host admission. TUI uses no service.
   const launch = optional(top.launch, 'launch', (value, at) => choices(value, at, ['stable', 'tui']));
-  return { name, user, home, paths, tools: { ...tools, ...cliTools }, inputs, ...(git === undefined ? {} : { git }),
+  return { name, user, home, paths, tools: { ...tools, ...cliTools, ...(python === undefined ? {} : { python }) }, inputs, ...(git === undefined ? {} : { git }),
     ...(settings === undefined ? {} : { settings }), ...(agreed === undefined ? {} : { agreed }), ...(launch === undefined ? {} : { launch }) };
 }
 
@@ -730,6 +748,9 @@ function templateFields(top: Obj) {
   const profile = optional(top.profile, 'profile', profileRecord);
   const parameters = optional(top.parameters, 'parameters', (value, at) => map(value, at, parameter));
   const state = optional(top.state, 'state', (value, at) => map(value, at, resource));
+  // A state init runs in a venv built from the machine's Python, which pins.python describes.
+  for (const [key, entry] of Object.entries(state ?? {}))
+    if ((entry as { init?: unknown }).init !== undefined && !pins.python) throw new DeclError('state.' + key + '.init', 'requires pins.python');
   const externals = optional(top.externals, 'externals', (value, at) => map(value, at, (entry, pointer, key) => {
     if (!external_name(key)) throw new DeclError(pointer, 'must be an external server name');
     const record = closed(entry, pointer, ['command', 'sha256', 'commit'], ['script', 'data', 'package']);

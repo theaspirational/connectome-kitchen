@@ -1,10 +1,11 @@
-/** A package contains plain files and directories only. Its contents are never executed. */
+/** A package contains plain files and directories only. Its contents are never executed; a package with python/venv.json gets a venv built from its wheels by the machine's Python and pip (python-venv.ts). */
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createGzip, createGunzip } from 'node:zlib';
 import { pipeline } from 'node:stream/promises';
 import { atomicRename, SYSTEM_BUN } from './atomic.js';
+import { ensureVenv, VENV_STORE } from './python-venv.js';
 
 const STORE = '/opt/connectome/store/sha256';
 const SYSTEM_BUNS = [SYSTEM_BUN, '/usr/bin/bun'];
@@ -176,9 +177,9 @@ export async function unpack(archive: string, root: string) {
   } finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 
-function prepareStore() {
+function prepareStore(store = STORE) {
   let directory = '/';
-  for (const part of STORE.split('/')) {
+  for (const part of store.split('/')) {
     directory = path.join(directory, part);
     try { fs.mkdirSync(directory, 0o755); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
@@ -220,6 +221,18 @@ export async function installOne(spec: string, store: string, input: number, bun
   } finally { fs.rmSync(temp, {recursive: true, force: true}); }
 }
 
+/**
+ * A package with python/venv.json gets its venv from the machine's Python (src/kitchen/python-venv.ts): `python` is
+ * the administrator's `--python`, which must be root-controlled, else the first system Python at the fixed paths.
+ */
+export function installVenv(tree: string, venvStore: string, python: string | undefined, bun: string) {
+  return ensureVenv(tree, venvStore, python, (from, to) => {
+    const result = atomicRename(bun, from, to, 'publish');
+    requirePackage(result === 'renamed' || result === 'exists', 'atomic publication unavailable or unconfirmed');
+    return result;
+  });
+}
+
 export async function runStore(args: string[]) {
   const [action, ...inputs] = args;
   if (action === 'pack' && inputs.length === 2) {
@@ -227,12 +240,28 @@ export async function runStore(args: string[]) {
     console.log(JSON.stringify(await pack(inputs[0]!, inputs[1]!)));
   } else if (action === 'install' && inputs.length) {
     requirePackage(process.geteuid!() === 0, 'install requires root');
+    let python: string | undefined;
+    if (inputs[0] === '--python') {
+      python = inputs[1];
+      requirePackage(python !== undefined && path.isAbsolute(python), '--python needs an absolute path');
+      inputs.splice(0, 2);
+    }
+    requirePackage(inputs.length > 0, 'no package');
     process.umask(0o022);
     prepareStore();
     // The administrator's launcher (scripts/kitchen-store) names one of the fixed system Bun paths; nothing else is taken.
     const named = process.env['KITCHEN_STORE_BUN'];
     const bun = named !== undefined && SYSTEM_BUNS.includes(named) ? named : SYSTEM_BUN;
-    for (const spec of inputs) console.log(await installOne(spec, STORE, 0, bun));
+    const trees: string[] = [];
+    for (const spec of inputs) {
+      console.log(await installOne(spec, STORE, 0, bun));
+      trees.push(path.join(STORE, spec.split(',')[2]!));
+    }
     requirePackage(fs.readSync(0, Buffer.alloc(1)) === 0, 'unexpected trailing input');
-  } else throw new Error('usage: kitchen-store pack SOURCE OUTPUT | install SIZE,ARCHIVE_SHA256,TREE_SHA256 ...');
+    for (const tree of trees) {
+      if (!fs.existsSync(path.join(tree, 'python', 'venv.json'))) continue;
+      prepareStore(VENV_STORE);
+      console.log(installVenv(tree, VENV_STORE, python, bun));
+    }
+  } else throw new Error('usage: kitchen-store pack SOURCE OUTPUT | install [--python PYTHON] SIZE,ARCHIVE_SHA256,TREE_SHA256 ...');
 }

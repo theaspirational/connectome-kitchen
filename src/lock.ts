@@ -253,7 +253,7 @@ const OPTIONAL = new Set(['state', 'layout', 'engines', 'hostDependencies', 'inc
 const SUPPORTED = new Set([...REQUIRED, ...OPTIONAL]);
 const IMPORT_REQUIRED = new Set([...REQUIRED].filter(key => key !== 'cook').concat('prebuiltHost'));
 // A prebuilt build that runs the machine's own Bun records the copy it made (src/kitchen/prebuilt.ts).
-const IMPORT_SUPPORTED = new Set([...IMPORT_REQUIRED, ...OPTIONAL, 'runtimeBun']);
+const IMPORT_SUPPORTED = new Set([...IMPORT_REQUIRED, ...OPTIONAL, 'runtimeBun', 'runtimePython']);
 const ID_DIR = new Set(['id', 'dir']);
 const COOK_FIELDS = new Set(['version', 'commit']);
 const PATH_SHA256 = new Set(['path', 'sha256']);
@@ -336,6 +336,13 @@ function mapLock(data: PyValue, build: string, options: LockOptions, frame: numb
       const bun = item(lock, 'runtimeBun');
       require(isDict(bun) && keysEqual(bun, new Set(['version', 'sha256'])) && version(item(bun, 'version'))
         && digest(item(bun, 'sha256')), 'invalid runtime Bun record');
+    }
+    if (lock.has('runtimePython')) {
+      // The machine's Python behind each shared venv, as the build found it (src/kitchen/prebuilt.ts).
+      const pythons = item(lock, 'runtimePython');
+      require(Array.isArray(pythons) && pythons.length > 0 && pythons.every(entry => isDict(entry)
+        && keysEqual(entry, new Set(['tree_sha256', 'path', 'version', 'sha256'])) && version(item(entry, 'version'))
+        && digest(item(entry, 'sha256')) && digest(item(entry, 'tree_sha256')) && text(item(entry, 'path'))), 'invalid runtime Python record');
     }
   } else {
     const cook = item(lock, 'cook');

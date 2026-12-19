@@ -41,7 +41,13 @@ identity and network/isolation rules remain separate.
    `agent_clis: {codex: {source: system, min_version: <x.y.z>}}`. `kitchen install`
    writes the Bun and the Codex CLI it found on the PATH it was started with into
    the declaration as `tools.bun` and `tools.codex`, so a later PATH does not move
-   the agent to other executables.
+   the agent to other executables. A template whose shared packages ship Python
+   wheels instead of an interpreter adds `python: {min_version, tags}`: `install`
+   checks the machine's root-controlled CPython (`tools.python`, by default the
+   first `python3.M` or `python3` on PATH) and records it, the packages' admin
+   command passes it to `kitchen-store install --python`, which builds each
+   package's venv offline from its wheels, and the build's lock records it as
+   `runtimePython`.
 
    For a service agent, also set the release's launch default so that `kitchen
    install` writes `launch: stable` (the [stable

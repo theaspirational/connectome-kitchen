@@ -10,7 +10,7 @@ import { resolveLatest, trackingNames } from './cli-pins.js';
 import { authFile, systemCli, systemCliRefusal, type CliFacts, type CliSystemSkips } from './agent-cli.js';
 import { defaultBun } from './atomic.js';
 import { isSystemEngine, localCodex } from './decl.js';
-import { nodeCheck, requireSystemBun } from './system-tools.js';
+import { defaultPython, nodeCheck, requireSystemBun, requireSystemPython } from './system-tools.js';
 import { bindCodex, chooseCodexAuth, type LoginChoice } from './login.js';
 import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclarationDirectory,
   type DeclarationSnapshot } from './decl-edit.js';
@@ -243,6 +243,14 @@ function systemTools(candidate: Document, template: TemplateDeclaration): string
   if (isSystemEngine(template.pins.node)) {
     const node = nodeCheck(template);
     if (!node.ok) throw new KitchenError('E_HOST_PREREQ', node.detail);
+  }
+  // The machine's Python for the shared venvs (pins.python): found on PATH like Bun, checked before anything is
+  // written, and recorded as tools.python (an existing tools.python is the user's override).
+  if (template.pins.python) {
+    const tools = (candidate.tools ?? {}) as Document;
+    const declared = typeof tools.python === 'string' ? tools.python : undefined;
+    const python = requireSystemPython({ pins: template.pins, tools: { python: declared ?? defaultPython(template.pins.python.tags) } });
+    if (declared === undefined) candidate.tools = { ...tools, python: python.path };
   }
   if (!isSystemEngine(template.pins.bun)) return TOOL_DEFAULTS.bun;
   const tools = (candidate.tools ?? {}) as Document;

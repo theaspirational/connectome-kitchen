@@ -23,11 +23,11 @@ export async function offlineReleases(w, a, { model = 'mock-model', install = nu
   fs.mkdirSync(repo);
   git(['init', '-q', '--initial-branch=main'], repo);
   const template = structuredClone(a.template);
-  const { node, bun, host } = template.pins;
+  const { node, bun, host, python } = template.pins;
   const binary = defaultBun();
   fs.copyFileSync(binary, path.join(repo, 'bun'));
   template.build.network = 'none';
-  template.pins = { node, bun: { ...bun, url: 'https://example.invalid/bun', sha256: hash(fs.readFileSync(binary)) } };
+  template.pins = { node, bun: { ...bun, url: 'https://example.invalid/bun', sha256: hash(fs.readFileSync(binary)) }, ...(python ? { python } : {}) };
   if (install) template.install = install;
   if (stable) template.plugin = { ...template.plugin, config: { script: 'admission.ts' } };
   for (const pin of [template.agent.recipe, template.plugin, template.state.pack.seed])
