@@ -340,9 +340,12 @@ function hostPin(value: Json | undefined, at: string): BundleHostPin | GitHostPi
 function pinsOf(value: Json | undefined) {
   const host = mapping(value, 'pins').host;
   const prebuilt = host && typeof host === 'object' && Object.hasOwn(host, 'tree_sha256');
-  const top = closed(value, 'pins', prebuilt ? ['node', 'bun', 'host'] : ['node', 'bun', 'cook', 'host', 'packages'], ['python']);
+  // Kitchen runs on Bun (pins.bun). Node is needed only by the Git form, whose Cook adapter runs Kitchen's archive
+  // reader on Node (src/pylike/tarfile.ts): a prebuilt release may leave pins.node out.
+  const top = closed(value, 'pins', prebuilt ? ['bun', 'host'] : ['node', 'bun', 'cook', 'host', 'packages'], prebuilt ? ['node', 'python'] : ['python']);
   const python = optional(top.python, 'pins.python', pythonPin);
-  const engines = { node: nodePin(top.node), bun: bunPin(top.bun), ...(python === undefined ? {} : { python }) };
+  const node: NodePin | undefined = top.node === undefined ? undefined : nodePin(top.node);
+  const engines = { ...(node === undefined ? {} : { node }), bun: bunPin(top.bun), ...(python === undefined ? {} : { python }) };
   if (prebuilt) {
     const pin = closed(host, 'pins.host', [...PIN_FIELDS, 'commit', 'tree_sha256']);
     const result: typeof engines & { host: PrebuiltHostPin; cook?: never; packages?: never } = {
@@ -372,10 +375,11 @@ function pinsOf(value: Json | undefined) {
 }
 
 /**
- * Node and Bun come in one of two forms. The pinned form names exact bytes: `pins.node: {version, sha256}` (the Node
- * that runs Kitchen) and `pins.bun: {input, sha256, version, url?}` (a Bun input of the template). The system form
- * `{min_version}` takes the machine's own Node and Bun at that version or newer (src/kitchen/system-tools.ts): Node is
- * the one running Kitchen, Bun is `tools.bun`, by default the first `bun` on PATH.
+ * Node and Bun come in one of two forms. The pinned form names exact bytes: `pins.node: {version, sha256}` and
+ * `pins.bun: {input, sha256, version, url?}` (a Bun input of the template). The system form `{min_version}` takes the
+ * machine's own Node and Bun at that version or newer (src/kitchen/system-tools.ts). Bun is `tools.bun`, by default
+ * the first `bun` on PATH; it runs the Host, and the kitchen launcher runs Kitchen on the machine's Bun. Node, where
+ * declared, runs the Git form's Cook adapter (the Node running Kitchen, else the first `node` on PATH).
  */
 export type SystemEngine = { min_version: string };
 export type NodePin = ReturnType<typeof nodePin>;
@@ -753,7 +757,10 @@ function templateFields(top: Obj) {
     if ((entry as { init?: unknown }).init !== undefined && !pins.python) throw new DeclError('state.' + key + '.init', 'requires pins.python');
   const externals = optional(top.externals, 'externals', (value, at) => map(value, at, (entry, pointer, key) => {
     if (!external_name(key)) throw new DeclError(pointer, 'must be an external server name');
-    const record = closed(entry, pointer, ['command', 'sha256', 'commit'], ['script', 'data', 'package']);
+    const record = closed(entry, pointer, ['command', 'sha256', 'commit'], ['script', 'data', 'package', 'node']);
+    // `node: {min_version}`: the server runs on the machine's root-owned Node at /usr/local/bin/node (its command or
+    // its launcher's interpreter). Kitchen then checks that Node, and offers it, only while the connector is enabled.
+    const node = optional(record.node, join(pointer, 'node'), systemEngine);
     const command = absolute(record.command, join(pointer, 'command'));
     const pkg = optional(record.package, join(pointer, 'package'), (value, at) => {
       const pin = closed(value, at, [...PIN_FIELDS, 'tree_sha256'], ['url']);
@@ -767,7 +774,7 @@ function templateFields(top: Obj) {
       throw new DeclError(pointer, 'the packaged launcher must be under ' + SHARED_STORE + '/<tree_sha256>/');
     return { command, ...(pkg && { package: pkg }), ...(script === undefined ? {} : { script }),
       sha256: sha256(record.sha256, join(pointer, 'sha256')), commit: commit(record.commit, join(pointer, 'commit')),
-      ...(data === undefined ? {} : { data }) };
+      ...(data === undefined ? {} : { data }), ...(node === undefined ? {} : { node }) };
   }));
   const connector_secrets = optional(top.connector_secrets, 'connector_secrets', (v, at) => connectorSecrets(v, at, externals ?? {}));
   const agent_clis: CliPolicies | undefined = optional(top.agent_clis, 'agent_clis', (v, at) => cliTable(v, at, cliPolicy));

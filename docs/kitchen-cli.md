@@ -35,24 +35,37 @@ sh kitchen-bootstrap.sh "$HOME/.local/share/connectome"
 
 There is no download. The script verifies the bundle with `sha256sum -c`
 and installs the 0444 bundle in its own digest-named directory under `<base>/.kitchen/`.
-Kitchen runs on the machine's own Node: `KITCHEN_NODE` if set, else the first `node` on PATH,
-24.14.0 or newer; the script refuses a missing or older Node before writing anything and names
-it in the launcher by its canonical path. It refuses
+Kitchen runs on the machine's own Bun: `KITCHEN_BUN` if set, else the first `bun` on PATH, else
+`/usr/local/bin/bun` or `/usr/bin/bun`, 1.4.4 or newer; the script refuses a missing or older Bun
+(or a `bun` that is not Bun) before writing anything and names it in the launcher by its canonical
+path. At a terminal it offers a missing or older Bun with `install-bun.sh` beside it (the official
+release zip from github.com/oven-sh/bun, checked against that release's `SHASUMS256.txt`, installed
+root-owned as `/usr/local/bin/bun`, only after a yes; sudo asks for the password); without a
+terminal it refuses with the same commands. Node is not needed. It refuses
 different bytes, symlink destinations and a launcher it cannot prove it wrote.
 It records the launcher path and byte digest in `<base>/.kitchen/launcher.json`
-and prints the Node it chose. Run it again after moving to another Node.
+and prints the Bun it chose. Run it again after moving to another Bun.
 A new installation path changes the drop-in: keep the old installation until
 you follow **Updating the local check** below. For an incompatible release,
 see [Moving an agent from an older Kitchen](#moving-an-agent-from-an-older-kitchen) instead.
 
-The launcher starts Node with `--max-old-space-size=2048`: Kitchen's archive
-reader requires a V8 heap limit of 2,048 MiB, and on a host with less than
-4 GiB of memory Node's default is below that. The Cook adapter, which Kitchen
-starts as a Node process of its own, gets the same flag from Kitchen. Whoever
-starts the bundle without the launcher on such a host passes the flag
-themselves; `prepare` then names it before anything is built (`E_ENGINE`,
-*the V8 heap limit is below the 2048 MiB the tar reader is sized for; start
-Node with --max-old-space-size=2048*) in place of a bare engine refusal.
+The launcher starts Bun with `--no-install --no-env-file --config=/dev/null`, so Bun reads no `.env`
+file or `bunfig.toml` from the working directory and installs no package; Kitchen starts its own
+children (the systemd guard, the local check, the stable launch check, plugins) the same way. A
+template that still declares `pins.node` for a prebuilt release is accepted, and that Node is not used.
+
+The Git form builds with Cook, and Kitchen reads its package archives (in the engine and in the Cook
+adapter) with an archive reader verified on Node only: it drives Node's zlib through a call verified
+on Node 22.23.3 and 24.14.0 (`src/pylike/tarfile.ts`). The Git form therefore runs Kitchen on Node:
+`KITCHEN_NODE=<absolute path to node 24.14.0> sh kitchen-bootstrap.sh <base>` writes a launcher that
+runs Kitchen on that Node with `--max-old-space-size=2048` (the archive reader requires a V8 heap
+limit of 2,048 MiB, and on a host with less than 4 GiB of memory Node's default is below that); the
+template's `pins.node` names that Node. Kitchen on Bun refuses a Git-form declaration (`host.runtime`,
+`E_HOST_PREREQ`) with these words. The Cook adapter, which Kitchen starts as a Node process of its
+own, gets the same flag from Kitchen. Whoever starts the bundle without the launcher passes the flag
+themselves; `prepare` then names it before anything is built (`E_ENGINE`, *the V8 heap limit is below
+the 2048 MiB the tar reader is sized for; start Node with --max-old-space-size=2048*) in place of a
+bare engine refusal. Prebuilt releases run no Cook and need no Node.
 
 **Recovering an interrupted bootstrap.** Do this as the installation account,
 with no bootstrap running. If an interrupted process left
@@ -182,24 +195,30 @@ request discards the incomplete build with it.
 
 ## Machine prerequisites: checked first, offered for installation
 
-A template with the system forms of `pins.node`, `pins.bun` and `pins.python` (and a binding whose Codex CLI policy is
+A template with the system forms of `pins.bun` and `pins.python` (and a binding whose Codex CLI policy is
 `source: system`) runs on the machine's own tools. `kitchen install` at a terminal checks them right after the template
 is trusted, before the interview, and shows one line per tool: `OK`, `MISSING`, `TOO OLD`, `NOT USABLE` or `OPTIONAL`,
-with the version and path found. Node and Bun are checked where the administrator's package helper runs them (the first
-of `/usr/local/bin/<tool>`, `/usr/bin/<tool>`, root-owned, at the minimum), together with the Node running Kitchen and
+with the version and path found. Bun is checked where the administrator's package helper runs it (the first of
+`/usr/local/bin/bun`, `/usr/bin/bun`, root-owned, at the minimum), together with the Bun running Kitchen and
 `tools.bun`; Python is `tools.python` (or the first `python3.M`/`python3` on PATH), root-controlled CPython with `venv`.
 The Codex CLI is shown as optional until the route is chosen; for the local Codex route it is checked again after the
 interview, and offered the same way.
+
+Node is checked only where something needs it. The Git form, which runs Kitchen on Node, needs the system `pins.node`
+(checked before the interview, at `/usr/local/bin/node` or `/usr/bin/node`). A connector that runs on the machine's Node declares
+`externals.<id>.node: {min_version}` in the template; once the interview enables it, Kitchen checks the root-owned
+`/usr/local/bin/node` (the path such a connector's command or launcher names) and offers it the same way, and `verify`
+reports it as `host.external.<id>.node`. A disabled connector needs nothing.
 
 For each missing or older tool, on Ubuntu or Debian (x86-64), Kitchen shows the exact commands and runs nothing until the
 user chooses *Install all of them* or answers yes per tool (the default answer installs nothing):
 
 | Tool | Method | Verification |
 |---|---|---|
-| Node.js | `https://nodejs.org/dist/v<min>/node-v<min>-linux-x64.tar.gz`, unpacked root-owned into `/usr/local` (`tar --strip-components=1 --no-same-owner --no-overwrite-dir`, members `bin include lib share`) | SHA-256 against the release's `SHASUMS256.txt` |
 | Bun | `https://github.com/oven-sh/bun/releases/download/bun-v<min>/bun-linux-x64.zip` (`-baseline` without AVX2), `bun` installed with `install -D -o root -g root -m 0755` to `/usr/local/bin/bun` | SHA-256 against the release's `SHASUMS256.txt`, then the zip member's size and CRC-32 |
+| Node.js (only where needed) | `https://nodejs.org/dist/v<min>/node-v<min>-linux-x64.tar.gz`, unpacked root-owned into `/usr/local` (`tar --strip-components=1 --no-same-owner --no-overwrite-dir`, members `bin include lib share`) | SHA-256 against the release's `SHASUMS256.txt` |
 | Python | `apt-get update`, `apt-get install -y python3.M python3.M-venv`, only where the release's default archive has that Python (Ubuntu 24.04 for 3.12); no other package archive is added | apt's signed archive |
-| Codex CLI | `npm install -g --prefix /usr/local @openai/codex@<min>` with the npm beside the root-owned Node | npm's registry integrity hash |
+| Codex CLI | `env BUN_INSTALL_GLOBAL_DIR=/usr/local/lib/bun-global BUN_INSTALL_BIN=/usr/local/bin BUN_INSTALL_CACHE_DIR=<cache> bun add -g @openai/codex@<min>` with the root-owned Bun, run as `sh -c` so that root makes the cache directory and removes it (no Node; Bun runs no install scripts). Kitchen runs the native executable of the platform package `codex-linux-x64` (beside the wrapper as Bun installs it, or under it as npm does), not its Node wrapper | the registry's integrity hash, checked by Bun |
 
 Kitchen installs the minimum version the template names (the version it was verified with). Downloads go to a private
 scratch directory under `/tmp` and are refused on a checksum mismatch, before anything privileged runs; the scratch is
@@ -207,10 +226,11 @@ removed afterwards. As the agent account the privileged commands run through `su
 password on the terminal, and Kitchen neither sees nor keeps it). Without `sudo`, when sudo refuses, when the user
 declines, on another system, or without a terminal, Kitchen refuses with `E_HOST_PREREQ` and the receipt's
 `install_commands`: the same steps as shell commands (`curl`, `sha256sum -c`, `sudo ...`) for an administrator. After
-installing it checks again and continues the install. `kitchen prerequisites --node <x.y.z> --bun <x.y.z> --python
-<x.y.z>:<cp3NN,...> [--codex <x.y.z>]` runs the same check and offer for the root-owned copies only (the release's
-`install-prerequisites.sh` uses it as root). `kitchen-bootstrap.sh` offers Node itself with `install-node.sh` (the same
-nodejs.org archive and check), since Kitchen cannot run without it.
+installing it checks again and continues the install. `kitchen prerequisites --bun <x.y.z> --python
+<x.y.z>:<cp3NN,...> [--node <x.y.z>] [--codex <x.y.z>]` runs the same check and offer for the root-owned copies only (the
+release's `install-prerequisites.sh` uses it as root; `--node` checks `/usr/local/bin/node` for connectors that run on
+Node). `kitchen-bootstrap.sh` offers Bun itself with `install-bun.sh` (the same GitHub release zip and check), since
+Kitchen cannot run without it.
 
 ## Install and update a friend's template
 
@@ -702,7 +722,7 @@ with isolated mode and add its sibling library directory to the import path. Sys
 system libraries outside the package remain separate host prerequisites. Review all files before packing.
 
 ```sh
-node dist/kitchen-store.mjs pack ./runtime ./runtime.gz
+bun dist/kitchen-store.mjs pack ./runtime ./runtime.gz
 sha256sum ./runtime/bin/server
 ```
 
@@ -731,9 +751,11 @@ digests. Use HTTPS for large archives to skip transferring them on subsequent in
 template repository itself can still transfer Git objects.
 
 **Administrators** install the reviewed helper once from a trusted checkout. It requires Linux with
-glibc and `renameat2`. The launcher expects the machine's trusted Node (24.14.0 or newer) and Bun
-(1.4.4 or newer) at `/usr/local/bin/node` or `/usr/bin/node` and `/usr/local/bin/bun` or `/usr/bin/bun`.
-Keep both binaries, the launcher, the bundle and all their ancestors under root control. Build as a normal user before installation.
+glibc and `renameat2`. The launcher runs the helper on the machine's trusted Bun (1.4.4 or newer) at
+`/usr/local/bin/bun` or `/usr/bin/bun`, from `/`, with an empty environment and without `.env`, `bunfig.toml` or
+package installs; it refuses a Bun whose file or any directory above it is not root-owned or is writable by group or
+others. No Node is used. Keep the Bun, the launcher, the bundle and all their ancestors under root control. Build as a
+normal user before installation.
 
 ```sh
 npm run build

@@ -1,6 +1,6 @@
 /** First-use interview, then the ordinary Kitchen operations. No installer policy reaches the engine. */
 import fs from 'node:fs';
-import os from 'node:os';
+import { accountInfo } from '../io/account.js';
 import path from 'node:path';
 import { realHost } from '../io/host.js';
 import { SECRET_LIMIT, type ValueRules } from '../io/secret-environment.js';
@@ -10,8 +10,8 @@ import { resolveLatest, trackingNames } from './cli-pins.js';
 import { authFile, systemCli, systemCliRefusal, type CliFacts, type CliSystemSkips } from './agent-cli.js';
 import { defaultBun } from './atomic.js';
 import { isSystemEngine, localCodex } from './decl.js';
-import { nodeCheck, requireSystemBun, requireSystemPython } from './system-tools.js';
-import { ensurePrerequisites, showInstallCommands, templateNeed, withInstallCommands, type OfferSeams } from './prerequisites.js';
+import { onBun, requireSystemBun, requireSystemPython, runtimeCheck } from './system-tools.js';
+import { checkPrerequisites, connectorNodeNeed, ensurePrerequisites, showInstallCommands, templateNeed, withInstallCommands, type OfferSeams } from './prerequisites.js';
 import { bindCodex, chooseCodexAuth, type LoginChoice } from './login.js';
 import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclarationDirectory,
   type DeclarationSnapshot } from './decl-edit.js';
@@ -241,11 +241,12 @@ export async function collectSecrets(file: string, uid: number, names: readonly 
 
 // The scratch stays in the destination's directory. When this holds secrets,
 // that directory has already been checked for exact 0700 ownership/mode.
-/** Checks the system Node and Bun of a template with system pins; returns the Bun to publish files with. */
+/** Checks Kitchen's runtime and the system Bun (and the Git form's Node) of a template; returns the Bun to publish files with. */
 function systemTools(candidate: Document, template: TemplateDeclaration): string {
-  if (isSystemEngine(template.pins.node)) {
-    const node = nodeCheck(template);
-    if (!node.ok) throw new KitchenError('E_HOST_PREREQ', node.detail);
+  // Kitchen's runtime: Bun, or a Node the template declares (a pinned Node's bytes are checked by verify, as before).
+  if (onBun() || !template.pins.node || isSystemEngine(template.pins.node)) {
+    const runtime = runtimeCheck(template);
+    if (!runtime.ok) throw new KitchenError('E_HOST_PREREQ', runtime.detail);
   }
   // The machine's Python for the shared venvs (pins.python): found on PATH like Bun, checked before anything is
   // written, and recorded as tools.python (an existing tools.python is the user's override).
@@ -310,7 +311,7 @@ function assertBindingForInstall(root: string, ref: TemplateReference, agent: Pi
 }
 
 export async function install(args: InstallArgs, options: InstallOptions): Promise<Outcome> {
-  const { uid, username, homedir } = os.userInfo();
+  const { uid, username, homedir } = accountInfo();
   const { ui, scrubber, descriptor } = options;
   const questions = ui.interview;
   let step: Step = 'template', snapshot: DeclarationSnapshot | undefined;
@@ -377,8 +378,8 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     }
     ui.success(args.yes ? 'Using the pin without confirmation (--yes)' : 'Pinned template accepted');
 
-    // At a terminal, the machine's own Node, Bun, Python (and the Codex CLI, optional until the route is chosen) are
-    // checked first, and missing or older ones are offered for installation (src/kitchen/prerequisites.ts). Without a
+    // At a terminal, the machine's own Bun, Python (Node for the Git form; the Codex CLI and the connectors' Node are
+    // checked once the answers choose them) are checked first, and missing or older ones are offered for installation (src/kitchen/prerequisites.ts). Without a
     // terminal the checks below refuse, naming the commands.
     const need = templateNeed(resolved.template, (doc.tools ?? undefined) as Record<string, unknown> | undefined);
     if (questions && !ui.inputUnavailable && (need.node || need.bun || need.python || need.codex)) {
@@ -399,8 +400,8 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     // A release's stable default (prebuilt Host only; docs/prebuilt-host.md) fills only the starter of a --from install,
     // or its untouched copy: a declaration the operator wrote or edited keeps its own launch (absent: build-bound).
     if (resolved.template.install?.launch === 'stable' && candidate.launch === undefined && starter) candidate.launch = 'stable';
-    // A release that ships no Node or Bun (system pins): both are checked before anything is written, and the Bun
-    // found is written into the declaration, so a later PATH change does not move the agent to another Bun.
+    // A release that ships no Bun (system pins): Kitchen's runtime and the Bun are checked before anything is written,
+    // and the Bun found is written into the declaration, so a later PATH change does not move the agent to another Bun.
     let bunTool: string;
     try { bunTool = systemTools(candidate, resolved.template); }
     catch (error) { throw withInstallCommands(error, templateNeed(resolved.template, (candidate.tools ?? undefined) as Record<string, unknown> | undefined, false), options.prerequisiteSeams); }
@@ -469,6 +470,22 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       }
       declaration = resolveDeclarations(candidateInstance(), resolved.template);
     } catch (error) { declarationFailure(error, 'invalid install answers'); }
+    // Connectors that run on the machine's Node (the template's externals.<id>.node), now that the answers say which
+    // are enabled: its root-owned Node at /usr/local/bin is checked, and at a terminal offered like the other tools.
+    const nodeNeed = connectorNodeNeed(declaration);
+    if (nodeNeed) {
+      const seams = options.prerequisiteSeams ?? {};
+      const missing = () => checkPrerequisites(nodeNeed, seams.platform, seams).find(f => f.state !== 'ok');
+      let problem = missing();
+      if (problem && questions && !ui.inputUnavailable) {
+        step = 'prerequisites';
+        ui.section('Check Node.js for the enabled connectors');
+        await ensurePrerequisites(nodeNeed, ui, options.prerequisiteSeams);
+        step = 'secrets';
+        problem = missing();
+      }
+      if (problem) throw withInstallCommands(new KitchenError('E_HOST_PREREQ', problem.detail), nodeNeed, options.prerequisiteSeams);
+    }
     // The local Codex route with a system CLI policy: the CLI found (PATH, or tools.codex) is checked now and written
     // into the declaration. Claude and the Gate need no Codex CLI.
     const codexPolicy = declaration.agent_clis?.codex;

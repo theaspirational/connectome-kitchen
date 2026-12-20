@@ -1,21 +1,24 @@
 /**
- * The machine's prerequisites (Node, Bun, Python, and the Codex CLI for the local Codex route): Kitchen ships none of
- * them (src/kitchen/system-tools.ts). This module checks each one, shows what it found, and on a terminal offers to
- * install the missing or older ones with official, checksum-verified methods, running nothing until the user confirms.
+ * The machine's prerequisites (Bun, Python; Node only where a template's Git form or an enabled connector needs it; and
+ * the Codex CLI for the local Codex route): Kitchen ships none of them (src/kitchen/system-tools.ts). This module checks
+ * each one, shows what it found, and on a terminal offers to install the missing or older ones with official,
+ * checksum-verified methods, running nothing until the user confirms.
  *
- * - Node: the nodejs.org binary tarball, checked against the release's SHASUMS256.txt, unpacked into /usr/local.
  * - Bun: the oven-sh/bun GitHub release zip, checked against the release's SHASUMS256.txt, installed to /usr/local/bin.
  * - Python: the distribution's own python3.M and python3.M-venv packages (apt), only where the default archive has them.
- * - Codex CLI: `npm install -g --prefix /usr/local @openai/codex@<version>` with the root-owned Node's npm (npm checks
- *   the registry's integrity hash).
+ * - Node: the nodejs.org binary tarball, checked against the release's SHASUMS256.txt, unpacked into /usr/local.
+ * - Codex CLI: `bun add -g @openai/codex@<version>` with the root-owned Bun, its global directory under /usr/local/lib
+ *   and its command in /usr/local/bin (Bun checks the registry's integrity hash and runs no install scripts). Kitchen
+ *   runs the CLI's native executable from that package, not its Node wrapper (src/kitchen/agent-cli.ts).
  *
- * Every installed file is root-owned (the administrator's kitchen-store helper runs Node, Bun and Python as root from
+ * Every installed file is root-owned (the administrator's kitchen-store helper runs Bun and Python as root from
  * /usr/local/bin or /usr/bin). As the agent account the privileged commands run through sudo, which asks for the
  * password on the terminal; Kitchen never sees or keeps it. Downloads land in a private scratch directory and are
  * refused on a checksum mismatch before anything privileged runs. Ubuntu and Debian on x86-64 only; elsewhere, and
  * without a terminal, Kitchen prints the commands (or where to get the tool) instead.
  */
 import fs from 'node:fs';
+import { accountInfo } from '../io/account.js';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -24,7 +27,7 @@ import zlib from 'node:zlib';
 import { download, systemTransport, type Transport } from './download.js';
 import { KitchenError } from './errors.js';
 import type { KitchenUI } from './prompt.js';
-import { bunVersion, defaultPython, inspectSystemBun, inspectSystemPython, versionAtLeast, versionCore } from './system-tools.js';
+import { bunVersion, nodeVersion, defaultPython, inspectSystemBun, inspectSystemPython, versionAtLeast, versionCore } from './system-tools.js';
 import { probePython, rootControlled, cpythonTag, type PythonFacts } from './python-venv.js';
 import { systemCli } from './agent-cli.js';
 import { defaultBun } from './atomic.js';
@@ -33,10 +36,13 @@ import { isSystemEngine, modelBindings, type Declaration, type PythonPin, type T
 export type Tool = 'node' | 'bun' | 'python' | 'codex';
 export type State = 'ok' | 'missing' | 'old' | 'unusable' | 'optional';
 
-/** What to check. `agent` also checks what the agent account runs (Kitchen's Node, tools.bun/python/codex). */
+/** What to check. `agent` also checks what the agent account runs (Kitchen's Bun, tools.bun/python/codex). */
 export interface Need {
   scope: 'agent' | 'system';
   node?: string;
+  /** What needs Node (the Git form's Cook adapter, or connectors), and where it must be (default /usr/local/bin, /usr/bin). */
+  nodeFor?: string;
+  nodeDirs?: readonly string[];
   bun?: string;
   python?: PythonPin;
   codex?: { min: string; required: boolean };
@@ -88,14 +94,16 @@ const supported = (p: Platform) => (p.id === 'ubuntu' || p.id === 'debian') && p
 export const NODE_DOWNLOAD = 'https://nodejs.org/en/download';
 export const BUN_DOWNLOAD = 'https://bun.com/docs/installation';
 export const CODEX_PACKAGE = 'https://www.npmjs.com/package/@openai/codex';
+/** Where Bun's global install keeps the Codex CLI package (root-owned; Kitchen runs its native executable). */
+export const CODEX_GLOBAL_DIR = '/usr/local/lib/bun-global';
 export const PYTHON_DOWNLOAD = 'https://www.python.org/downloads/';
 
 export interface CheckSeams {
-  /** Where the administrator's helper looks for Node and Bun, in order (scripts/kitchen-store). */
+  /** Where the administrator's helper looks for Bun (and Kitchen for Node), in order (scripts/kitchen-store). */
   dirs?: readonly string[];
   owner?: Parameters<typeof rootControlled>[1];
-  /** Kitchen's own Node: version and path. */
-  kitchenNode?: { version: string; path: string };
+  /** Kitchen's own runtime: Bun's version and path (absent while Kitchen runs on Node). */
+  kitchenBun?: { version: string; path: string } | null;
   uid?: number;
 }
 
@@ -104,21 +112,14 @@ const firstExecutable = (name: string, dirs: readonly string[]): string | undefi
 });
 const resolved = (file: string): string => { try { return fs.realpathSync(file); } catch { return file; } };
 
-function nodeVersion(file: string): string | undefined {
-  const out = spawnSync(file, ['-e', 'if (process.versions.bun || process.versions.deno) process.exit(1); console.log(process.versions.node)'], {
-    cwd: '/', env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent', LC_ALL: 'C' }, encoding: 'utf8', timeout: 10_000,
-    killSignal: 'SIGKILL', maxBuffer: 4096, stdio: ['ignore', 'pipe', 'ignore'] });
-  return out.status === 0 ? versionCore(out.stdout) : undefined;
-}
-
 interface Copy { state: Exclude<State, 'optional'>; path?: string; version?: string; detail: string }
 
 /** The root-owned copy the helper runs (first executable in `dirs`), against `min`. */
-function systemCopy(tool: 'node' | 'bun', min: string, seams: CheckSeams): Copy {
-  const dirs = seams.dirs ?? ['/usr/local/bin', '/usr/bin'];
+function systemCopy(tool: 'node' | 'bun', min: string, seams: CheckSeams, dirs: readonly string[] = seams.dirs ?? ['/usr/local/bin', '/usr/bin'],
+  why = 'the package helper runs it as root'): Copy {
   const title = tool === 'node' ? 'Node' : 'Bun';
   const where = dirs.map(dir => path.join(dir, tool)).join(' or ');
-  const need = title + ' ' + min + ' or newer is needed at ' + where + ', owned by root (the package helper runs it as root)';
+  const need = title + ' ' + min + ' or newer is needed at ' + where + ', owned by root (' + why + ')';
   const file = firstExecutable(tool, dirs);
   if (!file) return { state: 'missing', detail: need + '; there is none' };
   const real = resolved(file);
@@ -130,21 +131,12 @@ function systemCopy(tool: 'node' | 'bun', min: string, seams: CheckSeams): Copy 
   return { state: 'ok', path: file, version, detail: title + ' ' + version + ' at ' + file };
 }
 
+/** Node, where something needs it: root-owned at `need.nodeDirs` (the Git form's adapter; connectors at /usr/local/bin). */
 function checkNode(min: string, need: Need, seams: CheckSeams): Found {
-  const copy = systemCopy('node', min, seams);
-  const found: Found = { tool: 'node', title: 'Node.js', minimum: min, required: true, state: copy.state,
+  const copy = systemCopy('node', min, seams, need.nodeDirs ?? seams.dirs ?? ['/usr/local/bin', '/usr/bin'], need.nodeFor ?? 'runs it');
+  return { tool: 'node', title: 'Node.js', minimum: min, required: true, state: copy.state,
     installable: copy.state === 'missing' || copy.state === 'old', detail: copy.detail,
     ...(copy.version && { version: copy.version }), ...(copy.path && { path: copy.path }) };
-  if (need.scope === 'agent') {
-    const own = seams.kitchenNode ?? { version: process.versions.node, path: process.execPath };
-    const note = 'Kitchen runs on Node ' + own.version + ' at ' + own.path;
-    if (!versionAtLeast(versionCore(own.version) ?? '0.0.0', min)) {
-      found.state = found.state === 'ok' ? 'old' : found.state;
-      found.detail = note + ', older than ' + min + '. Once a newer Node is installed, run kitchen-bootstrap.sh again (KITCHEN_NODE=<its path>)' +
-        (copy.state === 'ok' ? ' with ' + copy.path : '');
-    } else if (resolved(own.path) !== resolved(copy.path ?? '')) found.notes = [note];
-  }
-  return found;
 }
 
 function checkBun(min: string, need: Need, seams: CheckSeams): Found {
@@ -153,6 +145,15 @@ function checkBun(min: string, need: Need, seams: CheckSeams): Found {
     installable: copy.state === 'missing' || copy.state === 'old', detail: copy.detail,
     ...(copy.version && { version: copy.version }), ...(copy.path && { path: copy.path }) };
   if (need.scope === 'agent') {
+    // Kitchen itself runs on Bun: the one the kitchen launcher names (kitchen-bootstrap.sh).
+    const own = seams.kitchenBun !== undefined ? seams.kitchenBun
+      : process.versions['bun'] !== undefined ? { version: process.versions['bun'], path: process.execPath } : null;
+    if (own && !versionAtLeast(versionCore(own.version) ?? '0.0.0', min)) {
+      found.state = found.state === 'ok' ? 'old' : found.state;
+      found.detail = 'Kitchen runs on Bun ' + own.version + ' at ' + own.path + ', older than ' + min +
+        '. Once a newer Bun is installed, run kitchen-bootstrap.sh again (KITCHEN_BUN=<its path>)' + (copy.state === 'ok' ? ' with ' + copy.path : '');
+      return found;
+    }
     const chosen = need.tools?.bun ?? defaultBun();
     const { bun, problem } = inspectSystemBun({ pins: { bun: { min_version: min } }, tools: { bun: chosen } } as Parameters<typeof inspectSystemBun>[0]);
     if (problem && copy.state === 'ok') {
@@ -210,7 +211,7 @@ function checkPython(pin: PythonPin, need: Need, platform: Platform, seams: Chec
 
 function checkCodex(codex: NonNullable<Need['codex']>, need: Need, seams: CheckSeams): Found {
   const title = 'Codex CLI';
-  const { username, homedir } = os.userInfo();
+  const { username, homedir } = accountInfo();
   const decl = { tools: need.tools?.codex ? { codex: need.tools.codex } : {}, home: homedir, user: username,
     paths: { state: '/nonexistent' }, agent: { binding: 'prerequisites' } } as unknown as Declaration;
   let reason: string | undefined;
@@ -229,8 +230,8 @@ function checkCodex(codex: NonNullable<Need['codex']>, need: Need, seams: CheckS
 /** Checks every tool `need` names. Nothing is written or installed. */
 export function checkPrerequisites(need: Need, platform: Platform = readPlatform(), seams: CheckSeams = {}): Found[] {
   const found: Found[] = [];
-  if (need.node) found.push(checkNode(need.node, need, seams));
   if (need.bun) found.push(checkBun(need.bun, need, seams));
+  if (need.node) found.push(checkNode(need.node, need, seams));
   if (need.python) found.push(checkPython(need.python, need, platform, seams));
   if (need.codex) found.push(checkCodex(need.codex, need, seams));
   return found;
@@ -244,12 +245,23 @@ export function templateNeed(template: TemplateDeclaration, tools: Record<string
   const text = (key: string) => typeof tools?.[key] === 'string' ? tools[key] as string : undefined;
   const own: NonNullable<Need['tools']> = {};
   for (const key of ['bun', 'python', 'codex'] as const) { const value = text(key); if (value !== undefined) own[key] = value; }
+  // Node only for the Git form, which runs Kitchen on Node: its archive reader is verified on Node only (system-tools.ts).
+  const node = template.pins.cook && template.pins.node && isSystemEngine(template.pins.node) ? template.pins.node.min_version : undefined;
   return { scope: 'agent',
-    ...(isSystemEngine(template.pins.node) && { node: template.pins.node.min_version }),
+    ...(node && { node, nodeFor: 'the Git form runs Kitchen on Node, whose archive reader is verified on Node only' }),
     ...(isSystemEngine(template.pins.bun) && { bun: template.pins.bun.min_version }),
     ...(template.pins.python && { python: template.pins.python }),
     ...(codexMin && codexRequired !== false && { codex: { min: codexMin, required: codexRequired === true } }),
     tools: own };
+}
+
+/** Node for the enabled connectors that run on it (externals.<id>.node), at /usr/local/bin/node; undefined if none. */
+export function connectorNodeNeed(declaration: Pick<Declaration, 'externals'>): Need | undefined {
+  const servers = Object.entries(declaration.externals ?? {}).filter(([, pin]) => pin.node).sort(([a], [b]) => a < b ? -1 : 1);
+  if (!servers.length) return undefined;
+  const min = servers.map(([, pin]) => pin.node!.min_version).sort((a, b) => versionAtLeast(a, b) ? -1 : 1)[0]!;
+  return { scope: 'system', node: min, nodeDirs: ['/usr/local/bin'],
+    nodeFor: 'the enabled connector' + (servers.length > 1 ? 's ' : ' ') + servers.map(([name]) => name).join(' and ') + ' run' + (servers.length > 1 ? '' : 's') + ' on it' };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -272,7 +284,7 @@ const quote = (word: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(word) ? word : 
 export const shellLine = (argv: readonly string[]) => argv.map(quote).join(' ');
 
 /** How to install the standard copy of `found.tool` here (`dir`: private scratch for downloads), or what to do instead. */
-export function planFor(found: Found, platform: Platform, dir: string, context: { root: boolean; nodePlanned?: boolean; dirs?: readonly string[] }): Plan | Instructions {
+export function planFor(found: Found, platform: Platform, dir: string, context: { root: boolean; bunPlanned?: boolean; dirs?: readonly string[] }): Plan | Instructions {
   const sudo = context.root ? '' : 'sudo ';
   const version = found.minimum;
   const minors = (found.tags ?? []).map(tag => '3.' + tag.slice(3)).join(' or ');
@@ -283,7 +295,7 @@ export function planFor(found: Found, platform: Platform, dir: string, context: 
       node: 'Install Node.js ' + version + ' or newer from ' + NODE_DOWNLOAD + ', owned by root at /usr/local/bin/node or /usr/bin/node',
       bun: 'Install Bun ' + version + ' or newer from ' + BUN_DOWNLOAD + ', owned by root at /usr/local/bin/bun or /usr/bin/bun',
       python: 'Install CPython ' + minors + ' with its venv module (' + PYTHON_DOWNLOAD + ' or the system\'s packages), owned by root',
-      codex: 'Install the Codex CLI ' + version + ' or newer: npm install -g @openai/codex@' + version + ' (' + CODEX_PACKAGE + ')',
+      codex: 'Install the Codex CLI ' + version + ' or newer: bun add -g @openai/codex@' + version + ' (or npm install -g; ' + CODEX_PACKAGE + ')',
     };
     return { tool: found.tool, title: found.title, instructions: 'Kitchen installs prerequisites on Ubuntu and Debian (x86-64) only; this is ' +
       platform.name + ' (' + platform.arch + '). ' + words[found.tool] };
@@ -318,14 +330,21 @@ export function planFor(found: Found, platform: Platform, dir: string, context: 
     return { tool: 'python', title: 'Python ' + apt.minor + ' with venv', source: 'the ' + platform.name + ' packages ' + pkg + ' and ' + pkg + '-venv (apt)',
       commands, manual: commands.map(argv => sudo + shellLine(argv)) };
   }
-  // codex: npm of the root-owned Node (the one just installed, or the one at /usr/local/bin or /usr/bin).
+  // codex: the root-owned Bun's package manager (the Bun just installed, or the one at /usr/local/bin or /usr/bin). Its
+  // global directory and command are under /usr/local; its download cache is a directory root makes and removes.
   const dirs = context.dirs ?? ['/usr/local/bin', '/usr/bin'];
-  const npm = context.nodePlanned ? '/usr/local/bin/npm' : firstExecutable('npm', dirs);
-  if (!npm) return { tool: 'codex', title: found.title, instructions: 'The Codex CLI installs with npm, and there is no npm beside a root-owned Node at ' +
-    dirs.join(' or ') + '. Install Node.js first (it includes npm), then: ' + sudo + 'npm install -g --prefix /usr/local @openai/codex@' + version };
-  const command = [npm, 'install', '-g', '--prefix', '/usr/local', '@openai/codex@' + version];
-  return { tool: 'codex', title: 'Codex CLI ' + version, source: 'the npm package @openai/codex ' + version + ' (npm checks the registry\'s integrity hash), installed under /usr/local',
-    commands: [command], manual: [sudo + shellLine(command)] };
+  const bun = context.bunPlanned ? '/usr/local/bin/bun' : firstExecutable('bun', dirs);
+  const env = (cache: string) => ['/usr/bin/env', 'BUN_INSTALL_GLOBAL_DIR=' + CODEX_GLOBAL_DIR, 'BUN_INSTALL_BIN=/usr/local/bin', 'BUN_INSTALL_CACHE_DIR=' + cache];
+  const add = (runtime: string) => [runtime, 'add', '-g', '--no-progress', '@openai/codex@' + version];
+  // Root makes the cache directory and removes it again (as root, so nothing root-owned is left in a user's directory).
+  const script = (runtime: string) => 'cache=$(mktemp -d) && ' + shellLine(env('CACHE')).replace('=CACHE', '="$cache"') + ' ' +
+    shellLine(add(runtime)) + '; status=$?; rm -rf "$cache"; exit $status';
+  const manualAdd = (runtime: string) => sudo + "sh -c '" + script(runtime) + "'";
+  if (!bun) return { tool: 'codex', title: found.title, instructions: 'The Codex CLI installs with Bun\'s package manager, and there is no root-owned Bun at ' +
+    dirs.join(' or ') + '. Install Bun first, then: ' + manualAdd('/usr/local/bin/bun') };
+  const command = ['/bin/sh', '-c', script(bun)];
+  return { tool: 'codex', title: 'Codex CLI ' + version, source: 'the npm package @openai/codex ' + version + ' through Bun (it checks the registry\'s integrity hash and runs no install scripts), installed under ' + CODEX_GLOBAL_DIR + ' with its command in /usr/local/bin',
+    commands: [command], manual: [manualAdd(bun)] };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -433,16 +452,16 @@ export function showFound(ui: KitchenUI, found: readonly Found[]): void {
 }
 
 const isPlan = (p: Plan | Instructions): p is Plan => 'commands' in p;
-const ORDER: Tool[] = ['python', 'node', 'bun', 'codex'];
+const ORDER: Tool[] = ['python', 'bun', 'node', 'codex'];
 
 /** The commands (or instructions) for every required tool that is not usable: what a refusal prints. */
 export function installCommands(found: readonly Found[], platform: Platform, root: boolean, dirs?: readonly string[]): string[] {
   const failing = found.filter(f => f.required && f.state !== 'ok').sort((a, b) => ORDER.indexOf(a.tool) - ORDER.indexOf(b.tool));
-  const nodePlanned = failing.some(f => f.tool === 'node' && f.installable);
+  const bunPlanned = failing.some(f => f.tool === 'bun' && f.installable);
   const lines: string[] = [];
   for (const f of failing) {
     if (!f.installable) { lines.push('# ' + f.title + ': ' + f.detail); continue; }
-    const plan = planFor(f, platform, '.', { root, nodePlanned, ...(dirs && { dirs }) });
+    const plan = planFor(f, platform, '.', { root, bunPlanned, ...(dirs && { dirs }) });
     lines.push('# ' + (isPlan(plan) ? plan.title + ': ' + plan.source : plan.title));
     lines.push(...(isPlan(plan) ? plan.manual : [plan.instructions]));
   }
@@ -467,7 +486,7 @@ function realRun(ui: KitchenUI): (argv: readonly string[]) => number {
     const restore = ui.interview?.release?.();
     try {
       const out = spawnSync(argv[0]!, argv.slice(1), { cwd: '/', stdio: ['inherit', 2, 2],
-        env: { PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', HOME: os.userInfo().homedir, LC_ALL: 'C', DEBIAN_FRONTEND: 'noninteractive' } });
+        env: { PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', HOME: accountInfo().homedir, LC_ALL: 'C', DEBIAN_FRONTEND: 'noninteractive' } });
       return out.error ? -1 : out.status ?? -1;
     } finally { restore?.(); }
   };
@@ -492,8 +511,8 @@ export async function ensurePrerequisites(need: Need, ui: KitchenUI, seams: Offe
   const dir = fs.mkdtempSync(path.join(seams.tmp ?? os.tmpdir(), 'kitchen-prerequisites-'));
   try {
     fs.chmodSync(dir, 0o700);
-    const nodePlanned = failing.some(f => f.tool === 'node' && f.installable);
-    const plans = failing.filter(f => f.installable).map(f => planFor(f, platform, dir, { root, nodePlanned, ...(seams.dirs && { dirs: seams.dirs }) }));
+    const bunPlanned = failing.some(f => f.tool === 'bun' && f.installable);
+    const plans = failing.filter(f => f.installable).map(f => planFor(f, platform, dir, { root, bunPlanned, ...(seams.dirs && { dirs: seams.dirs }) }));
     const offers = plans.filter(isPlan);
     for (const f of failing.filter(f => !f.installable)) ui.note(f.title + ': ' + f.detail);
     for (const p of plans.filter(p => !isPlan(p)) as Instructions[]) ui.note(p.title + ': ' + p.instructions);
@@ -514,9 +533,9 @@ export async function ensurePrerequisites(need: Need, ui: KitchenUI, seams: Offe
     const accepted: Plan[] = [];
     if (choice === all) accepted.push(...offers);
     else if (choice === each) for (const p of offers) if (await questions.confirm('Install ' + p.title + '?')) accepted.push(p);
-    // Codex needs the npm of the Node planned with it.
-    if (accepted.some(p => p.tool === 'codex') && nodePlanned && !accepted.some(p => p.tool === 'node')) {
-      ui.note('The Codex CLI installs with the npm of the Node.js above, which was not chosen; the Codex CLI is not installed either.');
+    // Codex installs with the Bun planned with it.
+    if (accepted.some(p => p.tool === 'codex') && bunPlanned && !accepted.some(p => p.tool === 'bun')) {
+      ui.note('The Codex CLI installs with the Bun above, which was not chosen; the Codex CLI is not installed either.');
       accepted.splice(accepted.findIndex(p => p.tool === 'codex'), 1);
     }
     if (!accepted.length) throw refusal(found, 'prerequisites were not installed (declined)', manual, ui);
@@ -526,7 +545,7 @@ export async function ensurePrerequisites(need: Need, ui: KitchenUI, seams: Offe
       let usable = false;
       try { fs.accessSync(sudoPath, fs.constants.X_OK); usable = true; } catch { /* none */ }
       if (!usable) throw refusal(found, 'sudo is not available (' + sudoPath + ') to install them as root', manual, ui);
-      ui.note('sudo may ask for the password of ' + os.userInfo().username + ' (Kitchen does not see or keep it).');
+      ui.note('sudo may ask for the password of ' + accountInfo().username + ' (Kitchen does not see or keep it).');
       if (run([sudoPath, '-v']) !== 0) throw refusal(found, 'sudo did not grant administrator rights', manual, ui);
     }
     const transport = seams.transport ?? systemTransport;
@@ -556,7 +575,10 @@ export async function ensurePrerequisites(need: Need, ui: KitchenUI, seams: Offe
       throw refusal(again, 'prerequisites are still missing', installCommands(again, platform, root, seams.dirs), ui);
     ui.success('Prerequisites found');
     return again;
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); }
+    catch { ui.note('Could not remove the download directory ' + dir + '; remove it by hand.'); }
+  }
 }
 
 /** A non-interactive refusal (E_HOST_PREREQ) with the commands that would fix it, as `install_commands`. */

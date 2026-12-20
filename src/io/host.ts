@@ -8,6 +8,7 @@
  * `Path.lstat` or `pwd.getpwuid`. `realHost` is the host itself; nothing else is used outside tests.
  */
 import fs from 'node:fs';
+import { accountInfo } from './account.js';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import * as pathlib from '../pylike/pathlib.js';
@@ -37,7 +38,7 @@ export const realHost: Host = Object.freeze({
   home(uid: number): string {
     // Node reads the password database for the effective user only (`uv_os_get_passwd`); the engine asks for no other.
     if (uid !== process.geteuid!()) throw new PyKeyError('getpwuid(): uid not found: ' + uid);
-    try { return os.userInfo().homedir; } catch { throw new PyKeyError('getpwuid(): uid not found: ' + uid); }
+    try { return accountInfo().homedir; } catch { throw new PyKeyError('getpwuid(): uid not found: ' + uid); }
   },
   lock(fd: number): void {
     // Node has no flock(2). util-linux `flock <fd>` locks the open file description it inherits and exits; the

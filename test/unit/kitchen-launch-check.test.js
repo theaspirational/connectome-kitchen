@@ -64,7 +64,9 @@ test('no recursion: verify --local and launch-check run no check, and the check 
     assert.equal(fs.existsSync(tripwire), false, 'a check was started');
   } finally { fs.rmSync(file, { force: true }); }
   const argv = launchCheckArgv(path.join(world.root, 'kitchen'));
-  assert.deepEqual(argv.slice(2), ['launch-check', '--locator', locatorOf(world)]);
+  // [runtime, (Bun's --no-install --no-env-file --config=/dev/null), CLI, ...]
+  assert.equal(argv[0], process.execPath);
+  assert.deepEqual(argv.slice(-3), ['launch-check', '--locator', locatorOf(world)]);
   assert.ok(!argv.includes('verify') && !argv.includes('--local'));
 });
 

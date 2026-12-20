@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { createHash } from 'node:crypto';
-import { checkPrerequisites, ensurePrerequisites, fetchVerified, installCommands, listedSha256, planFor, templateNeed, withInstallCommands, zipMember } from '../../dist/kitchen/prerequisites.js';
+import { checkPrerequisites, connectorNodeNeed, ensurePrerequisites, fetchVerified, installCommands, listedSha256, planFor, templateNeed, withInstallCommands, zipMember } from '../../dist/kitchen/prerequisites.js';
 import { KitchenError } from '../../dist/kitchen/errors.js';
 import { privateScratch } from '../kitchen/world.mjs';
 
@@ -119,12 +119,18 @@ test('plans: official sources per tool on Ubuntu 24.04 x86-64, root-owned under 
   assert.deepEqual(python.commands, [['/usr/bin/apt-get', 'update'], ['/usr/bin/apt-get', 'install', '-y', 'python3.12', 'python3.12-venv']]);
   assert.deepEqual(python.manual, ['/usr/bin/apt-get update', '/usr/bin/apt-get install -y python3.12 python3.12-venv']);
 
-  const codex = planFor(found('codex', 'missing'), UBUNTU, dir, { root: false, nodePlanned: true });
-  assert.deepEqual(codex.commands, [['/usr/local/bin/npm', 'install', '-g', '--prefix', '/usr/local', '@openai/codex@0.177.4']]);
-  const npmDir = fs.mkdtempSync(path.join(scratch, 'npm-'));
-  assert.match(planFor(found('codex', 'missing'), UBUNTU, dir, { root: false, dirs: [npmDir] }).instructions, /no npm beside a root-owned Node/u);
-  fs.writeFileSync(path.join(npmDir, 'npm'), '', { mode: 0o755 });
-  assert.equal(planFor(found('codex', 'missing'), UBUNTU, dir, { root: false, dirs: [npmDir] }).commands[0][0], path.join(npmDir, 'npm'));
+  // Codex: Bun's package manager (no Node), global directory and command under /usr/local, its cache a directory root makes
+  // and removes (nothing root-owned is left in the account's scratch).
+  const codex = planFor(found('codex', 'missing'), UBUNTU, dir, { root: false, bunPlanned: true });
+  const script = 'cache=$(mktemp -d) && /usr/bin/env BUN_INSTALL_GLOBAL_DIR=/usr/local/lib/bun-global BUN_INSTALL_BIN=/usr/local/bin BUN_INSTALL_CACHE_DIR="$cache" ' +
+    '/usr/local/bin/bun add -g --no-progress @openai/codex@0.177.4; status=$?; rm -rf "$cache"; exit $status';
+  assert.deepEqual(codex.commands, [['/bin/sh', '-c', script]]);
+  assert.deepEqual(codex.manual, ["sudo sh -c '" + script + "'"]);
+  assert.doesNotMatch(JSON.stringify(codex), /npm install|\/node\b/u);
+  const bunDir = fs.mkdtempSync(path.join(scratch, 'bun-'));
+  assert.match(planFor(found('codex', 'missing'), UBUNTU, dir, { root: false, dirs: [bunDir] }).instructions, /no root-owned Bun at .*Install Bun first/u);
+  fs.writeFileSync(path.join(bunDir, 'bun'), '', { mode: 0o755 });
+  assert.ok(planFor(found('codex', 'missing'), UBUNTU, dir, { root: false, dirs: [bunDir] }).commands[0][2].includes(' ' + path.join(bunDir, 'bun') + ' add -g '));
 });
 
 test('plans: instructions only on other systems, other architectures, and where the default archive has no Python 3.12', () => {
@@ -186,7 +192,7 @@ test('no terminal: the refusal names each tool and carries the same commands, an
   assert.ok(lines.includes('sudo /usr/bin/apt-get install -y python3.12 python3.12-venv'), lines.join('\n'));
   assert.ok(lines.includes('curl -fsSLO ' + BUN_BASE + 'bun-linux-x64.zip'));
   assert.ok(lines.includes('sudo /usr/bin/install -D -o root -g root -m 0755 bun-linux-x64/bun /usr/local/bin/bun'));
-  assert.ok(lines.indexOf('sudo /usr/bin/apt-get update') < lines.indexOf('curl -fsSLO ' + BUN_BASE + 'bun-linux-x64.zip'), 'Python first, then Node, Bun, Codex');
+  assert.ok(lines.indexOf('sudo /usr/bin/apt-get update') < lines.indexOf('curl -fsSLO ' + BUN_BASE + 'bun-linux-x64.zip'), 'Python first, then Bun, Node, Codex');
   assert.deepEqual(error.extra.prerequisites.map(p => p.state), ['ok', 'missing', 'old']);
 });
 
@@ -209,9 +215,9 @@ test('install all: sudo -v first, each download checked before its privileged co
   const s = seams({ checks: [missing, OK] }), u = ui(['Install all']);
   assert.deepEqual(await ensurePrerequisites({ scope: 'agent' }, u, s.seams), OK);
   const sudo = s.seams.sudo;
-  assert.deepEqual(s.ran.map(argv => argv.slice(0, 2)), [[sudo, '-v'], [sudo, '/usr/bin/apt-get'], [sudo, '/usr/bin/apt-get'], [sudo, '/usr/bin/tar'], [sudo, '/usr/bin/install']]);
+  assert.deepEqual(s.ran.map(argv => argv.slice(0, 2)), [[sudo, '-v'], [sudo, '/usr/bin/apt-get'], [sudo, '/usr/bin/apt-get'], [sudo, '/usr/bin/install'], [sudo, '/usr/bin/tar']]);
   assert.deepEqual(s.ran[2], [sudo, '/usr/bin/apt-get', 'install', '-y', 'python3.12', 'python3.12-venv']);
-  assert.deepEqual(s.asked, [NODE_BASE + 'SHASUMS256.txt', NODE_BASE + 'node-v24.14.0-linux-x64.tar.gz', BUN_BASE + 'SHASUMS256.txt', BUN_BASE + 'bun-linux-x64.zip']);
+  assert.deepEqual(s.asked, [BUN_BASE + 'SHASUMS256.txt', BUN_BASE + 'bun-linux-x64.zip', NODE_BASE + 'SHASUMS256.txt', NODE_BASE + 'node-v24.14.0-linux-x64.tar.gz']);
   assert.ok(u.shown.includes('OK Installed Bun 1.4.4'));
   assert.ok(u.shown.includes('== Check prerequisites again'));
   assert.match(u.shown.join('\n'), /sudo may ask for the password of .* \(Kitchen does not see or keep it\)/u);
@@ -246,12 +252,12 @@ test('a checksum mismatch stops before the privileged command; a failing command
   const tampered = { ...FILES, [BUN_BASE + 'bun-linux-x64.zip']: makeZip([['bun-linux-x64/bun', Buffer.from('evil')]]) };
   const s = seams({ checks: [missing], files: tampered }), u = ui(['Install all']);
   await refusal(ensurePrerequisites({ scope: 'agent' }, u, s.seams), /^could not install Bun 1\.4\.4: checksum mismatch for bun-linux-x64\.zip/u);
-  assert.deepEqual(s.ran.map(argv => argv[1]), ['-v', '/usr/bin/tar'], 'Node went in; Bun did not');
+  assert.deepEqual(s.ran.map(argv => argv[1]), ['-v'], 'Bun comes first and did not go in; nothing after it ran');
   assert.ok(u.shown.includes('failed Download and check ' + BUN_BASE + 'bun-linux-x64.zip'));
 
-  const failing = seams({ checks: [missing], status: argv => argv[1] === '/usr/bin/tar' ? 2 : 0 });
-  await refusal(ensurePrerequisites({ scope: 'agent' }, ui(['Install all']), failing.seams), /^could not install Node\.js 24\.14\.0: `.*\/usr\/bin\/tar -xzf .*` exited with 2/u);
-  assert.deepEqual(failing.ran.map(argv => argv[1]), ['-v', '/usr/bin/tar']);
+  const failing = seams({ checks: [missing], status: argv => argv[1] === '/usr/bin/install' ? 2 : 0 });
+  await refusal(ensurePrerequisites({ scope: 'agent' }, ui(['Install all']), failing.seams), /^could not install Bun 1\.4\.4: `.*\/usr\/bin\/install -D .*` exited with 2/u);
+  assert.deepEqual(failing.ran.map(argv => argv[1]), ['-v', '/usr/bin/install'], 'Node does not run after the failed Bun');
 });
 
 test('other systems: no offer, only instructions; as root no sudo is used', async () => {
@@ -269,46 +275,59 @@ test('other systems: no offer, only instructions; as root no sudo is used', asyn
   assert.deepEqual(root.ran.map(argv => argv[0]), ['/usr/bin/tar']);
 });
 
-test('Codex: optional until the route needs it; required, it installs with the npm of the Node installed with it', async () => {
+test('Codex: optional until the route needs it; required, it installs with the Bun installed with it (no Node)', async () => {
   const optional = seams({ checks: [[...OK, found('codex', 'optional')]] }), u = ui([]);
   await ensurePrerequisites({ scope: 'agent' }, u, optional.seams);
   assert.deepEqual(u.asked, []);
   assert.match(u.shown.join('\n'), /^Codex CLI +OPTIONAL +-/mu);
 
-  const required = [found('node', 'missing'), found('bun', 'ok'), found('python', 'ok'), found('codex', 'missing')];
+  const required = [found('bun', 'missing'), found('python', 'ok'), found('codex', 'missing')];
   const both = seams({ checks: [required, [...OK, found('codex', 'ok')]] });
   await ensurePrerequisites({ scope: 'agent' }, ui(['Install all']), both.seams);
-  assert.deepEqual(both.ran.map(argv => argv.slice(1, 3)), [['-v'], ['/usr/bin/tar', '-xzf'], ['/usr/local/bin/npm', 'install']]);
-  assert.deepEqual(both.ran.at(-1), [both.seams.sudo, '/usr/local/bin/npm', 'install', '-g', '--prefix', '/usr/local', '@openai/codex@0.177.4']);
+  assert.deepEqual(both.ran.map(argv => argv[1]), ['-v', '/usr/bin/install', '/bin/sh']);
+  const add = both.ran.at(-1);
+  assert.deepEqual(add.slice(0, 3), [both.seams.sudo, '/bin/sh', '-c']);
+  assert.match(add[3], /^cache=\$\(mktemp -d\) && \/usr\/bin\/env BUN_INSTALL_GLOBAL_DIR=\/usr\/local\/lib\/bun-global BUN_INSTALL_BIN=\/usr\/local\/bin BUN_INSTALL_CACHE_DIR="\$cache" \/usr\/local\/bin\/bun add -g --no-progress @openai\/codex@0\.177\.4; status=\$\?; rm -rf "\$cache"; exit \$status$/u);
 
-  // Node declined, Codex accepted: Codex needs that Node's npm, so neither is installed.
+  // Bun declined, Codex accepted: Codex installs with that Bun, so neither is installed.
   const partial = seams({ checks: [required] }), pu = ui(['Choose', 'n', 'y']);
   await refusal(ensurePrerequisites({ scope: 'agent' }, pu, partial.seams), /declined/u);
   assert.deepEqual(partial.ran, []);
-  assert.ok(pu.shown.some(line => /installs with the npm of the Node\.js above, which was not chosen/u.test(line)));
+  assert.ok(pu.shown.some(line => /installs with the Bun above, which was not chosen/u.test(line)));
 });
 
-test('the template decides what is checked; Codex is optional until the route is chosen', () => {
-  const template = { pins: { node: { min_version: '24.14.0' }, bun: { min_version: '1.4.4' }, python: { min_version: '3.12.0', tags: ['cp312'] } },
+test('the template decides what is checked; Codex is optional until the route is chosen; Node only for the Git form and connectors', () => {
+  const template = { pins: { bun: { min_version: '1.4.4' }, python: { min_version: '3.12.0', tags: ['cp312'] } },
     agent: { model_bindings: { codex: { provider: 'openai-codex', models: ['gpt-*'], agent_clis: { codex: { source: 'system', min_version: '0.177.4' } } },
       claude: { provider: 'anthropic', models: ['claude-*'] } } } };
-  assert.deepEqual(templateNeed(template, { bun: '/opt/bun', git: '/usr/bin/git' }), { scope: 'agent', node: '24.14.0', bun: '1.4.4',
+  assert.deepEqual(templateNeed(template, { bun: '/opt/bun', git: '/usr/bin/git' }), { scope: 'agent', bun: '1.4.4',
     python: { min_version: '3.12.0', tags: ['cp312'] }, codex: { min: '0.177.4', required: false }, tools: { bun: '/opt/bun' } });
   assert.equal(templateNeed(template, undefined, false).codex, undefined);
   assert.deepEqual(templateNeed({ pins: { node: { version: '24.14.0', sha256: 'a'.repeat(64) }, bun: { input: 'bun', sha256: 'b'.repeat(64), version: '1.4.4' } }, agent: {} }, {}),
     { scope: 'agent', tools: {} });
+  // A prebuilt release with a node pin (older templates) still needs no Node; the Git form's Cook adapter does.
+  assert.equal(templateNeed({ ...template, pins: { ...template.pins, node: { min_version: '24.14.0' } } }, {}).node, undefined);
+  const git = templateNeed({ ...template, pins: { ...template.pins, node: { min_version: '24.14.0' }, cook: { input: 'cook.bundle' } } }, {});
+  assert.equal(git.node, '24.14.0');
+  assert.match(git.nodeFor, /Git form runs Kitchen on Node/u);
+  // Connectors that run on Node: only the enabled ones the declaration still has, at /usr/local/bin.
+  assert.equal(connectorNodeNeed({ externals: { memory: { command: '/x' } } }), undefined);
+  assert.equal(connectorNodeNeed({}), undefined);
+  assert.deepEqual(connectorNodeNeed({ externals: { telegram: { node: { min_version: '24.14.0' } }, shell: { node: { min_version: '24.15.0' } }, memory: {} } }),
+    { scope: 'system', node: '24.15.0', nodeDirs: ['/usr/local/bin'], nodeFor: 'the enabled connectors shell and telegram run on it' });
 });
 
 test('detection: the root-owned copy the helper runs, against the minimum; Codex found, old or missing', () => {
   const dir = fs.mkdtempSync(path.join(scratch, 'bin-'));
   const tool = (name, body) => fs.writeFileSync(path.join(dir, name), '#!/bin/sh\n' + body + '\n', { mode: 0o755 });
   const rootOwner = () => ({ uid: 0, mode: 0o755 });
-  const check = (need, platform = UBUNTU) => checkPrerequisites(need, platform, { dirs: [dir], owner: rootOwner, kitchenNode: { version: '24.14.0', path: path.join(dir, 'node') } });
-  let [node, bun] = check({ scope: 'system', node: '24.14.0', bun: '1.4.4' });
+  const check = (need, platform = UBUNTU) => checkPrerequisites(need, platform, { dirs: [dir], owner: rootOwner, kitchenBun: null });
+  // Bun is checked first (Kitchen runs on it), then Node.
+  let [bun, node] = check({ scope: 'system', node: '24.14.0', bun: '1.4.4' });
   assert.deepEqual([node.state, node.installable, bun.state, bun.installable], ['missing', true, 'missing', true]);
   tool('node', 'echo 22.23.5');
   tool('bun', 'echo 1.4.4');
-  [node, bun] = check({ scope: 'system', node: '24.14.0', bun: '1.4.4' });
+  [bun, node] = check({ scope: 'system', node: '24.14.0', bun: '1.4.4' });
   assert.deepEqual([node.state, node.version, node.installable, bun.state, bun.version], ['old', '22.23.5', true, 'ok', '1.4.4']);
   tool('node', 'echo 24.15.0');
   [node] = check({ scope: 'agent', node: '24.14.0' });
@@ -316,6 +335,17 @@ test('detection: the root-owned copy the helper runs, against the minimum; Codex
   const notRoot = checkPrerequisites({ scope: 'system', node: '24.14.0' }, UBUNTU, { dirs: [dir], owner: () => ({ uid: 1000, mode: 0o755 }) })[0];
   assert.deepEqual([notRoot.state, notRoot.installable], ['unusable', false]);
   assert.match(notRoot.detail, /is not root-owned/u);
+  // A connector's Node: only the directory its command names counts, and the detail says what needs it.
+  const elsewhere = fs.mkdtempSync(path.join(scratch, 'none-'));
+  const connector = checkPrerequisites({ scope: 'system', node: '24.14.0', nodeDirs: [elsewhere], nodeFor: 'the enabled connector telegram runs on it' }, UBUNTU,
+    { dirs: [dir], owner: rootOwner })[0];
+  assert.deepEqual([connector.state, connector.installable], ['missing', true]);
+  assert.match(connector.detail, /^Node 24\.14\.0 or newer is needed at .*none-[^/]+\/node, owned by root \(the enabled connector telegram runs on it\); there is none$/u);
+  // Kitchen's own Bun: older than the minimum is too old, whatever the root-owned copy is.
+  const own = checkPrerequisites({ scope: 'agent', bun: '1.4.4', tools: { bun: path.join(dir, 'bun') } }, UBUNTU,
+    { dirs: [dir], owner: rootOwner, kitchenBun: { version: '1.3.0', path: '/opt/old/bun' } })[0];
+  assert.equal(own.state, 'old');
+  assert.match(own.detail, /^Kitchen runs on Bun 1\.3\.0 at \/opt\/old\/bun, older than 1\.4\.4\. Once a newer Bun is installed, run kitchen-bootstrap\.sh again \(KITCHEN_BUN=<its path>\) with /u);
 
   const codexDir = fs.mkdtempSync(path.join(scratch, 'codex-'));
   const codex = version => { fs.writeFileSync(path.join(codexDir, 'codex'), '#!/bin/sh\necho codex-cli ' + version + '\n', { mode: 0o755 }); return path.join(codexDir, 'codex'); };

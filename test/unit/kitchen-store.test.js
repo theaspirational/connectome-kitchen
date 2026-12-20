@@ -102,3 +102,36 @@ test('atomic publication never follows or replaces a dangling destination', asyn
   assert.equal(renameNoReplace(bun, from, to), 'renamed');
   assert.equal(fs.readFileSync(to, 'utf8'), 'candidate');
 });
+
+test('the administrator launcher runs the helper on a root-controlled Bun only, and passes its arguments through', () => {
+  // A copy of scripts/kitchen-store whose fixed paths point at this checkout: the Bun candidates and the bundle.
+  const text = fs.readFileSync(path.resolve('scripts/kitchen-store'), 'utf8');
+  assert.match(text, /^for bun in \/usr\/local\/bin\/bun \/usr\/bin\/bun; do/mu, 'the launcher searches the fixed system paths only');
+  assert.doesNotMatch(text, /\bnode\b/u, 'the launcher runs no Node');
+  const launcher = (bun, name) => {
+    const file = path.join(scratch, name);
+    fs.writeFileSync(file, text.replace('for bun in /usr/local/bin/bun /usr/bin/bun;', 'for bun in ' + bun + ';')
+      .replace('/usr/local/libexec/kitchen-store.mjs', helper), { mode: 0o755 });
+    return file;
+  };
+  // A Bun the running account owns is not root-controlled.
+  const own = path.join(scratch, 'own-bin', 'bun');
+  fs.mkdirSync(path.dirname(own), { recursive: true });
+  fs.copyFileSync(process.execPath, own); fs.chmodSync(own, 0o755);
+  if (process.geteuid() !== 0) {
+    const refused = spawnSync('/bin/sh', [launcher(own, 'launcher-own'), 'install', '1,a,b'], { encoding: 'utf8', input: '' });
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /kitchen-store: .*bun is not root-controlled/u);
+  }
+  // A root-controlled Bun at a system path runs the helper with every argument (the helper's own refusal shows them).
+  const system = ['/usr/local/bin/bun', '/usr/bin/bun'].find(file => {
+    try { return fs.statSync(file).uid === 0 && spawnSync(file, ['--version']).status === 0; } catch { return false; }
+  });
+  if (system && process.geteuid() !== 0) {
+    const passed = spawnSync('/bin/sh', [launcher(system, 'launcher-system'), 'install', '--python', '/usr/bin/python3', '1,a,b'], { encoding: 'utf8', input: '' });
+    assert.equal(passed.status, 1, passed.stderr);
+    assert.equal(passed.stderr, 'kitchen-store: install requires root\n');
+    const usage = spawnSync('/bin/sh', [launcher(system, 'launcher-usage')], { encoding: 'utf8', input: '' });
+    assert.match(usage.stderr, /usage: kitchen-store pack SOURCE OUTPUT/u);
+  }
+});

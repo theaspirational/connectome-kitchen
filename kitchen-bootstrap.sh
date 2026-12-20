@@ -1,8 +1,11 @@
 #!/bin/sh
 # Offline release installer for Linux x64. The maintainers fill the Kitchen
 # bundle digest at release time. An unsealed source-tree script cannot install.
-# Kitchen runs on the machine's own Node: KITCHEN_NODE if set, else the first
-# `node` on PATH, at min_node or newer. The launcher names that Node by path.
+# Kitchen runs on the machine's own Bun: KITCHEN_BUN if set, else the first
+# `bun` on PATH, else /usr/local/bin/bun or /usr/bin/bun, at min_bun or newer.
+# The launcher names that Bun by path. The Git form runs Kitchen on Node (its
+# archive reader is verified on Node only): KITCHEN_NODE=<absolute path> writes
+# a launcher for that Node, at min_node or newer, instead.
 set -eu
 user_path=${PATH-}
 PATH=/usr/bin:/bin
@@ -10,6 +13,7 @@ export PATH
 umask 077
 
 bundle_sha=UNSET
+min_bun=1.4.4
 min_node=24.14.0
 bundle=kitchen-0.1.0.mjs
 
@@ -37,48 +41,64 @@ record=$store/launcher.json
 bundle_target=$store/kitchen/$bundle_sha
 script=$bundle_target/kitchen.mjs
 
-# The system Node, checked before anything is written. At a terminal, a missing or older Node is offered for
-# installation with install-node.sh (beside this script): the official nodejs.org archive, checksum-checked, into
-# /usr/local; without one, the refusal prints the same commands.
-need_node="Node $min_node or newer is required to run Kitchen; install it from https://nodejs.org/en/download and put node on PATH, or set KITCHEN_NODE to its absolute path"
+# The system Bun, checked before anything is written. At a terminal, a missing or older Bun is offered for installation
+# with install-bun.sh (beside this script): the official release zip from github.com/oven-sh/bun, checksum-checked,
+# as /usr/local/bin/bun; without one, the refusal prints the same commands.
+need_bun="Bun $min_bun or newer is required to run Kitchen; install it from https://bun.com/docs/installation and put bun on PATH, or set KITCHEN_BUN to its absolute path"
 at_least() {
   # x.y.z >= x.y.z, numerically
   old_ifs=$IFS; IFS=.; set -- $1 $2; IFS=$old_ifs
   case "$1$2$3$4$5$6" in ''|*[!0-9]*) return 1 ;; esac
   [ "$1" -gt "$4" ] || { [ "$1" -eq "$4" ] && { [ "$2" -gt "$5" ] || { [ "$2" -eq "$5" ] && [ "$3" -ge "$6" ]; }; }; }
 }
-node_problem=
-inspect_node() {
-  node_problem=
-  case $node in /*) ;; *) node_problem='KITCHEN_NODE must be an absolute path'; return 0 ;; esac
-  resolved=$(realpath -e -- "$node" 2>/dev/null) || { node_problem="$node does not exist"; return 0; }
-  node=$resolved
-  [ -f "$node" ] && [ -x "$node" ] || { node_problem="$node is not an executable file"; return 0; }
-  case $node in *[!A-Za-z0-9_./@+-]*) die "the Node path $node has spaces or shell metacharacters; set KITCHEN_NODE to a plain path" ;; esac
-  node_version=$("$node" -e 'if (process.versions.bun || process.versions.deno) process.exit(1); console.log(process.versions.node)' 2>/dev/null) ||
-    { node_problem="$node is not Node.js"; return 0; }
-  case $node_version in *.*.*) ;; *) node_problem="$node does not report a Node version"; return 0 ;; esac
-  at_least "${node_version%%[!0-9.]*}" "$min_node" || node_problem="$node is Node $node_version"
+# Bun reads .env files and bunfig.toml from the working directory and may install packages on import; Kitchen never does.
+bun_flags='--no-install --no-env-file --config=/dev/null'
+bun_problem=
+inspect_bun() {
+  bun_problem=
+  case $bun in /*) ;; *) bun_problem='KITCHEN_BUN must be an absolute path'; return 0 ;; esac
+  resolved=$(realpath -e -- "$bun" 2>/dev/null) || { bun_problem="$bun does not exist"; return 0; }
+  bun=$resolved
+  [ -f "$bun" ] && [ -x "$bun" ] || { bun_problem="$bun is not an executable file"; return 0; }
+  case $bun in *[!A-Za-z0-9_./@+-]*) die "the Bun path $bun has spaces or shell metacharacters; set KITCHEN_BUN to a plain path" ;; esac
+  bun_version=$(cd / && env -i PATH=/usr/bin:/bin HOME=/nonexistent "$bun" $bun_flags -e 'if (!process.versions.bun) process.exit(1); console.log(process.versions.bun)' 2>/dev/null) ||
+    { bun_problem="$bun is not Bun"; return 0; }
+  case $bun_version in *.*.*) ;; *) bun_problem="$bun does not report a Bun version"; return 0 ;; esac
+  at_least "${bun_version%%[!0-9.]*}" "$min_bun" || bun_problem="$bun is Bun $bun_version"
 }
 node=${KITCHEN_NODE-}
-if [ -z "$node" ]; then
+[ -z "$node" ] || [ -z "${KITCHEN_BUN-}" ] || die 'set KITCHEN_BUN or KITCHEN_NODE, not both'
+bun=${KITCHEN_BUN-}
+if [ -n "$node" ]; then
+  # The Git form: Kitchen on that Node, with the heap its archive reader requires (src/pylike/tarfile.ts).
+  need_node="Node $min_node or newer is required to run Kitchen for the Git form (KITCHEN_NODE); install it from https://nodejs.org/en/download"
+  case $node in /*) ;; *) die "KITCHEN_NODE must be an absolute path. $need_node" ;; esac
+  resolved=$(realpath -e -- "$node" 2>/dev/null) || die "$node does not exist. $need_node"
+  node=$resolved
+  [ -f "$node" ] && [ -x "$node" ] || die "$node is not an executable file. $need_node"
+  case $node in *[!A-Za-z0-9_./@+-]*) die "the Node path $node has spaces or shell metacharacters; set KITCHEN_NODE to a plain path" ;; esac
+  node_version=$(cd / && env -i PATH=/usr/bin:/bin HOME=/nonexistent "$node" -e 'if (process.versions.bun || process.versions.deno) process.exit(1); console.log(process.versions.node)' 2>/dev/null) ||
+    die "$node is not Node.js. $need_node"
+  case $node_version in *.*.*) ;; *) die "$node does not report a Node version. $need_node" ;; esac
+  at_least "${node_version%%[!0-9.]*}" "$min_node" || die "$node is Node $node_version. $need_node"
+elif [ -z "$bun" ]; then
   old_ifs=$IFS; IFS=:
-  for dir in $user_path; do
-    case $dir in /*) if [ -f "$dir/node" ] && [ -x "$dir/node" ]; then node=$dir/node; break; fi ;; esac
+  for dir in $user_path /usr/local/bin /usr/bin; do
+    case $dir in /*) if [ -f "$dir/bun" ] && [ -x "$dir/bun" ]; then bun=$dir/bun; break; fi ;; esac
   done
   IFS=$old_ifs
 fi
-if [ -n "$node" ]; then inspect_node; else node_problem='no node on PATH'; fi
-if [ -n "$node_problem" ]; then
-  if [ -z "${KITCHEN_NODE-}" ] && [ -t 0 ] && [ -t 2 ] && [ -f "$release/install-node.sh" ]; then
-    printf 'kitchen-bootstrap: %s. %s\n' "$node_problem" "$need_node" >&2
-    sh "$release/install-node.sh" "$min_node" || die "Node.js was not installed. $need_node"
-    node=/usr/local/bin/node
-    inspect_node
-    [ -z "$node_problem" ] || die "$node_problem. $need_node"
+if [ -n "$node" ]; then :; elif [ -n "$bun" ]; then inspect_bun; else bun_problem='no bun on PATH, at /usr/local/bin/bun or at /usr/bin/bun'; fi
+if [ -n "$bun_problem" ]; then
+  if [ -z "${KITCHEN_BUN-}" ] && [ -t 0 ] && [ -t 2 ] && [ -f "$release/install-bun.sh" ]; then
+    printf 'kitchen-bootstrap: %s. %s\n' "$bun_problem" "$need_bun" >&2
+    sh "$release/install-bun.sh" "$min_bun" || die "Bun was not installed. $need_bun"
+    bun=/usr/local/bin/bun
+    inspect_bun
+    [ -z "$bun_problem" ] || die "$bun_problem. $need_bun"
   else
-    if [ -f "$release/install-node.sh" ]; then sh "$release/install-node.sh" --print "$min_node" || :; fi
-    die "$node_problem. $need_node"
+    if [ -f "$release/install-bun.sh" ]; then sh "$release/install-bun.sh" --print "$min_bun" || :; fi
+    die "$bun_problem. $need_bun"
   fi
 fi
 
@@ -129,8 +149,11 @@ owned_launcher() {
     digest_now=$(digest "$launcher") && record_json "$digest_now" | cmp -s -- "$record" -
 }
 launcher_tmp=$(mktemp "$bindir/.kitchen.XXXXXX")
-# The heap Kitchen's archive reader requires (HEAP_LIMIT_REQUIRED_MIB, src/pylike/tarfile.ts), on any size of host.
-printf '#!/bin/sh\nexec %s --max-old-space-size=2048 %s "$@"\n' "$node" "$script" >"$launcher_tmp"
+if [ -n "$node" ]; then
+  printf '#!/bin/sh\nexec %s --max-old-space-size=2048 %s "$@"\n' "$node" "$script" >"$launcher_tmp"
+else
+  printf '#!/bin/sh\nexec %s %s %s "$@"\n' "$bun" "$bun_flags" "$script" >"$launcher_tmp"
+fi
 chmod 0755 "$launcher_tmp"
 launcher_sha=$(digest "$launcher_tmp")
 record_json "$launcher_sha" >"$scratch/launcher.json"
@@ -165,4 +188,5 @@ case $launcher_action in
     ln -T -- "$launcher_tmp" "$launcher" || die 'launcher appeared before publication'
     publish_new "$scratch/launcher.json" "$record" ;;
 esac
-printf 'node: %s (Node %s)\n' "$node" "$node_version"
+if [ -n "$node" ]; then printf 'node: %s (Node %s, for the Git form)\n' "$node" "$node_version"
+else printf 'bun: %s (Bun %s)\n' "$bun" "$bun_version"; fi

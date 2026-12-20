@@ -83,6 +83,12 @@ export function npmArchive(staging, out, manifest, extra = null) {
   return out;
 }
 
+// The Git form runs Kitchen on Node (its archive reader is verified on Node only; src/kitchen/system-tools.ts). When the
+// suite runs on Bun, Git-form fixtures run Kitchen on the machine's Node and pin it; prebuilt releases run it on Bun.
+export const ADAPTER_NODE = process.versions.bun === undefined ? undefined
+  : [...(process.env.PATH ?? '').split(':').filter(dir => path.isAbsolute(dir)), '/usr/local/bin', '/usr/bin'].map(dir => path.join(dir, 'node'))
+    .find(file => { try { return fs.statSync(file).isFile(); } catch { return false; } });
+
 // A mock start never executes the external. Exercise the interpreter form with
 // a root-maintained executable and an inert, non-executable system file.
 export const OKFY = (() => {
@@ -223,7 +229,7 @@ export function world({ scratch, node, account, cookRepo = null, chronicle = nul
     'build:', '  network: ' + network,
     ...(!plain && gitIdentity ? ['git: {name: "' + gitIdentity.name + '", email: ' + gitIdentity.email + '}   # written to the new pack\'s .git/config only'] : []),
     'pins:',
-    '  node: {version: 24.14.0, sha256: ' + sha256File(node) + '}',
+    '  node: {version: 24.14.0, sha256: ' + sha256File(ADAPTER_NODE ?? node) + '}',
     '  bun: {version: 1.4.4, input: bun, sha256: ' + pin('bun') + '}   # a stand-in',
     '  cook: {commit: ' + cookCommit + ', input: cook.bundle, sha256: ' + pin('cook.bundle') + '}',
     '  host: {commit: ' + hostCommit + ', input: connectome-host.bundle, sha256: ' + pin('connectome-host.bundle') + '}',
@@ -269,10 +275,19 @@ export function dnaOf(files) {
   return hash.digest('hex');
 }
 
+/** Whether a CLI call is about a prebuilt release (an offline bundle install, or a declaration extending one). */
+function prebuiltCall(argv) {
+  if (argv.includes('--bundle') || argv.some(word => word.startsWith('bundle:'))) return true;
+  const at = argv.indexOf('--decl');
+  if (at < 0) return false;
+  try { return /source["']?\s*:\s*["']?bundle:/u.test(fs.readFileSync(argv[at + 1], 'utf8')); } catch { return false; }
+}
+
 /** Runs the CLI as a fresh process with only the environment a clean account login gives. */
 export function kitchen(w, node, argv, { cli = BUNDLE_CLI, driver = null, extraEnv = {}, stdin = undefined, stdio = undefined, shell = null } = {}) {
   const account = os.userInfo().username;
   const env = { HOME: w.home, USER: account, LOGNAME: account, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? '', ...extraEnv };
+  if (process.versions.bun !== undefined && node === process.execPath && ADAPTER_NODE && !prebuiltCall(argv)) node = ADAPTER_NODE;
   const words = [node, ...(driver ? [driver, w.scratch, ...argv] : [cli, ...argv])];
   const done = spawnSync(shell ? '/bin/sh' : words[0], shell ? ['-c', shell, 'fixture', ...words] : words.slice(1),
     { env, input: stdin, stdio, encoding: 'utf8', cwd: w.home, maxBuffer: 64 << 20 });

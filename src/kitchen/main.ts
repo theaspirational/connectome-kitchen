@@ -55,7 +55,8 @@ function parse(argv: readonly string[]): Args {
     const version = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$/u;
     for (let index = 0; index < rest.length; index += 2) {
       const flag = rest[index], value = rest[index + 1] ?? '';
-      if (flag === '--node' && !need.node && version.test(value)) need.node = value;
+      // Node is optional: connectors that run on it need it at /usr/local/bin/node (so does the Git form's adapter).
+      if (flag === '--node' && !need.node && version.test(value)) Object.assign(need, { node: value, nodeDirs: ['/usr/local/bin'], nodeFor: 'the connectors that run on Node use this path' });
       else if (flag === '--bun' && !need.bun && version.test(value)) need.bun = value;
       else if (flag === '--codex' && !need.codex && version.test(value)) need.codex = { min: value, required: true };
       else if (flag === '--python' && !need.python && /^[0-9.]+:cp3[0-9]{1,2}(?:,cp3[0-9]{1,2})*$/u.test(value) && version.test(value.split(':')[0]!))

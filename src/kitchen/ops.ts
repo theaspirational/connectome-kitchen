@@ -1,4 +1,5 @@
 import { MATERIALIZER, checkPrebuiltRecipe, hostBun, runtimePin, stageHost, verifyHost } from './prebuilt.js';
+import { accountInfo } from '../io/account.js';
 import { serviceChat } from './service-chat.js';
 /**
  * Kitchen: `plan | prepare | verify | start | readback` for one declaration, on the engine's
@@ -9,7 +10,6 @@ import { serviceChat } from './service-chat.js';
  */
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { adapterContract, COOK_COMMIT } from '../cook.js';
@@ -18,7 +18,8 @@ import { ActivationFailed, DeployError, Deployment, freshOutcome, LAUNCH_REFUSAL
 import { SafeError } from '../errors.js';
 import * as cookFailure from '../cook-failure.js';
 import { HEAP_FLAG, heapRefusal } from '../pylike/tarfile.js';
-import { bunCheck, nodeAccepted, nodeCheck, pythonCheck, systemBunPath } from './system-tools.js';
+import { checkPrerequisites, connectorNodeNeed } from './prerequisites.js';
+import { bunCheck, pythonCheck, runtimeAccepted, runtimeCheck, runtimeCheckName, systemBunPath } from './system-tools.js';
 import { item } from '../pylike/py.js';
 import type { ActivationCheck, Run, RunOptions } from '../deploy.js';
 import type { RetireOptions } from '../retire.js';
@@ -38,7 +39,7 @@ import { KitchenError, REVERSE_ADOPTION_HINT } from './errors.js';
 import { releaseSecretsLeft, removeOwnedBuildEnvironment, sweepBuildEnvironments } from './owned-build.js';
 import { observationView } from './observation.js';
 import { isAccountHome } from './process.js';
-import { CLI_PATH, guardArgv, type GuardMode } from './guard.js';
+import { CLI_PATH, guardArgv, kitchenEntry, type GuardMode } from './guard.js';
 import { boundary, type RunPermit } from './run-boundary.js';
 import { readSecretEnvironment } from '../io/secret-environment.js';
 import { activationSecrets, readKitchenSecrets, SecretScrubber } from './secrets.js';
@@ -164,7 +165,7 @@ export function callerFromBytes(bytes: Buffer, options: OpOptions = {}, retiring
   if (uid === 0) throw new KitchenError('E_HOST_PREREQ', 'kitchen never runs as root: run it as the agent\'s own account');
   if (!('extends' in layer) && !layer.pins.cook && !retiring)
     throw new KitchenError('E_DECL', 'a prebuilt Host requires an instance pinned to a bundle release');
-  if (os.userInfo().username !== layer.user) throw new KitchenError('E_DECL', 'user is not the account kitchen runs as');
+  if (accountInfo().username !== layer.user) throw new KitchenError('E_DECL', 'user is not the account kitchen runs as');
   if (!isAccountHome(layer.home))
     throw new KitchenError('E_DECL', 'home must be the account home or a private subtree of it');
   const keep = path.join(layer.paths.root, 'kitchen');
@@ -486,7 +487,8 @@ function hostChecks(ctx: Context, withLinger: boolean): Check[] {
   const { decl } = ctx;
   const checks: Check[] = [];
   checks.push({ name: 'host.platform', ok: process.platform === 'linux' && process.arch === 'x64', detail: process.platform + ' ' + process.arch });
-  checks.push({ name: 'host.node', ...nodeCheck(decl) });
+  // Kitchen's own runtime: Bun; Node for the Git form (whose archive reader is verified on Node only) and older releases.
+  checks.push({ name: runtimeCheckName(), ...runtimeCheck(decl) });
   // A system Bun (pins.bun: {min_version}) is checked by version before anything is written.
   const bun = bunCheck(decl);
   if (bun) checks.push({ name: 'host.bun', ...bun });
@@ -496,7 +498,7 @@ function hostChecks(ctx: Context, withLinger: boolean): Check[] {
   if (decl.launch === 'tui') {
     const missing = [decl.tools.git, decl.tools.bun, FLOCK].filter(tool => !executable(tool));
     checks.push({ name: 'host.tools', ok: !missing.length, detail: missing.length ? 'not executable: ' + missing.join(', ') : 'git, Bun, flock' });
-    for (const server of Object.keys(decl.externals ?? {})) checks.push(externalInstalled(ctx, server));
+    for (const server of Object.keys(decl.externals ?? {})) checks.push(externalInstalled(ctx, server), ...externalNode(ctx, server));
     requireForeground(ctx);
     return checks;
   }
@@ -513,7 +515,7 @@ function hostChecks(ctx: Context, withLinger: boolean): Check[] {
   const tools = [decl.tools.systemctl, decl.tools.loginctl, decl.tools.git, decl.tools.bun, FLOCK];
   const missing = tools.filter(tool => !executable(tool));
   checks.push({ name: 'host.tools', ok: missing.length === 0, detail: missing.length ? 'not executable: ' + missing.join(', ') : 'systemctl, git, Bun (no-replace rename), flock' });
-  for (const server of Object.keys(decl.externals ?? {})) checks.push(externalInstalled(ctx, server));
+  for (const server of Object.keys(decl.externals ?? {})) checks.push(externalInstalled(ctx, server), ...externalNode(ctx, server));
   if (withLinger) checks.push(lingerCheck(decl));
   return checks;
 }
@@ -522,6 +524,14 @@ function hostChecks(ctx: Context, withLinger: boolean): Check[] {
  * External launchers are root-maintained; an interpreter's script is not executable. Check before writing
  * anything. An external server's private data is checked by the engine rules once state exists.
  */
+/** A connector that runs on the machine's Node (externals.<id>.node): the root-owned Node at /usr/local/bin/node. */
+function externalNode(ctx: Pick<Context, 'decl'>, server: string): Check[] {
+  const need = connectorNodeNeed({ externals: { [server]: ctx.decl.externals![server]! } });
+  if (!need) return [];
+  const [found] = checkPrerequisites(need);
+  return [{ name: 'host.external.' + server + '.node', ok: found!.state === 'ok', detail: found!.detail }];
+}
+
 function externalInstalled(ctx: Context, server: string): Check {
   const name = 'host.external.' + server, host = ctx.host ?? realHost, { command, script } = ctx.decl.externals![server]!;
   try {
@@ -759,9 +769,9 @@ export function nameBuild(ctx: Context, body: Map<string, PyValue>): { request_i
 }
 
 /**
- * The first words of the cook command the CLI starts: this Node, the heap the adapter's archive reader requires, and this
- * install. The adapter is a Node of its own and inherits no flag, so it gets the heap on its command line whatever this
- * process runs under. No part of the build's name (ruling D5).
+ * The first words of the cook command the CLI starts: this Node (the Git form runs Kitchen on Node), the heap the
+ * adapter's archive reader requires, and this install. The adapter is a Node of its own and inherits no flag, so it gets
+ * the heap on its command line whatever this process runs under. No part of the build's name (ruling D5).
  */
 export const ownAdapter = (): readonly string[] => [process.execPath, HEAP_FLAG, CLI_PATH];
 
@@ -984,7 +994,7 @@ const pointer = (ctx: Pick<Context, 'decl'>): string | null => { try { return fs
 export interface HostPreflight { readonly script: string; readonly schema: HostAdmissionSchema; }
 
 /** The argv Kitchen hands the engine as `stable_launch.check`; the engine appends the build. Not `verify --local`. */
-export const stableLaunchArgv = (keep: string): string[] => [process.execPath, CLI_PATH, 'launch-check', '--locator', locatorPath(keep)];
+export const stableLaunchArgv = (keep: string): string[] => [...kitchenEntry(), 'launch-check', '--locator', locatorPath(keep)];
 
 /**
  * The Host admission check the agent's plugin declares (hook `host_admission`: the script inside the Host app and its
@@ -1168,14 +1178,14 @@ const SYSTEMD_WORD = /^\/[A-Za-z0-9_./:@+-]+$/u;
 export function localCheckDropin(ctx: Context): { file: string; body: string } {
   const words = [ctx.decl.tools.env, ctx.decl.home, process.execPath, CLI_PATH, locatorPath(ctx.keep)];
   if (!words.every(word => SYSTEMD_WORD.test(word)))
-    throw new KitchenError('E_HOST_PREREQ', 'the local check of every start needs node, the kitchen CLI and the root at paths without whitespace or special characters');
+    throw new KitchenError('E_HOST_PREREQ', 'the local check of every start needs Kitchen\'s runtime, the kitchen CLI and the root at paths without whitespace or special characters');
   return { file: path.join(ctx.decl.paths.unit_dir, ctx.unit + '.d', LOCAL_CHECK_DROPIN),
     body: '# Written by kitchen: its local checks run before the Host on every start of this unit. A red check fails the start.\n'
       + '[Service]\nExecStartPre=' + localCheckCommand(ctx) + '\n' };
 }
 /** The command line of the local check, as the drop-in has it and the service manager shows it (`argv[]=`). */
 const localCheckCommand = ({ decl, keep }: Context): string => [decl.tools.env, '-i', 'HOME=' + decl.home, 'USER=' + decl.user,
-  'LOGNAME=' + decl.user, 'PATH=/usr/bin:/bin', 'LC_ALL=C', process.execPath, CLI_PATH, 'verify', '--local', '--locator', locatorPath(keep)].join(' ');
+  'LOGNAME=' + decl.user, 'PATH=/usr/bin:/bin', 'LC_ALL=C', ...kitchenEntry(), 'verify', '--local', '--locator', locatorPath(keep)].join(' ');
 
 /**
  * Kitchen's ownership record of the drop-in (`<root>/kitchen/local-check.json`): the digests of every body kitchen has
@@ -1372,8 +1382,8 @@ function lingerPlan(decl: Declaration): Record<string, unknown> {
     : { state: 'no', step: { op: 'prepare', command: lingerCommand(decl), run: 'when prepare preflight is green' } };
 }
 
-/** The runtime is this process's executable; pins.node has no executable-path field. Either form (system-tools.ts). */
-const pinnedNode = (decl: Declaration): boolean => nodeAccepted(decl);
+/** The runtime is this process's executable (Bun, or a Node a template declares); either pin form (system-tools.ts). */
+const pinnedNode = (decl: Declaration): boolean => runtimeAccepted(decl);
 
 function pluginAgent(decl: Declaration) {
   const { provider, model, binding } = decl.agent;
@@ -1392,7 +1402,7 @@ function pluginCheckRequest(ctx: Context, recipe: RecipeFacts, phase:
     paths: { data_dir: data_dir!, state }, recipe: parseRecipe(recipe.bytes),
     unit_env: { HOME: decl.home, USER: decl.user, LOGNAME: decl.user, PATH: UNIT_PATH },
     tools: { git: decl.tools.git }, externals: Object.fromEntries(Object.entries(decl.externals ?? {})
-      .map(([name, { package: _pkg, ...pin }]) => [name, pin])),
+      .map(([name, { package: _pkg, node: _node, ...pin }]) => [name, pin])),
     ...phase,
   };
 }
@@ -1935,7 +1945,7 @@ export function verifyLocal(locator: string, host: Host = realHost, scrubber = n
   try {
     if (uid === 0) throw new Error('not an agent account');
     release = readCurrentRelease(locator, uid, host);
-    if (release.decl.user !== os.userInfo().username) throw new Error('policy must name the agent account');
+    if (release.decl.user !== accountInfo().username) throw new Error('policy must name the agent account');
   } catch (error) {
     const home = error instanceof DeployedHomeMismatch || error instanceof BindingRecordMismatch ? error.message : null;
     return { core: { changed: false, ok: false, local_only: true, error_code: 'E_CHECK', msg: home ?? 'the deployed release binding is not valid',
@@ -1963,7 +1973,7 @@ export function releaseLocalCheck(release: ReturnType<typeof readCurrentRelease>
     checks.push({ name: 'recipe', ok: false, detail: error instanceof KitchenError ? error.detail : 'the build has no readable private copy of its recipe' });
   }
   if (!decl.pins.cook) checks.push(importCheck({ ...ctx, ...(policy.agent_clis && { agentClis: policy.agent_clis }) }, current, recipe));
-  for (const server of Object.keys(decl.externals ?? {})) checks.push(externalInstalled(ctx, server));
+  for (const server of Object.keys(decl.externals ?? {})) checks.push(externalInstalled(ctx, server), ...externalNode(ctx, server));
   const standalone = Object.keys(decl.externals ?? {}).filter(name => decl.externals![name]!.script === undefined);
   if (standalone.length && recipe) {
     let ok = false;

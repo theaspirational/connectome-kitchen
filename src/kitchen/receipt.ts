@@ -27,7 +27,7 @@ export function operationFailure(error: unknown, op?: string, ctx?: Context, cha
 
 export function receiptLine(op: string | null, declSha256: string | null, outcome: Outcome): string {
   return JSON.stringify({ contract: CLI_CONTRACT, op, core: outcome.core,
-    meta: { kitchen: VERSION, node: process.version, decl_sha256: declSha256, exit: outcome.status } }) + '\n';
+    meta: { kitchen: VERSION, node: process.version, ...(process.versions['bun'] !== undefined && { bun: process.versions['bun'] }), decl_sha256: declSha256, exit: outcome.status } }) + '\n';
 }
 
 export function annotateContext(ctx: Context, outcome: Outcome): void {

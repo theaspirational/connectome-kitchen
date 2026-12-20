@@ -24,8 +24,8 @@
  * refusal; only exit 0 with both admission checks `ok` admits.
  */
 import { spawnSync } from 'node:child_process';
+import { accountInfo } from '../io/account.js';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
 /** The checks `--admission-only` runs, in its order. */
@@ -123,7 +123,7 @@ export function hostAdmissionArgv(request: Pick<HostAdmissionRequest, 'bun' | 'a
 /** The complete environment of the check. */
 export function hostAdmissionEnv(request: Pick<HostAdmissionRequest, 'dataDir' | 'env' | 'prebuilt'>): Record<string, string> {
   return {
-    PATH: '/usr/bin:/bin', HOME: os.userInfo().homedir, ...request.env,
+    PATH: '/usr/bin:/bin', HOME: accountInfo().homedir, ...request.env,
     DATA_DIR: request.dataDir, CONNECTOME_UPDATE_CHECK: '0', NO_UPDATE_NOTIFIER: '1', BUN_OPTIONS: (request.prebuilt ? '--no-install ' : '') + HOST_ADMISSION_BUN_FLAGS.join(' '),
   };
 }

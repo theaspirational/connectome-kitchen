@@ -28,7 +28,7 @@
 // resolution; a Discord awareness outbox holding retained markers.
 import fs from 'node:fs';
 import path from 'node:path';
-import { stripTypeScriptTypes } from 'node:module';
+import * as nodeModule from 'node:module';
 
 const PINNED = path.join(path.dirname(new URL(import.meta.url).pathname), 'pinned');
 export const PIN_MANIFEST = JSON.parse(fs.readFileSync(path.join(PINNED, 'manifest.json'), 'utf8'));
@@ -55,7 +55,9 @@ export function pinnedHost(hostEnv) {
   const emitWarning = process.emitWarning;
   let stripped;
   process.emitWarning = (warning, ...rest) => { if (!String(warning).includes('stripTypeScriptTypes')) emitWarning.call(process, warning, ...rest); };
-  try { stripped = stripTypeScriptTypes(source, { mode: 'strip' }); } finally { process.emitWarning = emitWarning; }
+  // Under Bun (no stripTypeScriptTypes), Bun's own transpiler removes the types.
+  try { stripped = typeof nodeModule.stripTypeScriptTypes === 'function' ? nodeModule.stripTypeScriptTypes(source, { mode: 'strip' })
+    : new globalThis.Bun.Transpiler({ loader: 'ts', deadCodeElimination: false }).transformSync(source); } finally { process.emitWarning = emitWarning; }
   const body = stripped +
     '\nreturn { CHILD_ENV_ALLOWLIST, buildChildEnv, resolveServerBinding, isWebSocketTransport, resolveTimeZone, isValidTimeZone,' +
     ' REFUSAL_REACTION_BASELINE, DEFAULT_DISCORD_AWARENESS_EMOJI, PinnedFramework };';

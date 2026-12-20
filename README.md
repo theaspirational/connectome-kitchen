@@ -14,9 +14,10 @@ Running a self-hosted Connectome agent means coordinating pinned runtimes, packa
 
 ## Quick start
 
-The CLI uses Node 24 and a host installation of Bun with `bun:ffi` on Linux with glibc.
-Install Bun at `/usr/local/bin/bun` or beside the user installation of Node before the first
-fetch. See [atomic publication](docs/kitchen-cli.md#atomic-publication). For templates that take the machine's own Node, Bun, Python
+The CLI runs on Bun 1.4.4 or newer (with `bun:ffi`) on Linux with glibc; the launcher `kitchen-bootstrap.sh` writes
+names that Bun, and Node is not needed (the Git form runs Kitchen on Node 24.14.0, whose archive reader is verified on Node
+only: bootstrap it with `KITCHEN_NODE`; connectors that declare it run on Node too).
+See [atomic publication](docs/kitchen-cli.md#atomic-publication). For templates that take the machine's own Bun, Python
 and Codex CLI, `kitchen install` at a terminal checks them first and offers to install missing or older ones
 (official, checksum-verified sources, only after you confirm); see
 [machine prerequisites](docs/kitchen-cli.md#machine-prerequisites-checked-first-offered-for-installation).
@@ -164,7 +165,7 @@ Each agent keeps its own state and credentials. See [Shared external packages](d
 
 ## Development
 
-Requires Linux x64 and **Node `24.14.0`** (the exact runtime version verified by the declaration check and archive reader; `engines.node` in `package.json` is `>=24`). Development dependencies (TypeScript and Node typings) are compile-time only; atomic publication also requires Bun (tested on 1.4.4).
+Kitchen runs on **Bun 1.4.4** or newer. Building it (`tsc` and `scripts/bundle-esm.mjs`, which links with `node:vm`) and the `node --test` suite use **Node `24.14.0`** on Linux x64, the version the archive reader of the Git form is verified on (`engines.node` in `package.json` is `>=24`); the suite also runs with `bun test` (one file per process; its Git-form fixtures run Kitchen on the Node 24.14.0 at `/usr/local/bin/node`, as the Git form does). Development dependencies (TypeScript and Node typings) are compile-time only.
 
 ```sh
 npm run typecheck          # Type-check strict TypeScript sources

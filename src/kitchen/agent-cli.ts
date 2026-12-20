@@ -79,8 +79,10 @@ export function systemCli(name: CliName, decl: Declaration, uid: number, minimum
       // The supported npm launcher has a known layout. Run and fingerprint its native
       // payload rather than trusting an unchanged JS wrapper to identify the binary.
       if (real.endsWith('/@openai/codex/bin/codex.js')) {
-        real = fs.realpathSync(path.resolve(path.dirname(real), '../node_modules/@openai/codex-linux-x64',
-          CODEX_MEMBER.slice('package/'.length)));
+        // npm nests the platform package under the wrapper's node_modules; Bun's global install hoists it beside it.
+        const member = CODEX_MEMBER.slice('package/'.length), wrapper = path.dirname(real);
+        const nested = path.resolve(wrapper, '../node_modules/@openai/codex-linux-x64', member);
+        real = fs.realpathSync(fs.existsSync(nested) ? nested : path.resolve(wrapper, '../../codex-linux-x64', member));
       } else if (/\.(?:js|mjs|cjs)$/u.test(real)) throw new CandidateError('unparseable-version');
       const sha256 = digest(real, uid, false);
       const version = versionOf(decl, real);

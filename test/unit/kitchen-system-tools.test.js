@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { defaultBun } from '../../dist/kitchen/atomic.js';
 import { pack } from '../../dist/kitchen/store.js';
 import { readTemplateDeclaration } from '../../dist/kitchen/decl.js';
-import { bunCheck, nodeCheck, versionAtLeast, versionCore } from '../../dist/kitchen/system-tools.js';
+import { bunCheck, runtimeCheck, runtimeCheckName, versionAtLeast, versionCore } from '../../dist/kitchen/system-tools.js';
 import { resolveAgentClis, systemCli } from '../../dist/kitchen/agent-cli.js';
 import { privateScratch, world, splitTemplate, kitchen, sha256, git } from '../kitchen/world.mjs';
 import { repo } from '../kitchen/fetch-world.mjs';
@@ -49,13 +49,33 @@ test('pins.node and pins.bun take a closed system form; the pinned forms stay as
   assert.equal(typeof parse(template.pins.node, template.pins.bun), 'object');
 });
 
-test('the Node check: the system form takes this Node or newer and names nodejs.org otherwise', () => {
-  const ok = nodeCheck({ pins: { node: { min_version: process.versions.node } } });
-  assert.equal(ok.ok, true, ok.detail);
-  const old = nodeCheck({ pins: { node: { min_version: '99.0.0' } } });
-  assert.equal(old.ok, false);
-  assert.match(old.detail, /^Node 99\.0\.0 or newer is required to run Kitchen; this is Node .* at .*Install Node from https:\/\/nodejs\.org\/en\/download and run kitchen-bootstrap\.sh again/u);
-  assert.equal(nodeCheck({ pins: { node: { version: '24.14.0', sha256: 'f'.repeat(64) } } }).ok, false);
+test('the runtime check: Kitchen runs on Bun at 1.4.4 or newer (and the template\'s Bun minimum); Node only for a template naming it', () => {
+  const bun = { min_version: '1.4.4' };
+  if (process.versions.bun) {
+    assert.equal(runtimeCheckName(), 'host.runtime');
+    const ok = runtimeCheck({ pins: { bun } });
+    assert.equal(ok.ok, true, ok.detail);
+    assert.match(ok.detail, /^Bun [0-9.]+ at .*, at least 1\.4\.4$/u);
+    // pins.node, in either form, does not say what runs Kitchen any more.
+    assert.equal(runtimeCheck({ pins: { bun, node: { version: '24.14.0', sha256: 'f'.repeat(64) } } }).ok, true);
+    const old = runtimeCheck({ pins: { bun: { min_version: '99.0.0' } } });
+    assert.equal(old.ok, false);
+    assert.match(old.detail, /^Bun 99\.0\.0 or newer is required to run Kitchen; this is Bun .* at .*\. Install Bun from https:\/\/bun\.com and run kitchen-bootstrap\.sh again/u);
+    // The Git form runs Kitchen on Node: its engine and Cook adapter read package archives with a reader verified on Node only.
+    const git = runtimeCheck({ pins: { bun, node: { min_version: '24.14.0' }, cook: {} } });
+    assert.equal(git.ok, false);
+    assert.match(git.detail, /^the Git form builds with Cook, whose package archives Kitchen reads on Node 22\.23\.3 or 24\.14\.0 only; this is Bun .*Install Node 24\.14\.0 from https:\/\/nodejs\.org\/en\/download and run kitchen-bootstrap\.sh with KITCHEN_NODE=<its path>.*or use the offline release archive$/u);
+  } else {
+    assert.equal(runtimeCheckName(), 'host.node');
+    const none = runtimeCheck({ pins: { bun } });
+    assert.equal(none.ok, false);
+    assert.match(none.detail, /^Kitchen runs on Bun 1\.4\.4 or newer; this is Node .* Install Bun from https:\/\/bun\.com and run kitchen-bootstrap\.sh again/u);
+    const ok = runtimeCheck({ pins: { bun, node: { min_version: process.versions.node } } });
+    assert.equal(ok.ok, true, ok.detail);
+    const old = runtimeCheck({ pins: { bun, node: { min_version: '99.0.0' } } });
+    assert.match(old.detail, /^Node 99\.0\.0 or newer is required to run Kitchen on Node; this is Node .*kitchen-bootstrap\.sh again so the kitchen launcher uses Bun/u);
+    assert.equal(runtimeCheck({ pins: { bun, node: { version: '24.14.0', sha256: 'f'.repeat(64) } } }).ok, false);
+  }
 });
 
 test('the Bun check: tools.bun at the minimum or newer; a missing, unversioned or older Bun is refused with bun.com', () => {
@@ -95,7 +115,7 @@ test('Codex: a system policy finds codex on PATH, refuses a missing or older one
   const decl = (provider = 'openai-codex', secrets = [], tools = {}) => ({ name: 'demo', user: os.userInfo().username, home: dir,
     paths: { state: path.join(dir, 'state'), root: dir }, tools,
     agent: { provider, secrets, binding: 'codex' }, agent_clis: { codex: { source: 'system', min_version: '0.177.4' } } });
-  const remedy = /Install it from https:\/\/www\.npmjs\.com\/package\/@openai\/codex \(npm install -g @openai\/codex\) so that `codex` is on PATH, or set tools\.codex/u;
+  const remedy = /Install it from https:\/\/www\.npmjs\.com\/package\/@openai\/codex \(bun add -g @openai\/codex, or npm install -g @openai\/codex\) so that `codex` is on PATH, or set tools\.codex/u;
   // This process's PATH has no codex (Kitchen reads the PATH it was started with: src/kitchen/account-path.ts).
   if (!(process.env.PATH ?? '').split(':').some(d => fs.existsSync(path.join(d, 'codex'))) && !fs.existsSync('/usr/local/bin/codex') && !fs.existsSync('/usr/bin/codex'))
     await assert.rejects(resolveAgentClis(decl(), uid, keep, {}), error => {
@@ -121,8 +141,35 @@ test('Codex: a system policy finds codex on PATH, refuses a missing or older one
   assert.equal(found.stdout.trim(), codex, found.stderr);
 });
 
+test('Codex: the npm wrapper is followed to its native executable, nested (npm) or hoisted beside it (Bun\'s global install)', () => {
+  const dir = fs.mkdtempSync(path.join(scratch, 'codex-layout-'));
+  const member = 'vendor/x86_64-unknown-linux-musl/bin/codex';
+  const decl = codex => ({ name: 'demo', user: os.userInfo().username, home: dir, paths: { state: path.join(dir, 'state'), root: dir },
+    tools: { codex }, agent: { provider: 'openai-codex', secrets: [], binding: 'codex' } });
+  const layout = (label, nested) => {
+    const modules = path.join(dir, label, 'node_modules');
+    const wrapper = path.join(modules, '@openai/codex/bin/codex.js');
+    const native = nested ? path.join(modules, '@openai/codex/node_modules/@openai/codex-linux-x64', member) : path.join(modules, '@openai/codex-linux-x64', member);
+    fs.mkdirSync(path.dirname(wrapper), { recursive: true });
+    fs.writeFileSync(wrapper, '#!/usr/bin/env node\nthrow new Error("the wrapper needs Node and is never run");\n', { mode: 0o755 });
+    script(path.dirname(native), 'codex', 'echo "codex-cli 0.177.4"');
+    const link = path.join(dir, label, 'bin', 'codex');
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(path.relative(path.dirname(link), wrapper), link);
+    return { link, native };
+  };
+  for (const [label, nested] of [['npm', true], ['bun', false]]) {
+    const { link, native } = layout(label, nested);
+    const fact = systemCli('codex', decl(link), process.geteuid(), '0.177.4');
+    assert.equal(fact?.path, native, label);
+    assert.equal(fact.version, '0.177.4');
+  }
+});
+
 // The packaged CLI against a prebuilt release whose template ships no Bun: the build copies the machine's Bun.
-async function systemRelease(label, { node = { min_version: '24.14.0' }, bun = { min_version: '1.4.4' }, prompts = {} } = {}) {
+// Kitchen runs on Bun and a prebuilt release names no Node; a suite that runs Kitchen on Node still needs pins.node.
+const NODE_PIN = process.versions.bun ? undefined : { min_version: '24.14.0' };
+async function systemRelease(label, { node = NODE_PIN, bun = { min_version: '1.4.4' }, prompts = {} } = {}) {
   const base = fs.mkdtempSync(path.join(scratch, label + '-'));
   const w = world({ scratch: path.join(base, 'w'), node: process.execPath, account: os.userInfo().username, plain: true });
   const { template } = splitTemplate(w);
@@ -131,7 +178,7 @@ async function systemRelease(label, { node = { min_version: '24.14.0' }, bun = {
   fs.mkdirSync(path.join(app, 'src'), { recursive: true });
   fs.writeFileSync(path.join(app, 'src/index.ts'), 'console.log("fixture");');
   const host = { commit: template.pins.host.commit, ...await pack(app, archive) };
-  template.pins = { node, bun, host };
+  template.pins = { ...(node && { node }), bun, host };
   template.install = { prompts: { home: { label: 'Home', required: true }, ...prompts } };
   delete template.build;
   const manifest = JSON.stringify(template);
@@ -160,7 +207,7 @@ test('offline install with a system Node and Bun: no Bun in the release, the bui
     fs.readdirSync(path.join(decl.paths.root, 'builds'))[0], 'bun'))));
   const host = result.receipt.core.steps.prepare.core.host ?? result.receipt.core.steps.plan?.core.host;
   const names = (host ?? []).map(check => check.name);
-  if (host) for (const name of ['host.node', 'host.bun']) assert.ok(names.includes(name), names.join());
+  if (host) for (const name of [runtimeCheckName(), 'host.bun']) assert.ok(names.includes(name), names.join());
   const builds = path.join(decl.paths.root, 'builds'), [build] = fs.readdirSync(builds);
   const copy = path.join(builds, build, 'bun'), lock = JSON.parse(fs.readFileSync(path.join(builds, build, 'connectome.lock')));
   assert.equal(fs.statSync(copy).mode & 0o7777, 0o500);
@@ -178,12 +225,20 @@ test('offline install refuses a too-old system Bun or Node before writing a buil
   assert.notEqual(refusedBun.status, 0, refusedBun.stdout);
   const text = JSON.stringify(refusedBun.receipt);
   assert.match(text, /E_HOST_PREREQ/u);
-  assert.match(text, /Bun 99\.0\.0 or newer is required to run the Host; [^"]* is Bun [0-9.]+\. Install Bun from https:\/\/bun\.com/u);
+  // On Bun, Kitchen itself needs the template's Bun minimum too, and says so first.
+  assert.match(text, process.versions.bun ? /Bun 99\.0\.0 or newer is required to run Kitchen; this is Bun [0-9.]+ at [^"]*\. Install Bun from https:\/\/bun\.com/u
+    : /Bun 99\.0\.0 or newer is required to run the Host; [^"]* is Bun [0-9.]+\. Install Bun from https:\/\/bun\.com/u);
   const node = await systemRelease('system-old-node', { node: { min_version: '99.0.0' } });
   const refusedNode = node.install({}).result;
-  assert.notEqual(refusedNode.status, 0, refusedNode.stdout);
-  assert.match(JSON.stringify(refusedNode.receipt), /Node 99\.0\.0 or newer is required to run Kitchen; this is Node [0-9.]+ at [^"]*\. Install Node from https:\/\/nodejs\.org\/en\/download/u);
-  for (const r of [bun, node]) {
+  if (process.versions.bun) {
+    // A prebuilt release needs no Node, whatever pins.node says: Kitchen runs on Bun and no Cook adapter runs.
+    assert.doesNotMatch(JSON.stringify(refusedNode.receipt), /Node 99\.0\.0/u, refusedNode.stdout);
+    assert.equal(refusedNode.status, 0, refusedNode.stdout + refusedNode.stderr);
+  } else {
+    assert.notEqual(refusedNode.status, 0, refusedNode.stdout);
+    assert.match(JSON.stringify(refusedNode.receipt), /Node 99\.0\.0 or newer is required to run Kitchen on Node; this is Node [0-9.]+ at [^"]*\. Run kitchen-bootstrap\.sh again/u);
+  }
+  for (const r of process.versions.bun ? [bun] : [bun, node]) {
     const root = path.join(r.w.home, 'fresh-demo');
     assert.ok(!fs.existsSync(path.join(root, 'builds')) || fs.readdirSync(path.join(root, 'builds')).length === 0);
   }

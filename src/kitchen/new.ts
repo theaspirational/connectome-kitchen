@@ -1,6 +1,6 @@
 /** Write only a starter instance. Template bytes are data; no input is installed or executed here. */
 import fs from 'node:fs';
-import os from 'node:os';
+import { accountInfo } from '../io/account.js';
 import path from 'node:path';
 import { DECL_SCHEMA, TOOL_DEFAULTS, modelBindings, readTemplateDeclaration, validateAgentName, validateInstanceDeclaration,
   validateTemplateCommit, validateTemplateSource, type TemplateDeclaration, type TemplateReference } from './decl.js';
@@ -72,7 +72,7 @@ export async function newDeclaration(args: NewArgs, seams?: TemplateGitSeams, tr
   let name: string;
   try { name = validateAgentName(args.name); }
   catch (error) { declarationFailure(error, 'new arguments must be valid strings'); }
-  const { uid, username: user, homedir: home } = os.userInfo();
+  const { uid, username: user, homedir: home } = accountInfo();
   if (uid === 0) throw new KitchenError('E_HOST_PREREQ', 'kitchen never runs as root: run it as the agent\'s own account');
   let cwd: string;
   try {

@@ -95,6 +95,8 @@ The tracked `scripts/` tools, by purpose:
   `scripts/check-public.mjs`.
 - `src/kitchen-store.ts` builds into `dist/kitchen-store.mjs` for packaging
   and installation. `scripts/kitchen-store` is the administrator launcher.
+- `scripts/install-bun.sh` installs the verified Bun release that
+  `kitchen-bootstrap.sh` offers when the machine has no Bun new enough.
 - `scripts/qualify.mjs` runs the multi-runtime checks.
   The Unicode tables are frozen in `src/pylike/unicode.ts`.
 - Lifecycle fixtures: `scripts/kitchen-e2e.mjs`,

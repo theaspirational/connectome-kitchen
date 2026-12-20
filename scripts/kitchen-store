@@ -1,7 +1,16 @@
 #!/bin/sh
 # Administrator-installed launcher. Keep the executables, the bundle and their ancestors under root control.
-# It runs the machine's own Node and Bun from the fixed system paths only, never from a caller's PATH.
-for node in /usr/local/bin/node /usr/bin/node; do [ -x "$node" ] && break; done
+# It runs the machine's own root-owned Bun from the fixed system paths only, never from a caller's PATH, and refuses a
+# Bun whose file, or any directory above it, is not root-owned or is writable by group or others.
 for bun in /usr/local/bin/bun /usr/bin/bun; do [ -x "$bun" ] && break; done
-[ -x "$node" ] || { echo 'kitchen-store: Node 24.14.0 or newer is required at /usr/local/bin/node or /usr/bin/node' >&2; exit 1; }
-exec /usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent LC_ALL=C KITCHEN_STORE_BUN="$bun" "$node" /usr/local/libexec/kitchen-store.mjs "$@"
+[ -x "$bun" ] || { echo 'kitchen-store: Bun 1.4.4 or newer is required at /usr/local/bin/bun or /usr/bin/bun' >&2; exit 1; }
+f=$(/usr/bin/realpath -e -- "$bun") || { echo "kitchen-store: $bun does not resolve" >&2; exit 1; }
+while :; do
+  info=$(/usr/bin/stat -c '%u %a' -- "$f") || exit 1
+  owner=${info%% *} mode=${info#* }
+  [ "$owner" = 0 ] && [ "$(( 0$mode & 022 ))" = 0 ] || { echo "kitchen-store: $bun is not root-controlled ($f)" >&2; exit 1; }
+  [ "$f" = / ] && break
+  f=$(/usr/bin/dirname -- "$f")
+done
+cd / || exit 1
+exec /usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent LC_ALL=C KITCHEN_STORE_BUN="$bun" "$bun" --no-install --no-env-file --config=/dev/null /usr/local/libexec/kitchen-store.mjs "$@"

@@ -17,7 +17,7 @@ identity and network/isolation rules remain separate.
    the existing package writer as an ordinary user:
 
    ```sh
-   node dist/kitchen-store.mjs pack ./app ./release/host.gz
+   bun dist/kitchen-store.mjs pack ./app ./release/host.gz
    ```
 
 2. In the release repository's `template.yaml`, keep the ordinary Node and Bun
@@ -32,9 +32,11 @@ identity and network/isolation rules remain separate.
    build: {network: none}
    ```
 
-   A release that ships neither Node nor Bun uses the system form instead,
-   `node: {min_version: 24.14.0}` and `bun: {min_version: 1.4.4}`, and no `bun`
-   file: Kitchen then runs on the machine's own Node, and copies the machine's Bun
+   `pins.node` is optional here: Kitchen runs on Bun and a prebuilt Host runs no
+   Cook, so no Node is used (an older template's `node` pin is accepted and unused).
+   A release that ships no Bun uses the system form instead,
+   `bun: {min_version: 1.4.4}`, and no `bun` file: Kitchen then runs on the machine's
+   own Bun (the one the kitchen launcher names), and copies the machine's Bun
    (`tools.bun`, by default the first `bun` on PATH) into each build, recording its
    version and digest in the build's lock as `runtimeBun`. Both are checked before
    anything is written. A Codex route takes the system CLI policy
@@ -75,7 +77,7 @@ identity and network/isolation rules remain separate.
    git rev-parse refs/heads/main
    ```
 
-3. Ship this file together with the verified offline [Kitchen and Node
+3. Ship this file together with the verified offline [Kitchen
    bootstrap](kitchen-cli.md#building-and-installing-the-cli), host Bun for
    atomic publication, and any required [administrator-installed
    runtimes](kitchen-cli.md#shared-external-packages) and helpers. Install
