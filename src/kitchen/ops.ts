@@ -2811,17 +2811,19 @@ export function runOp(op: Exclude<Op, 'fetch' | 'readback' | 'remove' | 'update'
 export async function chat(ctx: Context, terminal: number, term: string, descriptor?: ReadonlyMap<string, unknown>): Promise<Outcome> {
   const { decl } = ctx;
   if (decl.launch !== 'tui') {
-    let deployed: Deployed, app: string;
+    let deployed: Deployed, app: string, lock: Obj;
     try {
       deployed = readCurrentRelease(locatorPath(ctx.keep), ctx.uid, ctx.host ?? realHost);
-      app = hostAppDir(deployed.build, readLock(deployed.build, ctx.uid), ctx.uid);
+      lock = readLock(deployed.build, ctx.uid);
+      app = hostAppDir(deployed.build, lock, ctx.uid);
     } catch { throw new KitchenError('E_NOT_PREPARED', 'No active Host release. Start the agent before opening chat.'); }
     if (!deployed.decl.pins.cook && !deployedImportCheck(ctx, deployed).ok)
       throw new KitchenError('E_CHECK', 'the prebuilt Host differs from the release');
     const pid = showUnit(guardArgv(ctx.unit, deployed.decl.tools.systemctl, 'readonly', '/dev/null'), ctx.unit, 'MainPID');
     if (!pid || !/^[1-9][0-9]*$/u.test(pid) || pointer(ctx) !== deployed.build)
       throw new KitchenError('E_UNIT', 'No running Host. Check systemctl --user status ' + ctx.unit);
-    return serviceChat(deployed.decl, app, pid, terminal, term, ctx.uid);
+    const runtime = lock['runtimeBun'];
+    return serviceChat(deployed.decl, app, pid, terminal, term, ctx.uid, isObj(runtime) ? runtime : undefined);
   }
   requireForeground(ctx);
   if (!occupied(ctx.keep)) throw new KitchenError('E_NOT_PREPARED', 'install the agent first');
