@@ -471,14 +471,14 @@ function frozenPaths(value: Json, at: string): string[] {
   });
 }
 
-function resource(value: Json, at: string, key: string) {
+function resource(value: Json, at: string, key: string, storedPython: boolean) {
   stateKey(key, at);
   const kind = choices(mapping(value, at).kind, join(at, 'kind'), ['git', 'empty']);
   const record = closed(value, at, kind === 'git' ? ['kind', 'seed'] : ['kind'], kind === 'git' ? ['frozen', 'init'] : ['frozen']);
   const frozen = optional(record.frozen, join(at, 'frozen'), frozenPaths);
   const fields = frozen === undefined ? {} : { frozen };
   if (kind !== 'git') return { ...fields, kind };
-  const init = optional(record.init, join(at, 'init'), stateInit);
+  const init = optional(record.init, join(at, 'init'), (v, p) => stateInit(v, p, storedPython));
   return { ...fields, kind, seed: commitPin(record.seed, join(at, 'seed')), ...(init === undefined ? {} : { init }) };
 }
 /**
@@ -488,14 +488,23 @@ function resource(value: Json, at: string, key: string) {
  * kitchen-store helper built for that tree from the machine's Python; `sha256` is the digest of the whole tree's
  * canonical manifest; `commit` is the source commit, recorded, not verified.
  */
-function stateInit(value: Json, at: string) {
+function stateInit(value: Json, at: string, storedPython: boolean) {
   const record = closed(value, at, ['okfy']);
-  const pointer = join(at, 'okfy'), pin = closed(record.okfy, pointer, ['runtime', 'venv', 'command', 'sha256', 'commit']);
-  const runtime = absolute(pin.runtime, join(pointer, 'runtime')), venv = absolute(pin.venv, join(pointer, 'venv'));
+  const pointer = join(at, 'okfy'), pin = closed(record.okfy, pointer, ['runtime', storedPython ? 'python' : 'venv', 'command', 'sha256', 'commit']);
+  const runtime = absolute(pin.runtime, join(pointer, 'runtime'));
   const command = absolute(pin.command, join(pointer, 'command'));
   if (!command.startsWith(runtime + '/')) throw new DeclError(join(pointer, 'command'), 'must lie inside the runtime');
+  const fields = { runtime, command, sha256: sha256(pin.sha256, join(pointer, 'sha256')), commit: commit(pin.commit, join(pointer, 'commit')) };
+  // Older releases stored their interpreter inside the package. Preserve the
+  // original field for the byte-for-byte policy check, only on retained inputs.
+  if (storedPython) {
+    const python = absolute(pin.python, join(pointer, 'python'));
+    if (!python.startsWith(runtime + '/')) throw new DeclError(join(pointer, 'python'), 'must lie inside the runtime');
+    return { okfy: { ...fields, python } };
+  }
+  const venv = absolute(pin.venv, join(pointer, 'venv'));
   if (venv === runtime || venv.startsWith(runtime + '/') || runtime.startsWith(venv + '/')) throw new DeclError(join(pointer, 'venv'), 'must lie outside the runtime');
-  return { okfy: { runtime, venv, command, sha256: sha256(pin.sha256, join(pointer, 'sha256')), commit: commit(pin.commit, join(pointer, 'commit')) } };
+  return { okfy: { ...fields, venv } };
 }
 
 const word = (value: Json | undefined, at: string) => string(value, at, WORD, 'a word matching ' + WORD.source);
@@ -743,7 +752,7 @@ function profileRecord(value: Json, at: string) {
     throw new DeclError(join(at, 'version'), 'must be a positive safe integer');
   return { id: word(record.id, join(at, 'id')), version: record.version };
 }
-function templateFields(top: Obj) {
+function templateFields(top: Obj, stored: boolean) {
   const pins = pinsOf(top.pins);
   const spec = closed(top.build === undefined ? {} : top.build, 'build', [], ['network']);
   if (!pins.cook && spec.network !== undefined && spec.network !== 'none')
@@ -751,10 +760,11 @@ function templateFields(top: Obj) {
   const build = { network: spec.network === undefined ? (pins.cook ? 'public' as const : 'none' as const) : choices(spec.network, 'build.network', ['public', 'none']) };
   const profile = optional(top.profile, 'profile', profileRecord);
   const parameters = optional(top.parameters, 'parameters', (value, at) => map(value, at, parameter));
-  const state = optional(top.state, 'state', (value, at) => map(value, at, resource));
+  const storedPython = stored && !pins.python;
+  const state = optional(top.state, 'state', (value, at) => map(value, at, (v, p, k) => resource(v, p, k, storedPython)));
   // A state init runs in a venv built from the machine's Python, which pins.python describes.
   for (const [key, entry] of Object.entries(state ?? {}))
-    if ((entry as { init?: unknown }).init !== undefined && !pins.python) throw new DeclError('state.' + key + '.init', 'requires pins.python');
+    if ((entry as { init?: unknown }).init !== undefined && !pins.python && !storedPython) throw new DeclError('state.' + key + '.init', 'requires pins.python');
   const externals = optional(top.externals, 'externals', (value, at) => map(value, at, (entry, pointer, key) => {
     if (!external_name(key)) throw new DeclError(pointer, 'must be an external server name');
     const record = closed(entry, pointer, ['command', 'sha256', 'commit'], ['script', 'data', 'package', 'node']);
@@ -1007,7 +1017,8 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
 }
 
 /** A parsed template, validated on its own. Instance-only fields, including extends, are forbidden. */
-export function validateTemplateDeclaration(data: Json) {
+export function validateTemplateDeclaration(data: Json) { return parseTemplateFields(data, false); }
+function parseTemplateFields(data: Json, stored: boolean) {
   return inLayer('template', () => {
     const top = closed(document(data), '', ['schema', 'agent', ...TEMPLATE_REQUIRED], [...TEMPLATE_OPTIONAL, 'install'],
       { layer: 'instance', keys: ['extends', ...INSTANCE_REQUIRED, ...INSTANCE_OPTIONAL] });
@@ -1016,7 +1027,7 @@ export function validateTemplateDeclaration(data: Json) {
       : closed(top.agent, 'agent', ['provider', 'recipe'], ['model', 'secrets', 'bindings']);
     const model = optional(record.model, 'agent.model', word);
     const recipe = inputRecord(record.recipe, 'agent.recipe');
-    const fields = templateFields(top);
+    const fields = templateFields(top, stored);
     const install = optional(top.install, 'install', (v, at) => installRecord(v, at, fields));
     const common = { schema: DECL_SCHEMA, ...fields, ...(install && { install }) } as const;
     if (install?.launch === 'stable' && !isPrebuilt(fields.pins.host))
@@ -1045,13 +1056,14 @@ export function validateTemplateDeclaration(data: Json) {
 }
 
 /** The same closed schema for a standalone declaration and for the result of merging both layers. */
-export function validateResolvedDeclaration(data: Json) {
+export function validateResolvedDeclaration(data: Json) { return parseResolvedFields(data, false); }
+function parseResolvedFields(data: Json, stored: boolean) {
   return inLayer('resolved', () => {
     const top = closed(document(data), '', ['schema', 'agent', ...INSTANCE_REQUIRED, ...TEMPLATE_REQUIRED],
       [...INSTANCE_OPTIONAL.filter(key => key !== 'cli_pins'), ...TEMPLATE_OPTIONAL]);
     const record = closed(top.agent, 'agent', ['provider', 'recipe', 'model'], ['secrets', 'bindings', 'auth', 'binding', 'params', 'legacy_storage']);
     const instance = instanceFields(top);
-    const template = templateFields(top);
+    const template = templateFields(top, stored);
     const auth = optional(record.auth, 'agent.auth', (v, at) => choices(v, at, ['api-key']));
     const selected = optional(record.binding, 'agent.binding', bindingId);
     const storage = optional(record.legacy_storage, 'agent.legacy_storage', legacyStorage);
@@ -1201,6 +1213,9 @@ function readLayer<T>(text: string, layer: Layer, validate: (data: Json) => T): 
 }
 export const readInstanceDeclaration = (text: string): InstanceDeclaration => readLayer(text, 'instance', validateInstanceDeclaration);
 export const readTemplateDeclaration = (text: string): TemplateDeclaration => readLayer(text, 'template', validateTemplateDeclaration);
+// For previously recorded policy bytes and their digest-bound template only.
+export const readStoredTemplate = (text: string): TemplateDeclaration => readLayer(text, 'template', d => parseTemplateFields(d, true));
+export const readStoredDeclaration = (text: string): ResolvedDeclaration => readLayer(text, 'resolved', d => parseResolvedFields(d, true));
 export const readStandaloneDeclaration = (text: string): ResolvedDeclaration => readLayer(text, 'resolved', validateResolvedDeclaration);
 
 export function readCallerDeclaration(text: string, options: { retiring?: boolean } = {}): InstanceDeclaration | ResolvedDeclaration {

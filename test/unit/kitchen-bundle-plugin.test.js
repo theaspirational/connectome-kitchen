@@ -78,8 +78,9 @@ const OKFY_SPANS = {
     " * `init: {okfy: {runtime, venv, command, sha256, commit}}`: the pinned OKFy CLI mints the pack's bundle_uid at the",
     " * first prepare of a fresh target only (src/kitchen/okfy-init.ts). `runtime` is a root-maintained package tree with",
     "  const record = closed(value, at, ['okfy']);",
-    "  const pointer = join(at, 'okfy'), pin = closed(record.okfy, pointer, ['runtime', 'venv', 'command', 'sha256', 'commit']);",
-    "  return { okfy: { runtime, venv, command, sha256: sha256(pin.sha256, join(pointer, 'sha256')), commit: commit(pin.commit, join(pointer, 'commit')) } };",
+    "  const pointer = join(at, 'okfy'), pin = closed(record.okfy, pointer, ['runtime', storedPython ? 'python' : 'venv', 'command', 'sha256', 'commit']);",
+    "    return { okfy: { ...fields, python } };",
+    "  return { okfy: { ...fields, venv } };",
   ],
   "src/kitchen/errors.ts": [
     "  E_STATE_INIT_PIN: 'the OKFy runtime of a state init is not the pinned, root-maintained tree; OKFy was not run and nothing was published',",

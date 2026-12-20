@@ -1061,6 +1061,11 @@ deployed release. Follow [Start, rotation and upgrades](#start-rotation-and-upgr
 
 ### State init: a fresh `bundle_uid` from OKFy
 
+When checking an existing release during an update, Kitchen recognizes the earlier
+`init.okfy.python` field that recorded an interpreter inside the package. It verifies
+the stored policy and template in their original form. The update target needs the
+current `venv` form below. Kitchen preserves the existing pack and its UID.
+
 A Git state resource can opt in so that each fresh install of a template gets its own OKFy `bundle_uid`, rather than a
 copy of the seed's:
 

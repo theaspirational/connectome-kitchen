@@ -8,7 +8,7 @@ import type { Host } from '../io/host.js';
 import { canonical } from '../pylike/pydump.js';
 import { loads } from '../pylike/pyjson.js';
 import { isDict } from '../pylike/py.js';
-import { implicitBinding, isGitHost, isSystemEngine, modelBindings, offersCodexLogin, readOpsDeclaration, readTemplateDeclaration, selectAgent, unitName, validateTemplateReference } from './decl.js';
+import { implicitBinding, isGitHost, isSystemEngine, modelBindings, offersCodexLogin, readStoredDeclaration, readStoredTemplate, selectAgent, unitName, validateTemplateReference } from './decl.js';
 import type { Declaration } from './decl.js';
 import { KitchenError } from './errors.js';
 import { canonicalJson, isObj, sha256 } from './recipe.js';
@@ -233,7 +233,7 @@ export function readPreparedRelease(root: string, id: string, uid: number, host:
   const data = parseJson(decode(policyBytes));
   if (!isObj(data) || !isObj(data.declaration) || typeof data.recipe_sha256 !== 'string' || !SHA.test(data.recipe_sha256))
     throw new Error('invalid policy');
-  const decl = readOpsDeclaration(canonicalJson(data.declaration));
+  const decl = readStoredDeclaration(canonicalJson(data.declaration));
   let template: VerifiedTemplate | undefined;
   if (data.template !== null) {
     const pin = validateTemplateReference(data.template);
@@ -248,7 +248,7 @@ export function readPreparedRelease(root: string, id: string, uid: number, host:
     catch { throw new BindingRecordMismatch(); }
     if (!isObj(selectedLock) || selectedLock.agent_binding !== decl.agent.binding) throw new BindingRecordMismatch();
     if (template) {
-      const authored = readTemplateDeclaration(decode(template.bytes));
+      const authored = readStoredTemplate(decode(template.bytes));
       if (modelBindings(authored) || !implicitBinding(decl.agent.binding)) {
         try {
           const route = selectAgent({ model: decl.agent.model, binding: decl.agent.binding }, authored);

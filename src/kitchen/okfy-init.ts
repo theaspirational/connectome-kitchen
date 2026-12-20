@@ -287,13 +287,16 @@ export function runOkfy(key: string, pin: OkfyInitPin, proof: RuntimeProof, bund
   return { bundle_uid: result.bundle_uid, commit: result.commit, runtime_sha256: proof.sha256, okfy_commit: pin.commit };
 }
 
+type RetainedPin = Omit<OkfyInitPin, 'venv'> & { python: string };
+
 /**
  * The one call of the state path (src/kitchen/state.ts, prepareState): for a fresh target with `init.okfy`, inside its
  * scratch work tree `bundle`. Proves the runtime, runs the contract's command once and returns what the marker records.
  * Throws on any failure; the caller then discards the scratch through its journal and never calls again on it.
  */
-export function mintInScratch(key: string, init: { okfy: OkfyInitPin }, bundle: string, seedCommit: string, run: GitRun, host: Host,
+export function mintInScratch(key: string, init: { okfy: OkfyInitPin | RetainedPin }, bundle: string, seedCommit: string, run: GitRun, host: Host,
   log: (entry: Record<string, unknown>) => void): MarkerInit {
+  if (!('venv' in init.okfy)) throw new KitchenError('E_STATE_INIT_PIN', 'a retained interpreter pin cannot initialize new state');
   const proof = verifyRuntime(key, init.okfy, host);
   log({ state: key, init: 'okfy', runtime_sha256: proof.sha256, entries: proof.entries,
     python: { version: proof.venv.version, path: proof.venv.base, sha256: proof.venv.sha256 } });

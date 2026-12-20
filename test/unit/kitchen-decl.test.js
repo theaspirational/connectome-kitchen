@@ -237,3 +237,36 @@ test('model binding tables are closed; exact IDs and literal prefixes have equal
   mutate({ agent_clis: { codex: { source: 'system' } } }, /only valid for a local openai-codex/u);
   mutate({ switch_from: ['second'] }, /cannot name itself/u);
 });
+
+test('a retained OKFy interpreter pin round-trips only in the stored policy and template readers', async () => {
+  const { readStoredDeclaration, readStoredTemplate, readTemplateDeclaration } = await import('../../dist/kitchen/decl.js');
+  const current = validateDeclaration(clone(DECL));
+  const okfy = { runtime: '/opt/example', python: '/opt/example/bin/python3.12', command: '/opt/example/bin/okfy',
+    sha256: hex('7', 64), commit: hex('6', 40) };
+  current.state.pack.init = { okfy };
+  const { mintInScratch } = await import('../../dist/kitchen/okfy-init.js');
+  assert.throws(() => mintInScratch('pack', current.state.pack.init), /retained interpreter pin cannot initialize/u);
+  const { name, user, home, git, paths, inputs, tools, ...fixed } = current;
+  for (const [object, stored, offered] of [[current, readStoredDeclaration, readOpsDeclaration],
+    [fixed, readStoredTemplate, readTemplateDeclaration]]) {
+    const bytes = JSON.stringify(object);
+    assert.deepEqual(stored(bytes).state.pack.init, { okfy });
+    assert.throws(() => offered(bytes), /python: key is not allowed/u);
+    for (const bad of [{ python: '/usr/bin/python3' }, { command: '/opt/example-other/bin/okfy' },
+      { venv: '/opt/new' }, { command: '/opt/example/../other' }, { sha256: 'unknown' }]) {
+      const altered = clone(object);
+      Object.assign(altered.state.pack.init.okfy, bad);
+      assert.throws(() => stored(JSON.stringify(altered)), DeclError);
+    }
+    const mixed = clone(object);
+    mixed.pins.python = { min_version: '3.12.0', tags: ['cp312'] };
+    assert.throws(() => stored(JSON.stringify(mixed)), /python: key is not allowed/u);
+    const pin = mixed.state.pack.init.okfy;
+    delete pin.python;
+    pin.venv = '/opt/new-venv';
+    assert.deepEqual(stored(JSON.stringify(mixed)), offered(JSON.stringify(mixed)));
+    delete mixed.pins.python;
+    assert.throws(() => stored(JSON.stringify(mixed)), DeclError);
+  }
+  assert.deepEqual(readStoredDeclaration(JSON.stringify(current)), current);
+});

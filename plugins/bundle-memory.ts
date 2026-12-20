@@ -6,7 +6,7 @@
  *     prints. Ported byte for byte below; test/unit/kitchen-memory.test.js holds vectors computed by the Host's code.
  *   - Policy: `checkBundlePolicyFiles` (scripts/pilot/preflight-bundle-memory.ts): `meta/purpose.md` frontmatter with
  *     `write_policy: proposals` and `direct.prefixes` holding core/ and notes/ (no `direct.types`), and
- *     `protocols/memory.md`. Kitchen also requires the Memory type to be declared in `meta/extraction-plan.md`.
+ *     `protocols/memory.md`. Kitchen requires Memory and, when v1TimelineFiles is on, timeline in `meta/extraction-plan.md`.
  *   - Git identity: `checkEffectiveOkfyGitIdentity` (scripts/pilot/bundle-memory-git-identity.ts): Git must resolve an
  *     explicitly configured committer and author in the environment OKFy's stdio child gets from the Host.
  *   - A new pack only: created from the seed bundle at the seed commit, never into an occupied path (including an
@@ -224,9 +224,9 @@ function checkPolicy(pack: string): Check {
 
 /**
  * `meta/extraction-plan.md` declares the Memory type: frontmatter `types` is a list of strings with the member
- * `Memory` exactly. The Host preflight only refuses a list without it; kitchen requires the declaration.
+ * `Memory` exactly. With timeline files every Review also creates a page of type `timeline`, even on no_change.
  */
-function checkMemoryType(pack: string): Check {
+function checkMemoryType(pack: string, timelineFiles = false): Check {
   const name = 'memory.extraction_plan.memory_type';
   const plan = readSmall(path.join(pack, 'meta', 'extraction-plan.md'));
   if (plan === null) return { name, ok: false, detail: 'missing meta/extraction-plan.md' };
@@ -236,8 +236,10 @@ function checkMemoryType(pack: string): Check {
   if (!fields.ok) return { name, ok: false, detail: 'meta/extraction-plan.md frontmatter is ambiguous: ' + fields.why };
   const types = fields.values.get('types');
   if (!isList(types)) return { name, ok: false, detail: 'meta/extraction-plan.md has no frontmatter types list' };
-  return types.includes('Memory') ? { name, ok: true, detail: 'types include Memory' }
-    : { name, ok: false, detail: 'meta/extraction-plan.md declares types without Memory (direct Review notes would fail with E_UNKNOWN_TYPE)' };
+  if (!types.includes('Memory')) return { name, ok: false, detail: 'meta/extraction-plan.md declares types without Memory (direct Review notes would fail with E_UNKNOWN_TYPE)' };
+  if (timelineFiles && !types.includes('timeline')) return { name, ok: false,
+    detail: 'v1TimelineFiles requires timeline in meta/extraction-plan.md types. Add timeline, keep Memory and existing types, commit the change, then retry.' };
+  return { name, ok: true, detail: timelineFiles ? 'types include Memory and timeline' : 'types include Memory' };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -621,7 +623,8 @@ function packChecks(request: CheckRequest): Check[] {
   if (!directory(pack) || !directory(path.join(pack, '.git')))
     return [{ name: 'memory.pack', ok: false, detail: 'the selected state path is not a real Git pack directory', code: 'pack' }];
   const env = { env: (object(server.env) ?? {}) as Record<string, string>, inheritEnv: server.inheritEnv === true };
-  return [checkDna(pack, dna.toLowerCase()), checkPolicy(pack), checkMemoryType(pack),
+  return [checkDna(pack, dna.toLowerCase()), checkPolicy(pack),
+    checkMemoryType(pack, object(config.nativeReview)?.v1TimelineFiles === true),
     checkIdentity(pack, effectiveOkfyEnv(request.unit_env, env), git)];
 }
 
