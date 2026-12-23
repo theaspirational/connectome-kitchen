@@ -13,7 +13,14 @@ export const GUARD_MODE = '__guard';
 // check decided, and then restores or starts nothing unless no check began (src/deploy.ts). Takeover never uses it.
 const modes = ['readonly', 'start', 'first-start', 'stopped-upgrade', 'remove', 'stable-start'] as const;
 export type GuardMode = typeof modes[number];
-const guardEntry = () => [process.execPath, CLI_PATH, GUARD_MODE] as const;
+/**
+ * The words that start this runtime on a Kitchen child. Bun reads `.env` files and bunfig.toml from the working directory
+ * and may install missing packages on import; Kitchen's own children run without any of them. Node takes no such words.
+ */
+export const RUNTIME_FLAGS: readonly string[] = process.versions['bun'] !== undefined ? ['--no-install', '--no-env-file', '--config=/dev/null'] : [];
+/** This runtime and this install, as a child's first words: `<runtime> [flags] <kitchen CLI>`. */
+export const kitchenEntry = (): string[] => [process.execPath, ...RUNTIME_FLAGS, CLI_PATH];
+const guardEntry = () => [...kitchenEntry(), GUARD_MODE] as const;
 export const guardArgv = (unit: string, systemctl: string, mode: GuardMode, log: string) =>
   [...guardEntry(), mode, log, unit, systemctl, '--user'];
 

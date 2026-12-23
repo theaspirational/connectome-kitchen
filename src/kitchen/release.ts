@@ -8,7 +8,7 @@ import type { Host } from '../io/host.js';
 import { canonical } from '../pylike/pydump.js';
 import { loads } from '../pylike/pyjson.js';
 import { isDict } from '../pylike/py.js';
-import { implicitBinding, isGitHost, modelBindings, offersCodexLogin, readOpsDeclaration, readTemplateDeclaration, selectAgent, unitName, validateTemplateReference } from './decl.js';
+import { implicitBinding, isGitHost, isSystemEngine, modelBindings, offersCodexLogin, readStoredDeclaration, readStoredTemplate, selectAgent, unitName, validateTemplateReference } from './decl.js';
 import type { Declaration } from './decl.js';
 import { KitchenError } from './errors.js';
 import { canonicalJson, isObj, sha256 } from './recipe.js';
@@ -33,9 +33,9 @@ export function profileOf(decl: Declaration) {
   };
   const { node, bun, host, cook, packages } = decl.pins;
   // A Git-form Host is its commit and tree; the URL, like a bundle's input name and url, is only where it came from.
-  const semantic = { pins: { node, bun: stackPin(bun), host: isGitHost(host) ? { commit: host.commit, tree: host.tree } : stackPin(host), ...(cook && { cook: stackPin(cook) }),
+  const semantic = { pins: { ...(node && { node }), bun: isSystemEngine(bun) ? bun : stackPin(bun), host: isGitHost(host) ? { commit: host.commit, tree: host.tree } : stackPin(host), ...(cook && { cook: stackPin(cook) }),
     packages: Object.values(packages ?? {}).map(stackPin).sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1) },
-    externals: Object.fromEntries(Object.entries(decl.externals ?? {}).map(([name, { data: _data, package: pkg, ...pin }]) =>
+    externals: Object.fromEntries(Object.entries(decl.externals ?? {}).map(([name, { data: _data, package: pkg, node: _node, ...pin }]) =>
       [name, { ...pin, ...(pkg && { package: stackPin(pkg) }) }])) };
   return { id: decl.profile?.id ?? null, version: decl.profile?.version ?? null, sha256: sha256(canonicalJson(semantic)) };
 }
@@ -233,7 +233,7 @@ export function readPreparedRelease(root: string, id: string, uid: number, host:
   const data = parseJson(decode(policyBytes));
   if (!isObj(data) || !isObj(data.declaration) || typeof data.recipe_sha256 !== 'string' || !SHA.test(data.recipe_sha256))
     throw new Error('invalid policy');
-  const decl = readOpsDeclaration(canonicalJson(data.declaration));
+  const decl = readStoredDeclaration(canonicalJson(data.declaration));
   let template: VerifiedTemplate | undefined;
   if (data.template !== null) {
     const pin = validateTemplateReference(data.template);
@@ -248,7 +248,7 @@ export function readPreparedRelease(root: string, id: string, uid: number, host:
     catch { throw new BindingRecordMismatch(); }
     if (!isObj(selectedLock) || selectedLock.agent_binding !== decl.agent.binding) throw new BindingRecordMismatch();
     if (template) {
-      const authored = readTemplateDeclaration(decode(template.bytes));
+      const authored = readStoredTemplate(decode(template.bytes));
       if (modelBindings(authored) || !implicitBinding(decl.agent.binding)) {
         try {
           const route = selectAgent({ model: decl.agent.model, binding: decl.agent.binding }, authored);

@@ -9,6 +9,7 @@ import { realHost, type Host } from '../io/host.js';
 import { credential_shaped, repository } from '../lock.js';
 import type { Declaration } from './decl.js';
 import { digestFd, inputPath } from './inputs.js';
+import { BUN_INSTALL, bunVersion, KITCHEN_BUN, versionAtLeast } from './system-tools.js';
 import { KitchenError } from './errors.js';
 import { markerInitValid, mintInScratch, recordedUid, type MarkerInit } from './okfy-init.js';
 
@@ -67,9 +68,13 @@ function mkdirOwned(directory: string, made: string[] = []): string[] {
 export function renameNoReplace(bun: string, from: string, to: string): 'renamed' | 'exists' {
   const result = atomicRename(bun, from, to, 'publish');
   if (result === 'renamed' || result === 'exists') return result;
-  throw new KitchenError('E_HOST_PREREQ', result === 'unknown'
+  // Name the Bun when it is what failed: a missing executable, or one that is no Bun this Kitchen is qualified on.
+  const version = bunVersion(bun);
+  const which = version === undefined ? bun + ' does not run as Bun' : versionAtLeast(version, KITCHEN_BUN) ? '' : bun + ' is Bun ' + version;
+  const tool = which ? '; ' + which + ': Kitchen needs Bun ' + KITCHEN_BUN + ' or newer (install it from ' + BUN_INSTALL + ', or set tools.bun)' : '';
+  throw new KitchenError('E_HOST_PREREQ', (result === 'unknown'
     ? 'atomic publication could not be confirmed, inspect the destination before retrying'
-    : 'atomic publication requires Bun with bun:ffi and Linux renameat2 RENAME_NOREPLACE');
+    : 'atomic publication requires Bun with bun:ffi and Linux renameat2 RENAME_NOREPLACE') + tool);
 }
 
 /**
@@ -515,12 +520,6 @@ export interface StateSeams {
   step?(moment: Moment, target: Target, scratch: string): void;
   /** Called inside the transitional check, not between the check's return and the next inventory. */
   duringCheck?(view: PrepareView): Check[] | void;
-  /**
-   * In-process tests only: the interpreter allowlist in place of SUPPORTED_PYTHON.builds, so the synthetic runtime can
-   * use a copy of the host's CPython 3.12. Reached only through `main`'s second argument (MainOptions.stateSeams), which
-   * the CLI entry never passes; no declaration key, argument or environment variable sets it.
-   */
-  pythonBuilds?: NonNullable<Parameters<typeof mintInScratch>[7]>;
 }
 interface StateNotes {
   note(change: string): void;
@@ -631,8 +630,7 @@ export function prepareState(
         // OKFy mints the bundle_uid (state.<key>.init.okfy, src/kitchen/okfy-init.ts): a fresh target only, inside this
         // scratch, before inventory, check, marker and publication. One call per scratch: any failure throws, and the
         // finally below discards the scratch through the journal.
-        minted = mintInScratch(t.key, t.init, root, t.seed!.commit, args => git(decl.tools.git, ['-C', root, ...args]), notes.host ?? realHost, notes.log,
-          notes.seams?.pythonBuilds);
+        minted = mintInScratch(t.key, t.init, root, t.seed!.commit, args => git(decl.tools.git, ['-C', root, ...args]), notes.host ?? realHost, notes.log);
         uids.set(t.key, recordedUid({ init: minted })!);
         step('state-init', s);
       }

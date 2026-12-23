@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import type { Declaration, InputPin, TemplateReference } from './decl.js';
-import { CLI_NAMES, isGitHost } from './decl.js';
+import { CLI_NAMES, isGitHost, isSystemEngine } from './decl.js';
 import { CLI_ARCHIVE_LIMIT, cliInput } from './cli-pins.js';
 import { KitchenError } from './errors.js';
 
@@ -16,7 +16,8 @@ export interface InputRow extends Pin { path: string; ok: boolean; why?: 'E_INPU
 
 export function pinnedInputs(decl: Declaration): Pin[] {
   return [
-    { key: 'pins.bun', ...decl.pins.bun, executable: true },
+    // A system Bun (pins.bun: {min_version}) is no input: the machine provides it (src/kitchen/system-tools.ts).
+    ...(isSystemEngine(decl.pins.bun) ? [] : [{ key: 'pins.bun', ...decl.pins.bun, executable: true }]),
     ...(decl.pins.cook ? [{ key: 'pins.cook', ...decl.pins.cook }] : []),
     // The Git form is no object of this store: Kitchen fetches it into a private repository (host-git.ts).
     ...(isGitHost(decl.pins.host) ? [] : [{ key: 'pins.host', ...decl.pins.host }]),

@@ -58,7 +58,7 @@ const newHostPin = (w, label) => {
   fs.writeFileSync(w.decl, text.replace(pinned, '  host: {commit: ' + commit + ', input: connectome-host.bundle, sha256: ' + sha256(bytes) + '}'));
   return commit;
 };
-const SCRIPT = 'scripts/pilot/preflight-bundle-memory.ts';
+const SCRIPT = 'extensions/bundle-memory/scripts/preflight-bundle-memory.ts';
 
 const ctlTrace = (w, number, act) => {
   // The fake manager, wrapped: on its call `number` (1-based), `act` (shell) runs after the call is logged.

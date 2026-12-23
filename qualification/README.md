@@ -143,7 +143,7 @@ Use public-key SSH with PAM/systemd sessions, a persistent user journal
 (`Storage=persistent`, `SplitMode=uid` in journald; flush and check storage
 before starting) and the normal systemd instance. Before setup, provision root-maintained Node 24.14.0 and Bun 1.4.4 at
 `/usr/local/bin/node` and `/usr/local/bin/bun` for the qualification helpers and atomic file operations.
-The bootstrap still installs its separately pinned Node. The VM also needs Git, Python for OKFy,
+The bootstrap runs Kitchen on the kit's verified Node 24.14.0 (`node`, passed as `KITCHEN_NODE`). The VM also needs Git, Python for OKFy,
 sudo, CA certificates, tar/xz, util-linux and normal Ubuntu base tools.
 No Git/Node/Bun shims, inherited proxy/CA variables or substitute manager.
 Use SSH control multiplexing **off** throughout (first session matters for

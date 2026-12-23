@@ -13,6 +13,8 @@ export interface Interview {
   select(label: string, choices: readonly string[], fallback?: string): Promise<string | null | undefined>;
   password(label: string): Promise<string>;
   confirm(label: string): Promise<boolean>;
+  /** Hands the terminal to a child (sudo's password prompt): line mode until the returned function restores it. */
+  release?(): () => void;
   close(): void;
 }
 
@@ -90,7 +92,7 @@ export function openKitchenUI(scrubber: SecretScrubber, noColor: boolean): Kitch
       // Defer refusal until the command actually needs an answer.
       return Object.assign(new Display(scrubber, false), { inputUnavailable: true });
     }
-    try { display.interview = new TerminalInterview(new ReadStream(fd), display); }
+    try { display.interview = new TerminalInterview(fd, display); }
     catch (error) { fs.closeSync(fd); throw error; }
   }
   return display;
@@ -104,17 +106,56 @@ export function terminalInputUnavailable(alternative?: string): KitchenError {
 type Arrow = 'up' | 'down';
 type Key = { name?: string };
 
+/**
+ * Bun's terminal stream keeps a read pending once a question is answered, even while paused: it takes the keys meant for a
+ * child that reads the terminal (sudo's password, the Host's chat) and keeps the process from exiting. On Bun each
+ * question therefore opens its own stream on the terminal and closes it inside the answer's callback, before another
+ * read is started. Node keeps one stream for the interview.
+ */
+const QUESTION_STREAMS = process.versions['bun'] !== undefined;
+
 class TerminalInterview implements Interview {
   private reader?: Interface;
+  private input?: ReadStream;
   private echo = false;
   private closed = false;
+  private listening = false;
   private cancel?: () => void;
 
-  constructor(private input: ReadStream, private display: Display) {
+  constructor(private terminal: number, private display: Display) {
+    if (!QUESTION_STREAMS) this.input = this.open(terminal);
+  }
+
+  private open(fd: number): ReadStream {
+    const input = new ReadStream(fd);
     input.on('error', this.close);
+    return input;
+  }
+
+  /** Bun: this question's own stream, on a new descriptor of the same terminal. */
+  private openQuestion(): ReadStream {
+    const fd = fs.openSync('/proc/self/fd/' + String(this.terminal), fs.constants.O_RDONLY | fs.constants.O_NOCTTY);
+    try { return this.input = this.open(fd); }
+    catch (error) { fs.closeSync(fd); throw error; }
+  }
+
+  /** Bun: ends this question's stream from the answer's callback, so no read stays pending on the terminal. */
+  private endQuestion(): void {
+    const reader = this.reader, input = this.input;
+    delete this.reader; delete this.input;
+    if (reader) {
+      reader.removeListener('close', this.close);
+      reader.close();
+    }
+    if (input) {
+      input.removeListener('error', this.close);
+      try { if (input.isRaw) input.setRawMode(false); } catch { /* the terminal went away */ }
+      input.destroy();
+    }
   }
 
   private begin(): Interface {
+    const input = QUESTION_STREAMS ? this.openQuestion() : this.input!;
     // Readline controls Node TTY raw mode. Gate *all* its output before a
     // password question, including redisplay, paste and history.
     const output = new Writable({ write: (chunk, _encoding, done) => {
@@ -125,11 +166,12 @@ class TerminalInterview implements Interview {
       }
       done();
     } });
-    const reader = createInterface({ input: this.input, output, terminal: true, historySize: 0 });
+    const reader = createInterface({ input, output, terminal: true, historySize: 0 });
     reader.once('close', this.close);
     reader.on('SIGINT', this.close);
     reader.on('SIGTSTP', this.close);
-    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGTSTP'] as const) process.on(signal, this.close);
+    if (!this.listening) for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGTSTP'] as const) process.on(signal, this.close);
+    this.listening = true;
     return reader;
   }
 
@@ -139,7 +181,8 @@ class TerminalInterview implements Interview {
     if (this.display.scrubber.unsafe(label) || this.display.scrubber.unsafe(prompt))
       throw new KitchenError('E_DECL', 'the question cannot be displayed safely');
     const reader = this.reader ??= this.begin();
-    if (handle) this.input.on('keypress', handle);
+    const input = this.input!;
+    if (handle) input.on('keypress', handle);
     try {
       return await new Promise((resolve, reject) => {
         this.cancel = () => { process.stderr.write('\n'); reject(aborted()); };
@@ -148,13 +191,15 @@ class TerminalInterview implements Interview {
         reader.question(echo ? prompt : '', value => {
           this.echo = false;
           delete this.cancel;
+          if (handle) input.off('keypress', handle);
+          if (QUESTION_STREAMS) this.endQuestion();
           if (secret) this.display.scrubber.register(value);
           if (!echo) process.stderr.write('\n');
           resolve(value);
         });
       });
     } finally {
-      if (handle) this.input.off('keypress', handle);
+      if (handle) input.off('keypress', handle);
     }
   }
 
@@ -200,6 +245,12 @@ class TerminalInterview implements Interview {
     return /^y(?:es)?$/iu.test(value.trim());
   }
 
+  release(): () => void {
+    const input = this.input, raw = !this.closed && input?.isRaw === true;
+    if (raw) input!.setRawMode(false);
+    return () => { if (raw && !this.closed) { try { input!.setRawMode(true); } catch { /* the terminal went away */ } } };
+  }
+
   close = (): void => {
     if (this.closed) return;
     this.closed = true;
@@ -208,8 +259,9 @@ class TerminalInterview implements Interview {
     try { this.reader?.close(); }
     finally {
       // Readline restores normal mode on close; ensure it also happens on input error.
-      try { if (this.input.isRaw) this.input.setRawMode(false); } catch { /* the terminal went away */ }
-      this.input.destroy();
+      try { if (this.input?.isRaw) this.input.setRawMode(false); } catch { /* the terminal went away */ }
+      this.input?.destroy();
+      if (QUESTION_STREAMS) try { fs.closeSync(this.terminal); } catch { /* already closed */ }
       this.cancel?.();
       delete this.cancel;
     }

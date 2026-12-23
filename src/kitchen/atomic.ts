@@ -1,15 +1,24 @@
 /** Only this child needs Bun. Run with no project config, install hooks or inherited environment. */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { accountPath } from './account-path.js';
 
 export const SYSTEM_BUN = '/usr/local/bin/bun';
-// A user installation can ship Bun next to the Node binary. The administrator
-// always uses the fixed system path, regardless of the account's PATH.
-export function defaultBun(): string {
-  if (process.geteuid?.() === 0 || fs.existsSync(SYSTEM_BUN)) return SYSTEM_BUN;
-  const sibling = path.join(path.dirname(process.execPath), 'bun');
-  return fs.existsSync(sibling) ? sibling : SYSTEM_BUN;
+const executable = (file: string) => {
+  try { return fs.statSync(file).isFile() && (fs.accessSync(file, fs.constants.X_OK), true); } catch { return false; }
+};
+/**
+ * The account's Bun: the first `bun` in an absolute PATH directory, else the fixed system path, one next to the Node
+ * binary, or the official installer's ~/.bun/bin/bun. A declaration's `tools.bun` overrides it. The administrator
+ * always uses the fixed system path, regardless of the account's PATH.
+ */
+export function defaultBun(env: NodeJS.ProcessEnv = { PATH: accountPath(), HOME: os.homedir() }): string {
+  if (process.geteuid?.() === 0) return SYSTEM_BUN;
+  const onPath = (env['PATH'] ?? '').split(':').filter(dir => path.isAbsolute(dir)).map(dir => path.join(dir, 'bun'));
+  const home = env['HOME'] && path.isAbsolute(env['HOME']) ? [path.join(env['HOME'], '.bun', 'bin', 'bun')] : [];
+  return [...onPath, SYSTEM_BUN, path.join(path.dirname(process.execPath), 'bun'), ...home].find(executable) ?? SYSTEM_BUN;
 }
 
 const CALL = `

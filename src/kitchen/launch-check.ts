@@ -20,7 +20,7 @@
  * the launcher's 78: CHECK_REFUSED), not systemd's timeout. Only a check that outlasts the unit's bound otherwise (it
  * hangs before or after the admission) is killed by systemd: no verdict (CHECK_UNDECIDED).
  */
-import os from 'node:os';
+import { accountInfo } from '../io/account.js';
 import path from 'node:path';
 import type { Host } from '../io/host.js';
 import { realHost } from '../io/host.js';
@@ -74,7 +74,7 @@ export function launchCheck(locator: string, build: string, host: Host = realHos
     if (uid === 0) throw new Error('not an agent account');
     if (!path.isAbsolute(build) || path.normalize(build) !== build || build.endsWith('/')) throw new Error('not a canonical build path');
     release = readLocatedRelease(locator, uid, host, build);
-    if (release.decl.user !== os.userInfo().username) throw new Error('policy must name the agent account');
+    if (release.decl.user !== accountInfo().username) throw new Error('policy must name the agent account');
   } catch (error) {
     const known = error instanceof DeployedHomeMismatch || error instanceof BindingRecordMismatch ? error.message : null;
     return { core: { changed: false, ok: false, local_only: true, error_code: 'E_CHECK', msg: known ?? 'the release binding of this build is not valid',

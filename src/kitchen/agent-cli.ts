@@ -7,6 +7,8 @@ import { nativeDigest } from './cli-archive.js';
 import { CLI_EXECUTABLE_LIMIT, CODEX_MEMBER } from './cli-pins.js';
 import { CLI_NAMES, chosenBinding, usesLegacyStorage, localCodex, offersCodexLogin, type CliName, type CliPin, type Declaration } from './decl.js';
 import { KitchenError } from './errors.js';
+import { CODEX_INSTALL } from './system-tools.js';
+import { accountPath } from './account-path.js';
 import { digestFd, readBoundedFd } from './inputs.js';
 import { sha256 } from './recipe.js';
 import { occupied, renameNoReplace, requireAncestors, type Check } from './state.js';
@@ -67,7 +69,9 @@ const meets = (version: string, minimum: string | undefined) => {
 export function systemCli(name: CliName, decl: Declaration, uid: number, minimum?: string,
   skipped?: (reason: SystemSkip) => void): CliFact | undefined {
   const tool = decl.tools[name];
-  const candidates = tool ? [tool] : SYSTEM_PATH.split(':').map(dir => path.join(dir, name));
+  // tools.<name> overrides the search; otherwise the account's PATH (absolute entries), then the fixed system path.
+  const dirs = [...accountPath().split(':').filter(dir => path.isAbsolute(dir)), ...SYSTEM_PATH.split(':')];
+  const candidates = tool ? [tool] : [...new Set(dirs.map(dir => path.join(dir, name)))];
   let first: SystemSkip | undefined;
   for (const file of candidates) {
     try {
@@ -75,8 +79,10 @@ export function systemCli(name: CliName, decl: Declaration, uid: number, minimum
       // The supported npm launcher has a known layout. Run and fingerprint its native
       // payload rather than trusting an unchanged JS wrapper to identify the binary.
       if (real.endsWith('/@openai/codex/bin/codex.js')) {
-        real = fs.realpathSync(path.resolve(path.dirname(real), '../node_modules/@openai/codex-linux-x64',
-          CODEX_MEMBER.slice('package/'.length)));
+        // npm nests the platform package under the wrapper's node_modules; Bun's global install hoists it beside it.
+        const member = CODEX_MEMBER.slice('package/'.length), wrapper = path.dirname(real);
+        const nested = path.resolve(wrapper, '../node_modules/@openai/codex-linux-x64', member);
+        real = fs.realpathSync(fs.existsSync(nested) ? nested : path.resolve(wrapper, '../../codex-linux-x64', member));
       } else if (/\.(?:js|mjs|cjs)$/u.test(real)) throw new CandidateError('unparseable-version');
       const sha256 = digest(real, uid, false);
       const version = versionOf(decl, real);
@@ -96,6 +102,20 @@ export function systemCli(name: CliName, decl: Declaration, uid: number, minimum
   return undefined;
 }
 
+const SKIP_WORDS: Record<SystemSkip, string> = {
+  'not-found': 'none was found on PATH or in ' + SYSTEM_PATH, size: 'the executable is too large',
+  permissions: 'the executable must belong to this account or root and not be group- or world-writable',
+  ancestors: 'its directories must belong to this account or root and not be group- or world-writable',
+  'unparseable-version': 'it does not report a version Kitchen can read', 'below-minimum': 'it is older than that',
+  changed: 'it changed while Kitchen read it', unusable: 'it could not be run',
+};
+/** Names the tool, its minimum, why the system copy was refused, and where to get it. */
+export function systemCliRefusal(name: CliName, minimum: string | undefined, declared: string | undefined, reason: SystemSkip | undefined): string {
+  return 'the Codex CLI' + (minimum ? ' ' + minimum + ' or newer' : '') + ' is required for the local Codex subscription route (' + name + '): '
+    + SKIP_WORDS[reason ?? 'not-found'] + (declared ? ' (tools.' + name + ': ' + declared + ')' : '')
+    + '. Install it from ' + CODEX_INSTALL + ' so that `' + name + '` is on PATH, or set tools.' + name + ' in the declaration to its absolute path';
+}
+
 const pinnedPath = (keep: string, name: CliName, pin: CliPin) => path.join(keep, 'cli', pin.sha256, name);
 
 /** A read-only selection. Pinned bytes are inspected, never executed by plan. */
@@ -108,10 +128,10 @@ export async function resolveAgentClis(decl: Declaration, uid: number, keep: str
     const policy = decl.agent_clis?.[name];
     if (!policy) continue;
     if (policy.source !== 'pinned') {
-      const system = systemCli(name, decl, uid, policy.min_version,
-        policy.source === 'auto' ? reason => { skips[name] = reason; } : undefined);
+      const system = systemCli(name, decl, uid, policy.min_version, reason => { skips[name] = reason; });
+      if (system && policy.source === 'system') delete skips[name];
       if (system) { facts[name] = system; continue; }
-      if (policy.source === 'system') throw new KitchenError('E_HOST_PREREQ', name + ': no usable system CLI meeting the declared minimum');
+      if (policy.source === 'system') throw new KitchenError('E_HOST_PREREQ', systemCliRefusal(name, policy.min_version, decl.tools[name], skips[name]));
     }
     const pin = policy.pin;
     if (!pin || 'track' in pin) throw new KitchenError('E_DECL', name + ': CLI pin has not been frozen');

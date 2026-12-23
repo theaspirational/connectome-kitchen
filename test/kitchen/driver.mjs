@@ -49,12 +49,7 @@ const change = (root, target) => {
   if (action === 'chmod') fs.chmodSync(path.join(root, 'notes/.keep'), 0o600);
   if (action === 'append') fs.appendFileSync(path.join(root, 'notes/.keep'), 'raced');
 };
-// KITCHEN_TEST_PYTHON_BUILDS (test/unit/kitchen-state-init.test.js): the interpreter allowlist in place of
-// SUPPORTED_PYTHON.builds, as a JSON list, for the synthetic runtime built from a copy of the host's CPython 3.12. Only
-// this driver reads it and hands it to `main` (MainOptions.stateSeams); the shipped CLI reads no such variable.
-const pythonBuilds = process.env.KITCHEN_TEST_PYTHON_BUILDS ? JSON.parse(process.env.KITCHEN_TEST_PYTHON_BUILDS) : undefined;
-const stateSeams = moment || pythonBuilds ? {
-  ...(pythonBuilds ? { pythonBuilds } : {}),
+const stateSeams = moment ? {
   step(step, target, scratch) {
     if (!moment) return;
     if (step === moment && target.key === chosen) change(step === 'after-rename' ? target.path : scratch, target.path);

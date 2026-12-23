@@ -32,6 +32,8 @@ export function releaseWorld({ scratch, cookRepo, chronicle, liveDigest, objectF
   putObject(w.inputs, seedInput, seed);
   putObject(w.inputs, input, source);
   write(w.decl, { ...declaration, profile: { id: 'fixture', version: 1 },
+    // OKFy's state init runs in a venv of the machine's Python (src/kitchen/python-venv.ts).
+    ...(packInit ? { pins: { ...declaration.pins, python: { min_version: '3.12.0', tags: ['cp312'] } } } : {}),
     git: { name: 'Fixture Agent', email: 'fixture@example.invalid' },
     state: { cache: { kind: 'empty' }, pack: { kind: 'git', seed: { input: seedInput, sha256: sha256(seed), commit: w.seedCommit },
       ...(packInit ? { init: { okfy: packInit } } : {}) } },

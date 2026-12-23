@@ -1,9 +1,9 @@
 import fs from 'node:fs';
-import os from 'node:os';
+import { accountInfo } from '../io/account.js';
 
 /** Systemd's user-manager location and the effective account, never the inherited shell environment. */
 export function resetEnvironment(): void {
-  const { homedir, username, uid } = os.userInfo();
+  const { homedir, username, uid } = accountInfo();
   const runtime = '/run/user/' + uid;
   for (const key of Object.keys(process.env)) delete process.env[key];
   Object.assign(process.env, {
@@ -32,6 +32,6 @@ export function nullStdin(): void {
 
 /** A declared private installation can use a subtree; inherited HOME cannot choose the account. */
 export function isAccountHome(home: string): boolean {
-  const account = os.userInfo().homedir;
+  const account = accountInfo().homedir;
   return home === account || home.startsWith(account + '/');
 }

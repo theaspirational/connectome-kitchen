@@ -4,7 +4,7 @@ import path from 'node:path';
 import { realHost } from '../io/host.js';
 import { cliChecks, codexHome, systemCli, type CliFacts, type CliSystemSkips } from './agent-cli.js';
 import { frozenPins, resolveLatest, trackingNames } from './cli-pins.js';
-import { AmbiguousBinding, CLI_NAMES, chosenBinding, fileSecretNames, secretValueRules, implicitBinding, matchesModel, modelBindings, offersCodexLogin, readTemplateDeclaration, resolveDeclarations, secretNames, selectAgent, validateInstanceDeclaration, type Declaration, type TemplateReference } from './decl.js';
+import { AmbiguousBinding, CLI_NAMES, chosenBinding, fileSecretNames, secretValueRules, implicitBinding, matchesModel, modelBindings, offersCodexLogin, readStoredTemplate, readTemplateDeclaration, resolveDeclarations, secretNames, selectAgent, validateInstanceDeclaration, type Declaration, type TemplateReference } from './decl.js';
 import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclarationDirectory, type DeclarationSnapshot } from './decl-edit.js';
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
@@ -45,7 +45,7 @@ const reportError = (error: unknown): Outcome => error instanceof KitchenError
   ? { core: { ...error.extra, error_code: error.code, msg: error.detail }, status: error.status }
   : { core: { error_code: 'E_FAILED', msg: 'kitchen failed unexpectedly' }, status: 1 };
 
-function pinView(decl: Declaration, template: VerifiedTemplate) {
+function pinView(decl: Declaration, template: VerifiedTemplate, stored = false) {
   // Only explicit pin facts. No recipe env/args, settings, plugin config, or secret values.
   // Effective recipes require exactly this set of external MCP servers with these pinned launchers.
   const { host, node, bun, cook, packages } = decl.pins;
@@ -58,7 +58,7 @@ function pinView(decl: Declaration, template: VerifiedTemplate) {
     ...(decl.agent_clis && { agent_clis: decl.agent_clis }),
     profile: profileOf(decl),
     route: { binding: chosenBinding(decl.agent), provider: decl.agent.provider, slots: decl.agent.secrets ?? [] },
-    model: { default: readTemplateDeclaration(utf8.decode(template.bytes)).agent.model, effective: decl.agent.model },
+    model: { default: (stored ? readStoredTemplate : readTemplateDeclaration)(utf8.decode(template.bytes)).agent.model, effective: decl.agent.model },
   };
 }
 
@@ -230,7 +230,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     let route;
     try {
       const prior = relabeling ? selectAgent({ model: oldAgent.model, binding: previousBinding,
-        ...(oldAgent.auth && { auth: oldAgent.auth }) }, readTemplateDeclaration(utf8.decode(deployed.templateBytes))) : undefined;
+        ...(oldAgent.auth && { auth: oldAgent.auth }) }, readStoredTemplate(utf8.decode(deployed.templateBytes))) : undefined;
       if (table && adopting) {
         const eligible: string[] = [], rejected: string[] = [];
         if (options.binding && !Object.hasOwn(table, options.binding))
@@ -321,7 +321,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     if (relabeling && (declaration.paths.secrets_file !== deployed.decl.paths.secrets_file ||
         codexHome(declaration) !== codexHome(deployed.decl)))
       throw new KitchenError('E_DECL', 'legacy binding adoption requires unchanged credential and Codex home paths');
-    summary = pinChanges(pinView(deployed.decl, { pin: previous, bytes: deployed.templateBytes }),
+    summary = pinChanges(pinView(deployed.decl, { pin: previous, bytes: deployed.templateBytes }, true),
       pinView(declaration, { pin: target, bytes: manifest }));
     if (bindingSwitch) {
       const before = deployed.decl;

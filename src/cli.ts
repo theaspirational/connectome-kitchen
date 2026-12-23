@@ -48,4 +48,13 @@ async function entry(argv: string[]): Promise<number> {
 
 linkLockModules(inputs, archive);
 
-if (import.meta.main) process.exitCode = await entry(process.argv.slice(2));
+if (import.meta.main) {
+  const status = await entry(process.argv.slice(2));
+  process.exitCode = status;
+  // Bun keeps the process alive while the interview's closed terminal stream still has a read pending (a terminal
+  // question answered before the stream was closed). On Bun, end once stdout and stderr have taken every write.
+  if (process.versions['bun'] !== undefined) {
+    await Promise.all([process.stdout, process.stderr].map(stream => new Promise<void>(resolve => { stream.write('', () => resolve()); })));
+    process.exit(status);
+  }
+}

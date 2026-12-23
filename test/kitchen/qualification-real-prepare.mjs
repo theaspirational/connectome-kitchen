@@ -58,7 +58,7 @@ class PrepareProbe extends Run {
   }
   async probe(start) {
     need(
-      !this.command('bootstrap', ['/bin/sh', join(this.kit, 'kitchen-bootstrap.sh'), this.base]).status,
+      !this.command('bootstrap', ['/usr/bin/env', 'KITCHEN_NODE=' + join(this.kit, 'node'), '/bin/sh', join(this.kit, 'kitchen-bootstrap.sh'), this.base]).status,
       'bootstrap failed',
     );
     this.new();

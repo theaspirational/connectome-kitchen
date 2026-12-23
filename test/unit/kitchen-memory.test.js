@@ -199,3 +199,31 @@ test('a credential helper in an included config file is seen', () => {
 });
 
 test.after(() => fs.rmSync(SCRATCH, { recursive: true, force: true }));
+
+test('timeline pages require the exact timeline type before activation, including on an existing pack', () => {
+  function probe(types, phase, enabled) {
+    const pack = tree({ ...PACK_FILES, 'meta/extraction-plan.md': '---\ntypes: ' + types + '\n---\n' });
+    git(['init', '--quiet', '--initial-branch=main', pack]);
+    const request = checkRequest(pack, { phase });
+    if (enabled !== undefined) request.recipe.extensions['bundle-memory'].config.nativeReview = { v1TimelineFiles: enabled };
+    if (phase === 'upgrade') {
+      const profile = { id: 'memory', version: 1, sha256: 'a'.repeat(64) };
+      request.transition = { from: profile, to: { ...profile, version: 2, sha256: 'b'.repeat(64) } };
+    }
+    const before = fs.readFileSync(path.join(pack, 'meta/extraction-plan.md'));
+    const result = call(request).checks.find(row => row.name === 'memory.extraction_plan.memory_type');
+    assert.deepEqual(fs.readFileSync(path.join(pack, 'meta/extraction-plan.md')), before);
+    return result;
+  }
+  for (const phase of ['plan', 'prepare', 'verify', 'local', 'upgrade']) {
+    const missing = probe('[Memory, Timeline, timeline-old]', phase, true);
+    assert.equal(missing.ok, false, phase);
+    assert.match(missing.detail, /v1TimelineFiles requires timeline/u);
+    assert.equal(probe('[Memory, Decision, timeline]', phase, true).ok, true, phase);
+  }
+  assert.equal(probe('[Memory]', 'verify', false).ok, true);
+  assert.equal(probe('[Memory]', 'verify', undefined).ok, true);
+  assert.equal(probe('[timeline]', 'verify', true).ok, false);
+  assert.equal(probe('\n  - Memory\n  - timeline', 'verify', true).ok, true);
+  assert.equal(probe('[Memory]\ntypes: [Memory, timeline]', 'verify', true).ok, false);
+});

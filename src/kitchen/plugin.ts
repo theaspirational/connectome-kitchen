@@ -1,4 +1,5 @@
 /** The closed plugin wire protocol and its fixed, file-free loader. This is not a sandbox. */
+import { RUNTIME_FLAGS } from './guard.js';
 import { spawnSync } from 'node:child_process';
 import { credential_shaped } from '../lock.js';
 import type { Declaration } from './decl.js';
@@ -225,10 +226,13 @@ export function runPlugin<R extends Request>(
   // This hook reads the stopped, authoritative state instead of disposable
   // copies. Do not grant writes, subprocesses, native addons, or workers.
   // Node permissions protect trusted plugin code against accidental mutation;
-  // they do not turn a Kitchen template into untrusted-code sandboxing.
-  const permission = request.hook === 'switch_preflight' ? ['--permission',
+  // they do not turn a Kitchen template into untrusted-code sandboxing. Bun has
+  // no permission model: on Bun the hook runs without that guard, from `/`,
+  // with no .env, bunfig.toml or package installs (RUNTIME_FLAGS).
+  const bun = process.versions['bun'] !== undefined;
+  const permission = request.hook === 'switch_preflight' && !bun ? ['--permission',
     ...[request.paths.data_dir, ...Object.values(request.paths.state)].map(p => '--allow-fs-read=' + p + '/')] : [];
-  const done = spawnSync(node, [...permission, '--input-type=module', '--eval', LOADER],
+  const done = spawnSync(node, bun ? [...RUNTIME_FLAGS, '--eval', LOADER] : [...permission, '--input-type=module', '--eval', LOADER],
     { input, cwd: '/', env, stdio: ['pipe', 'pipe', 'ignore'], timeout, maxBuffer: OUTPUT_LIMIT, killSignal: 'SIGKILL' });
   const errno = (done.error as NodeJS.ErrnoException | undefined)?.code;
   if (errno === 'ETIMEDOUT') return { failure: 'timeout' };
