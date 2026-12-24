@@ -4,16 +4,16 @@
   "private": true,
   "type": "module",
   "license": "MIT",
-  "engines": {"node": ">=24"},
+  "engines": {"bun": ">=1.5.0", "node": ">=24"},
   "bin": {"kitchen": "dist/kitchen-0.1.0.mjs"},
   "exports": {
     ".": {"types": "./dist/index.d.ts", "default": "./dist/index.js"},
     "./contract": {"types": "./dist/contract.d.ts", "default": "./dist/contract.js"}
   },
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.json && tsc -p tsconfig.plugins.json && mv dist/plugins/bundle-memory.js dist/plugins/bundle-memory.mjs && node --experimental-vm-modules --disable-warning=ExperimentalWarning scripts/bundle-esm.mjs && node --experimental-vm-modules --disable-warning=ExperimentalWarning scripts/bundle-esm.mjs dist kitchen-store.js dist/kitchen-store.mjs",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.plugins.json --noEmit",
-    "pretest": "npm run build",
+    "build": "rm -rf dist && bun run --bun tsc -p tsconfig.json && bun run --bun tsc -p tsconfig.plugins.json && mv dist/plugins/bundle-memory.js dist/plugins/bundle-memory.mjs && bun scripts/bundle-esm.mjs && bun scripts/bundle-esm.mjs dist kitchen-store.js dist/kitchen-store.mjs",
+    "typecheck": "bun run --bun tsc -p tsconfig.json --noEmit && bun run --bun tsc -p tsconfig.plugins.json --noEmit",
+    "pretest": "bun run build",
     "test": "node --test test/unit/*.test.js test/kitchen/claims.test.js",
     "qualify": "node scripts/qualify.mjs",
     "check:public": "node scripts/check-public.mjs && node scripts/check-public.mjs dist/kitchen-0.1.0.mjs",

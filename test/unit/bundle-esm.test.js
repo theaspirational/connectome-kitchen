@@ -7,12 +7,13 @@ import { privateScratch, ROOT } from '../kitchen/world.mjs';
 
 const scratch = privateScratch('bundler');
 test.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+// The build runs the linker on Bun, whichever runtime runs this suite.
+const BUN = process.versions.bun ? process.execPath : 'bun';
 const link = (label, code, extra = {}) => {
   const dir = fs.mkdtempSync(path.join(scratch, label + '-'));
   for (const [file, content] of Object.entries({ 'entry.js': code, ...extra })) fs.writeFileSync(path.join(dir, file), content);
   const out = path.join(dir, 'only.mjs');
-  const result = spawnSync(process.execPath, ['--experimental-vm-modules', '--disable-warning=ExperimentalWarning',
-    path.join(ROOT, 'scripts/bundle-esm.mjs'), dir, 'entry.js', out], { encoding: 'utf8' });
+  const result = spawnSync(BUN, [path.join(ROOT, 'scripts/bundle-esm.mjs'), dir, 'entry.js', out], { encoding: 'utf8' });
   return { ...result, out, dir };
 };
 

@@ -16,9 +16,14 @@
  * password on the terminal; Kitchen never sees or keeps it. Downloads land in a private scratch directory and are
  * refused on a checksum mismatch before anything privileged runs. Ubuntu and Debian on x86-64 only; elsewhere, and
  * without a terminal, Kitchen prints the commands (or where to get the tool) instead.
+ *
+ * macOS on Apple silicon has its own sources for the same tools (macPlan), all under /opt/connectome: Bun's darwin build,
+ * a CPython from python-build-standalone (Apple ships none with the wheels' ABI, and Homebrew's is not root's), and the
+ * Codex CLI the same way.
  */
 import fs from 'node:fs';
 import { accountInfo } from '../io/account.js';
+import { ADMIN_BIN, ADMIN_LIB, MAC, SYSTEM_DIRS } from '../io/platform.js';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -71,6 +76,7 @@ export interface Platform { id: string; versionId: string; name: string; arch: s
 
 /** The machine: /etc/os-release, the CPU architecture, and whether the CPU has AVX2 (Bun's baseline build otherwise). */
 export function readPlatform(): Platform {
+  if (MAC) return { id: 'macos', versionId: '', name: 'macOS', arch: process.arch, avx2: false };
   const fields: Record<string, string> = {};
   try {
     for (const line of fs.readFileSync('/etc/os-release', 'utf8').split('\n')) {
@@ -89,13 +95,14 @@ const DEFAULT_PYTHON: Record<string, Record<string, string>> = {
   ubuntu: { '20.04': '3.8', '22.04': '3.10', '24.04': '3.12', '24.10': '3.12', '25.04': '3.13', '25.10': '3.13' },
   debian: { '11': '3.9', '12': '3.11', '13': '3.13' },
 };
-const supported = (p: Platform) => (p.id === 'ubuntu' || p.id === 'debian') && p.arch === 'x64';
+const onMac = (p: Platform) => p.id === 'macos' && p.arch === 'arm64';
+const supported = (p: Platform) => ((p.id === 'ubuntu' || p.id === 'debian') && p.arch === 'x64') || onMac(p);
 
 export const NODE_DOWNLOAD = 'https://nodejs.org/en/download';
 export const BUN_DOWNLOAD = 'https://bun.com/docs/installation';
 export const CODEX_PACKAGE = 'https://www.npmjs.com/package/@openai/codex';
 /** Where Bun's global install keeps the Codex CLI package (root-owned; Kitchen runs its native executable). */
-export const CODEX_GLOBAL_DIR = '/usr/local/lib/bun-global';
+export const CODEX_GLOBAL_DIR = ADMIN_LIB + '/bun-global';
 export const PYTHON_DOWNLOAD = 'https://www.python.org/downloads/';
 
 export interface CheckSeams {
@@ -115,7 +122,7 @@ const resolved = (file: string): string => { try { return fs.realpathSync(file);
 interface Copy { state: Exclude<State, 'optional'>; path?: string; version?: string; detail: string }
 
 /** The root-owned copy the helper runs (first executable in `dirs`), against `min`. */
-function systemCopy(tool: 'node' | 'bun', min: string, seams: CheckSeams, dirs: readonly string[] = seams.dirs ?? ['/usr/local/bin', '/usr/bin'],
+function systemCopy(tool: 'node' | 'bun', min: string, seams: CheckSeams, dirs: readonly string[] = seams.dirs ?? SYSTEM_DIRS,
   why = 'the package helper runs it as root'): Copy {
   const title = tool === 'node' ? 'Node' : 'Bun';
   const where = dirs.map(dir => path.join(dir, tool)).join(' or ');
@@ -133,7 +140,7 @@ function systemCopy(tool: 'node' | 'bun', min: string, seams: CheckSeams, dirs: 
 
 /** Node, where something needs it: root-owned at `need.nodeDirs` (the Git form's adapter; connectors at /usr/local/bin). */
 function checkNode(min: string, need: Need, seams: CheckSeams): Found {
-  const copy = systemCopy('node', min, seams, need.nodeDirs ?? seams.dirs ?? ['/usr/local/bin', '/usr/bin'], need.nodeFor ?? 'runs it');
+  const copy = systemCopy('node', min, seams, need.nodeDirs ?? seams.dirs ?? SYSTEM_DIRS, need.nodeFor ?? 'runs it');
   return { tool: 'node', title: 'Node.js', minimum: min, required: true, state: copy.state,
     installable: copy.state === 'missing' || copy.state === 'old', detail: copy.detail,
     ...(copy.version && { version: copy.version }), ...(copy.path && { path: copy.path }) };
@@ -160,7 +167,7 @@ function checkBun(min: string, need: Need, seams: CheckSeams): Found {
       found.state = 'unusable';
       found.detail = problem.replace(/\. Install Bun from .*$/u, '') + '. The root-owned ' + copy.path + ' is Bun ' + copy.version +
         ': set tools.bun in the declaration to ' + copy.path + ', or put its directory first on PATH';
-    } else if (problem && copy.state !== 'ok' && !(seams.dirs ?? ['/usr/local/bin', '/usr/bin']).includes(path.dirname(chosen)))
+    } else if (problem && copy.state !== 'ok' && !(seams.dirs ?? SYSTEM_DIRS).includes(path.dirname(chosen)))
       found.notes = [problem.replace(/\. Install Bun from .*$/u, '')];
     else if (bun && resolved(bun.path) !== resolved(copy.path ?? '')) found.notes = ['The agent runs Bun ' + bun.version + ' at ' + bun.path];
   }
@@ -169,6 +176,7 @@ function checkBun(min: string, need: Need, seams: CheckSeams): Found {
 
 /** The python3.M that apt would install for this template here, or why there is none. */
 export function aptPython(pin: PythonPin, platform: Platform): { minor: string } | { reason: string } {
+  if (onMac(platform)) return pin.tags.includes('cp312') ? { minor: '3.12' } : { reason: 'Kitchen installs only CPython 3.12 on macOS' };
   const minor = DEFAULT_PYTHON[platform.id]?.[platform.versionId];
   const wanted = pin.tags.map(tag => '3.' + tag.slice(3)).join(' or ');
   if (!supported(platform)) return { reason: 'Kitchen installs Python only on Ubuntu or Debian (x86-64); this is ' + platform.name };
@@ -179,7 +187,7 @@ export function aptPython(pin: PythonPin, platform: Platform): { minor: string }
 }
 
 function checkPython(pin: PythonPin, need: Need, platform: Platform, seams: CheckSeams): Found {
-  const dirs = seams.dirs ?? ['/usr/local/bin', '/usr/bin'];
+  const dirs = seams.dirs ?? SYSTEM_DIRS;
   const file = need.scope === 'agent' ? (need.tools?.python ?? defaultPython(pin.tags)) : defaultPython(pin.tags, { PATH: dirs.join(':') });
   const title = 'Python ' + pin.tags.map(tag => '3.' + tag.slice(3)).join('/');
   const found: Found = { tool: 'python', title, minimum: pin.min_version, tags: [...pin.tags], required: true, state: 'ok', installable: false, detail: '',
@@ -201,7 +209,7 @@ function checkPython(pin: PythonPin, need: Need, platform: Platform, seams: Chec
   // apt fixes it when its own interpreter (/usr/bin/python3.M) is missing or lacks venv/ensurepip.
   const apt = aptPython(pin, platform);
   if (found.state !== 'ok') {
-    const target = '/usr/bin/python' + ('minor' in apt ? apt.minor : pin.tags.map(tag => '3.' + tag.slice(3))[0]);
+    const target = (onMac(platform) ? ADMIN_BIN : '/usr/bin') + '/python' + ('minor' in apt ? apt.minor : pin.tags.map(tag => '3.' + tag.slice(3))[0]);
     const targetFacts = fs.existsSync(target) ? probePython(target) : undefined;
     found.installable = !targetFacts || !targetFacts.venv || !targetFacts.ensurepip;
     if (!found.installable) found.detail += '. ' + target + ' is usable: set tools.python in the declaration to ' + target + ', or put /usr/bin first on PATH';
@@ -260,7 +268,7 @@ export function connectorNodeNeed(declaration: Pick<Declaration, 'externals'>): 
   const servers = Object.entries(declaration.externals ?? {}).filter(([, pin]) => pin.node).sort(([a], [b]) => a < b ? -1 : 1);
   if (!servers.length) return undefined;
   const min = servers.map(([, pin]) => pin.node!.min_version).sort((a, b) => versionAtLeast(a, b) ? -1 : 1)[0]!;
-  return { scope: 'system', node: min, nodeDirs: ['/usr/local/bin'],
+  return { scope: 'system', node: min, nodeDirs: [ADMIN_BIN],
     nodeFor: 'the enabled connector' + (servers.length > 1 ? 's ' : ' ') + servers.map(([name]) => name).join(' and ') + ' run' + (servers.length > 1 ? '' : 's') + ' on it' };
 }
 
@@ -283,6 +291,39 @@ export interface Instructions { tool: Tool; title: string; instructions: string 
 const quote = (word: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(word) ? word : "'" + word.replaceAll("'", "'\\''") + "'";
 export const shellLine = (argv: readonly string[]) => argv.map(quote).join(' ');
 
+/** CPython for macOS: python-build-standalone's relocatable build, one release, by its published SHA256SUMS. */
+const MAC_PYTHON = { release: '20261215', version: '3.12.16' };
+
+/** Bun and Python for macOS on Apple silicon, root-owned under /opt/connectome. */
+function macPlan(found: Found, dir: string, sudo: string): Plan | Instructions {
+  const mkdir = ['/usr/bin/install', '-d', '-o', 'root', '-g', 'wheel', '-m', '0755', path.dirname(ADMIN_BIN), ADMIN_BIN];
+  const fetchLines = (base: string, name: string, sums: string) => ['cd "$(mktemp -d)"', 'curl -fsSLO ' + base + name, 'curl -fsSLO ' + base + sums,
+    "grep '  " + name + "$' " + sums + ' | shasum -a 256 -c -'];
+  if (found.tool === 'bun') {
+    const asset = 'bun-darwin-aarch64', base = 'https://github.com/oven-sh/bun/releases/download/bun-v' + found.minimum + '/';
+    const file = path.join(dir, asset + '.zip'), binary = path.join(dir, 'bun');
+    const install = (from: string) => ['/usr/bin/install', '-o', 'root', '-g', 'wheel', '-m', '0755', from, ADMIN_BIN + '/bun'];
+    return { tool: 'bun', title: 'Bun ' + found.minimum, source: 'the official release ' + asset + '.zip from github.com/oven-sh/bun, checked against its SHASUMS256.txt',
+      fetch: { url: base + asset + '.zip', sums: base + 'SHASUMS256.txt', file, extract: { member: asset + '/bun', to: binary } },
+      commands: [mkdir, install(binary)],
+      manual: [...fetchLines(base, asset + '.zip', 'SHASUMS256.txt'), 'unzip -q ' + asset + '.zip', sudo + shellLine(mkdir), sudo + shellLine(install(asset + '/bun'))] };
+  }
+  if (found.tool === 'python') {
+    const { release, version } = MAC_PYTHON, home = path.dirname(ADMIN_BIN);
+    const name = 'cpython-' + version + '+' + release + '-aarch64-apple-darwin-install_only_stripped.tar.gz';
+    const base = 'https://github.com/astral-sh/python-build-standalone/releases/download/' + release + '/';
+    const file = path.join(dir, name);
+    const steps = (from: string) => [mkdir, ['/usr/bin/tar', '-xzf', from, '-C', home, '--no-same-owner'],
+      // The archive's files are group-writable, and tar keeps that when root unpacks it.
+      ['/bin/chmod', '-R', 'go-w', home + '/python'],
+      ['/bin/ln', '-sfn', '../python/bin/python3.12', ADMIN_BIN + '/python3.12']];
+    return { tool: 'python', title: 'Python ' + version, source: 'the CPython build of github.com/astral-sh/python-build-standalone (release ' + release + '), checked against its SHA256SUMS, unpacked into ' + home + '/python',
+      fetch: { url: base + name, sums: base + 'SHA256SUMS', file }, commands: steps(file),
+      manual: [...fetchLines(base, name, 'SHA256SUMS'), ...steps(name).map(argv => sudo + shellLine(argv))] };
+  }
+  return { tool: found.tool, title: found.title, instructions: 'The connectors that run on Node are not part of the macOS release' };
+}
+
 /** How to install the standard copy of `found.tool` here (`dir`: private scratch for downloads), or what to do instead. */
 export function planFor(found: Found, platform: Platform, dir: string, context: { root: boolean; bunPlanned?: boolean; dirs?: readonly string[] }): Plan | Instructions {
   const sudo = context.root ? '' : 'sudo ';
@@ -300,6 +341,7 @@ export function planFor(found: Found, platform: Platform, dir: string, context: 
     return { tool: found.tool, title: found.title, instructions: 'Kitchen installs prerequisites on Ubuntu and Debian (x86-64) only; this is ' +
       platform.name + ' (' + platform.arch + '). ' + words[found.tool] };
   }
+  if (onMac(platform) && found.tool !== 'codex') return macPlan(found, dir, sudo);
   if (found.tool === 'node') {
     const name = 'node-v' + version + '-linux-x64', archive = name + '.tar.gz';
     const base = 'https://nodejs.org/dist/v' + version + '/';
@@ -332,18 +374,18 @@ export function planFor(found: Found, platform: Platform, dir: string, context: 
   }
   // codex: the root-owned Bun's package manager (the Bun just installed, or the one at /usr/local/bin or /usr/bin). Its
   // global directory and command are under /usr/local; its download cache is a directory root makes and removes.
-  const dirs = context.dirs ?? ['/usr/local/bin', '/usr/bin'];
-  const bun = context.bunPlanned ? '/usr/local/bin/bun' : firstExecutable('bun', dirs);
-  const env = (cache: string) => ['/usr/bin/env', 'BUN_INSTALL_GLOBAL_DIR=' + CODEX_GLOBAL_DIR, 'BUN_INSTALL_BIN=/usr/local/bin', 'BUN_INSTALL_CACHE_DIR=' + cache];
+  const dirs = context.dirs ?? SYSTEM_DIRS;
+  const bun = context.bunPlanned ? ADMIN_BIN + '/bun' : firstExecutable('bun', dirs);
+  const env = (cache: string) => ['/usr/bin/env', 'BUN_INSTALL_GLOBAL_DIR=' + CODEX_GLOBAL_DIR, 'BUN_INSTALL_BIN=' + ADMIN_BIN, 'BUN_INSTALL_CACHE_DIR=' + cache];
   const add = (runtime: string) => [runtime, 'add', '-g', '--no-progress', '@openai/codex@' + version];
   // Root makes the cache directory and removes it again (as root, so nothing root-owned is left in a user's directory).
   const script = (runtime: string) => 'cache=$(mktemp -d) && ' + shellLine(env('CACHE')).replace('=CACHE', '="$cache"') + ' ' +
     shellLine(add(runtime)) + '; status=$?; rm -rf "$cache"; exit $status';
   const manualAdd = (runtime: string) => sudo + "sh -c '" + script(runtime) + "'";
   if (!bun) return { tool: 'codex', title: found.title, instructions: 'The Codex CLI installs with Bun\'s package manager, and there is no root-owned Bun at ' +
-    dirs.join(' or ') + '. Install Bun first, then: ' + manualAdd('/usr/local/bin/bun') };
+    dirs.join(' or ') + '. Install Bun first, then: ' + manualAdd(ADMIN_BIN + '/bun') };
   const command = ['/bin/sh', '-c', script(bun)];
-  return { tool: 'codex', title: 'Codex CLI ' + version, source: 'the npm package @openai/codex ' + version + ' through Bun (it checks the registry\'s integrity hash and runs no install scripts), installed under ' + CODEX_GLOBAL_DIR + ' with its command in /usr/local/bin',
+  return { tool: 'codex', title: 'Codex CLI ' + version, source: 'the npm package @openai/codex ' + version + ' through Bun (it checks the registry\'s integrity hash and runs no install scripts), installed under ' + CODEX_GLOBAL_DIR + ' with its command in ' + ADMIN_BIN,
     commands: [command], manual: [manualAdd(bun)] };
 }
 

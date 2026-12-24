@@ -1,6 +1,7 @@
 import tls from 'node:tls';
 import https from 'node:https';
 import { KitchenError } from './errors.js';
+import { MAC } from '../io/platform.js';
 
 export const INPUT_LIMIT = 1 << 30;
 export interface Download {
@@ -40,7 +41,8 @@ const systemHTTPS = httpsTransport();
 export const systemTransport: Transport = url => {
   // Called after resetEnvironment, so even OpenSSL's system-root overrides aren't inherited.
   if (!configured) {
-    tls.setDefaultCACertificates(tls.getCACertificates('system'));
+    // On macOS 'system' names only what the keychains add or trust explicitly, not Apple's own roots.
+    tls.setDefaultCACertificates([...(MAC ? tls.getCACertificates('bundled') : []), ...tls.getCACertificates('system')]);
     configured = true;
   }
   return systemHTTPS(url);

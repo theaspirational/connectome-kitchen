@@ -165,12 +165,13 @@ Each agent keeps its own state and credentials. See [Shared external packages](d
 
 ## Development
 
-Kitchen runs on **Bun 1.4.4** or newer. Building it (`tsc` and `scripts/bundle-esm.mjs`, which links with `node:vm`) and the `node --test` suite use **Node `24.14.0`** on Linux x64, the version the archive reader of the Git form is verified on (`engines.node` in `package.json` is `>=24`); the suite also runs with `bun test` (one file per process; its Git-form fixtures run Kitchen on the Node 24.14.0 at `/usr/local/bin/node`, as the Git form does). Development dependencies (TypeScript and Node typings) are compile-time only.
+Kitchen runs on **Bun 1.4.4** or newer. Building it (`tsc` and `scripts/bundle-esm.mjs`, which links with `node:vm`) needs **Bun 1.5.0** or newer and no Node. The `node --test` suite uses **Node `24.14.0`** on Linux x64, the version the archive reader of the Git form is verified on (`engines.node` in `package.json` is `>=24`); it also runs with `bun test` (one file per process; its Git-form fixtures run Kitchen on the Node 24.14.0 at `/usr/local/bin/node`, as the Git form does). Development dependencies (TypeScript and Node typings) are compile-time only.
 
 ```sh
-npm run typecheck          # Type-check strict TypeScript sources
-npm run build              # Compile src/ to dist/ (ESM)
-npm test                   # Build and run the unit test suite
+bun install --frozen-lockfile --ignore-scripts  # TypeScript and the Node typings, as package-lock.json pins them
+bun run typecheck          # Type-check strict TypeScript sources
+bun run build              # Compile src/ to dist/ (ESM)
+npm test                   # Build and run the unit test suite (Node)
 npm run check:public       # Scan the working tree against public-content rules
 npm run check:public:dist  # Scan compiled dist/ against public-content rules
 ```

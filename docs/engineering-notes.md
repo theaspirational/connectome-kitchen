@@ -105,20 +105,26 @@ The tracked `scripts/` tools, by purpose:
   `scripts/kitchen-agent-cli-e2e.mjs` (Codex provisioning and CLI-free API providers),
   `scripts/kitchen-real-codex-e2e.mjs` (opt-in real Codex binary witness),
   `scripts/kitchen-host-git-e2e.mjs` (the Git-form Host on a disposable stand).
+- macOS (Apple silicon, terminal agents only): `scripts/macos/build-release.mjs` makes that release from an unpacked
+  Linux one, exchanging only platform binaries of the same versions; `scripts/macos/install-prerequisites.sh`,
+  `scripts/macos/kitchen-store` and `scripts/macos/README.md` ship in it. `test/macos/e2e.sh` is its whole first
+  installation on a clean Mac, run by `.github/workflows/macos-tui.yml` (`.github/`), and `test/macos/rehearse.mjs` runs a
+  release's Host and OKFy without root. What the two systems name differently is in `src/io/platform.ts`.
 - The CLI tests keep the reference manager policy in `scripts/takeover/systemctl-guard`.
   The pre-CLI migration runners and private corpus importers were retired.
 
 ## Offline commands
 
-Use pinned Node v24.14.0 first on PATH (package metadata keeps Node >=24). The compiler is TypeScript 5.9.3 with the
+The build runs on Bun 1.5.0 or newer; the tests and the offline installer use pinned Node v24.14.0, first on PATH
+(package metadata keeps Node >=24). The compiler is TypeScript 5.9.3 with the
 Node 24.19.2 typings (and their dependency, undici-types 7.24.6), pinned by
 sha512 in `package-lock.json`. Install them from a directory holding the three
 sealed tarballs; no registry is contacted and no install script runs:
 
 ```
 scripts/install-offline.sh /path/to/typescript-pins
-npm run typecheck
-npm run build
+bun run typecheck
+bun run build
 ```
 
 The installer also switches off npm's update notifier, audit and fund lookups;
@@ -128,7 +134,7 @@ regression check: it runs the installer in a scratch copy with a fresh cache and
 an emptied environment under `strace -f -e trace=network`, and fails on any IPv4
 or IPv6 socket call, loopback and DNS included.
 
-`npm run build` deletes `dist/` and recompiles, so stale output cannot satisfy a
+`bun run build` deletes `dist/` and recompiles, so stale output cannot satisfy a
 test; `npm test` builds first. `npm test` is the fast suite, `npm run qualify`
 the heavy one; see "Compatibility checks" below.
 `test/public-syntax.ts` still exercises the publication gate on TS syntax, and

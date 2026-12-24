@@ -4,6 +4,7 @@ import { isatty } from 'node:tty';
 import { boundedSecretBytes, openSecretFile, SecretReadError } from '../io/secret-files.js';
 import { SECRET_LIMIT, SecretValueError, usableValues } from '../io/secret-environment.js';
 import type { KitchenSecretsPolicy, ValueRules } from '../io/secret-environment.js';
+import { MAC } from '../io/platform.js';
 import { credential_shaped } from '../lock.js';
 import { parseJson } from './yaml.js';
 import { KitchenError } from './errors.js';
@@ -53,6 +54,8 @@ export function readSecretDescriptor(fd: number, policy: KitchenSecretsPolicy): 
     // libuv can allocate its own read/write pipe at an otherwise closed fd number
     // and marks inherited descriptors CLOEXEC too. A pipe with a writer in this
     // process (including libuv's) cannot reach EOF while we wait synchronously.
+    // macOS names no descriptor's access mode, so a pipe there cannot be shown to have an outside writer.
+    if (info.isFIFO() && MAC) throw new SecretError('descriptor');
     if (info.isFIFO()) {
       for (const peer of fs.readdirSync('/proc/self/fd')) {
         try {

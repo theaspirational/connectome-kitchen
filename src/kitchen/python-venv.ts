@@ -14,10 +14,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import { MAC, SYSTEM_DIRS } from '../io/platform.js';
 
 export const VENV_STORE = '/opt/connectome/venv/sha256';
 export const VENV_SPEC = 'python/venv.json';
-export const PYTHON_INSTALL = 'Ubuntu 24.04: sudo apt install python3.12 python3.12-venv';
+export const PYTHON_INSTALL = MAC ? 'sudo sh install-prerequisites.sh, beside this release\'s README' : 'Ubuntu 24.04: sudo apt install python3.12 python3.12-venv';
 
 export class VenvRefused extends Error {}
 const no = (detail: string): never => { throw new VenvRefused(detail); };
@@ -217,7 +218,7 @@ export function verifyVenv(venv: string, spec: VenvSpec, owner: Owner = realOwne
 // The helper's side (root): build, check and publish
 
 export const STORE_PYTHONS = (tags: readonly string[]): string[] =>
-  pythonNames(tags).flatMap(name => ['/usr/local/bin/' + name, '/usr/bin/' + name]);
+  pythonNames(tags).flatMap(name => SYSTEM_DIRS.map(dir => dir + '/' + name));
 
 function run(file: string, args: string[], env: Record<string, string>, what: string): void {
   const done = spawnSync(file, args, { cwd: '/', env, encoding: 'utf8', timeout: 600_000, killSignal: 'SIGKILL', maxBuffer: 1 << 22, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -244,7 +245,7 @@ export function ensureVenv(tree: string, venvStore: string, python: string | und
   if (!path.isAbsolute(chosen)) no('--python must be an absolute path');
   const real = rootControlled(chosen);
   const problem = pythonProblem(chosen, probePython(real), spec.min_version, tags,
-    'pass a root-controlled one to kitchen-store install with --python, or leave --python out to use /usr/local/bin or /usr/bin');
+    'pass a root-controlled one to kitchen-store install with --python, or leave --python out to use ' + SYSTEM_DIRS.join(' or '));
   if (problem) no(problem);
   const temp = fs.mkdtempSync(path.join(venvStore, '.build-'));
   try {

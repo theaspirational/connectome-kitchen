@@ -36,7 +36,7 @@ test('compiled CLI recognizes remove before validating its declaration',()=>{
 test('npm test is the fast suite; the qualification run is explicit, and no install runs it',()=>{
  const scripts=manifest.scripts;
  // `npm test` builds and runs the unit suite plus the packaged claims matrix. The heavy vectors live in test/qualify and run through `npm run qualify`.
- assert.equal(scripts.pretest,'npm run build');
+ assert.equal(scripts.pretest,'bun run build');
  assert.equal(scripts.test,'node --test test/unit/*.test.js test/kitchen/claims.test.js');
  assert.equal(scripts.qualify,'node scripts/qualify.mjs');
  assert.deepEqual(fs.readdirSync('test/qualify').filter(name=>name.endsWith('.test.js')).sort(),['port-budget.test.js','port-large.test.js']);
@@ -57,7 +57,7 @@ test('npm test is the fast suite; the qualification run is explicit, and no inst
 
 test('C142b/C142c: the Node engine floor and two compile-time-only dependencies are unchanged',()=>{
  assert.equal(manifest.version,'0.1.0');
- assert.deepEqual(manifest.engines,{node:'>=24'});
+ assert.deepEqual(manifest.engines,{bun:'>=1.5.0',node:'>=24'});
  assert.deepEqual(manifest.devDependencies,{'@types/node':'24.19.2',typescript:'5.9.3'});
  for(const key of ['dependencies','optionalDependencies','peerDependencies']) assert.equal(manifest[key],undefined,key);
 });

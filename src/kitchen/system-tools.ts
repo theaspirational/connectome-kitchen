@@ -13,6 +13,7 @@ import { isSystemEngine, NODE_VERSION, type Declaration, type PythonPin } from '
 import { accountPath } from './account-path.js';
 import { probePython, pythonNames, pythonProblem, PYTHON_INSTALL, rootControlled } from './python-venv.js';
 import { KitchenError } from './errors.js';
+import { ADMIN_BIN, MAC, SYSTEM_DIRS } from '../io/platform.js';
 import { STEPWISE_RUNTIMES } from '../pylike/tarfile.js';
 
 export const NODE_INSTALL = 'https://nodejs.org/en/download';
@@ -155,7 +156,7 @@ export function requireSystemBun(decl: Pick<Declaration, 'pins' | 'tools'>): Sys
 
 /** The first python3.M (for each supported tag) or python3 on the caller's PATH, else at /usr/local/bin or /usr/bin. */
 export function defaultPython(tags: readonly string[], env: NodeJS.ProcessEnv = { PATH: accountPath() }): string {
-  const dirs = [...(env['PATH'] ?? '').split(':').filter(dir => path.isAbsolute(dir)), '/usr/local/bin', '/usr/bin'];
+  const dirs = [...(MAC ? [ADMIN_BIN] : []), ...(env['PATH'] ?? '').split(':').filter(dir => path.isAbsolute(dir)), ...SYSTEM_DIRS];
   for (const name of pythonNames(tags)) for (const dir of dirs) {
     const file = path.join(dir, name);
     try { if (fs.statSync(file).isFile()) return file; } catch { /* next */ }

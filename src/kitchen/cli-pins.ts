@@ -6,18 +6,20 @@ import { download, systemTransport, type Transport } from './download.js';
 import { KitchenError } from './errors.js';
 import { isObj } from './recipe.js';
 import { parseJson } from './yaml.js';
+import { MAC } from '../io/platform.js';
 
 // Vendor native binaries can exceed the generic fetch input limit.
 export const CLI_ARCHIVE_LIMIT = 1 << 30;
 export const CLI_EXECUTABLE_LIMIT = 1 << 30;
 const registry = 'https://registry.npmjs.org/';
 const packageName = '@openai/codex';
-const nativeVersion = (version: string) => version + '-linux-x64';
+export const CODEX_PLATFORM = MAC ? 'darwin-arm64' : 'linux-x64';
+const nativeVersion = (version: string) => version + '-' + CODEX_PLATFORM;
 const tarball = (version: string) => registry + packageName + '/-/codex-' + nativeVersion(version) + '.tgz';
-export const CODEX_MEMBER = 'package/vendor/x86_64-unknown-linux-musl/bin/codex';
+export const CODEX_MEMBER = 'package/vendor/' + (MAC ? 'aarch64-apple-darwin' : 'x86_64-unknown-linux-musl') + '/bin/codex';
 
 export function cliInput(name: CliName, pin: CliPin & { input?: string; url?: string }) {
-  return { key: 'agent_clis.' + name, sha256: pin.sha256, input: pin.input ?? name + '-linux-x64.tgz',
+  return { key: 'agent_clis.' + name, sha256: pin.sha256, input: pin.input ?? name + '-' + CODEX_PLATFORM + '.tgz',
     ...(pin.url ? { url: pin.url } : pin.input ? {} : { url: tarball(pin.version) }) };
 }
 

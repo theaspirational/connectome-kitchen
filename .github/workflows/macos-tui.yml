@@ -1,0 +1,26 @@
+name: macOS terminal agent
+on:
+  push:
+    branches: [feat/macos-tui]
+concurrency: { group: macos-tui, cancel-in-progress: true }
+permissions:
+  contents: read
+jobs:
+  install:
+    # Whichever arm64 image GitHub has free first; each one is a whole installation of its own.
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - name: Machine
+        run: sw_vers; uname -m; ls -ld / /opt /usr/local /usr/local/bin "$HOME"; which -a bun python3.12 codex git tmux || true
+      - name: Build Kitchen
+        run: bun install --frozen-lockfile --ignore-scripts && bun run build
+      - name: Install and talk
+        run: sh test/macos/e2e.sh
+      - name: Host and OKFy without root
+        if: always()
+        run: bun test/macos/rehearse.mjs "$HOME/macos-e2e/mac/connectome-bundle-memory" "$HOME/rehearsal"

@@ -1,6 +1,7 @@
 /** The agent only reads the machine store. Its sole writer is the separately installed kitchen-store helper. */
 import fs from 'node:fs';
 import { realHost } from '../io/host.js';
+import { ADMIN_STORE, MAC } from '../io/platform.js';
 import { SHARED_STORE, type Declaration } from './decl.js';
 import { KitchenError } from './errors.js';
 import { inputPath, type Pin } from './inputs.js';
@@ -73,8 +74,8 @@ export function sharedReceipt(decl: Declaration, packages: Package[], missing: P
   const specs = missing.map((pkg, i) => fs.statSync(paths[i]!).size + ',' + pkg.sha256 + ',' + pkg.tree_sha256);
   // With pins.python the helper builds each package's venv with tools.python (it re-checks that it is root-controlled).
   const python = decl.pins.python ? '--python ' + pythonOf(decl) + ' ' : '';
-  const admin_command = '/usr/bin/cat -- ' + paths.join(' ') +
-    ' | /usr/bin/sudo /usr/local/sbin/kitchen-store install ' + python + specs.join(' ');
+  const admin_command = (MAC ? '/bin/cat' : '/usr/bin/cat') + ' -- ' + paths.join(' ') +
+    ' | /usr/bin/sudo ' + ADMIN_STORE + ' install ' + python + specs.join(' ');
   return { shared_packages, admin_command };
 }
 

@@ -3,8 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { realHost } from '../io/host.js';
+import { ADMIN_BIN, MAC } from '../io/platform.js';
 import { nativeDigest } from './cli-archive.js';
-import { CLI_EXECUTABLE_LIMIT, CODEX_MEMBER } from './cli-pins.js';
+import { CLI_EXECUTABLE_LIMIT, CODEX_MEMBER, CODEX_PLATFORM } from './cli-pins.js';
 import { CLI_NAMES, chosenBinding, usesLegacyStorage, localCodex, offersCodexLogin, type CliName, type CliPin, type Declaration } from './decl.js';
 import { KitchenError } from './errors.js';
 import { CODEX_INSTALL } from './system-tools.js';
@@ -13,7 +14,7 @@ import { digestFd, readBoundedFd } from './inputs.js';
 import { sha256 } from './recipe.js';
 import { occupied, renameNoReplace, requireAncestors, type Check } from './state.js';
 
-const SYSTEM_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+const SYSTEM_PATH = (MAC ? ADMIN_BIN + ':' : '') + '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 export const CODEX_STATE = 'codex-home';
 export const codexHome = (decl: Pick<Declaration, 'paths'> & { agent?: Declaration['agent'] | { binding?: string } }) => {
   const agent = decl.agent ?? {};
@@ -81,8 +82,8 @@ export function systemCli(name: CliName, decl: Declaration, uid: number, minimum
       if (real.endsWith('/@openai/codex/bin/codex.js')) {
         // npm nests the platform package under the wrapper's node_modules; Bun's global install hoists it beside it.
         const member = CODEX_MEMBER.slice('package/'.length), wrapper = path.dirname(real);
-        const nested = path.resolve(wrapper, '../node_modules/@openai/codex-linux-x64', member);
-        real = fs.realpathSync(fs.existsSync(nested) ? nested : path.resolve(wrapper, '../../codex-linux-x64', member));
+        const nested = path.resolve(wrapper, '../node_modules/@openai/codex-' + CODEX_PLATFORM, member);
+        real = fs.realpathSync(fs.existsSync(nested) ? nested : path.resolve(wrapper, '../../codex-' + CODEX_PLATFORM, member));
       } else if (/\.(?:js|mjs|cjs)$/u.test(real)) throw new CandidateError('unparseable-version');
       const sha256 = digest(real, uid, false);
       const version = versionOf(decl, real);

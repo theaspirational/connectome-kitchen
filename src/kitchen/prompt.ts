@@ -1,4 +1,5 @@
 /** Presentation boundary for the interview. The CLI owns no renderer-specific state. */
+import { terminalPath } from '../io/platform.js';
 import fs from 'node:fs';
 import { createInterface, type Interface } from 'node:readline';
 import { Writable } from 'node:stream';
@@ -86,7 +87,7 @@ export function openKitchenUI(scrubber: SecretScrubber, noColor: boolean): Kitch
     // Own a separate, CLOEXEC handle. Do not instantiate process.stdin: main
     // replaces fd 0 before resolution, even when the terminal is still available.
     let fd: number;
-    try { fd = fs.openSync('/proc/self/fd/0', fs.constants.O_RDONLY | fs.constants.O_NOCTTY); }
+    try { fd = fs.openSync(terminalPath(0), fs.constants.O_RDONLY | fs.constants.O_NOCTTY); }
     catch {
       // The inherited terminal can be usable but not reopenable (e.g. after su).
       // Defer refusal until the command actually needs an answer.
@@ -134,7 +135,7 @@ class TerminalInterview implements Interview {
 
   /** Bun: this question's own stream, on a new descriptor of the same terminal. */
   private openQuestion(): ReadStream {
-    const fd = fs.openSync('/proc/self/fd/' + String(this.terminal), fs.constants.O_RDONLY | fs.constants.O_NOCTTY);
+    const fd = fs.openSync(terminalPath(this.terminal), fs.constants.O_RDONLY | fs.constants.O_NOCTTY);
     try { return this.input = this.open(fd); }
     catch (error) { fs.closeSync(fd); throw error; }
   }

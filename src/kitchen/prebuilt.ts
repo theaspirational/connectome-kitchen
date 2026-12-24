@@ -10,6 +10,7 @@ import { openedBytes, RECIPE_LIMIT, RELEASE_RECORD_LIMIT } from './release.js';
 import { occupied, renameNoReplace } from './state.js';
 import { treeDigest, unpack } from './store.js';
 import { parseJson } from './yaml.js';
+import { fdPath } from '../io/platform.js';
 import type { CliFacts } from './agent-cli.js';
 import { bunVersion, requireSystemBun, systemBunPath, versionAtLeast } from './system-tools.js';
 import { sharedPackages, sharedVenv } from './shared-store.js';
@@ -75,7 +76,7 @@ export async function stageHost(decl: Declaration, keep: string, uid: number, ex
       if (digestFd(fd, 1 << 30) !== pin.sha256) throw new Error('archive changed');
       fs.mkdirSync(app, 0o755);
       fs.chmodSync(app, 0o755);
-      await unpack('/proc/self/fd/' + fd, app);
+      await unpack(fdPath(fd), app);
     } finally { fs.closeSync(fd); }
     checkTree(app, decl);
   } catch {
@@ -92,7 +93,7 @@ export async function stageHost(decl: Declaration, keep: string, uid: number, ex
     const system = isSystemEngine(pin) ? requireSystemBun(decl) : undefined;
     const fd = system ? fs.openSync(system.path, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK)
       : openObject(decl, { key: 'pins.bun', ...(pin as Exclude<typeof pin, { min_version: string }>), executable: true }, uid);
-    try { fs.copyFileSync('/proc/self/fd/' + fd, bun, fs.constants.COPYFILE_EXCL); }
+    try { fs.copyFileSync(fdPath(fd), bun, fs.constants.COPYFILE_EXCL); }
     finally { fs.closeSync(fd); }
     fs.chmodSync(bun, 0o500);
     // The bytes that landed in the build, not only the store input, are the pinned Bun (or the checked system Bun).

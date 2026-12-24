@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { accountPath } from './account-path.js';
+import { ADMIN_BIN, MAC } from '../io/platform.js';
 
-export const SYSTEM_BUN = '/usr/local/bin/bun';
+export const SYSTEM_BUN = ADMIN_BIN + '/bun';
 const executable = (file: string) => {
   try { return fs.statSync(file).isFile() && (fs.accessSync(file, fs.constants.X_OK), true); } catch { return false; }
 };
@@ -18,10 +19,22 @@ export function defaultBun(env: NodeJS.ProcessEnv = { PATH: accountPath(), HOME:
   if (process.geteuid?.() === 0) return SYSTEM_BUN;
   const onPath = (env['PATH'] ?? '').split(':').filter(dir => path.isAbsolute(dir)).map(dir => path.join(dir, 'bun'));
   const home = env['HOME'] && path.isAbsolute(env['HOME']) ? [path.join(env['HOME'], '.bun', 'bin', 'bun')] : [];
-  return [...onPath, SYSTEM_BUN, path.join(path.dirname(process.execPath), 'bun'), ...home].find(executable) ?? SYSTEM_BUN;
+  // On macOS the prerequisites' own Bun comes first: a Homebrew or ~/.bun one is the user's to upgrade.
+  return [...(MAC ? [SYSTEM_BUN] : []), ...onPath, SYSTEM_BUN, path.join(path.dirname(process.execPath), 'bun'), ...home].find(executable) ?? SYSTEM_BUN;
 }
 
-const CALL = `
+const CALL = MAC ? `
+import { dlopen, ptr, read } from "bun:ffi";
+const { symbols } = dlopen("/usr/lib/libSystem.B.dylib", {
+  renamex_np: { args: ["ptr","ptr","u32"], returns: "i32" },
+  __error: { args: [], returns: "ptr" }
+});
+const [flag, from, to] = process.argv.slice(1);
+const a = Buffer.from(from + "\\0"), b = Buffer.from(to + "\\0");
+const errno = symbols.__error();
+const rc = symbols.renamex_np(ptr(a), ptr(b), Number(flag));
+console.log(rc === 0 ? 0 : read.i32(errno) || -1);
+` : `
 import { dlopen, ptr, read } from "bun:ffi";
 const { symbols } = dlopen("libc.so.6", {
   renameat2: { args: ["i32","ptr","i32","ptr","u32"], returns: "i32" },
@@ -37,7 +50,8 @@ console.log(rc === 0 ? 0 : read.i32(errno) || -1);
 /** Distinguish an unavailable operation from an interrupted child with unknown outcome. */
 export function atomicRename(bun: string, from: string, to: string, operation: 'publish' | 'exchange') {
   const result = spawnSync(bun, ['--no-install', '--no-env-file', '--config=/dev/null', '-e', CALL,
-    operation === 'publish' ? '1' : '2', from, to], {
+    // RENAME_NOREPLACE and RENAME_EXCHANGE of renameat2; RENAME_EXCL and RENAME_SWAP of renamex_np.
+    MAC ? operation === 'publish' ? '4' : '2' : operation === 'publish' ? '1' : '2', from, to], {
     cwd: '/', env: { PATH: '/usr/bin:/bin', HOME: '/nonexistent', LC_ALL: 'C' },
     encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30000,
   });
@@ -45,7 +59,7 @@ export function atomicRename(bun: string, from: string, to: string, operation: '
   switch (result.stdout.trim()) {
     case '0': return 'renamed';
     case '2': return 'missing';
-    case '17': case '39': return 'exists';
+    case '17': case '39': case '66': return 'exists';
     default: return /^\d+$/u.test(result.stdout.trim()) ? 'unavailable' : 'unknown';
   }
 }

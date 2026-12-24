@@ -232,6 +232,11 @@ release's `install-prerequisites.sh` uses it as root; `--node` checks `/usr/loca
 Node). `kitchen-bootstrap.sh` offers Bun itself with `install-bun.sh` (the same GitHub release zip and check), since
 Kitchen cannot run without it.
 
+On macOS (Apple silicon) the same checks and offers put every tool under `/opt/connectome`, root-owned: Bun's
+`bun-darwin-aarch64.zip` and a CPython 3.12 of `astral-sh/python-build-standalone` by their published SHA-256 lists, and
+the Codex CLI as above. Agents run there only in the terminal: `install` writes `launch: tui`, `host.platform` refuses a
+service, and `--secrets-fd` takes a file, not a pipe.
+
 ## Install and update a friend's template
 
 After installing the verified Kitchen launcher and meeting the template's host prerequisites,

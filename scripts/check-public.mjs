@@ -19,6 +19,7 @@ const ALLOWED_REPOS = {
     'terminal-sessions-mcp',
   ],
   theaspirational: [
+    'connectome-bundle-memory-agent-template',
     'connectome-cook',
     'connectome-kitchen',
     'slack-mcpl',
@@ -27,8 +28,9 @@ const ALLOWED_REPOS = {
     'zulip_mcp',
   ],
   'antra-tess': ['zulip_mcp'],
-  // Bun's official release downloads (the prerequisite offer, src/kitchen/prerequisites.ts).
+  // Official release downloads of Bun, and of Python on macOS (the prerequisite offer, src/kitchen/prerequisites.ts).
   'oven-sh': ['bun'],
+  'astral-sh': ['python-build-standalone'],
 };
 const EMAIL =
   /[A-Za-z0-9.!#$%&*+=?^_`{|}~-]+@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)*(?:[A-Za-z]{2,}|xn--[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)(?![A-Za-z0-9]|-[A-Za-z0-9]|\.[A-Za-z0-9-])/gu;

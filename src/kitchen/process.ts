@@ -1,5 +1,9 @@
 import fs from 'node:fs';
 import { accountInfo } from '../io/account.js';
+import { MAC } from '../io/platform.js';
+
+/** Every process of an agent uses the same real directory: macOS's own TMPDIR is per login session, and /tmp is a link. */
+export const MAC_TMPDIR = '/private/tmp';
 
 /** Systemd's user-manager location and the effective account, never the inherited shell environment. */
 export function resetEnvironment(): void {
@@ -8,6 +12,7 @@ export function resetEnvironment(): void {
   for (const key of Object.keys(process.env)) delete process.env[key];
   Object.assign(process.env, {
     HOME: homedir, USER: username, LOGNAME: username, PATH: '/usr/bin:/bin', LC_ALL: 'C',
+    ...(MAC && { TMPDIR: MAC_TMPDIR }),
     XDG_RUNTIME_DIR: runtime, DBUS_SESSION_BUS_ADDRESS: 'unix:path=' + runtime + '/bus',
   });
 }

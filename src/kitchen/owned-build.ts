@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { releaseSecretFiles } from '../deploy.js';
 import { openParent } from '../io/fs-safe.js';
+import { fdPath } from '../io/platform.js';
 import type { Host } from '../io/host.js';
 import { openedBytes, RELEASE_RECORD_LIMIT } from './release.js';
 import { isObj } from './recipe.js';
@@ -33,7 +34,7 @@ export function proveOwnedBuildEnvironment<T>(root: string, id: string, uid: num
       dir = openParent(file).fd;
       const pinned = fs.fstatSync(dir, { bigint: true });
       if (!sameInode(pinned, info) || pinned.uid !== BigInt(uid)) return { status: 'not_owned' };
-      anchor = '/proc/self/fd/' + dir;
+      anchor = fdPath(dir);
       const manifestFile = path.join(root, 'state', 'ownership.json');
       requireAncestors(manifestFile, uid, host);
       const manifest = parseJson(openedBytes(manifestFile, uid, 0o600, RELEASE_RECORD_LIMIT).toString('utf8'));
@@ -90,7 +91,7 @@ export function sweepBuildEnvironments(root: string, current: string, uid: numbe
   const fd = openParent(path.join(builds, '.scan')).fd;
   try {
     if (fs.fstatSync(fd).uid !== uid) throw new Error('build directory not owned');
-    for (const id of fs.readdirSync('/proc/self/fd/' + fd).sort()) {
+    for (const id of fs.readdirSync(fdPath(fd)).sort()) {
       if (id === current) continue;
       const status = removeOwnedBuildEnvironment(root, id, uid, host, () => onUnlink(id));
       if (status !== 'absent') result[status].push(id);
@@ -113,7 +114,7 @@ export function releaseSecretsLeft(root: string, current: string, uid: number) {
   let ids: string[];
   try {
     if (fs.fstatSync(fd).uid !== uid) throw new Error('build directory not owned');
-    ids = fs.readdirSync('/proc/self/fd/' + fd).sort();
+    ids = fs.readdirSync(fdPath(fd)).sort();
   } finally { fs.closeSync(fd); }
   for (const id of ids) if (id !== current && /^[0-9a-f]{64}$/u.test(id)) result.left.push(...releaseSecretFiles(path.join(builds, id)));
   result.left.sort();

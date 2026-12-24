@@ -49,6 +49,8 @@ import { checkInputs, inputPath, inputView, readRecipeObject, readPluginObject, 
 import { git, checkStore, journaledScratch, occupied, prepareState, recoverScratch, renameNoReplace, requireAncestors,
   stateChecks, stateTargets, statePreflight, readbackResources, writePrivate, treeInventory, snapshot, copyIsPrivate, type Check, type StateSeams } from './state.js';
 import { credential_shaped } from '../lock.js';
+import { lockFd, lockTool, MAC } from '../io/platform.js';
+import { MAC_TMPDIR } from './process.js';
 import { runHostAdmission, runtimeRecipePath } from './host-admission.js';
 import { checkHostRepository, ensureHostRepository, hostRepoPath, hostRepositoryCheck, plannedHostGit } from './host-git.js';
 import type { HostGitSeams } from './host-git.js';
@@ -68,7 +70,6 @@ export type Op = typeof OPS[number];
 
 // The systemd user manager's default PATH, modelled for template checks.
 const UNIT_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
-const FLOCK = '/usr/bin/flock';
 const STATE_LOCK = '.state-lock';
 export const DECL_LIMIT = 1 << 20;
 
@@ -486,7 +487,8 @@ export function requireForeground(ctx: Context): void {
 function hostChecks(ctx: Context, withLinger: boolean): Check[] {
   const { decl } = ctx;
   const checks: Check[] = [];
-  checks.push({ name: 'host.platform', ok: process.platform === 'linux' && process.arch === 'x64', detail: process.platform + ' ' + process.arch });
+  checks.push({ name: 'host.platform', ok: MAC ? process.arch === 'arm64' && decl.launch === 'tui' : process.platform === 'linux' && process.arch === 'x64',
+    detail: process.platform + ' ' + process.arch + (MAC && decl.launch !== 'tui' ? ': agents run in the terminal on macOS (launch: tui), not as a service' : '') });
   // Kitchen's own runtime: Bun; Node for the Git form (whose archive reader is verified on Node only) and older releases.
   checks.push({ name: runtimeCheckName(), ...runtimeCheck(decl) });
   // A system Bun (pins.bun: {min_version}) is checked by version before anything is written.
@@ -496,7 +498,7 @@ function hostChecks(ctx: Context, withLinger: boolean): Check[] {
   const python = pythonCheck(decl);
   if (python) checks.push({ name: 'host.python', ...python });
   if (decl.launch === 'tui') {
-    const missing = [decl.tools.git, decl.tools.bun, FLOCK].filter(tool => !executable(tool));
+    const missing = [decl.tools.git, decl.tools.bun, lockTool()].filter(tool => !executable(tool));
     checks.push({ name: 'host.tools', ok: !missing.length, detail: missing.length ? 'not executable: ' + missing.join(', ') : 'git, Bun, flock' });
     for (const server of Object.keys(decl.externals ?? {})) checks.push(externalInstalled(ctx, server), ...externalNode(ctx, server));
     requireForeground(ctx);
@@ -512,7 +514,7 @@ function hostChecks(ctx: Context, withLinger: boolean): Check[] {
   } catch {
     checks.push({ name: 'host.env', ok: false, detail: 'tools.env must name a root-maintained executable' });
   }
-  const tools = [decl.tools.systemctl, decl.tools.loginctl, decl.tools.git, decl.tools.bun, FLOCK];
+  const tools = [decl.tools.systemctl, decl.tools.loginctl, decl.tools.git, decl.tools.bun, lockTool()];
   const missing = tools.filter(tool => !executable(tool));
   checks.push({ name: 'host.tools', ok: missing.length === 0, detail: missing.length ? 'not executable: ' + missing.join(', ') : 'systemctl, git, Bun (no-replace rename), flock' });
   for (const server of Object.keys(decl.externals ?? {})) checks.push(externalInstalled(ctx, server), ...externalNode(ctx, server));
@@ -873,10 +875,8 @@ export function lockKitchen(ctx: Pick<Context, 'keep' | 'uid'>, existing = false
       fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK, 0o600);
     const info = fs.fstatSync(fd);
     if (!info.isFile() || info.uid !== ctx.uid || info.nlink !== 1 || (info.mode & 0o7777) !== 0o600) throw new Error('not a private lock file');
-    // One try without waiting (util-linux: 1 when the lock is held elsewhere), so a wait is never silent.
-    const tried = spawnSync(FLOCK, ['--nonblock', '--exclusive', '3'], { stdio: ['ignore', 'ignore', 'ignore', fd] });
-    if (tried.error || (tried.status !== 0 && tried.status !== 1)) throw new Error('flock failed');
-    if (tried.status === 1) {
+    // One try without waiting so a wait is never silent.
+    if (lockFd(fd, false) === 'held') {
       process.stderr.write(LOCK_WAIT + file + '\n');
       realHost.lock(fd);
     }
@@ -2843,7 +2843,7 @@ export async function chat(ctx: Context, terminal: number, term: string, descrip
     if (!info?.isFile() || info.uid !== ctx.uid || info.nlink !== 1 || (info.mode & 0o022))
       throw new KitchenError('E_CHECK', 'the prepared run.sh is absent or not a private regular file');
     const env: Record<string, string> = { HOME: decl.home, USER: decl.user, LOGNAME: decl.user, PATH: UNIT_PATH,
-      DATA_DIR: decl.paths.data_dir, TERM: term, LANG: 'C.UTF-8' };
+      DATA_DIR: decl.paths.data_dir, TERM: term, LANG: 'C.UTF-8', ...(MAC && { TMPDIR: MAC_TMPDIR }) };
     if (offersCodexLogin(decl)) {
       if (!ctx.agentClis?.codex || !occupied(path.join(codexHome(decl), 'auth.json')))
         throw new KitchenError('E_SECRETS', 'use kitchen login for this Codex agent before chat');

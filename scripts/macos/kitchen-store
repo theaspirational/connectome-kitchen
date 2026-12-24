@@ -1,0 +1,16 @@
+#!/bin/sh
+# Administrator-installed launcher (macOS). It runs only the root-owned Bun beside it, never one from a caller's PATH,
+# and refuses it if its file or any directory above it is not root's or is writable by group or others.
+bun=/opt/connectome/bin/bun
+[ -x "$bun" ] || { echo "kitchen-store: no Bun at $bun; run install-prerequisites.sh" >&2; exit 1; }
+f=$bun
+[ ! -L "$f" ] || { echo "kitchen-store: $bun is a link" >&2; exit 1; }
+while :; do
+  info=$(/usr/bin/stat -f '%u %Lp' -- "$f") || exit 1
+  owner=${info%% *} mode=${info#* }
+  [ "$owner" = 0 ] && [ "$(( 0$mode & 022 ))" = 0 ] || { echo "kitchen-store: $bun is not root-controlled ($f)" >&2; exit 1; }
+  [ "$f" = / ] && break
+  f=$(/usr/bin/dirname -- "$f")
+done
+cd / || exit 1
+exec /usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent TMPDIR=/private/tmp LC_ALL=C "$bun" --no-install --no-env-file --config=/dev/null /opt/connectome/libexec/kitchen-store.mjs "$@"

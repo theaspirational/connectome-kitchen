@@ -9,8 +9,8 @@
  */
 import fs from 'node:fs';
 import { accountInfo } from './account.js';
+import { lockFd } from './platform.js';
 import os from 'node:os';
-import { spawnSync } from 'node:child_process';
 import * as pathlib from '../pylike/pathlib.js';
 import { PyKeyError, PyOSError } from '../pylike/py.js';
 
@@ -30,8 +30,6 @@ export interface Host {
   lock(fd: number): void;
 }
 
-const FLOCK = '/usr/bin/flock';
-
 export const realHost: Host = Object.freeze({
   lstat: (path: string): PathInfo => pathlib.lstat(path),
   account: (): Account => ({ uid: process.geteuid!(), groups: new Set([process.getegid!(), ...process.getgroups!()]) }),
@@ -44,8 +42,8 @@ export const realHost: Host = Object.freeze({
     // Node has no flock(2). util-linux `flock <fd>` locks the open file description it inherits and exits; the
     // description is shared with `fd` here, so the lock lasts until this process closes it. It is the same lock the
     // oracle takes with `fcntl.flock`, so the two engines exclude each other on one root.
-    const done = spawnSync(FLOCK, ['--exclusive', '3'], { stdio: ['ignore', 'ignore', 'ignore', fd] });
-    if (done.error || done.status !== 0) throw new PyOSError('ENOLCK', 'cannot take the deployment lock');
+    try { lockFd(fd, true); }
+    catch { throw new PyOSError('ENOLCK', 'cannot take the deployment lock'); }
   },
 });
 

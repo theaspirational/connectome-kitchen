@@ -1,5 +1,5 @@
 #!/bin/sh
-# Offline release installer for Linux x64. The maintainers fill the Kitchen
+# Offline release installer for Linux x64 and macOS arm64. The maintainers fill the Kitchen
 # bundle digest at release time. An unsealed source-tree script cannot install.
 # Kitchen runs on the machine's own Bun: KITCHEN_BUN if set, else the first
 # `bun` on PATH, else /usr/local/bin/bun or /usr/bin/bun, at min_bun or newer.
@@ -18,7 +18,36 @@ min_node=24.14.0
 bundle=kitchen-0.1.0.mjs
 
 die() { printf 'kitchen-bootstrap: %s\n' "$*" >&2; exit 1; }
-digest() { value=$(sha256sum -- "$1") || return 1; printf '%s\n' "${value%% *}"; }
+# What GNU and BSD tools spell differently.
+mac=no admin_bin=/usr/local/bin
+[ "$(uname -s)" != Darwin ] || { mac=yes admin_bin=/opt/connectome/bin; }
+if [ "$mac" = yes ]; then
+  digest() { value=$(shasum -a 256 -- "$1") || return 1; printf '%s\n' "${value%% *}"; }
+  owner_of() { stat -f %u -- "$1"; }
+  mode_of() { stat -f %Lp -- "$1"; }
+  # The canonical form of a path whose last components need not exist yet.
+  canonical() {
+    head=$1 tail=
+    while [ ! -e "$head" ] && [ ! -L "$head" ]; do tail=/${head##*/}$tail; head=${head%/*}; [ -n "$head" ] || head=/; done
+    head=$(realpath -- "$head") || return 1
+    printf '%s\n' "${head%/}$tail"
+  }
+  existing() { realpath -- "$1"; }
+  move() { mv -f -h -- "$1" "$2"; }
+  move_new() { ! present "$2" && mv -n -h -- "$1" "$2"; }
+  link_new() { ! present "$2" && ln -- "$1" "$2"; }
+else
+  digest() { value=$(sha256sum -- "$1") || return 1; printf '%s\n' "${value%% *}"; }
+  owner_of() { stat -c %u -- "$1"; }
+  mode_of() { stat -c %a -- "$1"; }
+  canonical() { realpath -m -- "$1"; }
+  existing() { realpath -e -- "$1"; }
+  move() { mv -T -- "$1" "$2"; }
+  # Same device, no replacement; a concurrent publisher is not permission to overwrite.
+  move_new() { mv -T -n -- "$1" "$2"; }
+  link_new() { ln -T -- "$1" "$2"; }
+fi
+present() { [ -e "$1" ] || [ -L "$1" ]; }
 is_digest() { [ "${#1}" -eq 64 ] && case $1 in *[!0-9a-f]*) return 1 ;; esac; }
 
 [ "$(id -u)" != 0 ] || die 'refusing to run as root'
@@ -30,7 +59,7 @@ home=${HOME:?HOME is required}
 # CLI's systemd drop-in likewise needs paths that are unambiguous words.
 for location in "$base" "$home"; do
   case $location in /|*[!A-Za-z0-9_./+-]*) die 'use an absolute base and HOME without spaces or shell metacharacters' ;; /*) ;; *) die 'base and HOME must be absolute' ;; esac
-  [ "$(realpath -m -- "$location")" = "$location" ] || die 'base and HOME must be canonical and not traverse symlinks'
+  [ "$(canonical "$location")" = "$location" ] || die 'base and HOME must be canonical and not traverse symlinks'
 done
 [ -d "$home" ] || die 'HOME is not a directory'
 release=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
@@ -57,7 +86,7 @@ bun_problem=
 inspect_bun() {
   bun_problem=
   case $bun in /*) ;; *) bun_problem='KITCHEN_BUN must be an absolute path'; return 0 ;; esac
-  resolved=$(realpath -e -- "$bun" 2>/dev/null) || { bun_problem="$bun does not exist"; return 0; }
+  resolved=$(existing "$bun" 2>/dev/null) || { bun_problem="$bun does not exist"; return 0; }
   bun=$resolved
   [ -f "$bun" ] && [ -x "$bun" ] || { bun_problem="$bun is not an executable file"; return 0; }
   case $bun in *[!A-Za-z0-9_./@+-]*) die "the Bun path $bun has spaces or shell metacharacters; set KITCHEN_BUN to a plain path" ;; esac
@@ -73,7 +102,7 @@ if [ -n "$node" ]; then
   # The Git form: Kitchen on that Node, with the heap its archive reader requires (src/pylike/tarfile.ts).
   need_node="Node $min_node or newer is required to run Kitchen for the Git form (KITCHEN_NODE); install it from https://nodejs.org/en/download"
   case $node in /*) ;; *) die "KITCHEN_NODE must be an absolute path. $need_node" ;; esac
-  resolved=$(realpath -e -- "$node" 2>/dev/null) || die "$node does not exist. $need_node"
+  resolved=$(existing "$node" 2>/dev/null) || die "$node does not exist. $need_node"
   node=$resolved
   [ -f "$node" ] && [ -x "$node" ] || die "$node is not an executable file. $need_node"
   case $node in *[!A-Za-z0-9_./@+-]*) die "the Node path $node has spaces or shell metacharacters; set KITCHEN_NODE to a plain path" ;; esac
@@ -83,17 +112,17 @@ if [ -n "$node" ]; then
   at_least "${node_version%%[!0-9.]*}" "$min_node" || die "$node is Node $node_version. $need_node"
 elif [ -z "$bun" ]; then
   old_ifs=$IFS; IFS=:
-  for dir in $user_path /usr/local/bin /usr/bin; do
+  for dir in $([ "$mac" = no ] || echo "$admin_bin") $user_path "$admin_bin" /usr/bin; do
     case $dir in /*) if [ -f "$dir/bun" ] && [ -x "$dir/bun" ]; then bun=$dir/bun; break; fi ;; esac
   done
   IFS=$old_ifs
 fi
-if [ -n "$node" ]; then :; elif [ -n "$bun" ]; then inspect_bun; else bun_problem='no bun on PATH, at /usr/local/bin/bun or at /usr/bin/bun'; fi
+if [ -n "$node" ]; then :; elif [ -n "$bun" ]; then inspect_bun; else bun_problem='no bun on PATH, at '"$admin_bin"'/bun or at /usr/bin/bun'; fi
 if [ -n "$bun_problem" ]; then
   if [ -z "${KITCHEN_BUN-}" ] && [ -t 0 ] && [ -t 2 ] && [ -f "$release/install-bun.sh" ]; then
     printf 'kitchen-bootstrap: %s. %s\n' "$bun_problem" "$need_bun" >&2
     sh "$release/install-bun.sh" "$min_bun" || die "Bun was not installed. $need_bun"
-    bun=/usr/local/bin/bun
+    bun=$admin_bin/bun
     inspect_bun
     [ -z "$bun_problem" ] || die "$bun_problem. $need_bun"
   else
@@ -106,7 +135,7 @@ mkdir -p -- "$base"
 safe_dir() {
   [ ! -L "$1" ] || die "refusing symlink directory: $1"
   if [ ! -d "$1" ]; then mkdir -- "$1" || die "cannot create directory: $1"; fi
-  [ "$(stat -c %u -- "$1")" = "$(id -u)" ] || die "directory is not owned by this account: $1"
+  [ "$(owner_of "$1")" = "$(id -u)" ] || die "directory is not owned by this account: $1"
 }
 safe_dir "$store"
 lock=$store/.bootstrap-lock
@@ -124,20 +153,19 @@ scratch=$(mktemp -d "$store/.bootstrap.XXXXXX")
 
 # Authenticate the exact copy we will install, before publishing.
 cp -- "$release/$bundle" "$scratch/" || die 'the release files must be beside this script'
-(cd "$scratch" && printf '%s  %s\n' "$bundle_sha" "$bundle" | sha256sum -c --status -) || die 'release digest mismatch'
+[ "$(digest "$scratch/$bundle")" = "$bundle_sha" ] || die 'release digest mismatch'
 mkdir -- "$scratch/kitchen"
 mv -- "$scratch/$bundle" "$scratch/kitchen/kitchen.mjs"
 chmod 0444 "$scratch/kitchen/kitchen.mjs"
 
 # Refuse before publishing the object if an existing directory is different.
-one_leaf() { [ "$(find "$1" -mindepth 1 -maxdepth 1 -printf x)" = x ]; }
+one_leaf() { [ "$(find "$1" -mindepth 1 -maxdepth 1 -exec printf x \;)" = x ]; }
 regular() { [ ! -L "$1" ] && [ -f "$1" ]; }
-present() { [ -e "$1" ] || [ -L "$1" ]; }
 safe_dir "$store/kitchen"
 bundle_installed=no
 if present "$bundle_target"; then
   [ ! -L "$bundle_target" ] && [ -d "$bundle_target" ] && one_leaf "$bundle_target" &&
-    regular "$script" && [ "$(stat -c %a -- "$script")" = 444 ] &&
+    regular "$script" && [ "$(mode_of "$script")" = 444 ] &&
     cmp -s -- "$script" "$scratch/kitchen/kitchen.mjs" || die "different bytes or layout at $bundle_target"
   bundle_installed=yes
 fi
@@ -169,23 +197,22 @@ elif present "$record"; then
 fi
 
 publish_new() {
-  # GNU mv on Linux: same-device, no replacement; a concurrent publisher
-  # is not permission to overwrite. No success if the source was left.
-  mv -T -n -- "$1" "$2"
+  # No success if the source was left.
+  move_new "$1" "$2" || die "destination appeared: $2"
   [ ! -e "$1" ] || die "destination appeared: $2"
 }
 [ "$bundle_installed" = yes ] || publish_new "$scratch/kitchen" "$bundle_target"
 case $launcher_action in
   replace)
     owned_launcher || die 'existing launcher changed before replacement'
-    mv -T -- "$launcher_tmp" "$launcher"
-    mv -T -- "$scratch/launcher.json" "$record" ;;
+    move "$launcher_tmp" "$launcher"
+    move "$scratch/launcher.json" "$record" ;;
   repair)
     matching_record || die 'launcher ownership record changed before repair'
-    ln -T -- "$launcher_tmp" "$launcher" || die 'launcher appeared before publication' ;;
+    link_new "$launcher_tmp" "$launcher" || die 'launcher appeared before publication' ;;
   install)
     ! present "$record" || die 'launcher ownership record appeared before publication'
-    ln -T -- "$launcher_tmp" "$launcher" || die 'launcher appeared before publication'
+    link_new "$launcher_tmp" "$launcher" || die 'launcher appeared before publication'
     publish_new "$scratch/launcher.json" "$record" ;;
 esac
 if [ -n "$node" ]; then printf 'node: %s (Node %s, for the Git form)\n' "$node" "$node_version"
