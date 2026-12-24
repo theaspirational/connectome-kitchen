@@ -2774,7 +2774,9 @@ export class Deployment {
     // stable_launch: sh reads the unit environment (the launcher), and Kitchen and systemd's rules read it back: one meaning only.
     if (this.stable && direct.some(name => given.has(name) && shellDiffers(given.get(name)!)))
       throw new DeployError('stable_launch: a direct secret value with $ or ` is read differently by sh; unsupported');
-    if (this.check && !pathlib.isFile(pathlib.joinPath(this.build, '.prepared'))) return dict({ changed: true });
+    // A plan of a build that prepare has yet to make, or whose launch files it has yet to write for this option's check (a
+    // release retained from another Kitchen version, say, that an update goes back to), has nothing more to look at.
+    if (this.check && (!pathlib.isFile(pathlib.joinPath(this.build, '.prepared')) || this.stable && !this._launch_files_match(this.build))) return dict({ changed: true });
     const [lock, units, previous, previous_lock, previous_units, artifacts] = this._activation_plan();
     const secret_files = iterate(dictGet(this.config, 'secret_files', [])) as PyDict[];
     const file_values = new Map<string, Buffer>();

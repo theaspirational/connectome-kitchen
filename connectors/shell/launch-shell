@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+unset BUN_OPTIONS BUN_INSTALL
+# The administrator's Bun: under /opt/connectome on macOS, a system path on Linux.
+for bun in /opt/connectome/bin/bun /usr/local/bin/bun /usr/bin/bun; do
+  if [ -f "$bun" ] && [ -x "$bun" ]; then
+    exec "$bun" --no-install --no-env-file --config=/dev/null "${0%/*}/session.cjs" "$@"
+  fi
+done
+echo 'Shell requires system Bun 1.5.0 or newer.' >&2
+exit 1

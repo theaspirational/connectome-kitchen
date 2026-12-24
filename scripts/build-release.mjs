@@ -1,14 +1,17 @@
 /**
- * The macOS (Apple silicon) release from a Linux one: the same Host, OKFy, seed, recipe and plugin, byte for byte, with
- * only what a machine must run exchanged for its darwin-arm64 build of the same version.
+ * A release of this checkout for one system from an earlier Linux release: the same Host, OKFy, seed, recipe and plugin,
+ * byte for byte, with this checkout's Kitchen and connector launchers. For macOS, what a machine must run is exchanged
+ * for its darwin-arm64 build of the same version; everything else is the same on both systems.
  *
- *   bun scripts/macos/build-release.mjs <unpacked linux release> <new output directory>      (after bun run build)
- *
- * - host.gz: Chronicle's addon and OpenTUI's library, from the npm tarballs of the versions already in the tree, each
- *   checked against the registry's integrity value;
- * - okfy.gz: every platform wheel, from PyPI by the digest it publishes, at the same version; requirements.txt then pins it;
- * - template.yaml: the two packages' digests, `install.launch: tui`, no questions about the connectors that ship no
- *   macOS build here (Shell, Telegram: they stay off), and a route to Claude by an API key (claude-api);
+ *   bun scripts/build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> [--telegram <checkout>] [--release <name>]
+ *                                                                                                     (after bun run build)
+ * - host.gz (macOS): Chronicle's addon and OpenTUI's library, from the npm tarballs of the versions already in the tree,
+ *   each checked against the registry's integrity value;
+ * - okfy.gz (macOS): every platform wheel, from PyPI by the digest it publishes, at the same version; requirements.txt then pins it;
+ * - shell.gz, telegram.gz: JavaScript on Bun, one package for both systems, with the launchers of connectors/; --telegram
+ *   takes a built checkout of telegram-bot-mcpl (dist/) in place of the program in the package;
+ * - template.yaml: the packages' digests, a route to Claude by an API key (claude-api), and the next profile version, which
+ *   lets `kitchen update` move an agent of the source release to this one;
  * - Kitchen and the package helper from this checkout.
  */
 import fs from 'node:fs';
@@ -16,12 +19,14 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { pack, treeDigest, unpack } from '../../dist/kitchen/store.js';
-import { zipMember } from '../../dist/kitchen/prerequisites.js';
+import { parseArgs } from 'node:util';
+import { pack, treeDigest, unpack } from '../dist/kitchen/store.js';
+import { zipMember } from '../dist/kitchen/prerequisites.js';
 
-const [source, out] = process.argv.slice(2).map(word => path.resolve(word));
-if (!source || !out) throw new Error('usage: build-release.mjs <unpacked linux release> <new output directory>');
-const here = path.dirname(fileURLToPath(import.meta.url)), repo = path.resolve(here, '../..');
+const { values: options, positionals: [platform, ...given] } = parseArgs({ allowPositionals: true, options: { telegram: { type: 'string' }, release: { type: 'string' } } });
+const [source, out] = given.map(word => path.resolve(word)), mac = platform === 'macos-arm64';
+if (!out || given.length !== 2 || (!mac && platform !== 'ubuntu-24.04-x86_64')) throw new Error('usage: build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> [--telegram <checkout>] [--release <name>]');
+const here = path.dirname(fileURLToPath(import.meta.url)), repo = path.resolve(here, '..');
 const release = path.join(out, 'connectome-bundle-memory'), work = path.join(out, 'work');
 fs.mkdirSync(out); fs.mkdirSync(release); fs.mkdirSync(work);
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -70,7 +75,7 @@ async function npmFile(name, version, member) {
 const isElf = file => { const fd = fs.openSync(file); const b = Buffer.alloc(4); fs.readSync(fd, b); fs.closeSync(fd); return b.equals(Buffer.from('\x7fELF')); };
 const versionOf = (tree, name) => JSON.parse(fs.readFileSync(path.join(tree, 'node_modules', name, 'package.json'), 'utf8')).version;
 
-const host = await repack('host', spec.pins.host, async tree => {
+const host = mac && await repack('host', spec.pins.host, async tree => {
   const chronicle = path.join(tree, 'node_modules/@animalabs/chronicle'), opentui = path.join(tree, 'node_modules/@opentui');
   const changed = {};
   {
@@ -99,7 +104,7 @@ const host = await repack('host', spec.pins.host, async tree => {
 });
 
 const okfyPin = spec.externals.memory.package;
-const okfy = await repack('okfy', okfyPin, async tree => {
+const okfy = mac && await repack('okfy', okfyPin, async tree => {
   const file = path.join(tree, 'python/venv.json'), venv = JSON.parse(fs.readFileSync(file, 'utf8')), changed = {};
   let pinned = fs.readFileSync(path.join(tree, venv.requirements), 'utf8');
   for (const [tag, wheels] of Object.entries(venv.tags)) for (const [name, old] of Object.entries(wheels)) {
@@ -130,24 +135,48 @@ const okfy = await repack('okfy', okfyPin, async tree => {
   return changed;
 });
 
+// The connectors' own programs stay, but for --telegram's.
+const connectors = {};
+for (const name of ['shell', 'telegram']) {
+  const pin = spec.externals[name];
+  connectors[name] = await repack(name, pin.package, tree => {
+    for (const leaf of fs.readdirSync(path.join(repo, 'connectors', name))) {
+      const to = path.join(tree, leaf), mode = fs.statSync(to).mode;
+      fs.writeFileSync(to, fs.readFileSync(path.join(repo, 'connectors', name, leaf)));
+      fs.chmodSync(to, mode);
+    }
+    if (name === 'telegram' && options.telegram) {
+      fs.rmSync(path.join(tree, 'dist/src'), { recursive: true });
+      fs.cpSync(path.join(options.telegram, 'dist/src'), path.join(tree, 'dist/src'), { recursive: true });
+      const commit = git(options.telegram, 'rev-parse', 'HEAD');
+      template = template.replaceAll(pin.commit, commit);
+      return { commit };
+    }
+    return {};
+  });
+}
+
 const next = JSON.parse(template);
-next.install.launch = 'tui';
-for (const key of ['settings.shell', 'settings.telegram_owner']) delete next.install.prompts[key];
+for (const [name, { tree_sha256 }] of Object.entries(connectors)) {
+  const external = next.externals[name];
+  external.sha256 = sha256(fs.readFileSync(path.join(work, name, external.script.split(tree_sha256 + '/')[1])));
+}
+next.install.prompts['settings.shell'].help = next.install.prompts['settings.shell'].help.replace('of this Linux user', 'of this account');
 // Claude by an API key too: the Linux template's only Claude route takes a subscription token.
 const routes = next.agent.model_bindings;
 if (routes.claude && !Object.values(routes).some(r => r.secrets?.includes('ANTHROPIC_API_KEY')))
   next.agent.model_bindings = Object.fromEntries(Object.entries(routes).flatMap(([id, route]) =>
     id === 'claude' ? [[id, route], ['claude-api', { ...route, secrets: ['ANTHROPIC_API_KEY'] }]] : [[id, route]]));
+for (const route of Object.values(next.agent.model_bindings)) if (route.profile) route.profile.version++;
 template = JSON.stringify(next, null, 2) + '\n';
 fs.writeFileSync(path.join(media, 'template.yaml'), template);
-for (const name of ['shell', 'telegram']) fs.rmSync(path.join(media, spec.externals[name].package.input), { force: true });
 
 // A history of its own: the release's one commit. The bundle carries nothing of the Linux archives.
 fs.rmSync(path.join(media, '.git'), { recursive: true });
 git(media, 'init', '-q', '-b', 'main');
 git(media, 'add', '-A');
 const when = git(path.join(work), 'clone', '-q', '--bare', path.join(source, 'agent.bundle'), 'linux.git') || git(path.join(work, 'linux.git'), 'log', '-1', '--format=%cI', linux.commit);
-execFileSync('git', ['-c', 'user.name=Connectome Kitchen', '-c', 'user.email=kitchen@invalid', 'commit', '-q', '-m', 'macOS (Apple silicon) media from ' + linux.commit],
+execFileSync('git', ['-c', 'user.name=Connectome Kitchen', '-c', 'user.email=kitchen@invalid', 'commit', '-q', '-m', platform + ' media from ' + linux.commit],
   { cwd: media, env: { ...process.env, GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when } });
 const commit = git(media, 'rev-parse', 'HEAD');
 git(media, 'bundle', 'create', '-q', path.join(release, 'agent.bundle'), 'main');
@@ -160,17 +189,25 @@ const minimums = { bun: spec.pins.bun.min_version, python: spec.pins.python.min_
 const withMinimums = text => Object.entries(minimums).reduce((all, [tool, version]) => all.replace(new RegExp('^min_' + tool + '=.*$', 'mu'), 'min_' + tool + '=' + version), text);
 put('kitchen-bootstrap.sh', withMinimums(fs.readFileSync(path.join(repo, 'kitchen-bootstrap.sh'), 'utf8')).replace('bundle_sha=UNSET', 'bundle_sha=' + sha256(cli)), 0o755);
 put('kitchen-store.mjs', fs.readFileSync(path.join(repo, 'dist/kitchen-store.mjs')));
-put('kitchen-store', fs.readFileSync(path.join(here, 'kitchen-store')), 0o755);
-put('install-prerequisites.sh', withMinimums(fs.readFileSync(path.join(here, 'install-prerequisites.sh'), 'utf8')), 0o755);
-put('README.md', fs.readFileSync(path.join(here, 'README.md')));
+const own = path.join(here, mac ? 'macos' : 'ubuntu');
+if (!mac) for (const helper of ['kitchen-store', 'kitchen-store.mjs']) must(fs.readFileSync(path.join(own, 'install-prerequisites.sh'), 'utf8').includes(sha256(fs.readFileSync(path.join(source, helper)))),
+  'scripts/ubuntu/install-prerequisites.sh does not know the ' + helper + ' of the source release, which it is to replace');
+put('kitchen-store', fs.readFileSync(path.join(mac ? own : here, 'kitchen-store')), 0o755);
+put('install-prerequisites.sh', withMinimums(fs.readFileSync(path.join(own, 'install-prerequisites.sh'), 'utf8')), 0o755);
+if (!mac) put('install-bun.sh', fs.readFileSync(path.join(repo, 'scripts/install-bun.sh')));
+put('README.md', fs.readFileSync(path.join(own, 'README.md')));
 put('COMMIT', commit + '\n');
+// What install-prerequisites.sh hands to the package helper: name, then size, archive digest and tree digest.
+const shared = Object.values(next.externals).map(external => external.package);
+put('PACKAGES', shared.map(pin => pin.input + ' ' + [fs.statSync(path.join(media, pin.input)).size, pin.sha256, pin.tree_sha256].join(',') + '\n').join(''));
 fs.cpSync(path.join(source, 'licenses'), path.join(release, 'licenses'), { recursive: true });
 const from = JSON.parse(fs.readFileSync(path.join(source, 'RELEASE.json'), 'utf8'));
-put('RELEASE.json', JSON.stringify({ release: from.release, platform: 'macos-arm64', channel: 'bundle:main', commit, template_sha256: sha256(template),
+const name = options.release ?? from.release;
+put('RELEASE.json', JSON.stringify({ release: name, platform, channel: 'bundle:main', commit, template_sha256: sha256(template),
   made_from: { platform: from.platform, commit: linux.commit, host: from.sources?.host?.commit ?? spec.pins.host.commit, okfy: spec.externals.memory.commit },
-  kitchen: { commit: git(repo, 'rev-parse', 'HEAD'), cli_sha256: sha256(cli) }, host, okfy }, null, 2) + '\n');
+  kitchen: { commit: git(repo, 'rev-parse', 'HEAD'), cli_sha256: sha256(cli) }, ...(mac && { host, okfy }), ...connectors }, null, 2) + '\n');
 put('SHA256SUMS', files(release).sort().map(name => sha256(fs.readFileSync(path.join(release, name))) + '  ' + name + '\n').join(''));
-const archive = 'connectome-bundle-memory-' + from.release + '-macos-arm64.tar.gz';
+const archive = 'connectome-bundle-memory-' + name + '-' + platform + '.tar.gz';
 execFileSync('tar', ['-czf', path.join(out, archive), '-C', out, 'connectome-bundle-memory'], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
 fs.rmSync(work, { recursive: true });
 console.log(sha256(fs.readFileSync(path.join(out, archive))) + '  ' + archive);

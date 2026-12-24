@@ -120,6 +120,10 @@ test('4. re-preparing with another check argv never reuses the old check; activa
   assert.deepEqual(runs(f.logged(), strict), []);
   // Without re-preparing: the build now names /bin/false's check; activating under the passing argv is refused unchanged.
   const before = f.verbs().length;
+  // A plan says that there is something to prepare and then activate; it does not refuse the way back to such a build.
+  const plan = f.deployment({version: 2, plan: true});
+  assert.equal(plan.prepare().get('changed'), true);
+  assert.equal(plan.activate(null).get('changed'), true);
   assert.throws(() => f.deployment({version: 2}).activate(secrets('beta')), /launch files are missing or not this option's/u);
   assert.equal(fs.readlinkSync(path.join(f.root, 'current')), strict.build);
   assert.deepEqual(f.verbs().slice(before).filter(verb => ['start', 'restart', 'stop'].includes(verb)), []);

@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import { accountInfo } from '../io/account.js';
 import path from 'node:path';
 import { realHost } from '../io/host.js';
-import { MAC } from '../io/platform.js';
 import { SECRET_LIMIT, type ValueRules } from '../io/secret-environment.js';
 import { chosenBinding, fileSecretNames, implicitBinding, secretValueRules, modelBindings, offersCodexLogin, resolveDeclarations, secretNames, TOOL_DEFAULTS, validateAgentName, validateInstanceDeclaration, validateTemplateReference,
   type CliPins, type InstallPrompt, type TemplateDeclaration, type TemplateReference } from './decl.js';
@@ -397,7 +396,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       starterName(path.dirname(snapshot?.file ?? pending!.file)), username, homedir))));
     const candidate = await interview(doc, resolved.template, starter, args, options, retained);
     if (args.tui && candidate.launch === 'stable') throw new KitchenError('E_DECL', '--tui cannot replace a stable service');
-    if ((args.tui || MAC || resolved.template.install?.launch === 'tui') && candidate.launch === undefined) candidate.launch = 'tui';
+    if ((args.tui || resolved.template.install?.launch === 'tui') && candidate.launch === undefined) candidate.launch = 'tui';
     // A release's stable default (prebuilt Host only; docs/prebuilt-host.md) fills only the starter of a --from install,
     // or its untouched copy: a declaration the operator wrote or edited keeps its own launch (absent: build-bound).
     if (resolved.template.install?.launch === 'stable' && candidate.launch === undefined && starter) candidate.launch = 'stable';

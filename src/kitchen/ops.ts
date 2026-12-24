@@ -50,6 +50,7 @@ import { git, checkStore, journaledScratch, occupied, prepareState, recoverScrat
   stateChecks, stateTargets, statePreflight, readbackResources, writePrivate, treeInventory, snapshot, copyIsPrivate, type Check, type StateSeams } from './state.js';
 import { credential_shaped } from '../lock.js';
 import { lockFd, lockTool, MAC } from '../io/platform.js';
+import { inspectCommand, loggedIn, unitDirectory } from '../io/launchd.js';
 import { MAC_TMPDIR } from './process.js';
 import { runHostAdmission, runtimeRecipePath } from './host-admission.js';
 import { checkHostRepository, ensureHostRepository, hostRepoPath, hostRepositoryCheck, plannedHostGit } from './host-git.js';
@@ -487,8 +488,9 @@ export function requireForeground(ctx: Context): void {
 function hostChecks(ctx: Context, withLinger: boolean): Check[] {
   const { decl } = ctx;
   const checks: Check[] = [];
-  checks.push({ name: 'host.platform', ok: MAC ? process.arch === 'arm64' && decl.launch === 'tui' : process.platform === 'linux' && process.arch === 'x64',
-    detail: process.platform + ' ' + process.arch + (MAC && decl.launch !== 'tui' ? ': agents run in the terminal on macOS (launch: tui), not as a service' : '') });
+  // On macOS the service manager runs the stable unit only (src/io/launchd.ts): a build-bound one has no equivalent there.
+  checks.push({ name: 'host.platform', ok: MAC ? process.arch === 'arm64' && decl.launch !== undefined : process.platform === 'linux' && process.arch === 'x64',
+    detail: process.platform + ' ' + process.arch + (MAC && decl.launch === undefined ? ': a service on macOS needs launch: stable' : '') });
   // Kitchen's own runtime: Bun; Node for the Git form (whose archive reader is verified on Node only) and older releases.
   checks.push({ name: runtimeCheckName(), ...runtimeCheck(decl) });
   // A system Bun (pins.bun: {min_version}) is checked by version before anything is written.
@@ -504,10 +506,15 @@ function hostChecks(ctx: Context, withLinger: boolean): Check[] {
     requireForeground(ctx);
     return checks;
   }
-  const runtime = process.env['XDG_RUNTIME_DIR'];
-  let runtimeOk = false;
-  try { runtimeOk = typeof runtime === 'string' && fs.statSync(runtime).isDirectory() && fs.statSync(runtime).uid === ctx.uid; } catch { /* no */ }
-  checks.push({ name: 'host.xdg_runtime_dir', ok: runtimeOk, detail: runtimeOk ? 'the runtime directory of this account\'s user manager' : 'XDG_RUNTIME_DIR must name this account\'s runtime directory' });
+  if (MAC) {
+    const ok = decl.paths.unit_dir === unitDirectory();
+    checks.push({ name: 'host.unit_dir', ok, detail: ok ? 'the unit directory Kitchen gives launchd its agents from' : 'paths.unit_dir must be ' + unitDirectory() });
+  } else {
+    const runtime = process.env['XDG_RUNTIME_DIR'];
+    let runtimeOk = false;
+    try { runtimeOk = typeof runtime === 'string' && fs.statSync(runtime).isDirectory() && fs.statSync(runtime).uid === ctx.uid; } catch { /* no */ }
+    checks.push({ name: 'host.xdg_runtime_dir', ok: runtimeOk, detail: runtimeOk ? 'the runtime directory of this account\'s user manager' : 'XDG_RUNTIME_DIR must name this account\'s runtime directory' });
+  }
   try {
     check_external_command('env', decl.tools.env, false, null, ctx.host ?? realHost);
     checks.push({ name: 'host.env', ok: true, detail: 'the local-check environment launcher is root-maintained' });
@@ -516,7 +523,7 @@ function hostChecks(ctx: Context, withLinger: boolean): Check[] {
   }
   const tools = [decl.tools.systemctl, decl.tools.loginctl, decl.tools.git, decl.tools.bun, lockTool()];
   const missing = tools.filter(tool => !executable(tool));
-  checks.push({ name: 'host.tools', ok: missing.length === 0, detail: missing.length ? 'not executable: ' + missing.join(', ') : 'systemctl, git, Bun (no-replace rename), flock' });
+  checks.push({ name: 'host.tools', ok: missing.length === 0, detail: missing.length ? 'not executable: ' + missing.join(', ') : path.basename(decl.tools.systemctl) + ', git, Bun (no-replace rename), flock' });
   for (const server of Object.keys(decl.externals ?? {})) checks.push(externalInstalled(ctx, server), ...externalNode(ctx, server));
   if (withLinger) checks.push(lingerCheck(decl));
   return checks;
@@ -549,8 +556,16 @@ function externalInstalled(ctx: Context, server: string): Check {
   }
 }
 
-/** Linger is checked by verify and enabled by prepare when needed. */
+/**
+ * Whether the account's services can run now. Linger is checked by verify and enabled by prepare when needed. macOS has
+ * none: launchd runs an account's agents in its login session, which only a person can open.
+ */
 export function lingerCheck(decl: Declaration): Check {
+  if (MAC) {
+    const ok = loggedIn(decl.tools.systemctl);
+    return { name: 'host.login_session', ok, detail: ok ? 'this account is logged in; its agents run while it stays so'
+      : 'log in to this account at the Mac\'s screen once (fast user switching keeps it logged in): launchd runs an account\'s agents only then' };
+  }
   const name = 'host.linger';
   if (!executable(decl.tools.loginctl)) return { name, ok: false, detail: 'loginctl is not executable at tools.loginctl' };
   const done = spawnSync(decl.tools.loginctl, ['show-user', decl.user, '--property=Linger', '--value'], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'ignore'], timeout: 10000 });
@@ -563,6 +578,7 @@ const lingerCommand = (decl: Declaration): string[] => [decl.tools.sudo, '-n', d
 export function lingerStep(decl: Declaration) {
   const state = lingerCheck(decl).ok ? 'yes' : 'no';
   if (state === 'yes') return { state_before: state, command: null, ran: false, state_after: state };
+  if (MAC) throw new KitchenError('E_HOST_PREREQ', lingerCheck(decl).detail);
   const command = lingerCommand(decl);
   const done = spawnSync(command[0]!, command.slice(1), { stdio: 'ignore', timeout: 30000 });
   if (done.status !== 0 || !lingerCheck(decl).ok)
@@ -1378,7 +1394,7 @@ function guard(ctx: Context, mode: GuardMode, ...args: string[]): ReturnType<typ
 
 function lingerPlan(decl: Declaration): Record<string, unknown> {
   const enabled = lingerCheck(decl).ok;
-  return enabled ? { state: 'yes', step: null }
+  return enabled || MAC ? { state: enabled ? 'yes' : 'no', step: null }
     : { state: 'no', step: { op: 'prepare', command: lingerCommand(decl), run: 'when prepare preflight is green' } };
 }
 
@@ -2351,7 +2367,7 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
   const modeled = stable !== null || stableRoot(root);
   if (applied.activationFailure && !unchanged && !modeled) ctx.changes.push('candidate secrets.env written during activation');
 
-  const inspect = 'systemctl --user status ' + ctx.unit + '; readlink ' + path.join(root, 'current') +
+  const inspect = inspectCommand(ctx.unit) + '; readlink ' + path.join(root, 'current') +
     '; inspect the unit fragment and the environment files of the affected builds';
   const confirm = (target: string, inactive: boolean) => {
     if (stable) {
@@ -2468,7 +2484,7 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
  */
 function retirement(ctx: Context): { confirmed: boolean; detail: string; inspect: string } {
   const unitFile = path.join(ctx.decl.paths.unit_dir, ctx.unit), wants = path.join(ctx.decl.paths.unit_dir, 'default.target.wants', ctx.unit);
-  const inspect = 'systemctl --user status ' + ctx.unit + '; ls -l ' + unitFile + ' ' + wants + ' (docs/kitchen-cli.md, "A first start that failed")';
+  const inspect = inspectCommand(ctx.unit) + '; ls -l ' + unitFile + ' ' + wants + ' (docs/kitchen-cli.md, "A first start that failed")';
   const left: string[] = [];
   const there = (file: string): boolean => { try { return occupied(file); } catch { return true; } };
   if (there(unitFile)) left.push('the unit link is there');
@@ -2821,7 +2837,7 @@ export async function chat(ctx: Context, terminal: number, term: string, descrip
       throw new KitchenError('E_CHECK', 'the prebuilt Host differs from the release');
     const pid = showUnit(guardArgv(ctx.unit, deployed.decl.tools.systemctl, 'readonly', '/dev/null'), ctx.unit, 'MainPID');
     if (!pid || !/^[1-9][0-9]*$/u.test(pid) || pointer(ctx) !== deployed.build)
-      throw new KitchenError('E_UNIT', 'No running Host. Check systemctl --user status ' + ctx.unit);
+      throw new KitchenError('E_UNIT', 'No running Host. Check ' + inspectCommand(ctx.unit));
     const runtime = lock['runtimeBun'];
     return serviceChat(deployed.decl, app, pid, terminal, term, ctx.uid, isObj(runtime) ? runtime : undefined);
   }

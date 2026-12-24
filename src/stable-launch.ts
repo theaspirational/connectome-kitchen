@@ -40,6 +40,8 @@
  * has one, the Host admission). It must not start `verify --local`, and `verify --local` never starts it.
  */
 
+import { MAC } from './io/platform.js';
+
 /** A refused option or path; the engine reports it as a DeployError with this message. */
 export class StableLaunchError extends Error {}
 
@@ -126,6 +128,13 @@ export function launcherText(root: string): string { return launcher(root, true)
  */
 export function formerLauncherText(root: string): string { return launcher(root, false); }
 
+/**
+ * What macOS spells differently in the launcher; the Linux words, and so its bytes, stay. A move onto a name never
+ * follows a link there (`-T`, `-h`), and a directory at one of these names was refused before the move.
+ */
+const WORDS = MAC ? { move: 'mv -fh --', resolve: 'realpath --', digest: 'shasum -a 256' }
+  : { move: 'mv -fT --', resolve: 'readlink -e --', digest: 'sha256sum' };
+
 function launcher(root: string, retireRefusal: boolean): string {
   if (!WORD.test(root) || !root.startsWith('/')) throw new StableLaunchError('the stable launcher needs a root of plain path characters');
   const refuse = 'exit ' + LAUNCH_REFUSED;
@@ -151,9 +160,9 @@ function launcher(root: string, retireRefusal: boolean): string {
     '    [ -f "$root/' + HOLD + '" ] && [ ! -L "$root/' + HOLD + '" ] && [ -O "$root/' + HOLD + '" ] || ' + refuse,
     '    IFS= read -r h <"$root/' + HOLD + '" || ' + refuse,
     '    [ "$h" = "$n" ] || ' + refuse,
-    '    rm -f -- "$root/' + HOLD + '.$$" && : >"$root/' + HOLD + '.$$" && mv -fT -- "$root/' + HOLD + '.$$" "$root/' + HOLD + '" || ' + refuse,
+    '    rm -f -- "$root/' + HOLD + '.$$" && : >"$root/' + HOLD + '.$$" && ' + WORDS.move + ' "$root/' + HOLD + '.$$" "$root/' + HOLD + '" || ' + refuse,
     '  fi',
-    '  b=$(readlink -e -- "$root/current") || ' + refuse + ' ;;',
+    '  b=$(' + WORDS.resolve + ' "$root/current") || ' + refuse + ' ;;',
     'run)',
     '  n=',
     '  [ -f "$root/' + ADMITTED + '" ] && [ ! -L "$root/' + ADMITTED + '" ] && [ -O "$root/' + ADMITTED + '" ] || ' + refuse,
@@ -179,7 +188,7 @@ function launcher(root: string, retireRefusal: boolean): string {
     '  [ -d "$b/' + LAUNCH_CHECKS + '" ] && [ ! -L "$b/' + LAUNCH_CHECKS + '" ] && [ -O "$b/' + LAUNCH_CHECKS + '" ] || ' + refuse,
     '  c="$b/' + LAUNCH_CHECKS + '/$sum"',
     '  [ -f "$c" ] && [ ! -L "$c" ] && [ -O "$c" ] && [ ! -w "$c" ] || ' + refuse,
-    '  got=$(sha256sum <"$c") || ' + refuse,
+    '  got=$(' + WORDS.digest + ' <"$c") || ' + refuse,
     '  [ "${got%% *}" = "$sum" ] || ' + refuse,
     'fi',
     'readonly sum c',
@@ -194,7 +203,7 @@ function launcher(root: string, retireRefusal: boolean): string {
     '  "$c" || { : >"$b/' + REFUSED + '"; ' + refuse + '; }',
     '  : >"$b/' + LAUNCHED + '" || ' + refuse,
     '  rm -f -- "$root/' + ADMITTED + '.$$" && printf \'%s\\n%s\\n%s\\n\' "$b" "$sum" "$n" >"$root/' + ADMITTED + '.$$" \\',
-    '    && mv -fT -- "$root/' + ADMITTED + '.$$" "$root/' + ADMITTED + '" || ' + refuse,
+    '    && ' + WORDS.move + ' "$root/' + ADMITTED + '.$$" "$root/' + ADMITTED + '" || ' + refuse,
     '  exit 0',
     'fi',
     'exec "$b/' + RUN_SCRIPT + '" "$@"',

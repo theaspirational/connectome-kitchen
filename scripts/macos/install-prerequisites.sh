@@ -34,20 +34,26 @@ install -d -o root -g wheel -m 0755 "$home" "$home/bin" "$home/sbin" "$home/libe
 run_bun() { (cd / && "$home/bin/bun" --no-install --no-env-file --config=/dev/null "$@"); }
 # x.y.z >= x.y.z, numerically
 at_least() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)" = "$2" ]; }
+work=$(mktemp -d /private/tmp/connectome-prerequisites.XXXXXX)
+trap 'rm -rf "$work"' EXIT
 if ! { [ -x "$home/bin/bun" ] && at_least "$(run_bun --version)" "$min_bun"; }; then
   base=https://github.com/oven-sh/bun/releases/download/bun-v$min_bun zip=bun-darwin-aarch64.zip
   echo "Installing Bun $min_bun from $base/$zip as $home/bin/bun"
-  dir=$(mktemp -d /private/tmp/kitchen-bun.XXXXXX)
-  trap 'rm -rf "$dir"' EXIT
-  curl -fsSL --proto =https --proto-redir =https -o "$dir/$zip" "$base/$zip" && curl -fsSL --proto =https --proto-redir =https -o "$dir/SHASUMS256.txt" "$base/SHASUMS256.txt" ||
+  curl -fsSL --proto =https --proto-redir =https -o "$work/$zip" "$base/$zip" && curl -fsSL --proto =https --proto-redir =https -o "$work/SHASUMS256.txt" "$base/SHASUMS256.txt" ||
     die 'the download failed; nothing was installed'
-  (cd "$dir" && grep "  $zip\$" SHASUMS256.txt | shasum -a 256 --check --status) || die "$zip does not match SHASUMS256.txt; nothing was installed"
-  unzip -q "$dir/$zip" -d "$dir"
-  install -o root -g wheel -m 0755 "$dir/bun-darwin-aarch64/bun" "$home/bin/bun"
+  (cd "$work" && grep "  $zip\$" SHASUMS256.txt | shasum -a 256 --check --status) || die "$zip does not match SHASUMS256.txt; nothing was installed"
+  unzip -q "$work/$zip" -d "$work"
+  install -o root -g wheel -m 0755 "$work/bun-darwin-aarch64/bun" "$home/bin/bun"
 fi
 echo "Bun $(run_bun --version) at $home/bin/bun"
 run_bun "$release/kitchen-0.1.0.mjs" prerequisites --bun "$min_bun" --python "$min_python:cp312" ${codex:+--codex "$min_codex"} >/dev/null ||
   die 'prerequisites are missing (see above)'
 install -o root -g wheel -m 0644 kitchen-store.mjs "$home/libexec/kitchen-store.mjs"
 install -o root -g wheel -m 0755 kitchen-store "$home/sbin/kitchen-store"
+python=$home/bin/python3.12
+# The release's shared packages, by the digests in PACKAGES; one that is there already is only checked.
+/usr/bin/env -i PATH=/usr/bin:/bin HOME="$work" git clone -q --bare --branch main agent.bundle "$work/media"
+commit=$(cat COMMIT)
+cut -d' ' -f1 PACKAGES | while read -r name; do /usr/bin/env -i PATH=/usr/bin:/bin HOME="$work" git -C "$work/media" cat-file blob "$commit:$name"; done |
+  "$home/sbin/kitchen-store" install --python "$python" $(cut -d' ' -f2 PACKAGES)
 echo "Ready. Next, without sudo: sh kitchen-bootstrap.sh \"\$HOME/.local/share/connectome\""

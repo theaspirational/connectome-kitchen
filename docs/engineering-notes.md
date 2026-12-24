@@ -105,11 +105,19 @@ The tracked `scripts/` tools, by purpose:
   `scripts/kitchen-agent-cli-e2e.mjs` (Codex provisioning and CLI-free API providers),
   `scripts/kitchen-real-codex-e2e.mjs` (opt-in real Codex binary witness),
   `scripts/kitchen-host-git-e2e.mjs` (the Git-form Host on a disposable stand).
-- macOS (Apple silicon, terminal agents only): `scripts/macos/build-release.mjs` makes that release from an unpacked
-  Linux one, exchanging only platform binaries of the same versions; `scripts/macos/install-prerequisites.sh`,
-  `scripts/macos/kitchen-store` and `scripts/macos/README.md` ship in it. `test/macos/e2e.sh` is its whole first
-  installation on a clean Mac, run by `.github/workflows/macos-tui.yml` (`.github/`), and `test/macos/rehearse.mjs` runs a
-  release's Host and OKFy without root. What the two systems name differently is in `src/io/platform.ts`.
+- `scripts/build-release.mjs` makes a release of this checkout for macOS (Apple silicon) or Ubuntu from an unpacked
+  Linux one, exchanging only platform binaries of the same versions. `connectors/`: the launchers it puts into the Shell
+  and Telegram packages, which are the same bytes on both systems. What ships beside them:
+  `scripts/macos/install-prerequisites.sh`, `scripts/macos/kitchen-store` and `scripts/macos/README.md`, and
+  `scripts/ubuntu/install-prerequisites.sh` and `scripts/ubuntu/README.md`.
+- `scripts/install.sh` is the one command for both systems. `scripts/build-installer.sh` writes the release's name and the
+  digests of its two archives into it, so it is made last and published with them.
+- `.github/workflows/install.yml` (`.github/`) runs `test/install/service.sh` on GitHub's Macs and on Ubuntu: an agent's
+  whole life as a service, the same steps under launchd and under systemd, from a clean machine (on Ubuntu from the
+  published release) through chat, Shell, a crash, a refused start and updates that are cut off, fail and succeed, to its
+  removal; then a terminal agent that becomes a service. `test/install/connectors.mjs` runs the two connector packages
+  without an agent.
+  What the two systems name differently is in `src/io/platform.ts`; launchd in place of systemd is `src/io/launchd.ts`.
 - The CLI tests keep the reference manager policy in `scripts/takeover/systemctl-guard`.
   The pre-CLI migration runners and private corpus importers were retired.
 

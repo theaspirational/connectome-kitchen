@@ -1,6 +1,6 @@
 /**
- * The two machines Kitchen runs on: Linux x64 (services and terminal agents) and macOS arm64 (terminal agents only,
- * `launch: tui`; there is no systemd). What the kernels name differently is here; every caller stays the same.
+ * The two machines Kitchen runs on: Linux x64 and macOS arm64. What the kernels name differently is here; every caller
+ * stays the same. The service manager is src/io/launchd.ts.
  */
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';

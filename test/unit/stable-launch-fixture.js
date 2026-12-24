@@ -144,9 +144,9 @@ export function fixture(scratch, label) {
   const stable = {check: [process.execPath, path.join(tmp, 'check.mjs'), log]};
   const stateDir = (label = 'runtime-state') => path.join(tmp, label);
   /** `version` varies the configuration, so each version is its own build; `name` renames the unit; `extra` overrides settings. */
-  const deployment = ({version = 1, on = true, check = stable, state = 'runtime-state', name = undefined, extra = {}} = {}) => new Deployment({root, unit_dir: units,
+  const deployment = ({version = 1, on = true, check = stable, state = 'runtime-state', name = undefined, extra = {}, plan = false} = {}) => new Deployment({root, unit_dir: units,
     config: loads(JSON.stringify({...settings, ...extra, ...(name === undefined ? {} : {name}), state_dir: stateDir(state), modules: {conversation: {enabled: true, settings: {version}}}})),
-    versions: loads(JSON.stringify(example.versions)), cook_command: cook, systemctl, analyze_command: [], host, ...(on ? {stable_launch: check} : {})});
+    versions: loads(JSON.stringify(example.versions)), cook_command: cook, systemctl, analyze_command: [], host, check: plan, ...(on ? {stable_launch: check} : {})});
   /** prepare, then a run.sh that logs its release, its direct secret, its connector's secret, its cwd and DATA_DIR. */
   const prepare = dep => {
     dep.prepare();

@@ -1,7 +1,10 @@
 /** The same manager policy as scripts/takeover/systemctl-guard. */
+import { spawnSync, type SpawnSyncOptions } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { launchd } from '../io/launchd.js';
+import { MAC } from '../io/platform.js';
 
 const moduleFile = fileURLToPath(import.meta.url);
 /** The installed bundle may be renamed (bootstrap calls it kitchen.mjs). Dist is the development layout. */
@@ -13,6 +16,8 @@ export const GUARD_MODE = '__guard';
 // check decided, and then restores or starts nothing unless no check began (src/deploy.ts). Takeover never uses it.
 const modes = ['readonly', 'start', 'first-start', 'stopped-upgrade', 'remove', 'stable-start'] as const;
 export type GuardMode = typeof modes[number];
+/** The guard's own second process on macOS, for a call it has admitted and logged. */
+const LAUNCHD = 'launchd';
 /**
  * The words that start this runtime on a Kitchen child. Bun reads `.env` files and bunfig.toml from the working directory
  * and may install missing packages on import; Kitchen's own children run without any of them. Node takes no such words.
@@ -62,6 +67,7 @@ function allowedVerb(mode: string, unit: string, args: readonly string[]): strin
 
 export function systemctlGuard([mode, log, unit, real, ...args]: readonly string[]): number {
   if (mode === undefined || log === undefined || unit === undefined || real === undefined) return 2;
+  if (MAC && mode === LAUNCHD) return launchd(real, args, unit);
   const allowed = allowedVerb(mode, unit, args) !== undefined;
   process.umask(0o077);
   try {
@@ -69,6 +75,14 @@ export function systemctlGuard([mode, log, unit, real, ...args]: readonly string
     fs.appendFileSync(log, [timestamp, mode, allowed ? 'allowed' : 'refused', args.join(' ')].join(' ') + '\n', { mode: 0o600 });
   } catch { return 2; } // Match shell redirection failure; never contact the manager without the audit.
   if (!allowed) return 97;
+  // macOS has no systemctl: `real` is launchctl, and the admitted call is answered in its terms (src/io/launchd.ts). A
+  // start or a stop is several of launchd's steps, so it runs in a session of its own: once asked for, it is carried out
+  // like systemd's, whatever happens to the Kitchen that asked (an interrupt, a closed terminal, a kill).
+  if (MAC) {
+    if (!['start', 'restart', 'stop'].some(verb => args.includes(verb))) return launchd(real, args, unit);
+    const [runtime, ...words] = guardEntry(), options: SpawnSyncOptions & { detached: true } = { detached: true, stdio: 'inherit' };
+    return spawnSync(runtime!, [...words, LAUNCHD, log, unit, real, ...args], options).status ?? 1;
+  }
   // Node's execve aborts on a failed exec (even ENOENT/EACCES). Let the
   // platform shell do just the final exec, like the takeover guard, so it
   // can report 126/127 even if the target disappears at the point of exec.

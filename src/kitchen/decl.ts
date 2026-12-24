@@ -5,6 +5,7 @@ import path from 'node:path';
 import { credential_shaped, external_name, repository } from '../lock.js';
 import { DeclSyntaxError, parseDeclaration, type Json } from './yaml.js';
 import type { ValueRules } from '../io/secret-environment.js';
+import { MAC } from '../io/platform.js';
 import { UNSET_NAMES } from '../stable-launch.js';
 
 export const DECL_SCHEMA = 'connectome.kitchen-agent/v1';
@@ -706,7 +707,8 @@ function pathsOf(value: Json | undefined, home: string, name: string) {
 }
 
 export const TOOL_DEFAULTS = {
-  systemctl: '/usr/bin/systemctl', loginctl: '/usr/bin/loginctl', git: '/usr/bin/git', sudo: '/usr/bin/sudo',
+  // launchctl on macOS: the guard answers the same calls with it (src/io/launchd.ts).
+  systemctl: MAC ? '/bin/launchctl' : '/usr/bin/systemctl', loginctl: MAC ? '/bin/launchctl' : '/usr/bin/loginctl', git: '/usr/bin/git', sudo: '/usr/bin/sudo',
   bun: defaultBun(), env: '/usr/bin/env',
 };
 function identity(value: Json, at: string) {

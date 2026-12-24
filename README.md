@@ -1,8 +1,8 @@
 # connectome-kitchen
 
-Declarative builds, preflight verification, and systemd user service management for Connectome AI agents on Linux.
+Declarative builds, preflight verification, and user service management (systemd, launchd) for Connectome AI agents on Linux and macOS.
 
-Running a self-hosted Connectome agent means coordinating pinned runtimes, packages, configuration, persistent agent state, credentials, and a systemd user service—without silent drift or accidental data loss. With `kitchen`, you start from a template repository, edit a handful of fields for your agent, and run one predictable lifecycle: `kitchen` fetches and verifies pinned inputs, prepares a content-addressed build from pinned inputs and fresh initial state from the template, checks everything before the first start, and runs the agent as a systemd user service under your Linux account. It refuses before changing anything when inputs or paths fail validation, never overwrites existing agent memory or state, keeps secrets out of declarations, receipts, and kitchen's own logs, and emits one machine-readable JSON receipt per command.
+Running a self-hosted Connectome agent means coordinating pinned runtimes, packages, configuration, persistent agent state, credentials, and a user service—without silent drift or accidental data loss. With `kitchen`, you start from a template repository, edit a handful of fields for your agent, and run one predictable lifecycle: `kitchen` fetches and verifies pinned inputs, prepares a content-addressed build from pinned inputs and fresh initial state from the template, checks everything before the first start, and runs the agent as a user service under your own account: systemd on Linux, [launchd on macOS](docs/kitchen-cli.md#the-service-on-macos) (Apple silicon). It refuses before changing anything when inputs or paths fail validation, never overwrites existing agent memory or state, keeps secrets out of declarations, receipts, and kitchen's own logs, and emits one machine-readable JSON receipt per command.
 
 ## Why kitchen
 

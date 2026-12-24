@@ -234,8 +234,8 @@ Kitchen cannot run without it.
 
 On macOS (Apple silicon) the same checks and offers put every tool under `/opt/connectome`, root-owned: Bun's
 `bun-darwin-aarch64.zip` and a CPython 3.12 of `astral-sh/python-build-standalone` by their published SHA-256 lists, and
-the Codex CLI as above. Agents run there only in the terminal: `install` writes `launch: tui`, `host.platform` refuses a
-service, and `--secrets-fd` takes a file, not a pipe.
+the Codex CLI as above. `--secrets-fd` takes a file there, not a pipe. A service needs `launch: stable`
+([The service on macOS](#the-service-on-macos)).
 
 ## Install and update a friend's template
 
@@ -995,6 +995,7 @@ and asks separately before enabling automatic pushes. It cannot verify the repos
 The printed Git command sends the entire committed history, including
 memory and authorship. Confirm the destination before running it. Use the
 agent account's normal Git access. If you opt in, a systemd user timer
+(on macOS a launchd agent, while the account is logged in)
 pushes committed main to the approved address shortly after setup and every
 five minutes thereafter. This requires noninteractive Git credentials and a
 trusted SSH host key for SSH. The timer never commits working files or
@@ -1472,6 +1473,36 @@ Opt-in per agent: the instance declaration says `launch: stable` (written by `in
 - **Readers.** `verify`, `readback` (`unit.launch`, `unit.admitted`, `running.launch`), `start`'s gates and
   confirmation, the stopped-unit guard of a binding switch, and `remove` learn `current`/`admitted` and the unit file;
   none of them expects a unit link, a drop-in or an `EnvironmentFile`.
+
+### The service on macOS
+
+On macOS (Apple silicon) the same stable unit runs under launchd. The unit file, its enablement link, the launcher, the
+ownership records and every check, hold and proof above are the same; Kitchen's manager guard answers the `systemctl
+--user` calls with `launchctl` (`src/io/launchd.ts`). A build-bound service has no equivalent there: `host.platform`
+refuses a declaration without `launch: stable` (or `tui`), and `paths.unit_dir` must be `~/.config/systemd/user`.
+
+- **What launchd gets.** `daemon-reload` writes `~/Library/LaunchAgents/connectome-<name>.plist` from the unit and
+  removes it with the unit. It holds the launcher's path and no secret, build or model. A file of that name Kitchen did
+  not write is refused, never replaced. macOS announces the new background item once.
+- **Every start is checked.** launchd has no `ExecCondition=`, so the job itself runs `<root>/launch check` first, within
+  the same 90 s, and becomes `<root>/launch run` only when admitted. That covers Kitchen's starts, the login's and
+  launchd's own. A refused start ends and is not repeated. `start` and `update` return after the verdict, as with systemd.
+  A start or a stop once asked for is carried out even if that Kitchen is killed or its terminal closed.
+- **Log.** `~/Library/Logs/connectome/connectome-<name>.log` in place of the journal, readable by the account only. A
+  start sets a log over 10 MB aside as `.log.1`.
+- **By hand.** `launchctl print gui/$(id -u)/connectome-<name>` shows the service, `launchctl bootout
+  gui/$(id -u)/connectome-<name>` stops it until the next login, and `launchctl bootstrap gui/$(id -u)
+  ~/Library/LaunchAgents/connectome-<name>.plist` starts it, through the launch check.
+
+What launchd does not guarantee, and so differs from Linux:
+
+- An agent runs only while its account is logged in at the Mac's screen, and not while the Mac sleeps. There is no
+  linger: after a restart it starts at the login. Another account of the same Mac keeps its agent while it stays logged
+  in through fast user switching. `host.login_session` refuses a start from an account that is not logged in.
+- A Host that keeps failing is started again every ten seconds, without systemd's limit on repeated starts.
+- A stop gives the agent 60 seconds, not 90, before it is killed. launchd ends a job's process group, not a control
+  group. Kitchen's own stop also ends the other processes the agent had started; `launchctl bootout` and a logout do
+  not reach one that made a session of its own, such as a background command of the Shell connector.
 
 ## Moving an agent from an older Kitchen
 
