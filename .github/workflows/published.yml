@@ -1,0 +1,17 @@
+name: Published release
+on:
+  push:
+    branches: [feat/macos-service]
+permissions:
+  contents: read
+jobs:
+  command:
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15, ubuntu-24.04] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - name: The command of the README
+        run: bash test/install/ci.sh published v0.1.0-rc.5
