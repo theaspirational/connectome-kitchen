@@ -85,6 +85,12 @@ end repeat' 2>&1) || true
   done
   echo "$asked"; wait $asking || fail "asking ended with $?"
   case $asked in '“Connectome” would like to access Apple Music'*'the agent works without it'*) ;; *) fail 'macOS does not name Connectome';; esac
+  step 'the answer stays for the next build, in another place on the disk'
+  was=$(readlink "$folder/system/program/mii-mac/current")
+  installer more.log 'Number [1]' '' 'Continue?' '' 'questions again' y 'then Enter' '' 'your agent called?' '' 'Enter goes on' '' 'in tokens [' 170000 \
+    'Keep these settings?' '' 'now? [Y/n]' '' 'idle' "RUN-SHELL $work/ask | sed s/music/still/" 'still refused' '/detach' || fail "it ended with $?"
+  [ "$(readlink "$folder/system/program/mii-mac/current")" != "$was" ] || fail 'the same build'
+  said more.log 'its memory stays'
   step 'the scheduled backup of the memory'
   git init -q --bare "$work/copy.git"; git -C "$folder/memory" config remote.origin.url "file://$work/copy.git"
   bun -e 'const [repo, home, root, memory, url] = process.argv.slice(1), fs = require("fs");
