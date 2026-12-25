@@ -16,6 +16,10 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: theaspirational/telegram-bot-mcpl, ref: 592ca2109eed6d2fc952c4d9541b89d7f6e71df5, path: telegram }
       - uses: actions/checkout@v4
+        with: { repository: theaspirational/connectome-host, ref: 8fc10cba4450ce48c4d0968fe16343669e2f595f, path: host }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/agent-framework, ref: 83cb4be3958384b2a0bf4f4e4f45fa38fca13746, path: agent-framework }
+      - uses: actions/checkout@v4
         with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: feat/first-impression, path: template }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }

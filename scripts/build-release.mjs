@@ -3,9 +3,11 @@
  * byte for byte, with this checkout's Kitchen and connector launchers. For macOS, what a machine must run is exchanged
  * for its darwin-arm64 build of the same version; everything else is the same on both systems.
  *
- *   bun scripts/build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> --setup <file> [--telegram <checkout>] [--release <name>]
+ *   bun scripts/build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> --setup <file> [--host <checkout> --agent-framework <checkout>] [--telegram <checkout>] [--release <name>]
  *                                                                                                     (after bun run build)
  * - template.yaml's questions, the agent's own name and its first note: from --setup, the template repository's setup.json;
+ * - host.gz: with --host and --agent-framework, their committed sources in place of those in the tree. The Host runs from
+ *   its TypeScript, so nothing is built; what they depend on has to be what the tree already has;
  * - host.gz (macOS): Chronicle's addon and OpenTUI's library, from the npm tarballs of the versions already in the tree,
  *   each checked against the registry's integrity value;
  * - okfy.gz (macOS): every platform wheel, from PyPI by the digest it publishes, at the same version; requirements.txt then pins it;
@@ -24,9 +26,9 @@ import { parseArgs } from 'node:util';
 import { pack, treeDigest, unpack } from '../dist/kitchen/store.js';
 import { zipMember } from '../dist/kitchen/prerequisites.js';
 
-const { values: options, positionals: [platform, ...given] } = parseArgs({ allowPositionals: true, options: { setup: { type: 'string' }, telegram: { type: 'string' }, release: { type: 'string' } } });
+const { values: options, positionals: [platform, ...given] } = parseArgs({ allowPositionals: true, options: { setup: { type: 'string' }, host: { type: 'string' }, 'agent-framework': { type: 'string' }, telegram: { type: 'string' }, release: { type: 'string' } } });
 const [source, out] = given.map(word => path.resolve(word)), mac = platform === 'macos-arm64';
-if (!out || !options.setup || given.length !== 2 || (!mac && platform !== 'ubuntu-24.04-x86_64')) throw new Error('usage: build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> --setup <file> [--telegram <checkout>] [--release <name>]');
+if (!out || !options.setup || given.length !== 2 || (!mac && platform !== 'ubuntu-24.04-x86_64')) throw new Error('usage: build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> --setup <file> [--host <checkout> --agent-framework <checkout>] [--telegram <checkout>] [--release <name>]');
 const here = path.dirname(fileURLToPath(import.meta.url)), repo = path.resolve(here, '..');
 const release = path.join(out, 'connectome-agent'), work = path.join(out, 'work');
 fs.mkdirSync(out); fs.mkdirSync(release); fs.mkdirSync(work);
@@ -76,7 +78,31 @@ async function npmFile(name, version, member) {
 const isElf = file => { const fd = fs.openSync(file); const b = Buffer.alloc(4); fs.readSync(fd, b); fs.closeSync(fd); return b.equals(Buffer.from('\x7fELF')); };
 const versionOf = (tree, name) => JSON.parse(fs.readFileSync(path.join(tree, 'node_modules', name, 'package.json'), 'utf8')).version;
 
-const host = mac && await repack('host', spec.pins.host, async tree => {
+/** The committed `parts` of `checkout` in place of `tree`'s. Its package.json has to be the tree's: the dependencies stay. */
+function exchange(checkout, tree, parts) {
+  must(git(checkout, 'status', '--porcelain') === '', checkout + ' has uncommitted changes');
+  must(fs.readFileSync(path.join(checkout, 'package.json')).equals(fs.readFileSync(path.join(tree, 'package.json'))), checkout + ': package.json differs from the release\'s');
+  for (const part of parts) {
+    fs.rmSync(path.join(tree, part), { recursive: true });
+    for (const row of git(checkout, 'ls-tree', '-r', 'HEAD', '--', part).split('\n')) {
+      const [, mode, , file] = /^(\d+) (\w+) \w+\t(.+)$/u.exec(row) ?? [], to = path.join(tree, file ?? '');
+      must(mode === '100644' || mode === '100755', 'not a plain file: ' + row);
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.writeFileSync(to, execFileSync('git', ['cat-file', 'blob', 'HEAD:' + file], { cwd: checkout, maxBuffer: 1 << 28 }));
+      fs.chmodSync(to, mode === '100755' ? 0o755 : 0o644);
+    }
+  }
+  return git(checkout, 'rev-parse', 'HEAD');
+}
+must(!options.host === !options['agent-framework'], '--host and --agent-framework go together');
+const sources = {};
+const host = (mac || options.host) && await repack('host', spec.pins.host, async tree => {
+  if (options.host) {
+    sources.host = exchange(path.resolve(options.host), tree, ['src', 'extensions', 'scripts', 'tsconfig.json']);
+    sources['agent-framework'] = exchange(path.resolve(options['agent-framework']), path.join(tree, 'node_modules/@animalabs/agent-framework'), ['src']);
+    template = template.replaceAll(spec.pins.host.commit, sources.host);
+  }
+  if (!mac) return {};
   const chronicle = path.join(tree, 'node_modules/@animalabs/chronicle'), opentui = path.join(tree, 'node_modules/@opentui');
   const changed = {};
   {
@@ -229,7 +255,7 @@ versions.bun = minimums.bun; versions.python = minimums.python.split('.').slice(
 must(Object.values(versions).every(Boolean), 'a version is missing: ' + JSON.stringify(versions));
 put('RELEASE.json', JSON.stringify({ release: name, platform, versions, channel: 'bundle:main', commit, template_sha256: sha256(template),
   made_from: { platform: from.platform, commit: linux.commit, host: from.sources?.host?.commit ?? spec.pins.host.commit, okfy: spec.externals.memory.commit },
-  kitchen: { commit: git(repo, 'rev-parse', 'HEAD'), cli_sha256: sha256(cli) }, ...(mac && { host, okfy }), ...connectors }, null, 2) + '\n');
+  ...(options.host && { sources }), kitchen: { commit: git(repo, 'rev-parse', 'HEAD'), cli_sha256: sha256(cli) }, ...(host && { host }), ...(okfy && { okfy }), ...connectors }, null, 2) + '\n');
 put('SHA256SUMS', files(release).sort().map(name => sha256(fs.readFileSync(path.join(release, name))) + '  ' + name + '\n').join(''));
 const archive = 'connectome-agent-' + name + '-' + platform + '.tar.gz';
 execFileSync('tar', ['-czf', path.join(out, archive), '-C', out, 'connectome-agent'], { env: { ...process.env, COPYFILE_DISABLE: '1' } });

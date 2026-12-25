@@ -2,7 +2,8 @@
 # releases.sh <directory> <name>=<published release>...: releases of the agent as <directory>/<name>/ with the archives,
 # install.sh, and this system's archive unpacked as release/. `published=v0.1.0-rc.5` is that release as it was published.
 # Any other name is this checkout's release of that name, for both systems, made from the published one. A built checkout
-# of telegram-bot-mcpl is expected at ./telegram, and one of the template's repository at ./template.
+# of telegram-bot-mcpl is expected at ./telegram, checkouts of connectome-host and agent-framework at ./host and
+# ./agent-framework, and one of the template's repository at ./template.
 set -eu
 repo=$(cd "$(dirname "$0")/../.." && pwd -P)
 out=$1; shift
@@ -23,7 +24,8 @@ for each in "$@"; do
   curl -fsSL "$url/connectome-bundle-memory-$from-ubuntu-24.04-x86_64.tar.gz" | tar -xzf - -C "$out/$name/from"
   for platform in macos-arm64 ubuntu-24.04-x86_64; do
     bun "$repo/scripts/build-release.mjs" $platform "$out/$name/from/connectome-bundle-memory" "$out/$name/$platform" \
-      --setup "$repo/template/setup.json" --telegram "$repo/telegram" --release "$name"
+      --setup "$repo/template/setup.json" --host "$repo/host" --agent-framework "$repo/agent-framework" \
+      --telegram "$repo/telegram" --release "$name"
     mv "$out/$name/$platform"/*.tar.gz "$out/$name/"
   done
   mv "$out/$name/$here/connectome-agent" "$out/$name/release"
