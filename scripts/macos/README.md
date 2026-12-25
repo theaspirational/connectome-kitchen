@@ -1,8 +1,10 @@
-# Bundle Memory for macOS (Apple silicon)
+# A Connectome agent on macOS (Apple silicon)
 
-A personal agent with its own Git memory. It runs in the background while you are logged in, and you talk to it in the
-terminal. This is the same Host, OKFy, memory seed, recipe and connectors as the Linux release; only the native
-libraries are their macOS builds.
+An agent on [Connectome](https://animalabs.ai/connectome/), Anima Labs' open-source platform for AI agents that carry on over
+time, from a ready-made template. It is not a release of Anima Labs: it runs on modified versions of Connectome's packages,
+with an experimental memory extension, Bundle Memory (a working title). It runs in the background while you are logged in,
+and you talk to it in the terminal. It is the same agent as in the release for Ubuntu; only the native libraries are their
+macOS builds. Everything of the agent is in `~/connectome/NAME`. In these commands `NAME` is that folder's name.
 
 ## Which account
 
@@ -25,19 +27,17 @@ The release's `install.sh` does all of this section with one command, and asks b
 
    Add `--codex` if the agent will use your ChatGPT (Codex) subscription.
 
-2. Install Kitchen, without `sudo`:
+2. Install connectome-kitchen, without `sudo`:
 
    ```sh
    sh kitchen-bootstrap.sh "$HOME/.local/share/connectome"
    ```
 
-3. Create the agent. Kitchen shows the template's commit (compare it with the file `COMMIT` here) and asks for the
-   model, a name, the Git identity for memory commits, and whether to turn on Shell and Telegram. Enter credentials only
-   at its hidden prompts. For a Claude model, `claude-api` takes an API key and `claude` a subscription token; for a GPT
-   model, `codex` uses the Codex CLI and `gate` a gateway.
+3. Create the agent. connectome-kitchen shows the template's commit (compare it with the file `COMMIT` here) and asks for
+   the way to its model, a name, and whether to turn on Shell and Telegram. Enter credentials only at its hidden prompts.
 
    ```sh
-   ~/.local/bin/kitchen install --from bundle:main --commit "$(cat COMMIT)" --bundle "$PWD/agent.bundle" --dir "$HOME/bundle-memory"
+   ~/.local/bin/kitchen install --from bundle:main --commit "$(cat COMMIT)" --bundle "$PWD/agent.bundle"
    ```
 
    If it stops, it prints the command that goes on from there.
@@ -49,14 +49,14 @@ The release's `install.sh` does all of this section with one command, and asks b
 4. Talk to it. `/detach` leaves it running:
 
    ```sh
-   ~/.local/bin/kitchen chat --decl "$HOME/bundle-memory/agent.yaml"
+   ~/.local/bin/kitchen chat NAME
    ```
 
 ## In the background
 
 macOS announces a new background item once; it is listed in System Settings > General > Login Items & Extensions. The
-agent starts at your login, starts again after a crash, and sleeps when the Mac does. Kitchen checks it before every
-start. In these commands, `NAME` is the agent's name:
+agent starts at your login, starts again after a crash, and sleeps when the Mac does. connectome-kitchen checks it before every
+start.
 
 ```sh
 launchctl print gui/$(id -u)/connectome-NAME                                          # its state
@@ -71,23 +71,27 @@ Run the new release's `install.sh`: it shows what would change and asks. By hand
 2 from it, and then:
 
 ```sh
-~/.local/bin/kitchen update --decl "$HOME/bundle-memory/agent.yaml" --bundle "$PWD/agent.bundle" --to "$(cat COMMIT)"
+~/.local/bin/kitchen update NAME --bundle "$PWD/agent.bundle" --to "$(cat COMMIT)"
 ```
 
 The memory and the conversation stay. An update that is cut off can be run again. If the new release's agent does not
-stay up, Kitchen stops it and says so. To go back to the release you had, whose directory is still there:
+stay up, connectome-kitchen stops it and says so. To go back to the release you had, whose directory is still there:
 
 ```sh
-o=/opt/connectome-bundle-memory-OLD/connectome-bundle-memory
-~/.local/bin/kitchen update --decl "$HOME/bundle-memory/agent.yaml" --bundle "$o/agent.bundle" --to "$(cat "$o/COMMIT")"
+o=/opt/connectome/releases/OLD/connectome-agent
+~/.local/bin/kitchen update NAME --bundle "$o/agent.bundle" --to "$(cat "$o/COMMIT")"
 ```
 
 An earlier release may not be able to read what a newer one has written. Before an update, stop the agent and copy its
-directories if you want to be able to go back later.
+folder if you want to be able to go back later.
+
+An agent from v0.1.0-rc.5 or earlier stays where it was installed, with its settings in `~/bundle-memory/agent.yaml`: its
+name in the `kitchen` commands is `bundle-memory`. The files of those releases are in
+`/opt/connectome-bundle-memory-OLD/connectome-bundle-memory`.
 
 ## Remove
 
-`~/.local/bin/kitchen remove --decl "$HOME/bundle-memory/agent.yaml"` stops the agent and removes its background item. The
-memory, the conversation and the credentials stay in the directories that `agent.yaml` names; nothing removes them for
-you. `sudo rm -rf /opt/connectome /opt/connectome-bundle-memory-*` removes the shared tools of every agent on this Mac and the
-unpacked releases.
+`~/.local/bin/kitchen stop NAME` stops the agent and removes its background item. Its folder `~/connectome/NAME` stays;
+delete it to delete the agent with its memory, conversation and credentials. When no agent is left on this Mac, `rm -r
+~/.local/share/connectome ~/.local/bin/kitchen` removes connectome-kitchen, and `sudo rm -r /opt/connectome` the shared
+programs.

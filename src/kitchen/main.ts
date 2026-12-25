@@ -362,7 +362,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
       const printable = raw.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '?');
       if (!scrubber.unsafe(raw) && !scrubber.unsafe(printable)) process.stdout.write(printable + '\n');
     }
-  if (args && (args.human || (person && args.op === 'update'))) {
+  if (args?.human) {
     const core = outcome.core as Record<string, unknown>;
     const checks = Array.isArray(core['checks']) ? core['checks'] as { name: string; ok: boolean; detail: string }[] : [];
     const lines = [`kitchen ${args.op}: exit ${outcome.status}${core['error_code'] ? ' ' + String(core['error_code']) + ': ' + String(core['msg']) : ''}`,

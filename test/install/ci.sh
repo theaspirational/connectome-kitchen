@@ -1,28 +1,30 @@
 #!/bin/bash
-# ci.sh <build|service|connectors>: the steps of .github/workflows/install.yml on a fresh machine of GitHub's, from the
-# root of a checkout with a checkout of telegram-bot-mcpl in ./telegram.
+# ci.sh <build|service|fresh|connectors>: the steps of .github/workflows/install.yml on a fresh machine of GitHub's, from the
+# root of a checkout with telegram-bot-mcpl in ./telegram and the template's repository in ./template.
 set -eu
 releases=$HOME/releases
 case $1 in
   build)
     bun install --frozen-lockfile --ignore-scripts && bun run build
     (cd telegram && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
-    sh test/install/releases.sh "$releases" a=v0.1.0-rc.3 b=v0.1.0-rc.4 ;;
-  service)
-    [ "$(uname -s)" != Darwin ] || exec bash test/install/service.sh "$releases/a" "$releases/b"
-    # What the README asks for on Ubuntu: directories only root can change (the image lets everyone write in them), Bun
-    # and Python, and a systemd user session. The agent comes from the published release.
+    sh test/install/releases.sh "$releases" published=v0.1.0-rc.5 next=v0.1.0-rc.5 ;;
+  service|fresh)
+    test=(bash test/install/service.sh "$releases/published" "$releases/next")
+    [ "$1" = service ] || test=(bash test/install/fresh.sh "$releases/next")
+    [ "$(uname -s)" != Darwin ] || exec "${test[@]}"
+    # What a plain Ubuntu has and the image does not: directories that only root can change (the image lets everyone write
+    # in them), and a systemd user session.
     sudo setfacl -bk /opt /usr/local /usr/local/bin /usr/local/sbin
     sudo chown root:root /opt /usr/local /usr/local/bin /usr/local/sbin
     sudo chmod 00755 /opt /usr/local /usr/local/bin /usr/local/sbin
-    sudo install -m 755 "$(realpath "$(command -v bun)")" /usr/local/bin/bun
-    sudo apt-get install -y -q python3.12-venv >/dev/null
+    # v0.1.0-rc.5 is on a machine that has Bun and Python's venv already; the new release brings them itself.
+    [ "$1" = fresh ] || { sudo install -m 755 "$(realpath "$(command -v bun)")" /usr/local/bin/bun; sudo apt-get install -y -q python3.12-venv >/dev/null; }
     sudo loginctl enable-linger "$(id -un)"
     export XDG_RUNTIME_DIR=/run/user/$(id -u)
     for _ in $(seq 20); do systemctl --user show-environment >/dev/null 2>&1 && break; sleep 1; done
-    exec bash test/install/service.sh "$releases/b/from/connectome-bundle-memory" "$releases/b" ;;
+    exec "${test[@]}" ;;
   connectors)
     [ "$(uname -s)" != Darwin ] || export TMPDIR=/private/tmp # the tests refuse a link above their directories
     (cd telegram && npm rebuild esbuild && node --import tsx --test test/media-store.test.ts test/managed-bots.test.ts test/uploads.test.ts test/typing.test.ts test/decisions.test.ts)
-    bun test/install/connectors.mjs telegram/dist/src "$releases/b/release/agent.bundle" ;;
+    bun test/install/connectors.mjs telegram/dist/src "$releases/next/release/agent.bundle" ;;
 esac

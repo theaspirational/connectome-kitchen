@@ -1,26 +1,28 @@
 name: Install
 on:
   push:
-    branches: [main, feat/macos-service]
+    branches: [main, feat/first-impression]
 permissions:
   contents: read
 jobs:
-  service:
-    # Each machine is a whole installation of its own.
-    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15, ubuntu-24.04] } }
-    concurrency: { group: 'install-${{ matrix.os }}', cancel-in-progress: true }
+  install:
+    # Each machine is a whole installation of its own: `fresh` as a new person meets it, `service` over the published release.
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15, ubuntu-24.04], test: [fresh, service] } }
+    concurrency: { group: 'install-${{ matrix.os }}-${{ matrix.test }}', cancel-in-progress: true }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with: { repository: theaspirational/telegram-bot-mcpl, ref: 592ca2109eed6d2fc952c4d9541b89d7f6e71df5, path: telegram }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: feat/first-impression, path: template }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }
-      - name: Build Kitchen and the releases
+      - name: Build connectome-kitchen and the releases
         run: bash test/install/ci.sh build
-      - name: The service
-        run: bash test/install/ci.sh service
+      - name: The installation
+        run: bash test/install/ci.sh ${{ matrix.test }}
       - name: The connectors by themselves
-        if: always()
+        if: always() && matrix.test == 'service'
         run: bash test/install/ci.sh connectors

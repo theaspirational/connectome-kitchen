@@ -31,6 +31,23 @@ const DOING: Record<string, string> = { new: 'write the declaration', install: '
   prerequisites: 'install what is missing', fetch: 'fetch the parts', plan: 'make the plan', prepare: 'build the agent', verify: 'finish the checks', start: 'start the agent',
   readback: 'read everything back', remove: 'stop the agent', update: 'update the agent' };
 
+const PARTS: Record<string, string> = { host: 'Connectome itself (its Host and framework)', host_packages: 'the packages it runs on', runtime: 'the Bun and Node it runs on',
+  connectors: 'its connectors', plugin: "the template's checks of its memory", agent_clis: 'the Codex CLI it signs in with', profile: 'the settings of its memory extension', route: 'how it gets to its model' };
+
+/** What an update changes, or changed, by the names of the parts; the digests are in the receipt. */
+function updated(core: Record<string, unknown>): string[] {
+  const summary = record(core['summary']), names = Object.keys(summary).flatMap(key => {
+    const { from, to } = record(summary[key]);
+    if (key === 'model') return record(from)['effective'] === record(to)['effective'] ? [] : ['its model: ' + String(record(from)['effective']) + ' to ' + String(record(to)['effective'])];
+    if (key === 'connectors') return ['its connectors: ' + [...new Set([...Object.keys(record(from)), ...Object.keys(record(to))])]
+      .filter(name => JSON.stringify(record(from)[name]) !== JSON.stringify(record(to)[name])).join(', ')];
+    return PARTS[key] ? [PARTS[key]!] : [];
+  });
+  const admin = text(record(record(core['steps'])['fetch'] && record(record(core['steps'])['fetch'])['core'])['admin_command']);
+  return [...names.map(name => '  - ' + name), ...[core['cli_diff'], core['cli_warnings']].flatMap(each => Array.isArray(each) ? each.map(line => '  - ' + String(line)) : []),
+    ...(admin ? ['An administrator installs the missing shared packages with:', admin] : [])];
+}
+
 export function humanOutcome(op: string | undefined, outcome: Outcome, decl: string | null): string[] {
   const core = outcome.core as Record<string, unknown>, file = decl ?? undefined;
   const checks = (Array.isArray(core['checks']) ? core['checks'] : []) as { name: string; ok: boolean; detail: string }[];
@@ -64,7 +81,12 @@ export function humanOutcome(op: string | undefined, outcome: Outcome, decl: str
       if (text(kept[key])) lines.push('  ' + what + ': ' + String(kept[key]));
     if (file) next('Start it again:', agentCommand('start', file));
   } else if (op === 'verify') lines.push('All ' + checks.length + ' checks passed.');
-  else if (op === 'update') lines.push(core['plan_only'] === true ? 'Nothing was changed: this is only the plan.' : core['changed'] === true ? 'The agent is updated.' : 'There was nothing to change.');
+  else if (op === 'update') {
+    const parts = updated(core);
+    if (core['plan_only'] === true) lines.push(parts.length ? 'The update would change:' : 'The update would change nothing that the agent runs on.', ...parts, 'Nothing has been changed yet. Its settings, memory and conversation stay as they are.');
+    else if (core['changed'] === true) lines.push('The agent is updated' + (parts.length ? ':' : '.'), ...parts);
+    else lines.push('There was nothing to change.');
+  }
   else if (op === 'login') lines.push('Signed in.');
   else if (op === 'plan' || op === 'fetch' || op === 'prepare' || op === 'readback') {
     lines.push({ plan: 'The plan holds. Nothing was changed.', fetch: 'Every part is here and has the right SHA-256.', prepare: 'The agent is built. Nothing was started.', readback: 'Everything is as it was installed.' }[op]);

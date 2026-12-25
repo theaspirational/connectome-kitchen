@@ -2,13 +2,18 @@
  * A stand-in Codex gate for the installation test: answers every Responses request with one short message, and a
  * message that holds `RUN-SHELL <command>` with a call of the Shell connector first, whose output it then repeats. To
  * `DO-YOU-KNOW <words>` it says whether an earlier message of the conversation it was sent holds the words.
+ * To `WHO-ARE-YOU` it says the name that the agent's own notes give it.
  * usage: mock-gate.mjs <log> [port]; prints its port
  */
 import http from 'node:http';
 import fs from 'node:fs';
 const log = process.argv[2];
 const text = value => typeof value === 'string' ? value : Array.isArray(value) ? value.map(part => part.text ?? text(part.content)).join(' ') : JSON.stringify(value ?? '');
-function answer({ input = [], tools = [] }) {
+function answer({ input = [], tools = [], instructions }) {
+  if (/WHO-ARE-YOU/u.test(text(input.findLast(item => item.role === 'user')?.content))) {
+    const name = /Your name is ([^\n]*?)\. The person/u.exec(text(instructions) + text(input.map(item => text(item.content)).join(' ')))?.[1];
+    return { type: 'message', id: 'msg_1', role: 'assistant', text: name ? 'I-AM ' + name : 'NO-NAME' };
+  }
   const at = input.findLastIndex(item => item.role === 'user' && /RUN-SHELL /u.test(text(item.content)));
   const later = at < 0 ? [] : input.slice(at + 1);
   if (at >= 0 && !later.some(item => item.role === 'user')) {
