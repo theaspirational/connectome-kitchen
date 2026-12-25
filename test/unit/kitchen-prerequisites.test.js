@@ -69,15 +69,14 @@ const FILES = {
   [BUN_BASE + 'bun-linux-x64.zip']: BUN_ZIP,
 };
 
-/** A UI that records what it shows; `answers` are the select choice (by its first word) then each confirm. */
+/** A UI that records what it shows. `answers` are the ticks for each list of boxes: a list of booleans, or 'as shown'. */
 function ui(answers) {
   const shown = [], asked = [];
   const queue = answers ? [...answers] : undefined;
-  return { shown, asked, section: t => shown.push('== ' + t), note: t => shown.push(t), success: t => shown.push('OK ' + t), failure: t => shown.push('FAIL ' + t),
+  return { shown, asked, section: t => shown.push('== ' + t), note: t => shown.push(t), plain: t => shown.push(t), success: t => shown.push('OK ' + t), failure: t => shown.push('FAIL ' + t),
     spinner: t => { shown.push('... ' + t); return ok => shown.push((ok ? 'done ' : 'failed ') + t); },
     ...(queue && { interview: {
-      async select(label, choices) { asked.push(label); const word = queue.shift(); return choices.find(c => c.startsWith(word)); },
-      async confirm(label) { asked.push(label); return queue.shift() === 'y'; },
+      async checklist(label, items) { asked.push([label, ...items.map(item => item.label)]); const answer = queue.shift(); return answer === 'as shown' ? items.map(item => item.checked) : answer; },
       async text() { throw new Error('no text'); }, async password() { throw new Error('no password'); }, close() {},
     } }) };
 }
@@ -179,13 +178,16 @@ test('all found: shown, nothing asked or run', async () => {
   assert.deepEqual(await ensurePrerequisites({ scope: 'agent' }, u, s.seams), OK);
   assert.deepEqual(s.ran, []);
   assert.deepEqual(u.asked, []);
-  assert.match(u.shown.join('\n'), /^Node\.js +OK +9\.9\.9 at \/usr\/bin\/node$/mu);
-  assert.ok(u.shown.includes('OK Prerequisites found'));
+  assert.match(u.shown.join('\n'), /^✔ Node\.js 9\.9\.9 at \/usr\/bin\/node$/mu);
+  assert.match(u.shown.at(-1), /^OK Ready: .*Node\.js 9\.9\.9/u);
+  const quiet = ui([]);
+  await ensurePrerequisites({ scope: 'agent' }, quiet, s.seams, { quiet: true });
+  assert.deepEqual(quiet.shown, [], 'quiet: nothing to say when nothing is missing');
 });
 
 test('no terminal: the refusal names each tool and carries the same commands, and nothing runs', async () => {
   const s = seams({ checks: [[found('node', 'ok'), found('bun', 'missing'), found('python', 'old')]] }), u = ui();
-  const error = await refusal(ensurePrerequisites({ scope: 'agent' }, u, s.seams), /^missing prerequisites: Bun \(bun is missing\); Python 3\.12 \(python is old\)$/u);
+  const error = await refusal(ensurePrerequisites({ scope: 'agent' }, u, s.seams), /^something the agent runs on is missing: Bun \(bun is missing\); Python 3\.12 \(python is old\)$/u);
   assert.deepEqual(s.ran, []);
   assert.deepEqual(s.asked, []);
   const lines = error.extra.install_commands;
@@ -196,39 +198,43 @@ test('no terminal: the refusal names each tool and carries the same commands, an
   assert.deepEqual(error.extra.prerequisites.map(p => p.state), ['ok', 'missing', 'old']);
 });
 
-test('declined: the commands are shown before the question, nothing is downloaded or run, and the refusal keeps them', async () => {
-  const s = seams({ checks: [[found('node', 'missing'), found('bun', 'ok'), found('python', 'ok')]] }), u = ui(['Install nothing']);
-  const error = await refusal(ensurePrerequisites({ scope: 'agent' }, u, s.seams), /^prerequisites were not installed \(declined\)/u);
+test('nothing ticked: the source of each part is shown, nothing is downloaded or run, and the refusal has the commands', async () => {
+  const s = seams({ checks: [[found('node', 'missing'), found('bun', 'ok'), found('python', 'ok')]] }), u = ui([[false]]);
+  const error = await refusal(ensurePrerequisites({ scope: 'agent' }, u, s.seams), /^nothing was ticked, so nothing was installed/u);
   assert.deepEqual(s.ran, []);
   assert.deepEqual(s.asked, []);
-  assert.deepEqual(u.asked, ['Install the missing prerequisites?']);
-  const shown = u.shown.join('\n');
-  assert.match(shown, /download https:\/\/nodejs\.org\/dist\/v24\.14\.0\/node-v24\.14\.0-linux-x64\.tar\.gz to .*\/kitchen-prerequisites-[^/]+\/node-v24\.14\.0-linux-x64\.tar\.gz/u);
-  assert.match(shown, /check its SHA-256 against https:\/\/nodejs\.org\/dist\/v24\.14\.0\/SHASUMS256\.txt \(refused on a mismatch\)/u);
-  assert.match(shown, /^ {2}\/\S+\/sudo \/usr\/bin\/tar -xzf .*node-v24\.14\.0-linux-x64\.tar\.gz -C \/usr\/local /mu);
+  assert.deepEqual(u.asked, [['Install', 'Node.js 24.14.0']]);
+  assert.match(u.shown.join('\n'), /with your administrator password\. Untick everything to get the commands for an administrator/u);
   assert.ok(error.extra.install_commands.some(line => line.startsWith('sudo /usr/bin/tar -xzf node-v24.14.0-linux-x64.tar.gz')));
   assert.equal(fs.readdirSync(scratch).filter(name => name.startsWith('kitchen-prerequisites-')).length, 0, 'the scratch directory is removed');
 });
 
+test('with yes, for a caller that has asked: no question, and the same steps', async () => {
+  const s = seams({ checks: [[found('bun', 'missing')], [found('bun', 'ok')]] }), u = ui([]);
+  await ensurePrerequisites({ scope: 'agent' }, u, s.seams, { yes: true });
+  assert.deepEqual(u.asked, []);
+  assert.deepEqual(s.ran.map(argv => argv[1]), ['-v', '/usr/bin/install']);
+});
+
 test('install all: sudo -v first, each download checked before its privileged command, then checked again', async () => {
   const missing = [found('node', 'missing'), found('bun', 'old', { version: '1.1.0', path: '/usr/local/bin/bun' }), found('python', 'unusable', { installable: true })];
-  const s = seams({ checks: [missing, OK] }), u = ui(['Install all']);
+  const s = seams({ checks: [missing, OK] }), u = ui(['as shown']);
   assert.deepEqual(await ensurePrerequisites({ scope: 'agent' }, u, s.seams), OK);
   const sudo = s.seams.sudo;
   assert.deepEqual(s.ran.map(argv => argv.slice(0, 2)), [[sudo, '-v'], [sudo, '/usr/bin/apt-get'], [sudo, '/usr/bin/apt-get'], [sudo, '/usr/bin/install'], [sudo, '/usr/bin/tar']]);
   assert.deepEqual(s.ran[2], [sudo, '/usr/bin/apt-get', 'install', '-y', 'python3.12', 'python3.12-venv']);
   assert.deepEqual(s.asked, [BUN_BASE + 'SHASUMS256.txt', BUN_BASE + 'bun-linux-x64.zip', NODE_BASE + 'SHASUMS256.txt', NODE_BASE + 'node-v24.14.0-linux-x64.tar.gz']);
-  assert.ok(u.shown.includes('OK Installed Bun 1.4.4'));
-  assert.ok(u.shown.includes('== Check prerequisites again'));
-  assert.match(u.shown.join('\n'), /sudo may ask for the password of .* \(connectome-kitchen does not see or keep it\)/u);
+  assert.ok(u.shown.includes('done Install Bun 1.4.4'));
+  assert.match(u.shown.at(-1), /^OK Ready: /u);
+  assert.match(u.shown.join('\n'), /sudo asks for the password of .*\. connectome-kitchen does not see it\./u);
 });
 
 test('per tool: only the accepted ones run; what is still missing is refused with its commands', async () => {
   const missing = [found('node', 'ok'), found('bun', 'missing'), found('python', 'missing')];
   const after = [found('node', 'ok'), found('bun', 'ok'), found('python', 'missing')];
-  const s = seams({ checks: [missing, after] }), u = ui(['Choose', 'n', 'y']);
-  const error = await refusal(ensurePrerequisites({ scope: 'agent' }, u, s.seams), /^prerequisites are still missing: Python 3\.12/u);
-  assert.deepEqual(u.asked, ['Install the missing prerequisites?', 'Install Python 3.12 with venv?', 'Install Bun 1.4.4?']);
+  const s = seams({ checks: [missing, after] }), u = ui([[false, true]]);
+  const error = await refusal(ensurePrerequisites({ scope: 'agent' }, u, s.seams), /^something is still missing: Python 3\.12/u);
+  assert.deepEqual(u.asked, [['Install', 'Python 3.12 with venv', 'Bun 1.4.4']]);
   assert.deepEqual(s.ran.map(argv => argv[1]), ['-v', '/usr/bin/install']);
   assert.deepEqual(error.extra.install_commands, ['# Python 3.12 with venv: the Ubuntu 24.04.5 LTS packages python3.12 and python3.12-venv (apt)',
     'sudo /usr/bin/apt-get update', 'sudo /usr/bin/apt-get install -y python3.12 python3.12-venv']);
@@ -236,13 +242,13 @@ test('per tool: only the accepted ones run; what is still missing is refused wit
 
 test('no sudo, or sudo refused: nothing is installed and the commands are left for an administrator', async () => {
   const missing = [found('node', 'ok'), found('bun', 'missing'), found('python', 'ok')];
-  const none = seams({ checks: [missing], sudo: path.join(scratch, 'no-sudo') }), u = ui(['Install all']);
+  const none = seams({ checks: [missing], sudo: path.join(scratch, 'no-sudo') }), u = ui(['as shown']);
   const error = await refusal(ensurePrerequisites({ scope: 'agent' }, u, none.seams), /^sudo is not available \(.*no-sudo\) to install them as root/u);
   assert.deepEqual(none.ran, []);
   assert.deepEqual(none.asked, []);
   assert.ok(error.extra.install_commands.length > 0);
   const refused = seams({ checks: [missing], status: argv => argv[1] === '-v' ? 1 : 0 });
-  await refusal(ensurePrerequisites({ scope: 'agent' }, ui(['Install all']), refused.seams), /^sudo did not grant administrator rights/u);
+  await refusal(ensurePrerequisites({ scope: 'agent' }, ui(['as shown']), refused.seams), /^sudo did not grant administrator rights/u);
   assert.deepEqual(refused.ran.map(argv => argv[1]), ['-v']);
   assert.deepEqual(refused.asked, []);
 });
@@ -250,28 +256,28 @@ test('no sudo, or sudo refused: nothing is installed and the commands are left f
 test('a checksum mismatch stops before the privileged command; a failing command stops the rest', async () => {
   const missing = [found('node', 'missing'), found('bun', 'missing'), found('python', 'ok')];
   const tampered = { ...FILES, [BUN_BASE + 'bun-linux-x64.zip']: makeZip([['bun-linux-x64/bun', Buffer.from('evil')]]) };
-  const s = seams({ checks: [missing], files: tampered }), u = ui(['Install all']);
+  const s = seams({ checks: [missing], files: tampered }), u = ui(['as shown']);
   await refusal(ensurePrerequisites({ scope: 'agent' }, u, s.seams), /^could not install Bun 1\.4\.4: checksum mismatch for bun-linux-x64\.zip/u);
   assert.deepEqual(s.ran.map(argv => argv[1]), ['-v'], 'Bun comes first and did not go in; nothing after it ran');
-  assert.ok(u.shown.includes('failed Download and check ' + BUN_BASE + 'bun-linux-x64.zip'));
+  assert.ok(u.shown.includes('failed Download Bun 1.4.4 and check its SHA-256'));
 
   const failing = seams({ checks: [missing], status: argv => argv[1] === '/usr/bin/install' ? 2 : 0 });
-  await refusal(ensurePrerequisites({ scope: 'agent' }, ui(['Install all']), failing.seams), /^could not install Bun 1\.4\.4: `.*\/usr\/bin\/install -D .*` exited with 2/u);
+  await refusal(ensurePrerequisites({ scope: 'agent' }, ui(['as shown']), failing.seams), /^Bun 1\.4\.4 could not be installed, for the reason above/u);
   assert.deepEqual(failing.ran.map(argv => argv[1]), ['-v', '/usr/bin/install'], 'Node does not run after the failed Bun');
 });
 
 test('other systems: no offer, only instructions; as root no sudo is used', async () => {
   const missing = [found('node', 'missing'), found('bun', 'ok'), found('python', 'ok')];
-  const fedora = seams({ checks: [missing], platform: FEDORA }), u = ui(['Install all']);
-  const error = await refusal(ensurePrerequisites({ scope: 'agent' }, u, fedora.seams), /^missing prerequisites connectome-kitchen cannot install here/u);
+  const fedora = seams({ checks: [missing], platform: FEDORA }), u = ui(['as shown']);
+  const error = await refusal(ensurePrerequisites({ scope: 'agent' }, u, fedora.seams), /^connectome-kitchen cannot install what is missing here/u);
   assert.deepEqual(u.asked, []);
   assert.deepEqual(fedora.ran, []);
   assert.match(error.extra.install_commands.join('\n'), /connectome-kitchen installs prerequisites on Ubuntu and Debian \(x86-64\) only; this is Fedora Linux 41 \(x64\)\. Install Node\.js 24\.14\.0 or newer from https:\/\/nodejs\.org\/en\/download/u);
   const jammy = seams({ checks: [[found('node', 'ok'), found('bun', 'ok'), found('python', 'missing')]], platform: JAMMY });
-  await refusal(ensurePrerequisites({ scope: 'agent' }, ui(['Install all']), jammy.seams), /cannot install here/u);
+  await refusal(ensurePrerequisites({ scope: 'agent' }, ui(['as shown']), jammy.seams), /cannot install what is missing here/u);
 
   const root = seams({ checks: [missing, OK], root: true });
-  await ensurePrerequisites({ scope: 'system' }, ui(['Install all']), root.seams);
+  await ensurePrerequisites({ scope: 'system' }, ui(['as shown']), root.seams);
   assert.deepEqual(root.ran.map(argv => argv[0]), ['/usr/bin/tar']);
 });
 
@@ -279,21 +285,21 @@ test('Codex: optional until the route needs it; required, it installs with the B
   const optional = seams({ checks: [[...OK, found('codex', 'optional')]] }), u = ui([]);
   await ensurePrerequisites({ scope: 'agent' }, u, optional.seams);
   assert.deepEqual(u.asked, []);
-  assert.match(u.shown.join('\n'), /^Codex CLI +OPTIONAL +-/mu);
+  assert.ok(!u.shown.some(line => /Codex/u.test(line)), 'what is not needed yet is not mentioned');
 
   const required = [found('bun', 'missing'), found('python', 'ok'), found('codex', 'missing')];
   const both = seams({ checks: [required, [...OK, found('codex', 'ok')]] });
-  await ensurePrerequisites({ scope: 'agent' }, ui(['Install all']), both.seams);
+  await ensurePrerequisites({ scope: 'agent' }, ui(['as shown']), both.seams);
   assert.deepEqual(both.ran.map(argv => argv[1]), ['-v', '/usr/bin/install', '/bin/sh']);
   const add = both.ran.at(-1);
   assert.deepEqual(add.slice(0, 3), [both.seams.sudo, '/bin/sh', '-c']);
   assert.match(add[3], /^cache=\$\(mktemp -d\) && \/usr\/bin\/env BUN_INSTALL_GLOBAL_DIR=\/usr\/local\/lib\/bun-global BUN_INSTALL_BIN=\/usr\/local\/bin BUN_INSTALL_CACHE_DIR="\$cache" \/usr\/local\/bin\/bun add -g --no-progress @openai\/codex@0\.177\.4; status=\$\?; rm -rf "\$cache"; exit \$status$/u);
 
   // Bun declined, Codex accepted: Codex installs with that Bun, so neither is installed.
-  const partial = seams({ checks: [required] }), pu = ui(['Choose', 'n', 'y']);
-  await refusal(ensurePrerequisites({ scope: 'agent' }, pu, partial.seams), /declined/u);
+  const partial = seams({ checks: [required] }), pu = ui([[false, true]]);
+  await refusal(ensurePrerequisites({ scope: 'agent' }, pu, partial.seams), /nothing was ticked/u);
   assert.deepEqual(partial.ran, []);
-  assert.ok(pu.shown.some(line => /installs with the Bun above, which was not chosen/u.test(line)));
+  assert.ok(pu.shown.some(line => /needs the Bun that was not ticked/u.test(line)));
 });
 
 test('the template decides what is checked; Codex is optional until the route is chosen; Node only for the Git form and connectors', () => {

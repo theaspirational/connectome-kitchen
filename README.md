@@ -22,11 +22,10 @@ It asks for a model, a name and what else the template wants to know, builds the
 ```
 ~/connectome/mac/
   agent.yaml      its settings
-  memory/         what it remembers, as files with a Git history
+  memory/         what it remembers: notes with a Git history, for you to read too
   conversation/   what you and it have said
-  credentials/    the key or sign-in for its model
-  program/        its own copy of its program
-  downloads/      the parts that the copy is built from
+  secrets/        the keys and sign-ins for its model
+  system/         its own copy of its program
 ```
 
 ```sh
@@ -69,7 +68,7 @@ Initialize a new agent declaration from a template repository:
 kitchen new my-agent --from github.com/<you>/my-agent-template
 ```
 
-This writes a small declaration file (`agent.yaml`, in the current directory or where `--out` says) that extends the template at its exact commit and digest. Edit the few fields specific to your agent—such as its name, account, model, Git identity (if the template uses Git-backed state), and the path to your secrets file.
+This writes a small declaration file (`~/connectome/my-agent/agent.yaml`, or where `--out` says) that extends the template at its exact commit and digest. Edit the few fields specific to your agent—such as its name, account, model, Git identity (if the template uses Git-backed state), and the path to your secrets file.
 
 ### 2. Bind your provider credentials
 
@@ -81,8 +80,8 @@ default). See [Codex provisioning and login](docs/kitchen-cli.md#agent-clis-and-
 Create your private secrets file (`0600`, inside a `0700` directory) with the secret names the template declares:
 
 ```sh
-install -d -m 0700 "$HOME/connectome/my-agent/credentials"
-install -m 0600 /dev/null "$HOME/connectome/my-agent/credentials/secrets.json"
+install -d -m 0700 "$HOME/connectome/my-agent/secrets" "$HOME/connectome/my-agent/secrets/keys"
+install -m 0600 /dev/null "$HOME/connectome/my-agent/secrets/keys/keys.json"
 # Populate with a JSON object matching the declared secret names, e.g. {"PROVIDER_API_KEY": "<your-key>"}
 ```
 
@@ -90,35 +89,35 @@ Secrets never go into `agent.yaml`, command-line arguments, or Git repositories.
 
 ### 3. Fetch, build, verify, and start
 
-Run the lifecycle against your declaration (`--decl` takes an absolute path):
+Run the lifecycle for your agent, by the name of its folder or with `--decl /full/path/to/agent.yaml`:
 
 ```sh
 # Fetch pinned inputs into inputs.dir and verify SHA256SUMS (with `kitchen new`, the only steps that use the network, unless `build.network` is `public`, the default, which lets `prepare` reach package registries; `build.network: none` isolates the build)
-kitchen fetch --decl /path/to/agent.yaml --human
+kitchen fetch my-agent --human
 
 # Preview the build id, inputs, host checks, and state plan (writes nothing)
-kitchen plan --decl /path/to/agent.yaml --human
+kitchen plan my-agent --human
 
 # Create fresh initial state (when absent) and prepare the pinned build
-kitchen prepare --decl /path/to/agent.yaml --human
+kitchen prepare my-agent --human
 
 # Run all pre-start checks read-only (exit 0 when green, exit 3 when any check fails)
-kitchen verify --decl /path/to/agent.yaml --human
+kitchen verify my-agent --human
 
 # Install the systemd user unit and blocking ExecStartPre check, then start the agent
-kitchen start --decl /path/to/agent.yaml --human
+kitchen start my-agent --human
 ```
 
-You can also supply secrets over a file descriptor at activation time (`kitchen start --decl /path/to/agent.yaml --secrets-fd 0`).
+You can also supply secrets over a file descriptor at activation time (`kitchen start my-agent --secrets-fd 0`).
 
 ### 4. Inspect or retire the agent
 
 ```sh
 # Inspect the deployed build, pins, unit state, and (when stopped) agent state snapshot
-kitchen readback --decl /path/to/agent.yaml --human
+kitchen readback my-agent --human
 
 # Stop the unit and remove managed unit files and active pointer (keeps builds, secrets, and state)
-kitchen remove --decl /path/to/agent.yaml --human
+kitchen stop my-agent --human
 ```
 
 ## Extending a template
@@ -161,14 +160,16 @@ name: my-agent
 user: <account>
 home: <home>
 paths:
-  base: <home>/connectome/my-agent/program
-  root: <home>/connectome/my-agent/program/my-agent
+  base: <home>/connectome/my-agent/system/program
+  root: <home>/connectome/my-agent/system/program/my-agent
   unit_dir: <home>/.config/systemd/user
-  secrets_file: <home>/connectome/my-agent/credentials/secrets.json
+  secrets_file: <home>/connectome/my-agent/secrets/keys/keys.json
   data_dir: <home>/connectome/my-agent/conversation
-  state: <home>/connectome/my-agent/memory
+  state: <home>/connectome/my-agent/secrets/sign-in
+  resources:
+    memory: <home>/connectome/my-agent/memory
 inputs:
-  dir: <home>/connectome/my-agent/downloads
+  dir: <home>/connectome/my-agent/system/downloads
 git:
   name: My Agent
   email: 12345678+my-agent@users.noreply.github.com

@@ -84,7 +84,7 @@ export function technicalName(title: string): string {
   return from.slice(0, 31).replace(/-+$/u, '');
 }
 /** `name`, or the first of name-2, name-3, … that nothing is kept under yet. */
-export function unusedName(name: string, taken: (name: string) => boolean): string {
+export function freeName(name: string, taken: (name: string) => boolean): string {
   for (let n = 1;; n++) {
     const end = n === 1 ? '' : '-' + n, next = name.slice(0, 31 - end.length).replace(/-+$/u, '') + end;
     if (!taken(next)) return next;

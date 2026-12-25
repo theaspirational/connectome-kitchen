@@ -9,6 +9,7 @@ repo=$(cd "$(dirname "$0")/../.." && pwd -P) here=$repo/test/install
 a=$1 b=$2
 work=$HOME/service-test; mkdir "$work"; cd "$work"
 name=e2e
+export TERM=xterm-256color
 k=$HOME/.local/bin/kitchen
 d=$HOME/bundle-memory/agent.yaml
 root=$HOME/.local/share/connectome/$name
@@ -179,7 +180,7 @@ wait_main >/dev/null || fail 'no running Host'
 chat last.log 'DO-YOU-KNOW hello from the service' I-KNOW-THAT
 kitchen remove
 
-name=terminal label=connectome-terminal d=$HOME/terminal/agent.yaml root=$HOME/terminal/program/terminal
+name=terminal label=connectome-terminal d=$HOME/terminal/agent.yaml root=$HOME/terminal/system/program/terminal
 questions[5]=$name
 step 'a new agent that runs only in its terminal'
 # Everything of root's is there since the update, so an account without sudo can do this.

@@ -84,7 +84,7 @@ export function remove(caller: Caller): Outcome {
     secret_files: stable ? path.join(paths.root, 'builds', '<id>', 'secret-files') : path.join(paths.root, 'state', 'secret-files'),
     ...(stable ? { launch: { admitted: admitted?.release ?? null, records: ['admitted', 'launch.nonce', 'launch.hold'].map(leaf => path.join(paths.root, leaf)) } } : {}),
     data_dir: paths.data_dir, state: paths.state,
-    resources: 'extends' in layer ? [] : stateTargets(layer).filter(target => target.kind !== 'data_dir').map(target => target.path),
+    resources: 'extends' in layer ? Object.values(paths.resources ?? {}) : stateTargets(layer).filter(target => target.kind !== 'data_dir').map(target => target.path),
     secrets_file: paths.secrets_file, store: layer.inputs.dir,
     cook_checkout: path.join(paths.base, '.kitchen', 'cook', ...('extends' in layer || !layer.pins.cook ? [] : [layer.pins.cook.commit])),
   };

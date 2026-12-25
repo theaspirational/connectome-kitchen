@@ -695,8 +695,9 @@ function checkPathLayout(home: string, paths: ReturnType<typeof pathsOf>, inputs
   const separate: [string, string][] = [
     ['paths.base', paths.base], ['paths.unit_dir', paths.unit_dir], ['paths.secrets_file', path.posix.dirname(paths.secrets_file)],
     ['paths.data_dir', paths.data_dir], ['paths.state', paths.state], ['inputs.dir', inputsDir],
+    ...Object.entries(paths.resources ?? {}).map(([key, dir]): [string, string] => ['paths.resources.' + key, dir]),
   ];
-  // Root and resource paths are direct children of base and state respectively. Disjoint parents then prove
+  // Root is a direct child of base, and so is a resource of state unless paths.resources places it. Disjoint parents then prove
   // all cross-group pairs disjoint as well; valid, distinct state keys also give disjoint siblings.
   for (const [at, dir] of separate) if (dir === home || !within(dir, home)) throw new DeclError(at, 'must lie strictly inside home');
   for (const [i, [at, dir]] of separate.entries()) {
@@ -705,14 +706,22 @@ function checkPathLayout(home: string, paths: ReturnType<typeof pathsOf>, inputs
   }
 }
 function pathsOf(value: Json | undefined, home: string, name: string) {
-  const record = closed(value, 'paths', ['base', 'root', 'unit_dir', 'secrets_file'], ['data_dir', 'state']);
+  const record = closed(value, 'paths', ['base', 'root', 'unit_dir', 'secrets_file'], ['data_dir', 'state', 'resources']);
   const base = absolute(record.base, 'paths.base');
   const root = absolute(record.root, 'paths.root');
   if (root !== base + '/' + name) throw new DeclError('paths.root', 'must be paths.base + "/" + name');
   return { base, root, unit_dir: absolute(record.unit_dir, 'paths.unit_dir'), secrets_file: absolute(record.secrets_file, 'paths.secrets_file'),
     data_dir: optional(record.data_dir, 'paths.data_dir', absolute) ?? home + '/.local/state/connectome/' + name,
-    state: optional(record.state, 'paths.state', absolute) ?? home + '/.local/share/connectome-state/' + name };
+    state: optional(record.state, 'paths.state', absolute) ?? home + '/.local/share/connectome-state/' + name,
+    // Where a state resource is when not at <paths.state>/<key>: an agent's memory, at a place its person looks at.
+    ...(record.resources === undefined ? {} : { resources: map(record.resources, 'paths.resources', (entry, at, key) => {
+      stateKey(key, at);
+      return absolute(entry, at);
+    }) }) };
 }
+/** Where the state resource `key` of this agent is. */
+export const resourcePath = (decl: { paths: { state: string; resources?: Record<string, string> } }, key: string): string =>
+  decl.paths.resources && Object.hasOwn(decl.paths.resources, key) ? decl.paths.resources[key]! : decl.paths.state + '/' + key;
 
 export const TOOL_DEFAULTS = {
   // launchctl on macOS: the guard answers the same calls with it (src/io/launchd.ts).
@@ -1146,6 +1155,8 @@ export function resolveDeclarations(instance: InstanceDeclaration, template: Tem
   const tools = { ...instanceFields.tools };
   if (!localCodex({ agent })) delete tools.codex;
   const paths = { ...instanceFields.paths };
+  for (const key of Object.keys(paths.resources ?? {}))
+    if (!Object.hasOwn(template.state ?? {}, key)) throw new DeclError('paths.resources.' + key, 'is not a state resource of the template');
   if (!usesLegacyStorage(agent)) paths.secrets_file += '.binding-' + agent.binding;
   // A disabled connector has no install, credential, or launcher requirements.
   // Never mutate the verified template while deriving an instance.

@@ -17,7 +17,7 @@ import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclara
   type DeclarationSnapshot } from './decl-edit.js';
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
-import { accepts, askAnswer, askConnectors, askModel, chooseBinding, field, noteJsonRewrite, readDocument, requiredAnswers, secretLabel, setField, technicalName, unusedName, whyNot, type Document } from './install-answers.js';
+import { accepts, askAnswer, askConnectors, askModel, chooseBinding, field, noteJsonRewrite, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, whyNot, type Document } from './install-answers.js';
 import { readBoundedFd, templateView } from './inputs.js';
 import { remote } from './remote.js';
 import { resolveTemplate, scatteredStarter, starterInstance, TOFU } from './new.js';
@@ -193,7 +193,7 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
         if (title && titled === undefined) setField(result, title.key, titled = await called(title, usual(title)));
         const words = titled ?? await called(prompt, fallback);
         const plain = technicalName(words), home = typeof doc.home === 'string' ? doc.home : '';
-        value = !title && accepts(prompt, words, template) ? words : unusedName(plain, name => nameTaken(home, name, folder));
+        value = !title && accepts(prompt, words, template) ? words : freeName(plain, name => nameTaken(home, name, folder));
         if (value !== words) ui.note((value === plain ? '' : '"' + plain + '" is in use on this account already. ') + 'Its folder and service are called ' + value + '.');
       }
     } else if (prompt === title) {
@@ -235,12 +235,15 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
   const ref = validateTemplateReference(doc.extends);
   if (typeof doc.home === 'string' && typeof doc.name === 'string' && typeof result.home === 'string' && typeof result.name === 'string') {
     // A path that still is where the starter put it follows the name and the home; with --dir the folder is given.
-    const at = (home: string, name: string) => [starterInstance(ref, name, '', home, folder), scatteredStarter(ref, name, '', home)];
+    const at = (home: string, name: string) => [starterInstance(ref, template.state, name, '', home, folder), scatteredStarter(ref, name, '', home)];
     const before = at(doc.home, doc.name), after = at(result.home, result.name);
     for (const key of ['paths.base', 'paths.unit_dir', 'paths.secrets_file', 'paths.data_dir', 'paths.state', 'inputs.dir']) {
       const value = field(doc, key), layout = before.findIndex(each => field(each, key) === value);
       if (!explicit.has(key) && value !== undefined && layout >= 0) setField(result, key, field(after[layout]!, key) as string);
     }
+    const placed = field(doc, 'paths.resources');
+    if (placed !== undefined && JSON.stringify(placed) === JSON.stringify(field(before[0]!, 'paths.resources')))
+      (result.paths as Document)['resources'] = field(after[0]!, 'paths.resources')!;
   }
   const base = field(result, 'paths.base');
   if (typeof base === 'string' && typeof result.name === 'string') setField(result, 'paths.root', base + '/' + result.name);
@@ -366,16 +369,18 @@ function starterName(directory: string | undefined): string {
   catch { return 'my-agent'; }
 }
 /** Whether this file is still the starter that an interrupted install left, of this layout or the earlier one. */
-function untouchedStarter({ file, bytes }: DeclarationSnapshot, ref: TemplateReference, user: string, home: string): boolean {
+function untouchedStarter({ file, bytes }: DeclarationSnapshot, ref: TemplateReference, state: TemplateDeclaration['state'], user: string, home: string): boolean {
   const directory = path.dirname(file), name = starterName(directory);
-  return [starterInstance(ref, 'my-agent', user, home), starterInstance(ref, name, user, home, directory), scatteredStarter(ref, name, user, home)]
+  return [starterInstance(ref, state, name, user, home, directory), scatteredStarter(ref, name, user, home)]
     .some(each => bytes.equals(Buffer.from(encode(each))));
 }
 /** Where the agent lives, when that is one folder: what is what in it, and that deleting it deletes the agent. */
 function showFolder(ui: KitchenUI, called: string, { paths, inputs: { dir: inputs }, launch }: Context['decl'], file: string): void {
-  const folder = path.dirname(file), parts: [string, string][] = [['agent.yaml', 'its settings'], [paths.state, 'what it remembers, as files with a Git history'], [paths.data_dir, 'what you and it have said'],
-    [path.dirname(paths.secrets_file), 'the key or sign-in for its model'], [paths.base, 'its own copy of its program'], [inputs, 'the parts that the copy is built from']];
-  if (parts.some(([at]) => path.dirname(path.resolve(folder, at)) !== folder)) return;
+  const folder = path.dirname(file), memory = Object.values(paths.resources ?? {});
+  const parts: [string, string][] = [...memory.map((at): [string, string] => [at, 'what it remembers: notes with a Git history, for you to read too']),
+    [file, 'its settings'], [paths.data_dir, 'what you and it have said'], [path.dirname(path.dirname(paths.secrets_file)), 'the keys and sign-ins for its model'],
+    [path.dirname(paths.base), 'its own copy of its program']];
+  if (inputs !== path.join(folder, 'system/downloads') || parts.some(([at]) => path.dirname(at) !== folder)) return;
   ui.plain('');
   ui.plain(called + ' lives in one folder, ' + homely(folder) + ':');
   for (const [at, what] of parts) ui.plain('  ' + path.basename(at).padEnd(14) + what);
@@ -454,7 +459,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
         if (occupied(folder)) safeDirectory(folder, uid, false);
       }
       resolved = await resolveTemplate(args.source!, args.commit, uid, options.fetchSeams, args.bundle);
-      doc = starterInstance(resolved.ref, starterName(folder), username, homedir, folder);
+      doc = starterInstance(resolved.ref, resolved.template.state, starterName(folder), username, homedir, folder);
       try { validateInstanceDeclaration(doc); }
       catch (error) { declarationFailure(error, 'cannot create a starter instance'); }
     }
@@ -489,7 +494,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     ui.section('Set up your agent');
     // A byte-identical starter left by an interrupted install still needs the
     // author's defaults. An edited declaration offers its accepted values first.
-    const starter = !snapshot || untouchedStarter(snapshot, resolved.ref, username, homedir);
+    const starter = !snapshot || untouchedStarter(snapshot, resolved.ref, resolved.template.state, username, homedir);
     const candidate = await interview(doc, resolved.template, starter, args, options, retained, folder);
     if (args.tui && candidate.launch === 'stable') throw new KitchenError('E_DECL', '--tui cannot replace a stable service');
     if ((args.tui || resolved.template.install?.launch === 'tui') && candidate.launch === undefined) candidate.launch = 'tui';
@@ -526,7 +531,8 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     if (!snapshot) {
       const directory = folder ?? agentFolder(instance.home, instance.name), file = path.join(directory, 'agent.yaml');
       safeDirectory(directory, uid, false);
-      const bytes = encode(starterInstance(resolved.ref, instance.name, username, homedir, directory));
+      if (instance.inputs.dir.startsWith(directory + '/')) safeDirectory(path.dirname(instance.inputs.dir), uid, false);
+      const bytes = encode(starterInstance(resolved.ref, resolved.template.state, instance.name, username, homedir, directory));
       if (!publishNewFile(file, bytes, '.kitchen-install-', bunTool))
         throw new KitchenError('E_DECL_EXISTS', 'agent.yaml already exists; resume with --decl instead');
       changes.push('declaration ' + file);

@@ -9,6 +9,7 @@ repo=$(cd "$(dirname "$0")/../.." && pwd -P) here=$repo/test/install
 b=$1 k=$HOME/.local/bin/kitchen folder=$HOME/connectome/mii-mac
 work=$HOME/fresh-test; mkdir "$work"; cd "$work"
 # Someone behind a company's proxy has these. The certificate is not there, so that using it would show.
+export TERM=xterm-256color
 export NODE_EXTRA_CA_CERTS=/nowhere/company.pem NODE_OPTIONS=--max-old-space-size=2048 NODE_USE_ENV_PROXY=1
 
 step() { printf '\n== %s (%ss)\n' "$*" "$SECONDS"; }
@@ -37,7 +38,8 @@ said first.log 'The agent keeps running'
 
 step 'one folder, and nothing beside it'
 ls -la "$folder"
-for each in agent.yaml memory conversation credentials program downloads; do [ -e "$folder/$each" ] || fail "no $each"; done
+[ "$(ls "$folder" | tr '\n' ' ')" = 'agent.yaml conversation memory secrets system ' ] || fail 'other things than expected'
+git -C "$folder/memory" log --oneline | head -3; [ -f "$folder/memory/core/identity/name.md" ] || fail 'no memory'
 for each in kitchen-inputs bundle-memory .config/connectome-secrets .local/share/connectome-state .local/state/connectome .local/share/connectome/mii-mac; do
   [ ! -e "$HOME/$each" ] || fail "~/$each is there"; done
 

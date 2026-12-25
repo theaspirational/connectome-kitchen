@@ -7,6 +7,8 @@ import { DECL_SCHEMA, TOOL_DEFAULTS, modelBindings, readTemplateDeclaration, val
 import { askModel, chooseBinding } from './install-answers.js';
 import type { KitchenUI } from './prompt.js';
 import { agentFolder } from './typed.js';
+import { requireAncestors } from './state.js';
+import { realHost } from '../io/host.js';
 import { resolveLatest } from './cli-pins.js';
 import type { Transport } from './download.js';
 import { KitchenError } from './errors.js';
@@ -60,12 +62,14 @@ Promise<{ ref: TemplateReference; template: TemplateDeclaration }> {
   } catch (error) { declarationFailure(error, 'template: template.yaml is not UTF-8'); }
 }
 
-export function starterInstance(extendsRef: TemplateReference, name: string, user: string, home: string, folder = agentFolder(home, name)) {
-  const base = folder + '/program';
+export function starterInstance(extendsRef: TemplateReference, state: TemplateDeclaration['state'], name: string, user: string, home: string, folder = agentFolder(home, name)) {
+  const base = folder + '/system/program', packs = Object.entries(state ?? {}).filter(([, entry]) => entry.kind === 'git').map(([key]) => key);
   return { schema: DECL_SCHEMA, extends: extendsRef, name, user, home,
     paths: { base, root: base + '/' + name, unit_dir: home + '/.config/systemd/user',
-      secrets_file: folder + '/credentials/secrets.json', data_dir: folder + '/conversation', state: folder + '/memory' },
-    inputs: { dir: folder + '/downloads' },
+      secrets_file: folder + '/secrets/keys/keys.json', data_dir: folder + '/conversation', state: folder + '/secrets/sign-in',
+      // The one resource with a Git history is what the person wants to open: the memory itself, not a folder with it.
+      ...(packs.length === 1 && { resources: { [packs[0]!]: folder + '/memory' } }) },
+    inputs: { dir: folder + '/system/downloads' },
   };
 }
 /** The starter of releases before that folder: each part in its own place under home. Read, never written. */
@@ -84,13 +88,7 @@ export async function newDeclaration(args: NewArgs, seams?: TemplateGitSeams, tr
   catch (error) { declarationFailure(error, 'new arguments must be valid strings'); }
   const { uid, username: user, homedir: home } = accountInfo();
   if (uid === 0) throw new KitchenError('E_HOST_PREREQ', 'kitchen never runs as root: run it as the agent\'s own account');
-  let cwd: string;
-  try {
-    cwd = process.cwd();
-    const info = fs.lstatSync(cwd);
-    if (!info.isDirectory() || info.uid !== uid || fs.realpathSync(cwd) !== cwd) throw new Error('not owned');
-  } catch { throw new KitchenError('E_DECL', 'the working directory must be a real directory of this account'); }
-  const out = args.out ?? path.join(cwd, 'agent.yaml');
+  const folder = agentFolder(home, name), out = args.out ?? path.join(folder, 'agent.yaml');
   try { fs.lstatSync(out); throw exists(); }
   catch (error) {
     if (error instanceof KitchenError) throw error;
@@ -98,7 +96,7 @@ export async function newDeclaration(args: NewArgs, seams?: TemplateGitSeams, tr
   }
 
   const { ref: extendsRef, template } = await resolveTemplate(args.source, args.commit, uid, seams);
-  const instance = starterInstance(extendsRef, name, user, home);
+  const instance = starterInstance(extendsRef, template.state, name, user, home);
   let agent: { model: string; binding: string } | undefined;
   let cliPolicy: { agent_clis?: TemplateDeclaration['agent_clis'] } = template;
   if (modelBindings(template) || args.model !== undefined) {
@@ -124,7 +122,10 @@ export async function newDeclaration(args: NewArgs, seams?: TemplateGitSeams, tr
     if (typeof value === 'string') lines.push(key + ': ' + JSON.stringify(value));
     else {
       lines.push(key + ':');
-      for (const [member, scalar] of Object.entries(value)) lines.push('  ' + member + ': ' + JSON.stringify(scalar));
+      for (const [member, scalar] of Object.entries(value)) {
+        if (typeof scalar === 'string') lines.push('  ' + member + ': ' + JSON.stringify(scalar));
+        else lines.push('  ' + member + ':', ...Object.entries(scalar as Record<string, string>).map(([key, each]) => '    ' + key + ': ' + JSON.stringify(each)));
+      }
     }
   }
   if (Object.keys(cli_pins).length) {
@@ -134,6 +135,11 @@ export async function newDeclaration(args: NewArgs, seams?: TemplateGitSeams, tr
   }
   if (needsGit) lines.push('# Set your Git name and email before running fetch or plan.',
     'git:', '  name: "Edit Me"', '  email: "EDIT-ME"');
+  // The folder of everything the declaration names, whichever place the declaration itself goes to.
+  try {
+    requireAncestors(path.join(folder, 'agent.yaml'), uid, realHost);
+    fs.mkdirSync(path.dirname(instance.inputs.dir), { mode: 0o700, recursive: true });
+  } catch { throw new KitchenError('E_DECL', 'the agent\'s folder cannot be made: ' + folder + ' needs parents of this account that nobody else can write to'); }
   writeDeclaration(out, lines.join('\n') + '\n');
   return { status: 0, core: { changed: true, changes: ['declaration ' + out], template: templateView(extendsRef), ...(agent && { binding: agent.binding }),
     ...(Object.keys(cli_pins).length ? { cli_pins, cli_warning: 'CLI registry pins are trust on first use; review before prepare' } : {}),

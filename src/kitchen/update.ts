@@ -330,9 +330,9 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
       if (canonicalJson(beforeTools) !== canonicalJson(targetTools))
         throw new KitchenError('E_DECL', 'binding switch cannot change the managed unit’s tools');
       if (canonicalJson([before.home, before.user, before.name, before.paths.base, before.paths.root, before.paths.unit_dir,
-        before.paths.data_dir, before.paths.state, before.state ?? {}, before.agreed ?? {}]) !==
+        before.paths.data_dir, before.paths.state, before.paths.resources ?? {}, before.state ?? {}, before.agreed ?? {}]) !==
           canonicalJson([declaration.home, declaration.user, declaration.name, declaration.paths.base, declaration.paths.root, declaration.paths.unit_dir,
-            declaration.paths.data_dir, declaration.paths.state, declaration.state ?? {}, declaration.agreed ?? {}]))
+            declaration.paths.data_dir, declaration.paths.state, declaration.paths.resources ?? {}, declaration.state ?? {}, declaration.agreed ?? {}]))
         throw new KitchenError('E_DECL', 'binding switch must preserve the deployed state paths, resources and frozen agreements');
       if (before.paths.secrets_file === declaration.paths.secrets_file)
         throw new KitchenError('E_DECL', 'binding switch requires separate credential files');
@@ -374,7 +374,8 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
       }
     } else {
       step = 'transition';
-      if (layer.paths.data_dir !== deployed.decl.paths.data_dir || layer.paths.state !== deployed.decl.paths.state)
+      if (layer.paths.data_dir !== deployed.decl.paths.data_dir || layer.paths.state !== deployed.decl.paths.state ||
+          !same(layer.paths.resources ?? {}, deployed.decl.paths.resources ?? {}))
         throw new KitchenError('E_DECL', 'update requires the deployed state and DATA_DIR paths');
     }
     step = 'declaration';

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { canonical } from '../pylike/pydump.js';
 import { loads } from '../pylike/pyjson.js';
+import { resourcePath } from './decl.js';
 import type { Declaration } from './decl.js';
 import { KitchenError } from './errors.js';
 import type { Json } from './yaml.js';
@@ -30,7 +31,7 @@ export function renderRecipe(recipe: Obj, decl: Declaration): void {
     ['name', decl.name], ['agent.provider', decl.agent.provider], ['agent.model', decl.agent.model],
     ['paths.data_dir', decl.paths.data_dir],
   ]);
-  for (const key of Object.keys(decl.state ?? {})) sources.set('state.' + key, path.join(decl.paths.state, key));
+  for (const key of Object.keys(decl.state ?? {})) sources.set('state.' + key, resourcePath(decl, key));
   for (const [key, pin] of Object.entries(decl.externals ?? {})) {
     sources.set('externals.' + key + '.command', pin.command);
     if (pin.script !== undefined) sources.set('externals.' + key + '.script', pin.script);

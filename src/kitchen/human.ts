@@ -72,13 +72,14 @@ export function humanOutcome(op: string | undefined, outcome: Outcome, decl: str
     if (file) next('Talk to it:', agentCommand('chat', file));
   } else if (op === 'remove') {
     const kept = record(core['retained']);
-    const all = [kept['state'], kept['data_dir'], kept['secrets_file'], kept['builds']], folder = file && path.dirname(file);
+    const memory = Array.isArray(kept['resources']) && kept['resources'].length ? kept['resources'][0] as unknown : kept['state'];
+    const all = [memory, kept['data_dir'], kept['secrets_file'], kept['builds']], folder = file && path.dirname(file);
     const whole = folder && all.every(each => typeof each === 'string' && each.startsWith(folder + '/'));
     if (whole) lines.push('The agent is stopped. Its memory, conversation, settings and credentials stay in its folder:', '  ' + homely(folder),
       'To delete the agent for good, delete that folder.');
     else lines.push('The agent is stopped. These stay on this computer:');
-    if (!whole) for (const [what, key] of [['its memory', 'state'], ['its conversation', 'data_dir'], ['its credentials', 'secrets_file'], ['its program', 'builds']] as const)
-      if (text(kept[key])) lines.push('  ' + what + ': ' + String(kept[key]));
+    if (!whole) for (const [what, key] of [['its memory', memory], ['its conversation', kept['data_dir']], ['its credentials', kept['secrets_file']], ['its program', kept['builds']]] as const)
+      if (text(key)) lines.push('  ' + what + ': ' + String(key));
     if (file) next('Start it again:', agentCommand('start', file));
   } else if (op === 'verify') lines.push('All ' + checks.length + ' checks passed.');
   else if (op === 'update') {

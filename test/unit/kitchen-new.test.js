@@ -48,10 +48,10 @@ function inventory(dir) {
   }));
 }
 const words = (t, name = 'new-agent') => [name, '--from', t.directory];
-const defaultOut = w => path.join(w.home, 'agent.yaml');
+const defaultOut = w => path.join(w.home, 'connectome/new-agent/agent.yaml');
 const tofu = /Trust on first use: compare this commit and digest .* before running fetch or plan; plan runs the template's plugin/u;
 
-test('2h --commit pins the exact older commit and digest; new adds only agent.yaml to the home', () => {
+test('2h --commit pins the exact older commit and digest; new adds only the agent\'s folder, with agent.yaml, to the home', () => {
   const { w, t, log, run } = fixture('commit');
   // HEAD deliberately differs: even its manifest bytes are not the pinned bytes.
   fs.appendFileSync(path.join(t.directory, 'template.yaml'), 'not a valid manifest\n');
@@ -66,7 +66,7 @@ test('2h --commit pins the exact older commit and digest; new adds only agent.ya
   assert.doesNotMatch(human, /trust on first use/iu);
   assert.doesNotMatch(fs.readFileSync(log, 'utf8'), /"ls-remote"/u);
   const after = inventory(w.home), out = defaultOut(w);
-  delete after['agent.yaml'];
+  for (const added of ['connectome', 'connectome/new-agent', 'connectome/new-agent/system', 'connectome/new-agent/agent.yaml']) delete after[added];
   assert.deepEqual(after, before);
   assert.equal(fs.statSync(out).mode & 0o777, 0o600);
   assert.deepEqual(core.changes, ['declaration ' + out]);
@@ -76,8 +76,8 @@ test('2h --commit pins the exact older commit and digest; new adds only agent.ya
   assert.equal(instance.user, account);
   assert.ok(w.home.startsWith(os.userInfo().homedir + '/'));
   assert.equal(instance.home, w.home, 'O5: a private account subtree is a valid deployment home');
-  assert.equal(instance.paths.root, w.home + '/.local/share/connectome/new-agent');
-  assert.equal(instance.inputs.dir, w.home + '/kitchen-inputs');
+  assert.equal(instance.paths.root, w.home + '/connectome/new-agent/system/program/new-agent');
+  assert.equal(instance.inputs.dir, w.home + '/connectome/new-agent/system/downloads');
   assert.match(fs.readFileSync(out, 'utf8'), /^# Instance fields:.*\n# git .*agent\.model/mu);
 });
 
@@ -97,6 +97,7 @@ test('2h HEAD uses ls-remote and gives commit, digest and TOFU wording in JSON a
 test('2h existing file and dangling symlink are E_DECL_EXISTS without Git, writes or replacement', () => {
   const { w, t, log, run } = fixture('exists');
   const out = defaultOut(w), dangling = path.join(w.home, 'dangling');
+  fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, 'operator bytes', { mode: 0o640 });
   fs.symlinkSync('not-present', dangling);
   const before = inventory(w.home);

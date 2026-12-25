@@ -33,7 +33,7 @@ import { canonical, dict } from '../pylike/pydump.js';
 import { loads } from '../pylike/pyjson.js';
 import type { PyDict, PyValue } from '../pylike/py.js';
 import { cliChecks, codexHome, provisionAgentClis, resolveAgentClis, type CliFacts, type CliSystemSkips } from './agent-cli.js';
-import { DeclError, chosenBinding, isGitHost, isSystemEngine, directSecretNames, fileSecretNames, implicitBinding, secretValueRules, offersCodexLogin, readCallerDeclaration, readTemplateDeclaration, resolveDeclarations, secretFiles, secretNames, unitName } from './decl.js';
+import { DeclError, chosenBinding, isGitHost, isSystemEngine, directSecretNames, fileSecretNames, implicitBinding, secretValueRules, offersCodexLogin, readCallerDeclaration, readTemplateDeclaration, resolveDeclarations, resourcePath, secretFiles, secretNames, unitName } from './decl.js';
 import type { Declaration } from './decl.js';
 import { KitchenError, REVERSE_ADOPTION_HINT } from './errors.js';
 import { releaseSecretsLeft, removeOwnedBuildEnvironment, sweepBuildEnvironments } from './owned-build.js';
@@ -435,7 +435,7 @@ function effectiveFacts(decl: Declaration, r: Obj, bytes: Buffer, digest: string
     need(Array.isArray(srv.args) && srv.args.every(arg => typeof arg === 'string'), 'external args must be a list of strings');
     const args = srv.args as string[];
     if (pin.script === undefined) {
-      need(pin.data !== undefined && args.length === 2 && args[0] === 'serve' && args[1] === path.join(decl.paths.state, pin.data),
+      need(pin.data !== undefined && args.length === 2 && args[0] === 'serve' && args[1] === resourcePath(decl, pin.data),
         'standalone launcher args must be serve followed by the declared state path');
       need(srv.env === undefined && srv.inheritEnv === undefined && srv.sourceMeta === undefined
         && (srv.transport === undefined || srv.transport === 'stdio') && (srv.protocol === undefined || srv.protocol === 'legacy'),
@@ -444,7 +444,7 @@ function effectiveFacts(decl: Declaration, r: Obj, bytes: Buffer, digest: string
       need(args[0] === pin.script, 'external args[0] must be the pinned script');
     }
     if (pin.script !== undefined && pin.data !== undefined) {
-      const data = path.join(decl.paths.state, pin.data), at = args.indexOf(data);
+      const data = resourcePath(decl, pin.data), at = args.indexOf(data);
       need(at > 0 && !args[at - 1]!.startsWith('-') && args.filter(arg => arg === data).length === 1
         && !args.some(arg => arg !== data && arg.includes(data)), 'external data must be bound once as a plain positional argument');
     }
@@ -705,7 +705,7 @@ function externalDataArgs(decl: Declaration, recipe: RecipeFacts) {
   return Object.keys(decl.externals ?? {}).sort().flatMap(server => {
     const pin = decl.externals![server]!;
     return pin.data === undefined ? [] :
-    [{ server, command: pin.command, args: recipe.externals[server]!, path: path.join(decl.paths.state, pin.data), kind: 'dir',
+    [{ server, command: pin.command, args: recipe.externals[server]!, path: resourcePath(decl, pin.data), kind: 'dir',
       ...(pin.script === undefined ? { launcher_sha256: pin.sha256 } : {}) }];
   });
 }

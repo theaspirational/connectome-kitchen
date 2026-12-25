@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { check_ancestors } from '../deploy.js';
 import { realHost, type Host } from '../io/host.js';
 import { credential_shaped, repository } from '../lock.js';
+import { resourcePath } from './decl.js';
 import type { Declaration } from './decl.js';
 import { digestFd, inputPath } from './inputs.js';
 import { BUN_INSTALL, bunVersion, KITCHEN_BUN, versionAtLeast } from './system-tools.js';
@@ -198,7 +199,7 @@ export interface Target {
 
 export function stateTargets(decl: Declaration): Target[] {
   return [
-    ...Object.entries(decl.state ?? {}).map(([key, entry]) => ({ key, path: path.join(decl.paths.state, key),
+    ...Object.entries(decl.state ?? {}).map(([key, entry]) => ({ key, path: resourcePath(decl, key),
       kind: entry.kind, ...(entry.kind === 'git' ? { seed: entry.seed, ...(entry.init ? { init: entry.init } : {}),
         ...(entry.first_note ? { firstNote: { path: entry.first_note.path, text: entry.first_note.lines.map(line => line.replaceAll('{}', () =>
           decl.settings?.[entry.first_note!.parameter] ?? decl.parameters?.[entry.first_note!.parameter]?.default ?? '') + '\n').join('') } } : {}) } : {}),

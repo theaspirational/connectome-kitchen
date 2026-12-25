@@ -3,7 +3,7 @@ import path from 'node:path';
 import { accountInfo } from '../io/account.js';
 import { accountPath } from './account-path.js';
 
-/** The one folder an agent lives in: its settings, credentials, memory, conversation, program and downloads. */
+/** The one folder an agent lives in: its settings, memory, conversation, secrets and program. */
 export const agentFolder = (home: string, name: string): string => home + '/connectome/' + name;
 
 /** This account's agents, by the name of their folder in ~/connectome. A link there leads to an agent that is elsewhere. */
