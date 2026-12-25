@@ -37,7 +37,10 @@ while True:
         done, st = os.waitpid(pid, os.WNOHANG)
         if done:
             status = os.waitstatus_to_exitcode(st); break
-if status is None:
-    _, st = os.waitpid(pid, 0); status = os.waitstatus_to_exitcode(st)
+while status is None: # it has closed the terminal; it may still run on without it
+    done, st = os.waitpid(pid, os.WNOHANG)
+    if done: status = os.waitstatus_to_exitcode(st)
+    elif time.time() > deadline: os.kill(pid, 9); os.waitpid(pid, 0); status = 124
+    else: time.sleep(0.05)
 out.close()
 sys.exit(status if status >= 0 else 1)

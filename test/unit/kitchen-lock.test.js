@@ -35,7 +35,7 @@ test('a second Kitchen operation on one agent says why it waits for the kitchen 
   const freed = Number(fs.readFileSync(ended, 'utf8'));
   assert.equal(second.status, 0, JSON.stringify(second.receipt?.core).slice(0, 2000));
   assert.ok(done >= freed, 'the second operation finished only after the first released the lock');
-  assert.match(second.stderr, /another Kitchen operation on this agent .* holds its kitchen lock; this one waits for it to finish/u);
+  assert.match(second.stderr, /another connectome-kitchen operation on this agent .* holds its kitchen lock; this one waits for it to finish/u);
   assert.ok(second.stderr.includes(lock), second.stderr);
   // Uncontended, nothing is said.
   const third = run(w, ['prepare']);

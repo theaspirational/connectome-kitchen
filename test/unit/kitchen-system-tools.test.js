@@ -60,20 +60,20 @@ test('the runtime check: Kitchen runs on Bun at 1.4.4 or newer (and the template
     assert.equal(runtimeCheck({ pins: { bun, node: { version: '24.14.0', sha256: 'f'.repeat(64) } } }).ok, true);
     const old = runtimeCheck({ pins: { bun: { min_version: '99.0.0' } } });
     assert.equal(old.ok, false);
-    assert.match(old.detail, /^Bun 99\.0\.0 or newer is required to run Kitchen; this is Bun .* at .*\. Install Bun from https:\/\/bun\.com and run kitchen-bootstrap\.sh again/u);
+    assert.match(old.detail, /^Bun 99\.0\.0 or newer is required to run connectome-kitchen; this is Bun .* at .*\. Install Bun from https:\/\/bun\.com and run kitchen-bootstrap\.sh again/u);
     // The Git form runs Kitchen on Node: its engine and Cook adapter read package archives with a reader verified on Node only.
     const git = runtimeCheck({ pins: { bun, node: { min_version: '24.14.0' }, cook: {} } });
     assert.equal(git.ok, false);
-    assert.match(git.detail, /^the Git form builds with Cook, whose package archives Kitchen reads on Node 22\.23\.3 or 24\.14\.0 only; this is Bun .*Install Node 24\.14\.0 from https:\/\/nodejs\.org\/en\/download and run kitchen-bootstrap\.sh with KITCHEN_NODE=<its path>.*or use the offline release archive$/u);
+    assert.match(git.detail, /^the Git form builds with Cook, whose package archives connectome-kitchen reads on Node 22\.23\.3 or 24\.14\.0 only; this is Bun .*Install Node 24\.14\.0 from https:\/\/nodejs\.org\/en\/download and run kitchen-bootstrap\.sh with KITCHEN_NODE=<its path>.*or use the offline release archive$/u);
   } else {
     assert.equal(runtimeCheckName(), 'host.node');
     const none = runtimeCheck({ pins: { bun } });
     assert.equal(none.ok, false);
-    assert.match(none.detail, /^Kitchen runs on Bun 1\.4\.4 or newer; this is Node .* Install Bun from https:\/\/bun\.com and run kitchen-bootstrap\.sh again/u);
+    assert.match(none.detail, /^connectome-kitchen runs on Bun 1\.4\.4 or newer; this is Node .* Install Bun from https:\/\/bun\.com and run kitchen-bootstrap\.sh again/u);
     const ok = runtimeCheck({ pins: { bun, node: { min_version: process.versions.node } } });
     assert.equal(ok.ok, true, ok.detail);
     const old = runtimeCheck({ pins: { bun, node: { min_version: '99.0.0' } } });
-    assert.match(old.detail, /^Node 99\.0\.0 or newer is required to run Kitchen on Node; this is Node .*kitchen-bootstrap\.sh again so the kitchen launcher uses Bun/u);
+    assert.match(old.detail, /^Node 99\.0\.0 or newer is required to run connectome-kitchen on Node; this is Node .*kitchen-bootstrap\.sh again so the kitchen launcher uses Bun/u);
     assert.equal(runtimeCheck({ pins: { bun, node: { version: '24.14.0', sha256: 'f'.repeat(64) } } }).ok, false);
   }
 });
@@ -226,7 +226,7 @@ test('offline install refuses a too-old system Bun or Node before writing a buil
   const text = JSON.stringify(refusedBun.receipt);
   assert.match(text, /E_HOST_PREREQ/u);
   // On Bun, Kitchen itself needs the template's Bun minimum too, and says so first.
-  assert.match(text, process.versions.bun ? /Bun 99\.0\.0 or newer is required to run Kitchen; this is Bun [0-9.]+ at [^"]*\. Install Bun from https:\/\/bun\.com/u
+  assert.match(text, process.versions.bun ? /Bun 99\.0\.0 or newer is required to run connectome-kitchen; this is Bun [0-9.]+ at [^"]*\. Install Bun from https:\/\/bun\.com/u
     : /Bun 99\.0\.0 or newer is required to run the Host; [^"]* is Bun [0-9.]+\. Install Bun from https:\/\/bun\.com/u);
   const node = await systemRelease('system-old-node', { node: { min_version: '99.0.0' } });
   const refusedNode = node.install({}).result;
@@ -236,7 +236,7 @@ test('offline install refuses a too-old system Bun or Node before writing a buil
     assert.equal(refusedNode.status, 0, refusedNode.stdout + refusedNode.stderr);
   } else {
     assert.notEqual(refusedNode.status, 0, refusedNode.stdout);
-    assert.match(JSON.stringify(refusedNode.receipt), /Node 99\.0\.0 or newer is required to run Kitchen on Node; this is Node [0-9.]+ at [^"]*\. Run kitchen-bootstrap\.sh again/u);
+    assert.match(JSON.stringify(refusedNode.receipt), /Node 99\.0\.0 or newer is required to run connectome-kitchen on Node; this is Node [0-9.]+ at [^"]*\. Run kitchen-bootstrap\.sh again/u);
   }
   for (const r of process.versions.bun ? [bun] : [bun, node]) {
     const root = path.join(r.w.home, 'fresh-demo');

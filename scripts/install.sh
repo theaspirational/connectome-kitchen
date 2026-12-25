@@ -157,12 +157,20 @@ follow_release() { # <commit> [service]
 # The agents of this account: one folder each in ~/connectome, and the one place of releases up to v0.1.0-rc.5.
 agents() {
   for each in "$HOME"/connectome/*/agent.yaml "$HOME/bundle-memory/agent.yaml"; do
-    case $each in *[!A-Za-z0-9_./+-]*) ;; *) [ ! -f "$each" ] || echo "$each" ;; esac
+    case $each in *[!A-Za-z0-9_./+-]*) ;; *) [ ! -f "$each" ] || [ -L "$(dirname "$each")" ] || echo "$each" ;; esac
   done
 }
+# An agent that is elsewhere stays there, and a link in ~/connectome lets the kitchen command find it by its name.
+link_agent() {
+  each=$(dirname "$decl"); known=$HOME/connectome/$(basename "$each")
+  case $each in "$HOME"/connectome/*) return ;; esac
+  case $(basename "$each") in [!a-z0-9]*|*[!a-z0-9-]*) return ;; esac
+  [ ! -e "$known" ] && [ ! -L "$known" ] || return 0
+  mkdir -p -m 700 "$HOME/connectome" && ln -s "$each" "$known"
+}
 kitchen_command() { # <operation>: as this person types it, for this agent
-  each=${decl#"$HOME/connectome/"}; each=${each%/agent.yaml}
-  case $decl in "$HOME"/connectome/*) ;; *) each="--decl $(short "$decl")" ;; esac
+  each=$(basename "$(dirname "$decl")")
+  [ "$(cd "$HOME/connectome/$each" 2>/dev/null && pwd -P)" = "$(dirname "$decl")" ] || each="--decl $(short "$decl")"
   printf '%s %s %s' "$(short "$k")" "$1" "$each"
 }
 
@@ -279,6 +287,7 @@ shows what would change. The agent is changed only after you say yes to that."
   commit=$(cat "$media/COMMIT") bundle=$media/agent.bundle
   again='You can also run the install command again: it goes on from here.'
 
+  [ -z "$decl" ] || link_agent
   if [ -z "$decl" ]; then
     echo
     "$k" install --from bundle:main --commit "$commit" --accept-pin --bundle "$bundle" ${given:+--dir "$given"} $tui || { say "$again"; exit 1; }

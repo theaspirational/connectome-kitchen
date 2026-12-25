@@ -24,15 +24,17 @@ test('a terminal question leaves the terminal to a child, asks again, hides a pa
     'restore();',
     "console.log('second [' + await it.text('Again') + ']');",
     "console.log('picked [' + await it.select('Pick', ['a', 'b', 'c'], 'c') + ']');",
+    "console.log('ticked ' + JSON.stringify(await it.checklist('Which', [{ label: 'x', checked: false }, { label: 'y', checked: true, detail: 'about y' }])));",
+    "console.log('sure ' + await it.confirm('Sure?', true));",
     "console.log('password length ' + (await it.password('Secret')).length);",
     "it.close();",
     "console.log('closed');",
   ].join('\n'));
   const done = spawnSync(python, ['-I', path.resolve('test/kitchen/pty-drive.py'), log, '20', 'Name: ', 'alpha', 'child prompt: ', 'from-the-child',
-    'Again: ', 'beta', 'number): ', '2', 'Secret (hidden): ', 'not-echoed-value', '--', process.execPath, script], { encoding: 'utf8' });
+    'Again: ', 'beta', 'then Enter', '2', 'Enter goes on', ' ', 'Sure? [Y/n] ', '', 'Secret (hidden): ', 'not-echoed-value', '--', process.execPath, script], { encoding: 'utf8' });
   const out = fs.readFileSync(log, 'utf8');
   assert.equal(done.status, 0, 'the process ended by itself (124: still running)\n' + out);
-  for (const line of ['first [alpha]', 'child got [from-the-child]', 'second [beta]', 'picked [b]', 'password length 16', 'closed'])
+  for (const line of ['first [alpha]', 'child got [from-the-child]', 'second [beta]', 'picked [b]', 'ticked [true,true]', 'sure true', 'password length 16', 'closed'])
     assert.ok(out.includes(line), line + '\n' + out);
   assert.ok(!out.includes('not-echoed-value'), 'the password is not echoed');
 });

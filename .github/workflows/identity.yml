@@ -1,0 +1,20 @@
+name: Identity
+on:
+  push:
+    branches: [feat/first-impression]
+    paths: [test/install/identity.sh, .github/workflows/identity.yml]
+permissions:
+  contents: read
+jobs:
+  identity:
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - run: bash test/install/identity.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: 'identity-${{ matrix.os }}', path: '~/identity-test/*.*' }

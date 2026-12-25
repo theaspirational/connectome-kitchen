@@ -951,7 +951,7 @@ test('a stable unit an earlier Kitchen release wrote (no UnsetEnvironment=): ver
   assert.equal(verified.status, 3);
   const check = verified.receipt.core.checks.find(c => c.name === 'unit.launch');
   assert.equal(check.ok, false);
-  assert.match(check.detail, /an earlier Kitchen release wrote.*run kitchen start/u);
+  assert.match(check.detail, /an earlier connectome-kitchen release wrote.*run kitchen start/u);
   const decl = fs.readFileSync(w.decl, 'utf8'), before = calls(w).length;
   for (const extra of [[], ['--to', path.basename(A)]]) {
     const refused = run('update', extra);

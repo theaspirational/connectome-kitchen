@@ -630,7 +630,7 @@ const cycled = check(multi, 'update', ['--model', 'gamma-2026', '--secrets-fd', 
 assert.equal(cycled.error_code, 'E_UNIT');
 assert.equal(cycled.failed_step, 'start');
 assert.equal(cycled.activation, 'not_started');
-assert.match(cycled.msg, /Kitchen detected a different stop interval.*operator must keep Review and writers outside the unit cgroup/u);
+assert.match(cycled.msg, /connectome-kitchen detected a different stop interval.*operator must keep Review and writers outside the unit cgroup/u);
 assert.deepEqual(cycled.steps.transition.core.switch_preflight, [{ side: 'deployed', status: 'ok' }, { side: 'target', status: 'ok' }]);
 assert.equal(read(multi.decl), cycleBefore);
 assert.equal(fs.readlinkSync(path.join(multi.root, 'current')), before);

@@ -14,6 +14,8 @@ test.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 const realBun = process.versions.bun ? process.execPath
   : [...(process.env.PATH ?? '').split(':'), '/usr/local/bin', '/usr/bin'].map(dir => path.join(dir, 'bun')).find(file => {
     try { fs.accessSync(file, fs.constants.X_OK); return true; } catch { return false; } });
+// What a person's shell may hold and Bun or Node would act on before Kitchen can look (see kitchen-bootstrap.sh).
+const UNSET = 'unset NODE_EXTRA_CA_CERTS NODE_OPTIONS NODE_USE_ENV_PROXY NODE_USE_SYSTEM_CA BUN_OPTIONS\n';
 const FLAGS = '--no-install --no-env-file --config=/dev/null';
 function fakeBun(dir, version, { node = false } = {}) {
   fs.mkdirSync(dir, { recursive: true });
@@ -67,7 +69,7 @@ test('offline bootstrap refuses an unsealed copy and a release digest mismatch',
 });
 
 test('offline bootstrap refuses a missing, old or non-Bun system Bun before writing anything, naming the remedy', () => {
-  const remedy = /Bun 1\.4\.4 or newer is required to run Kitchen; install it from https:\/\/bun\.com\/docs\/installation/u;
+  const remedy = /Bun 1\.4\.4 or newer is required to run connectome-kitchen; install it from https:\/\/bun\.com\/docs\/installation/u;
   const none = fixture('no-bun');
   fs.rmSync(none.bun);
   // /usr/local/bin and /usr/bin are searched after PATH: only where neither has a bun is none found.
@@ -104,7 +106,7 @@ test('without a terminal, a missing or old Bun is refused with the install-bun.s
   fs.copyFileSync(path.join(ROOT, 'scripts/install-bun.sh'), path.join(path.dirname(w.script), 'install-bun.sh'));
   fakeBun(w.bin, '1.3.9');
   const result = w.invoke();
-  refused(result, /is Bun 1\.3\.9\. Bun 1\.4\.4 or newer is required to run Kitchen/u);
+  refused(result, /is Bun 1\.3\.9\. Bun 1\.4\.4 or newer is required to run connectome-kitchen/u);
   if (ubuntu) {
     assert.match(result.stderr, new RegExp('install-bun: To install Bun 1\\.4\\.4 \\(the official ' + asset + '\\.zip from github\\.com/oven-sh/bun, checked against its SHASUMS256\\.txt\\) as /usr/local/bin/bun, run', 'u'));
     for (const line of ['curl -fsSLO https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/' + asset + '.zip',
@@ -153,7 +155,7 @@ test('offline bootstrap takes a newer system Bun, and KITCHEN_BUN over PATH', ()
   const result = w.invoke(undefined, { KITCHEN_BUN: newer });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, 'bun: ' + newer + ' (Bun 1.5.0)\n');
-  assert.match(fs.readFileSync(w.launcher, 'utf8'), new RegExp('^#!/bin/sh\nexec ' + newer + ' ' + FLAGS + ' '));
+  assert.match(fs.readFileSync(w.launcher, 'utf8'), new RegExp('^#!/bin/sh\n' + UNSET + 'exec ' + newer + ' ' + FLAGS + ' '));
 });
 
 test('the Git form: KITCHEN_NODE writes a launcher that runs Kitchen on that Node (24.14.0 or newer) with the archive reader\'s heap', () => {
@@ -168,8 +170,8 @@ test('the Git form: KITCHEN_NODE writes a launcher that runs Kitchen on that Nod
   const result = w.invoke(undefined, { KITCHEN_NODE: node });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, 'node: ' + node + ' (Node 24.14.0, for the Git form)\n');
-  assert.equal(fs.readFileSync(w.launcher, 'utf8'), '#!/bin/sh\nexec ' + node + ' --max-old-space-size=2048 ' + path.join(w.bundleTarget, 'kitchen.mjs') + ' "$@"\n');
-  for (const [label, version, bun, words] of [['old', '22.23.5', false, /is Node 22\.23\.5\. Node 24\.14\.0 or newer is required to run Kitchen for the Git form/u],
+  assert.equal(fs.readFileSync(w.launcher, 'utf8'), '#!/bin/sh\n' + UNSET + 'exec ' + node + ' --max-old-space-size=2048 ' + path.join(w.bundleTarget, 'kitchen.mjs') + ' "$@"\n');
+  for (const [label, version, bun, words] of [['old', '22.23.5', false, /is Node 22\.23\.5\. Node 24\.14\.0 or newer is required to run connectome-kitchen for the Git form/u],
     ['not-node', '24.14.0', true, /is not Node\.js/u]]) {
     const v = fixture('git-form-' + label);
     refused(v.invoke(undefined, { KITCHEN_NODE: fakeNode(path.join(v.root, 'n'), version, { bun }) }), words);
@@ -210,7 +212,7 @@ test('offline bootstrap installs and reuses only matching bytes and records the 
   assert.equal(mode(bundle), 0o444);
   assert.deepEqual(JSON.parse(fs.readFileSync(w.record)), { path: w.launcher, sha256: sha256File(w.launcher) });
   // The launcher runs Kitchen on that Bun, without the working directory's .env, bunfig.toml or package installs.
-  assert.equal(fs.readFileSync(w.launcher, 'utf8'), '#!/bin/sh\nexec ' + w.bun + ' ' + FLAGS + ' ' + bundle + ' "$@"\n');
+  assert.equal(fs.readFileSync(w.launcher, 'utf8'), '#!/bin/sh\n' + UNSET + 'exec ' + w.bun + ' ' + FLAGS + ' ' + bundle + ' "$@"\n');
   const old = fs.statSync(bundle).ino;
   // Run from a directory whose .env Bun would otherwise load.
   const cwd = path.join(w.root, 'cwd');

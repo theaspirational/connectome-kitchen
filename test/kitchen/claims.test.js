@@ -241,7 +241,7 @@ test('C137a: concurrent prepares wait on one per-agent flock and only one publis
     const outcomes = await Promise.all(children.map(async child => {
       const [status] = await child.done;
       // Each waited, and said why first: one line naming the held kitchen lock, then the usual rendering.
-      const notice = 'kitchen: another Kitchen operation on this agent (prepare, start, update, remove, login or readback) holds its '
+      const notice = 'kitchen: another connectome-kitchen operation on this agent (prepare, start, update, remove, login or readback) holds its '
         + 'kitchen lock; this one waits for it to finish and does nothing until then: ' + file + '\n';
       assert.ok(child.stderr.startsWith(notice), child.stderr.slice(0, 400));
       return receipt({ ...child, status, stderr: child.stderr.slice(notice.length) }, { op: 'prepare' });

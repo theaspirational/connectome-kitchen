@@ -137,12 +137,12 @@ test('plans: instructions only on other systems, other architectures, and where 
   for (const platform of [FEDORA, ARM]) for (const tool of ['node', 'bun', 'python', 'codex']) {
     const plan = planFor(found(tool, 'missing'), platform, '/tmp/k', { root: false });
     assert.equal(plan.commands, undefined, tool + ' on ' + platform.name);
-    assert.match(plan.instructions, /Kitchen installs prerequisites on Ubuntu and Debian \(x86-64\) only/u);
+    assert.match(plan.instructions, /connectome-kitchen installs prerequisites on Ubuntu and Debian \(x86-64\) only/u);
   }
   assert.match(planFor(found('node', 'missing'), FEDORA, '/tmp/k', { root: false }).instructions, /https:\/\/nodejs\.org\/en\/download/u);
   assert.match(planFor(found('bun', 'missing'), FEDORA, '/tmp/k', { root: false }).instructions, /https:\/\/bun\.com\/docs\/installation/u);
   const jammy = planFor(found('python', 'missing'), JAMMY, '/tmp/k', { root: false });
-  assert.match(jammy.instructions, /Python 3\.12 is not in the default package archive of Ubuntu 22\.04\.4 LTS \(it has Python 3\.10\), and Kitchen does not add other package archives/u);
+  assert.match(jammy.instructions, /Python 3\.12 is not in the default package archive of Ubuntu 22\.04\.4 LTS \(it has Python 3\.10\), and connectome-kitchen does not add other package archives/u);
   assert.match(planFor(found('python', 'missing'), DEBIAN, '/tmp/k', { root: false }).instructions, /it has Python 3\.11/u);
   // Node and Bun come from their own release archives, so Debian gets them (Bun's baseline build without AVX2).
   assert.ok(planFor(found('node', 'missing'), DEBIAN, '/tmp/k', { root: false }).commands);
@@ -220,7 +220,7 @@ test('install all: sudo -v first, each download checked before its privileged co
   assert.deepEqual(s.asked, [BUN_BASE + 'SHASUMS256.txt', BUN_BASE + 'bun-linux-x64.zip', NODE_BASE + 'SHASUMS256.txt', NODE_BASE + 'node-v24.14.0-linux-x64.tar.gz']);
   assert.ok(u.shown.includes('OK Installed Bun 1.4.4'));
   assert.ok(u.shown.includes('== Check prerequisites again'));
-  assert.match(u.shown.join('\n'), /sudo may ask for the password of .* \(Kitchen does not see or keep it\)/u);
+  assert.match(u.shown.join('\n'), /sudo may ask for the password of .* \(connectome-kitchen does not see or keep it\)/u);
 });
 
 test('per tool: only the accepted ones run; what is still missing is refused with its commands', async () => {
@@ -263,10 +263,10 @@ test('a checksum mismatch stops before the privileged command; a failing command
 test('other systems: no offer, only instructions; as root no sudo is used', async () => {
   const missing = [found('node', 'missing'), found('bun', 'ok'), found('python', 'ok')];
   const fedora = seams({ checks: [missing], platform: FEDORA }), u = ui(['Install all']);
-  const error = await refusal(ensurePrerequisites({ scope: 'agent' }, u, fedora.seams), /^missing prerequisites Kitchen cannot install here/u);
+  const error = await refusal(ensurePrerequisites({ scope: 'agent' }, u, fedora.seams), /^missing prerequisites connectome-kitchen cannot install here/u);
   assert.deepEqual(u.asked, []);
   assert.deepEqual(fedora.ran, []);
-  assert.match(error.extra.install_commands.join('\n'), /Kitchen installs prerequisites on Ubuntu and Debian \(x86-64\) only; this is Fedora Linux 41 \(x64\)\. Install Node\.js 24\.14\.0 or newer from https:\/\/nodejs\.org\/en\/download/u);
+  assert.match(error.extra.install_commands.join('\n'), /connectome-kitchen installs prerequisites on Ubuntu and Debian \(x86-64\) only; this is Fedora Linux 41 \(x64\)\. Install Node\.js 24\.14\.0 or newer from https:\/\/nodejs\.org\/en\/download/u);
   const jammy = seams({ checks: [[found('node', 'ok'), found('bun', 'ok'), found('python', 'missing')]], platform: JAMMY });
   await refusal(ensurePrerequisites({ scope: 'agent' }, ui(['Install all']), jammy.seams), /cannot install here/u);
 
@@ -309,7 +309,7 @@ test('the template decides what is checked; Codex is optional until the route is
   assert.equal(templateNeed({ ...template, pins: { ...template.pins, node: { min_version: '24.14.0' } } }, {}).node, undefined);
   const git = templateNeed({ ...template, pins: { ...template.pins, node: { min_version: '24.14.0' }, cook: { input: 'cook.bundle' } } }, {});
   assert.equal(git.node, '24.14.0');
-  assert.match(git.nodeFor, /Git form runs Kitchen on Node/u);
+  assert.match(git.nodeFor, /Git form runs connectome-kitchen on Node/u);
   // Connectors that run on Node: only the enabled ones the declaration still has, at /usr/local/bin.
   assert.equal(connectorNodeNeed({ externals: { memory: { command: '/x' } } }), undefined);
   assert.equal(connectorNodeNeed({}), undefined);
@@ -345,7 +345,7 @@ test('detection: the root-owned copy the helper runs, against the minimum; Codex
   const own = checkPrerequisites({ scope: 'agent', bun: '1.4.4', tools: { bun: path.join(dir, 'bun') } }, UBUNTU,
     { dirs: [dir], owner: rootOwner, kitchenBun: { version: '1.3.0', path: '/opt/old/bun' } })[0];
   assert.equal(own.state, 'old');
-  assert.match(own.detail, /^Kitchen runs on Bun 1\.3\.0 at \/opt\/old\/bun, older than 1\.4\.4\. Once a newer Bun is installed, run kitchen-bootstrap\.sh again \(KITCHEN_BUN=<its path>\) with /u);
+  assert.match(own.detail, /^connectome-kitchen runs on Bun 1\.3\.0 at \/opt\/old\/bun, older than 1\.4\.4\. Once a newer Bun is installed, run kitchen-bootstrap\.sh again \(KITCHEN_BUN=<its path>\) with /u);
 
   const codexDir = fs.mkdtempSync(path.join(scratch, 'codex-'));
   const codex = version => { fs.writeFileSync(path.join(codexDir, 'codex'), '#!/bin/sh\necho codex-cli ' + version + '\n', { mode: 0o755 }); return path.join(codexDir, 'codex'); };
@@ -355,7 +355,7 @@ test('detection: the root-owned copy the helper runs, against the minimum; Codex
   assert.equal(codexCheck(path.join(codexDir, 'absent'), true).state, 'missing');
   const optional = codexCheck(path.join(codexDir, 'absent'), false);
   assert.deepEqual([optional.state, optional.required], ['optional', false]);
-  assert.match(optional.detail, /^optional: needed only for the local Codex subscription route \(Claude and Gate do not use it\); .*Kitchen checks it again once the route is chosen$/u);
+  assert.match(optional.detail, /^optional: needed only for the local Codex subscription route \(Claude and Gate do not use it\); .*connectome-kitchen checks it again once the route is chosen$/u);
 });
 
 test('a refusal from the install checks gains the commands that would fix it', () => {

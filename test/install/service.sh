@@ -162,7 +162,8 @@ kitchen verify || fail 'verify after the update'
 grep -q "$(cat "$bn/COMMIT")" "$d" || fail 'the declaration does not name the new release'
 [ "$(git -C "$pack" log --format=%H | wc -l | tr -d ' ')" -ge "$history" ] || fail 'the memory lost commits'
 strip update.log 14
-[ "$(ls -d "$HOME"/connectome 2>/dev/null)" = '' ] || fail 'the update made a second place for the agent'
+[ "$(ls "$HOME/connectome")" = bundle-memory ] && [ "$(cd "$HOME/connectome/bundle-memory" && pwd -P)" = "$HOME/bundle-memory" ] || fail 'the agent is not found by its name'
+"$k" readback bundle-memory >/dev/null || fail 'readback by its name'
 chat updated.log 'DO-YOU-KNOW hello from the service' I-KNOW-THAT
 
 step 'removal ends everything the agent started'

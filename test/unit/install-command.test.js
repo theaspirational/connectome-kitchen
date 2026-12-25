@@ -10,7 +10,15 @@ import { execFileSync, spawnSync } from 'node:child_process';
 const scripts = path.resolve(import.meta.dirname, '../../scripts');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'install-command-'));
 test.after(() => fs.rmSync(dir, { recursive: true }));
-for (const platform of ['macos-arm64', 'ubuntu-24.04-x86_64']) fs.writeFileSync(path.join(dir, 'connectome-bundle-memory-v9-' + platform + '.tar.gz'), platform);
+const VERSIONS = { host: '1.2.3', 'agent-framework': '1.2.4', 'context-manager': '1.2.5', membrane: '1.2.6', chronicle: '1.2.7', okfy: '1.2.8', bun: '1.5.0', python: '3.12' };
+/** An archive as build-release.mjs names it, with the one file that build-installer.sh reads. */
+function archive(release, platform, versions = VERSIONS) {
+  const from = fs.mkdtempSync(path.join(dir, 'from-'));
+  fs.mkdirSync(path.join(from, 'connectome-agent'));
+  fs.writeFileSync(path.join(from, 'connectome-agent/RELEASE.json'), JSON.stringify({ platform, versions }, null, 2) + '\n');
+  execFileSync('tar', ['-czf', path.join(dir, 'connectome-agent-' + release + '-' + platform + '.tar.gz'), '-C', from, 'connectome-agent']);
+}
+for (const platform of ['macos-arm64', 'ubuntu-24.04-x86_64']) archive('v9', platform);
 const sealed = execFileSync('sh', [path.join(scripts, 'build-installer.sh'), 'v9', dir], { encoding: 'utf8' });
 
 /** The command on a machine whose uname, sw_vers and sysctl say this. */
@@ -28,11 +36,11 @@ function run(kernel, machine, { version = '15.6', arm = '0', script = sealed } =
 }
 
 test('install.sh: a system without a release is refused by name, before anything is asked, downloaded or written', () => {
-  assert.match(run('Linux', 'aarch64'), /this is Linux aarch64\. It runs on macOS 13 or newer with Apple silicon, and on Ubuntu 24\.04 x86-64/u);
-  assert.match(run('Darwin', 'x86_64'), /this Mac has an Intel processor/u);
+  assert.match(run('Linux', 'aarch64'), /This is Linux aarch64\. It runs on macOS 13 or newer with Apple silicon, and on Ubuntu 24\.04 x86-64/u);
+  assert.match(run('Darwin', 'x86_64'), /This Mac has an Intel processor/u);
   assert.match(run('Darwin', 'x86_64', { arm: '1' }), /under Rosetta/u);
   assert.match(run('Darwin', 'arm64', { version: '12.7.6' }), /macOS 12\.7\.6 is too old/u);
-  assert.match(run('FreeBSD', 'amd64'), /this is FreeBSD amd64/u);
+  assert.match(run('FreeBSD', 'amd64'), /This is FreeBSD amd64/u);
 });
 
 test('install.sh: a supported system goes on to its questions, which need a terminal and an ordinary account', () => {
@@ -43,5 +51,8 @@ test('install.sh: without a release sealed into it, it installs nothing', () => 
   assert.match(run('Darwin', 'arm64', { script: fs.readFileSync(path.join(scripts, 'install.sh'), 'utf8') }), /not been sealed/u);
   assert.match(sealed, /^release=v9$/mu);
   assert.equal(sealed.match(/^(macos_arm64|ubuntu_x86_64)=[0-9a-f]{64}$/gmu).length, 2);
-  assert.notEqual(spawnSync('sh', [path.join(scripts, 'build-installer.sh'), 'v8', dir]).status, 0);
+  assert.match(sealed, /^host=1\.2\.3 agent_framework=1\.2\.4 context_manager=1\.2\.5 membrane=1\.2\.6 chronicle=1\.2\.7 okfy=1\.2\.8 bun_version=1\.5\.0 python_version=3\.12$/mu);
+  assert.notEqual(spawnSync('sh', [path.join(scripts, 'build-installer.sh'), 'v8', dir]).status, 0, 'without its archives');
+  archive('v7', 'macos-arm64'); archive('v7', 'ubuntu-24.04-x86_64', { ...VERSIONS, host: '1.2.2' });
+  assert.notEqual(spawnSync('sh', [path.join(scripts, 'build-installer.sh'), 'v7', dir]).status, 0, 'archives with different versions');
 });

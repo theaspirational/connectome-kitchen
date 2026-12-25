@@ -119,7 +119,7 @@ test('cook requirements: a walked child keeps its requirement; a name no walked 
   expect(launch(w, ['plan']));
   const refused = launch(w, ['prepare']);
   const core = expect(refused, 1, 'E_RECIPE');
-  assert.equal(core.msg, 'the recipe names fleet child recipes (modules.fleet.children), which Cook walks and Kitchen does not: Kitchen declares no runtime-only agent secret to Cook for such a recipe tree, and the lock Cook made omits one; connector_secrets with runtime-only agent secrets is unsupported with child recipes unless a walked recipe declares each name');
+  assert.equal(core.msg, 'the recipe names fleet child recipes (modules.fleet.children), which Cook walks and connectome-kitchen does not: connectome-kitchen declares no runtime-only agent secret to Cook for such a recipe tree, and the lock Cook made omits one; connector_secrets with runtime-only agent secrets is unsupported with child recipes unless a walked recipe declares each name');
   assert.equal(core.engine_error_code, 'E_LOCK_INVALID');
   // Nothing was added, and the child's key still exposes its own name in what Cook resolved.
   const build = fs.readdirSync(path.join(w.root, 'builds')).map(id => path.join(w.root, 'builds', id))
