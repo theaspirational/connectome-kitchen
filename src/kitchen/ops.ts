@@ -2111,12 +2111,13 @@ function agreementChanges(from: Declaration, to: Declaration): AgreementChanges 
 }
 
 function checkTransition(ctx: Context, v: Pick<Verified, 'checks' | 'pluginBytes' | 'recipe'>, from: Profile, to: Profile,
-  admission: 'required' | 'deferred'): Record<string, unknown> {
+  admission: 'required' | 'deferred', sameTemplate = false): Record<string, unknown> {
   if (from.id !== to.id && !ctx.bindingSwitch)
     throw new KitchenError('E_CHECK', 'profile.id changed: an upgrade cannot change agent type',
       { checks: [...v.checks, { name: 'profile.change', ok: false, detail: 'profile.id differs from the deployed release' }] });
   if (from.sha256 === to.sha256) return { compatibility: 'not_required' };
-  if (to.id !== null && from.id === to.id && from.version === to.version)
+  // Of one template commit, only the person's own settings can differ (a connector turned on): no author owes a version for that.
+  if (to.id !== null && from.id === to.id && from.version === to.version && !(sameTemplate && ctx.decl.launch === 'stable'))
     throw new KitchenError('E_DECL', 'the stack digest changed without a new profile version');
   const refused = (detail: string, checks: Check[] = [], compatibility: unknown = 'refused'): never => {
     throw new KitchenError('E_CHECK', detail, { compatibility,
@@ -2254,7 +2255,8 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
     throw new KitchenError('E_UNIT', 'the manager must show the deployed fragment and a unit that is active or positively stopped', { unit });
   }
   ctx.bindingSwitch?.recheck();
-  const transition = upgrade ? checkTransition(ctx, v, v.deployed!.policy.profile, ctx.release!.policy.profile, 'required') : {};
+  const transition = upgrade ? checkTransition(ctx, v, v.deployed!.policy.profile, ctx.release!.policy.profile, 'required',
+    ctx.release!.policy.template !== null && canonicalJson(v.deployed!.policy.template) === canonicalJson(ctx.release!.policy.template)) : {};
   const agreements = upgrade ? agreementChanges(v.deployed!.decl, decl) : {};
   const agreement = Object.keys(agreements).length ? { agreement_changed: agreements } : {};
   if (Object.keys(agreements).length && !stopped)

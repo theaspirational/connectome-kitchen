@@ -1787,7 +1787,8 @@ its rollback runs**.
    commit and digest; prepare reuses the earlier build, and its plugin judges any stack change in that direction.
 2. An ordinary upgrade must keep the profile ID. A qualified [stopped binding switch](#switching-a-running-agents-binding)
    can select a different profile. If an explicit profile retains the same ID and version but has
-   a different stack digest, the declaration is refused. Any digest change needs the target template's check
+   a different stack digest, the declaration is refused, unless it is `launch: stable` and of the same template commit:
+   then the person changed a setting, such as turning a connector on, and the Host admission decides. Any other digest change needs the target template's check
    to approve that exact transition; unsupported, absent, irrelevant and negative results are not approval.
    Changing `agreed` after launch is a separate explicit policy change, allowed only while positively stopped.
    If the frozen list changes, an agreement under the new list is required. connectome-kitchen never reseeds or migrates state.
