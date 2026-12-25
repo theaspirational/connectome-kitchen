@@ -56,6 +56,7 @@ installer again.log 'Number [1]' '' 'Continue?' '' 'questions again' y 'then Ent
   'Keep these settings?' '' 'now? [Y/n]' '' 'idle' 'RUN-SHELL echo "shell $((20+3))"' 'SHELL-SAID' '/detach' || fail "it ended with $?"
 strip again.log 45
 grep -q 'SHELL-SAID.*shell 23' gate.log || fail 'the command did not run'
+! grep -q 'dna-missing' ./*.log || fail 'a red alert, on the third message'
 
 if [ "$(uname)" = Darwin ]; then
   step 'what macOS asks when a command of the agent wants the music library'
