@@ -155,6 +155,8 @@ step 'the one command updates'
 installer "$b" whole.log 'Number [1]' '' 'Continue?' y 'Update the agent' y -- || fail update
 wait_main >/dev/null || fail 'no running Host after the update'; now; strip whole.log 25
 [ "$(release)" != "$old" ] && [ "$(hosts)" = 1 ] || fail 'the new release does not run alone'
+# The way back is judged from the conversation as it is then: not while a Host that has just started still opens it.
+chat next.log 'on the next release' MOCK-REPLY-OK
 kitchen update --bundle "$was/agent.bundle" --to "$(cat "$was/COMMIT")" || fail 'the way back'
 back=$(wait_main) || fail 'the earlier release does not run'
 step 'an update cut off while it exchanges the Hosts'
