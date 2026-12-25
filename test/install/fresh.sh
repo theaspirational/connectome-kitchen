@@ -44,7 +44,7 @@ for each in kitchen-inputs bundle-memory .config/connectome-secrets .local/share
   [ ! -e "$HOME/$each" ] || fail "~/$each is there"; done
 
 step 'short commands, in words'
-person help.log "$k"
+person help.log "$k" help
 person verify.log "$k" verify; said verify.log 'checks passed'
 person none.log sh -c "\"$k\" start nobody || true"; said none.log 'there is no agent called nobody'
 drive chat.log 60 idle 'hello again' MOCK-REPLY-OK /detach -- "$k" chat || fail "chat ended with $?"

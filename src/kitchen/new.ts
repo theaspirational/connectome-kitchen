@@ -88,15 +88,18 @@ export async function newDeclaration(args: NewArgs, seams?: TemplateGitSeams, tr
   catch (error) { declarationFailure(error, 'new arguments must be valid strings'); }
   const { uid, username: user, homedir: home } = accountInfo();
   if (uid === 0) throw new KitchenError('E_HOST_PREREQ', 'kitchen never runs as root: run it as the agent\'s own account');
-  const folder = agentFolder(home, name), out = args.out ?? path.join(folder, 'agent.yaml');
+  // Everything goes beside agent.yaml, as with `install --dir`; a declaration of another name only describes the usual folder.
+  const folder = args.out !== null && path.basename(args.out) === 'agent.yaml' ? path.dirname(args.out) : agentFolder(home, name);
+  const out = args.out ?? path.join(folder, 'agent.yaml');
   try { fs.lstatSync(out); throw exists(); }
   catch (error) {
     if (error instanceof KitchenError) throw error;
     if (errno(error) !== 'ENOENT') throw new KitchenError('E_DECL', 'the output path is not usable');
   }
+  if (args.out !== null && !fs.existsSync(path.dirname(out))) throw new KitchenError('E_DECL', 'the output cannot be created: its directory is not there');
 
   const { ref: extendsRef, template } = await resolveTemplate(args.source, args.commit, uid, seams);
-  const instance = starterInstance(extendsRef, template.state, name, user, home);
+  const instance = starterInstance(extendsRef, template.state, name, user, home, folder);
   let agent: { model: string; binding: string } | undefined;
   let cliPolicy: { agent_clis?: TemplateDeclaration['agent_clis'] } = template;
   if (modelBindings(template) || args.model !== undefined) {

@@ -94,12 +94,12 @@ test('C5i/C5l/C13c/C13d: packaged operation and refusal matrix', t => {
   // New validates a real local template, without writing a store or receipts.
   const badRepo = path.join(w.work, 'bad-template');
   repo(badRepo, { 'template.yaml': 'schema: wrong\n' });
-  const newArgv = ['new', w.name, '--from', template.directory, '--human'];
-  refuse(['new', w.name, '--from', badRepo, '--human'], 'new', 'E_DECL');
-  refuse([...newArgv, '--out', path.join(w.home, 'missing', 'agent.yaml')], 'new', 'E_DECL');
-  const beforeNew = inventory(w.scratch, [output]);
+  const newArgv = ['new', w.name, '--from', template.directory, '--human', '--out', output];
+  refuse(['new', w.name, '--from', badRepo, '--human', '--out', output], 'new', 'E_DECL');
+  refuse([...newArgv.slice(0, -1), path.join(w.home, 'missing', 'agent.yaml')], 'new', 'E_DECL');
+  const beforeNew = inventory(w.scratch, [output, path.join(w.home, 'system')]);
   success(newArgv, 'new');
-  assert.deepEqual(inventory(w.scratch, [output]), beforeNew, 'new wrote only the declaration');
+  assert.deepEqual(inventory(w.scratch, [output, path.join(w.home, 'system')]), beforeNew, 'new wrote only the declaration and the folder for its downloads');
   assert.equal(fs.statSync(output).mode & 0o777, 0o600);
   assert.equal(exists(w.root), false);
   assert.equal(exists(w.inputs), false);

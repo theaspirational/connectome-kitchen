@@ -60,9 +60,9 @@ chat() { # <log> <words> <expected> [leave]
   grep -q "$3" "$1"
 }
 installer() { # <release> <log> <cues>... -- <options>...: its install.sh, with the archives of the same directory
-  from=$1 to=$2; shift 2; cues=()
+  local from=$1 file=$2 cues=(); shift 2
   while [ "$1" != -- ]; do cues+=("$1"); shift; done; shift
-  CONNECTOME_RELEASE_URL=file://$from drive "$to" 280 "${cues[@]}" -- sh -c "$(cat "$from/install.sh")" install "$@"
+  CONNECTOME_RELEASE_URL=file://$from drive "$file" 280 "${cues[@]}" -- sh -c "$(cat "$from/install.sh")" install "$@"
 }
 # The questions of v0.1.0-rc.5, and below those of this checkout.
 missing=(); [ -z "$mac" ] || missing=('Install the missing prerequisites?' 1)

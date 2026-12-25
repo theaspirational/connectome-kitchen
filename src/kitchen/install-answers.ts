@@ -1,5 +1,6 @@
 /** Shared collection/validation for install and update. Only closed prompt keys reach the editor. */
 import { AmbiguousBinding, modelBindings, selectAgent, validateInstallAnswer, type AgentRoute, type InstanceDeclaration, type InstallPrompt, type TemplateDeclaration } from './decl.js';
+import { accountInfo } from '../io/account.js';
 import { KitchenError } from './errors.js';
 import type { Interview, KitchenUI } from './prompt.js';
 import { isJsonDeclaration, parseDeclaration, type Json } from './yaml.js';
@@ -68,7 +69,7 @@ export function whyNot(prompt: InstallPrompt, value: string | null | undefined, 
         : kind === 'optional_id' ? ['Your numeric ID is needed, digits only, not your @name', '123456789']
           : kind === 'title' ? ['Use up to 64 letters, digits, spaces and . _ \' -, starting with a letter or a digit', 'Mac']
             : key === 'name' ? ['Use up to 64 characters', 'Mac']
-              : /^(?:home|paths\.|inputs\.|tools\.)/u.test(key) ? ['A full path is needed, starting with /', prompt.default ?? '/home/me/agent']
+              : /^(?:home|paths\.|inputs\.|tools\.)/u.test(key) ? ['A full path is needed, starting with /', prompt.default ?? accountInfo().homedir + '/agent']
                 : ['It has to fit ' + (prompt.validation?.pattern ? 'the pattern ' + prompt.validation.pattern.source : 'what the template allows here'), prompt.default];
   return (value ? '"' + value.slice(0, 60) + '" does not work here. ' : 'This needs an answer. ') + rule + (example ? ', for example ' + example : '') + '.';
 }
