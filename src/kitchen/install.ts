@@ -664,7 +664,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       if (name === 'start' && declaration.launch === 'tui') break;
       step = name;
       assertDeclaration(snapshot);
-      stopSpinner = ui.spinner(STAGE_WORDS[name]);
+      stopSpinner = ui.spinner(name === 'prepare' && occupied(declaration.paths.data_dir) ? 'Build it with its new settings; its memory stays' : STAGE_WORDS[name]);
       const caller = { ...current, changes: [] as string[], ...(clis && { agentClis: clis }),
         ...(cliSystemSkips && { cliSystemSkips }) };
       let result: Outcome;

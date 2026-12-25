@@ -280,7 +280,7 @@ test('C132/C154: standalone example validates; code table and verbatim text trac
     for (const code of names(row[2])) assert.equal(new KitchenError(code, '').status, Number(row[1]), code);
   for (const [from, to] of [['- **A plugin is trusted code.**', '\n**The shipped plugin**'],
     ['**Where values exist on disk**', '\n**Provider and linger.**']])
-    assert.ok(cli.includes(from + between(plan, from, to).trimEnd()), from);
+    assert.ok(cli.includes(from + between(plan, from, to).trimEnd().replace(/(?<![\w`/.-])Kitchen(?=['’s ,.:;)\n]|$)/gu, 'connectome-kitchen')), from); // the tool's name since then
 });
 
 test('C155: CONTRACT.md names the implemented engine commands and in-process options', () => {
