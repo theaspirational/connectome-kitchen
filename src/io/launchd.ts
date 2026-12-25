@@ -158,6 +158,13 @@ export const unitDirectory = (): string => path.join(accountInfo().homedir, '.co
 export const inspectCommand = (unit: string): string =>
   MAC ? 'launchctl print ' + loginDomain() + '/' + unit.replace(/\.(?:service|timer)$/u, '') : 'systemctl --user status ' + unit;
 
+/**
+ * Whether the job's process, by its line in ps(1), is still before the launcher's `run`: launchd's own xpcproxy, or START.
+ * While a process becomes another program ps cannot read its words and shows the name alone, in parentheses.
+ */
+export const startingBy = (command: string): boolean =>
+  /^\s*(?:\(.*\)\s*)?$/u.test(command) || /^\S*xpcproxy\b/u.test(command) || command.includes(' ' + STARTING + ' ');
+
 class Manager {
   readonly home = accountInfo().homedir;
   readonly label: string;
@@ -208,7 +215,7 @@ class Manager {
     if (job.pid !== null) {
       if (/^SIG/u.test(job.state)) return 'stopping';
       const command = run('/bin/ps', ['-ww', '-o', 'command=', '-p', job.pid]).stdout;
-      return command === '' || /^\S*xpcproxy\b/u.test(command) || command.includes(' ' + STARTING + ' ') ? 'starting' : 'running';
+      return startingBy(command) ? 'starting' : 'running';
     }
     if (job.state !== 'not running') return 'waiting';
     return job.end === null || job.end === '0' ? 'stopped' : 'failed';

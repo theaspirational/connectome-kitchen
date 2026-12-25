@@ -26,5 +26,6 @@ case $1 in
   connectors)
     [ "$(uname -s)" != Darwin ] || export TMPDIR=/private/tmp # the tests refuse a link above their directories
     (cd telegram && npm rebuild esbuild && node --import tsx --test test/media-store.test.ts test/managed-bots.test.ts test/uploads.test.ts test/typing.test.ts test/decisions.test.ts)
+    [ "$(uname -s)" != Darwin ] || bun test/install/launchd-start.mjs
     bun test/install/connectors.mjs telegram/dist/src "$releases/next/release/agent.bundle" ;;
 esac

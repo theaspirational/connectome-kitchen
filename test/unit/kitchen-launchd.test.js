@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { invocation, plistText, programArguments, readJob, readStableUnit, STARTING } from '../../dist/io/launchd.js';
+import { invocation, plistText, programArguments, readJob, readStableUnit, STARTING, startingBy } from '../../dist/io/launchd.js';
 import { COOK_RUN_ARGS, formerUnitText, unitText } from '../../dist/stable-launch.js';
 
 const launcher = '/Users/a/.local/share/connectome/e2e/launch';
@@ -13,6 +13,11 @@ test('only the stable unit as Kitchen writes it is a definition for launchd', ()
   assert.deepEqual(readStableUnit(text), { launcher, args: ['--headless'], seconds: 90 });
   for (const other of ['', formerUnitText(launcher, COOK_RUN_ARGS), text + 'Environment=A=b\n', text.replace('run --headless', 'check'), text.replace(launcher + ' run', '/bin/sh run')])
     assert.equal(readStableUnit(other), null);
+});
+
+test('a start is one until its process is the launcher: also while ps cannot read the words of the next program', () => {
+  for (const line of ['', '\n', '(Connectome)\n', '(sh)\n', '(xpcproxy)\n', 'xpcproxy connectome-a\n', '/bin/sh -c x ' + STARTING + ' /l 90 /r/launch\n']) assert.equal(startingBy(line), true, line);
+  for (const line of ['/bin/bash /r/launch run --headless\n', '/r/builds/a/Connectome.app/Contents/MacOS/Connectome /r/builds/a/app/src/index.ts\n']) assert.equal(startingBy(line), false, line);
 });
 
 test('the agent is a property list that holds every word of the start', () => {
