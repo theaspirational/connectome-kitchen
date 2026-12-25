@@ -49,7 +49,7 @@ trap 's=$?; [ $s = 113 ] || echo "exit $s at line $LINENO" >&2' ERR # 113: launc
 trap 'status=$?; [ $status = 0 ] || diagnose; [ -z "${gate-}" ] || kill $gate' EXIT
 drive() { file=$1; python3 -I "$repo/test/kitchen/pty-drive.py" "$@" || { s=$?; strip "$file" 80; return $s; }; }
 # kitchen <op> with its receipt kept; prints it only when the op refuses
-kitchen() { op=$1; shift; "$k" "$op" --decl "$d" "$@" >"$work/$op.json" 2>"$work/$op.err" || { s=$?; cut -c1-6000 "$work/$op.json"; tail -5 "$work/$op.err"; return $s; }; }
+kitchen() { op=$1; shift; "$k" "$op" --decl "$d" "$@" >"$work/$op.json" 2>"$work/$op.err" || { s=$?; grep -oE '"(error_code|msg|failed_step|first_code)":"[^"]*"|\{[^{}]*"ok":false[^{}]*\}' "$work/$op.json" | cut -c1-900 || true; cut -c1-6000 "$work/$op.json"; tail -5 "$work/$op.err"; return $s; }; }
 hosts() { pgrep -f "$root/builds/.*/app/src/index.ts" | wc -l | tr -d ' '; }
 release() { basename "$(readlink "$root/current")"; }
 main_pid() { p=$(pid_of); [ -n "$p" ] && ps -ww -o command= -p "$p" | grep -q "$root/builds/.*/app/src/index.ts" && echo "$p" || true; }
