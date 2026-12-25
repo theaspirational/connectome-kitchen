@@ -65,7 +65,7 @@ export async function offerBackup(ctx: Context, ui: KitchenUI, repo: string, url
   const q = ui.interview;
   if (!q?.confirm) return 'manual';
   const { name, service, timer } = backupUnits(repo, url ?? '', ctx.decl.tools.git);
-  const program = path.join(ctx.decl.paths.root, 'Connectome memory backup'); // the name macOS lists it by
+  const program = MAC ? path.join(ctx.decl.paths.root, 'Connectome memory backup') : ''; // the name macOS lists it by
   const agent = MAC ? backupAgent(ctx.decl.home, repo, url ?? '', ctx.decl.tools.git, program) : null;
   const dir = agent ? path.join(ctx.decl.home, 'Library/LaunchAgents') : ctx.decl.paths.unit_dir;
   const unit = name + (agent ? '.plist' : '.timer'), status = inspectCommand(name + '.service');
