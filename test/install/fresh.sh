@@ -85,6 +85,17 @@ end repeat' 2>&1) || true
   done
   echo "$asked"; wait $asking || fail "asking ended with $?"
   case $asked in '“Connectome” would like to access Apple Music'*'the agent works without it'*) ;; *) fail 'macOS does not name Connectome';; esac
+  step 'the scheduled backup of the memory'
+  git init -q --bare "$work/copy.git"; git -C "$folder/memory" config remote.origin.url "file://$work/copy.git"
+  bun -e 'const [repo, home, root, memory, url] = process.argv.slice(1), fs = require("fs");
+    const { backupAgent } = await import(repo + "/dist/kitchen/backup.js"), { nameProgram } = await import(repo + "/dist/io/launchd.js");
+    const program = root + "/Connectome memory backup", { name, text } = backupAgent(home, memory, url, "/usr/bin/git", program);
+    nameProgram(program); fs.writeFileSync(home + "/Library/LaunchAgents/" + name + ".plist", text, { mode: 0o600 }); fs.writeFileSync("backup.name", name);' \
+    "$repo" "$HOME" "$folder/system/program/mii-mac" "$folder/memory" "file://$work/copy.git"
+  launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$(cat backup.name).plist"
+  for _ in $(seq 20); do [ "$(git -C copy.git rev-parse -q --verify main || true)" = "$(git -C "$folder/memory" rev-parse main)" ] && break; sleep 1; done
+  git -C copy.git log --oneline main | head -2; [ "$(git -C copy.git rev-parse main)" = "$(git -C "$folder/memory" rev-parse main)" ] || fail 'the memory was not pushed'
+  launchctl bootout "gui/$(id -u)/$(cat backup.name)"
   sudo sfltool dumpbtm 2>/dev/null | grep -B6 'Identifier: .*connectome-mii-mac' >item.log || true; cat item.log; said item.log 'Name: Connectome'
 fi
 
