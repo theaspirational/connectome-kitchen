@@ -9,7 +9,8 @@ import { chosenBinding, fileSecretNames, implicitBinding, secretValueRules, mode
 import { resolveLatest, trackingNames } from './cli-pins.js';
 import { authFile, systemCli, systemCliRefusal, type CliFacts, type CliSystemSkips } from './agent-cli.js';
 import { defaultBun } from './atomic.js';
-import { isSystemEngine, localCodex } from './decl.js';
+import { isSystemEngine, localCodex, unitName } from './decl.js';
+import { MAC } from '../io/platform.js';
 import { onBun, requireSystemBun, requireSystemPython, runtimeCheck } from './system-tools.js';
 import { checkPrerequisites, connectorNodeNeed, ensurePrerequisites, showInstallCommands, templateNeed, withInstallCommands, type OfferSeams } from './prerequisites.js';
 import { bindCodex, chooseCodexAuth, type LoginChoice } from './login.js';
@@ -259,7 +260,7 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
 function nameTaken(home: string, name: string, own: string | undefined): boolean {
   return (agentFolder(home, name) !== own && occupied(agentFolder(home, name))) ||
     ['.local/share/connectome/', '.local/share/connectome-state/', '.local/state/connectome/'].some(dir => occupied(path.join(home, dir + name))) ||
-    occupied(path.join(home, '.config/connectome-secrets', name + '.json'));
+    occupied(path.join(home, '.config/connectome-secrets', name + '.json')) || occupied(path.join(home, '.config/systemd/user', unitName({ name })));
 }
 
 export function safeDirectory(directory: string, uid: number, privateMode: boolean): void {
@@ -522,6 +523,14 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       resumable = false;
       throw deployedRootRefusal(instance.paths.root);
     }
+    const unit = path.join(instance.paths.unit_dir, unitName(instance));
+    if (starter && occupied(unit)) {
+      resumable = false;
+      throw new KitchenError('E_STATE_EXISTS', 'this account already has an agent called ' + instance.name + ': its service is ' + unit + '. ' +
+        'A new install does not take over an existing agent, and wrote nothing. To change or update that one, use its own settings file: ' +
+        'kitchen update --decl /full/path/to/its/agent.yaml. To set up a separate agent, answer with another name. ' +
+        'If its folder is deleted already, end the service first (' + (MAC ? 'launchctl bootout gui/$(id -u)/' + unitName(instance).replace(/\.service$/u, '') : 'systemctl --user disable --now ' + unitName(instance)) + ') and delete that file.');
+    }
     let route = await resolveCandidateAgent(instance);
     if (occupied(path.join(instance.paths.root, 'current')))
       assertBindingForInstall(instance.paths.root, resolved.ref, route.agent, uid);
@@ -531,7 +540,6 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     if (!snapshot) {
       const directory = folder ?? agentFolder(instance.home, instance.name), file = path.join(directory, 'agent.yaml');
       safeDirectory(directory, uid, false);
-      if (instance.inputs.dir.startsWith(directory + '/')) safeDirectory(path.dirname(instance.inputs.dir), uid, false);
       const bytes = encode(starterInstance(resolved.ref, resolved.template.state, instance.name, username, homedir, directory));
       if (!publishNewFile(file, bytes, '.kitchen-install-', bunTool))
         throw new KitchenError('E_DECL_EXISTS', 'agent.yaml already exists; resume with --decl instead');

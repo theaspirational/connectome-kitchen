@@ -68,12 +68,13 @@ const syncDirectory = (dir: string) => {
 function ancestors(store: string, uid: number): [string, Stats][] {
   try {
     requireAncestors(store, uid, realHost);
+    fs.mkdirSync(path.dirname(store), { recursive: true, mode: 0o700 });
     const rows: [string, Stats][] = [];
     for (let parent = path.dirname(store);; parent = path.dirname(parent)) {
       rows.unshift([parent, stat(parent)]);
       if (parent === path.dirname(parent)) return rows;
     }
-  } catch { throw new KitchenError('E_DECL', 'inputs.dir needs an existing parent and canonical, non-writable ancestors'); }
+  } catch { throw new KitchenError('E_DECL', 'inputs.dir needs canonical ancestors of this account that nobody else can write to'); }
 }
 function checkAncestors(rows: [string, Stats][], uid: number): void {
   for (const [dir, before] of rows) {

@@ -141,13 +141,16 @@ test('packaged CLI: a terminal install --from a release bundle starts a stable s
     ['Git name', values['git.name'] + '\r'], ['Git email', values['git.email'] + '\r'],
   ]);
   assert.equal(installed.status, 0, installed.output);
-  assert.match(installed.output, /kitchen install: started/u);
+  assert.match(installed.output, new RegExp(w.name + ' is running', 'u'));
   const steps = installed.receipt.core.steps;
   assert.deepEqual(Object.keys(steps), ['fetch', 'plan', 'prepare', 'verify', 'start']);
   const instance = JSON.parse(fs.readFileSync(w.decl));
   assert.equal(instance.launch, 'stable');
   assert.deepEqual(instance.extends, first.ref);
   assert.equal(instance.home, w.home);
+  // One folder: everything of the agent is beside its settings, except the service's entry with the account's others.
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['agent.yaml', 'conversation', 'memory', 'secrets', 'system']);
+  w.root = instance.paths.root; w.paths = { ...w.paths, ...instance.paths, store: path.join(instance.paths.state, w.name, 'store'), ...instance.paths.resources };
   assert.equal(steps.prepare.core.launch.host_admission.ok, true);
   assert.equal(steps.prepare.core.network.provenance.local_action, 'materialization');
   const current = () => fs.readlinkSync(path.join(w.root, 'current'));
@@ -266,8 +269,8 @@ test('packaged CLI: a fresh starter whose answers name a deployed agent is refus
     assert.deepEqual(outcome.changes, []);
     assert.equal(outcome.resume, undefined);
     assert.deepEqual(Object.keys(outcome.steps), ['answers']);
-    assert.ok(outcome.msg.includes('an agent is already deployed at ' + root), outcome.msg);
-    assert.match(outcome.msg, /kitchen update --decl \/absolute\/path\/to\/its\/agent\.yaml/u);
+    assert.ok(outcome.msg.includes('already has an agent called ' + w.name + ': its service is ' + unitFile), outcome.msg);
+    assert.match(outcome.msg, /kitchen update --decl \/full\/path\/to\/its\/agent\.yaml/u);
     assert.deepEqual(witness(), before);
     if (dir) assert.equal(fs.existsSync(dir), false, 'no starter, declaration or directory is left');
   };
@@ -279,8 +282,8 @@ test('packaged CLI: a fresh starter whose answers name a deployed agent is refus
   const cliDir = path.join(w.home, 'cli', w.name);
   const cli = offlineCli(w, [...fresh(cliDir), '--answers', answers, '--yes']);
   refused(core(cli, 1), before, path.join(w.home, 'cli'));
-  assert.match(cli.stderr, /kitchen install stopped at answers/u);
-  assert.ok(cli.stderr.includes('an agent is already deployed at ' + root), cli.stderr);
+  assert.match(cli.stderr, /The installation stopped: an answer does not work/u);
+  assert.ok(cli.stderr.includes('already has an agent called ' + w.name), cli.stderr);
 
   // (c) The same refusal at a terminal, after the interview has named the root.
   const ptyDir = path.join(w.home, 'pty', w.name);
@@ -291,7 +294,7 @@ test('packaged CLI: a fresh starter whose answers name a deployed agent is refus
   ]);
   assert.equal(pty.status, 1, pty.output);
   refused(pty.receipt.core, before, path.join(w.home, 'pty'));
-  assert.ok(pty.output.replace(/\s+/gu, ' ').includes('an agent is already deployed at ' + root), pty.output);
+  assert.ok(pty.output.replace(/\s+/gu, ' ').includes('already has an agent called ' + w.name), pty.output);
   assert.doesNotMatch(pty.output, /Secret |Resume: /u);
 
   // (b) Stopped agent (current kept): the refusal does not start it.

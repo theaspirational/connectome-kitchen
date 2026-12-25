@@ -47,7 +47,7 @@ step 'short commands, in words'
 person help.log "$k" help
 person verify.log "$k" verify; said verify.log 'checks passed'
 person none.log sh -c "\"$k\" start nobody || true"; said none.log 'there is no agent called nobody'
-drive chat.log 60 idle 'hello again' MOCK-REPLY-OK /detach -- "$k" chat || fail "chat ended with $?"
+drive chat.log 60 idle 'hello again' MOCK-REPLY-OK /detach -- sh -c 'stty rows 40 cols 100; exec "$0" chat' "$k" || fail "chat ended with $?"
 person stop.log "$k" stop mii-mac; said stop.log 'The agent is stopped'
 person start.log "$k" start; said start.log 'The agent is running'
 
@@ -56,6 +56,37 @@ installer again.log 'Number [1]' '' 'Continue?' '' 'questions again' y 'then Ent
   'Keep these settings?' '' 'now? [Y/n]' '' 'idle' 'RUN-SHELL echo "shell $((20+3))"' 'SHELL-SAID' '/detach' || fail "it ended with $?"
 strip again.log 45
 grep -q 'SHELL-SAID.*shell 23' gate.log || fail 'the command did not run'
+
+if [ "$(uname)" = Darwin ]; then
+  step 'what macOS asks when a command of the agent wants the music library'
+  cat >ask.m <<'C'
+// Asks macOS's permission service as such a command does.
+#include <dlfcn.h>
+#include <Foundation/Foundation.h>
+int main(void) {
+  void (*request)(CFStringRef, CFDictionaryRef, void (^)(Boolean)) = dlsym(dlopen("/System/Library/PrivateFrameworks/TCC.framework/TCC", RTLD_LAZY), "TCCAccessRequest");
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  request(CFSTR("kTCCServiceMediaLibrary"), 0, ^(Boolean ok) { puts(ok ? "music allowed" : "music refused"); fflush(stdout); dispatch_semaphore_signal(done); });
+  return dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_SEC)) != 0;
+}
+C
+  clang -framework Foundation -o ask ask.m
+  drive window.log 70 idle "RUN-SHELL $work/ask" 'music refused' /detach -- sh -c 'stty rows 40 cols 100; exec "$0" chat' "$k" & asking=$!
+  asked=
+  for _ in $(seq 25); do
+    asked=$(osascript -e 'tell application "System Events" to repeat with p in (every process whose name is "UserNotificationCenter")
+repeat with w in windows of p
+set said to value of every static text of w
+click (first button of w whose name starts with "Don")
+return said
+end repeat
+end repeat' 2>&1) || true
+    case $asked in *'would like'*) break;; esac; sleep 2
+  done
+  echo "$asked"; wait $asking || fail "asking ended with $?"
+  case $asked in '“Connectome” would like to access Apple Music'*'the agent works without it'*) ;; *) fail 'macOS does not name Connectome';; esac
+  sudo sfltool dumpbtm 2>/dev/null | grep -B8 -A6 "connectome-.*plist" || true
+fi
 
 step 'stopped, and deleted with its folder'
 person stop.log "$k" stop

@@ -165,9 +165,7 @@ paths:
   unit_dir: <home>/.config/systemd/user
   secrets_file: <home>/connectome/my-agent/secrets/keys/keys.json
   data_dir: <home>/connectome/my-agent/conversation
-  state: <home>/connectome/my-agent/secrets/sign-in
-  resources:
-    memory: <home>/connectome/my-agent/memory
+  state: <home>/connectome/my-agent/memory
 inputs:
   dir: <home>/connectome/my-agent/system/downloads
 git:

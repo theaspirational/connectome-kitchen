@@ -10,7 +10,7 @@ import { openedBytes, RECIPE_LIMIT, RELEASE_RECORD_LIMIT } from './release.js';
 import { occupied, renameNoReplace } from './state.js';
 import { treeDigest, unpack } from './store.js';
 import { parseJson } from './yaml.js';
-import { fdPath } from '../io/platform.js';
+import { fdPath, MAC } from '../io/platform.js';
 import type { CliFacts } from './agent-cli.js';
 import { bunVersion, requireSystemBun, systemBunPath, versionAtLeast } from './system-tools.js';
 import { sharedPackages, sharedVenv } from './shared-store.js';
@@ -19,7 +19,31 @@ export const MATERIALIZER = 'kitchen-prebuilt-host/1';
 /** The Bun a build runs its Host with: the build's own copy for a prebuilt Host, else the pinned input or the system Bun. */
 export const hostBun = (decl: Declaration, build: string) => {
   const pin = decl.pins.bun;
-  return isPrebuilt(decl.pins.host) ? path.join(build, 'bun') : isSystemEngine(pin) ? systemBunPath(decl) : inputPath(decl, pin);
+  return isPrebuilt(decl.pins.host) ? ownBun(build) : isSystemEngine(pin) ? systemBunPath(decl) : inputPath(decl, pin);
+};
+/**
+ * macOS names the running program in its windows ("bun" would like to access ...), and shows an application's name if
+ * the program is in one. So there the build's copy of Bun is the program of a small application called Connectome. Its
+ * bytes and their signature stay Bun's own, and macOS keeps the person's answers for the application by that signature
+ * and APP_ID: a new build with another Bun asks nothing again. A build made before this has a plain `bun`.
+ */
+const APP = 'Connectome.app/Contents', APP_ID = 'connectome-kitchen.connectome-agent';
+export function ownBun(build: string, mac = MAC): string {
+  const plain = path.join(build, 'bun');
+  return mac && !occupied(plain) ? path.join(build, APP, 'MacOS/Connectome') : plain;
+}
+/** What those windows say below the question; macOS ends a program that asks for something its application gives no reason for. */
+const REASON = 'Your agent, or a command that it ran, asks for this. You can refuse: the agent works without it.';
+const ASKS = ['AppleEvents', 'AppleMusic', 'BluetoothAlways', 'CalendarsFullAccess', 'Calendars', 'Camera', 'Contacts', 'DesktopFolder', 'DocumentsFolder',
+  'DownloadsFolder', 'FileProviderDomain', 'FocusStatus', 'LocalNetwork', 'Location', 'LocationWhenInUse', 'Microphone', 'Motion', 'NetworkVolumes',
+  'PhotoLibrary', 'RemindersFullAccess', 'Reminders', 'RemovableVolumes', 'SpeechRecognition', 'SystemAdministration'];
+export const appInfo = (): string => {
+  const text = (name: string, value: string) => '  <key>' + name + '</key><string>' + value + '</string>';
+  return ['<?xml version="1.0" encoding="UTF-8"?>',
+    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">', '<plist version="1.0">', '<dict>',
+    text('CFBundleIdentifier', APP_ID), text('CFBundleName', 'Connectome'), text('CFBundleDisplayName', 'Connectome'), text('CFBundleExecutable', 'Connectome'),
+    text('CFBundlePackageType', 'APPL'), text('CFBundleInfoDictionaryVersion', '6.0'), text('CFBundleShortVersionString', '1.0'), text('CFBundleVersion', '1'),
+    '  <key>LSUIElement</key><true/>', ...ASKS.map(what => text('NS' + what + 'UsageDescription', REASON)), '</dict>', '</plist>', ''].join('\n');
 };
 /** A system Bun copied into a prebuilt build: its version and digest, recorded in the build's lock as `runtimeBun`. */
 type RuntimeBun = { version: string; sha256: string };
@@ -93,6 +117,7 @@ export async function stageHost(decl: Declaration, keep: string, uid: number, ex
     const system = isSystemEngine(pin) ? requireSystemBun(decl) : undefined;
     const fd = system ? fs.openSync(system.path, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK)
       : openObject(decl, { key: 'pins.bun', ...(pin as Exclude<typeof pin, { min_version: string }>), executable: true }, uid);
+    if (path.dirname(bun) !== build) for (const each of ['Connectome.app', APP, APP + '/MacOS']) fs.mkdirSync(path.join(build, each), 0o700);
     try { fs.copyFileSync(fdPath(fd), bun, fs.constants.COPYFILE_EXCL); }
     finally { fs.closeSync(fd); }
     fs.chmodSync(bun, 0o500);
@@ -112,7 +137,7 @@ export async function stageHost(decl: Declaration, keep: string, uid: number, ex
     const { files, lock } = artifacts(decl, build, recipe, new Date().toISOString(), runtimeBun, runtimePythons(decl));
     for (const { file, mode, text } of files) {
       // The per-request configuration is outside the build; never replace a foreign entry on retry.
-      if (path.dirname(file) !== build) {
+      if (!file.startsWith(build + '/')) {
         configDirectories(decl, build, uid, true);
         if (occupied(file)) {
           if (openedBytes(file, uid, mode, RECIPE_LIMIT).equals(Buffer.from(text))) continue;
@@ -172,6 +197,7 @@ function artifacts(decl: Declaration, build: string, bytes: Buffer, createdAt: s
   const runtime = runtimeRecipePath(root, id), bun = hostBun(decl, build);
   const files = [
     { file: runtime, mode: 0o600, text: canonicalJson(recipe) },
+    ...(path.dirname(bun) === build ? [] : [{ file: path.join(build, APP, 'Info.plist'), mode: 0o600, text: appInfo() }]),
     { file: script, mode: 0o700, text: [
       '#!/bin/bash', 'set -eu', 'umask 077', 'unset BUN_OPTIONS',
       'export CONNECTOME_UPDATE_CHECK=0 NO_UPDATE_NOTIFIER=1',

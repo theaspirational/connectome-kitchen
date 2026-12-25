@@ -97,9 +97,9 @@ test('C5i/C5l/C13c/C13d: packaged operation and refusal matrix', t => {
   const newArgv = ['new', w.name, '--from', template.directory, '--human', '--out', output];
   refuse(['new', w.name, '--from', badRepo, '--human', '--out', output], 'new', 'E_DECL');
   refuse([...newArgv.slice(0, -1), path.join(w.home, 'missing', 'agent.yaml')], 'new', 'E_DECL');
-  const beforeNew = inventory(w.scratch, [output, path.join(w.home, 'system')]);
+  const beforeNew = inventory(w.scratch, [output]);
   success(newArgv, 'new');
-  assert.deepEqual(inventory(w.scratch, [output, path.join(w.home, 'system')]), beforeNew, 'new wrote only the declaration and the folder for its downloads');
+  assert.deepEqual(inventory(w.scratch, [output]), beforeNew, 'new wrote only the declaration');
   assert.equal(fs.statSync(output).mode & 0o777, 0o600);
   assert.equal(exists(w.root), false);
   assert.equal(exists(w.inputs), false);

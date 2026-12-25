@@ -40,6 +40,7 @@ async function talk(name, args, env, calls) {
   });
   const results = [await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } })];
   child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+  if (calls.length) results[0].tools = (await call('tools/list', {})).tools;
   for (const [tool, input] of calls) results.push(JSON.stringify(await call('tools/call', { name: tool, arguments: input })));
   child.stdin.end();
   await new Promise(ok => child.once('exit', ok));
@@ -49,6 +50,7 @@ execFileSync('git', ['clone', '-q', '-b', 'main', bundle, at('release')]);
 const [hello, ran] = await talk('shell', ['@dist/src/mcp/mcp-stdio-server.js', '--disable-screenshot'], {}, [['runCommand', { sessionId: 'a', command: 'echo "$((40+2)) $(uname -s) привіт"; tty' }]]);
 assert.equal(hello.serverInfo.name, 'terminal-sessions-mcp');
 assert.match(ran, new RegExp('42 ' + os.type() + ' привіт.*/dev/', 'u'));
+assert.equal(/macOS shows the person a window/u.test(hello.tools.find(tool => tool.name === 'runCommand').description), os.type() === 'Darwin', 'what macOS asks is said on a Mac only');
 console.log('shell ok: ' + ran.slice(0, 200));
 // A made-up token: the connector answers its host before it has reached Telegram, and ends with its input.
 const [telegram] = await talk('telegram', ['@dist/src/index.js'], { TELEGRAM_BOT_TOKEN: '100:not_a_real_token_for_the_test', TELEGRAM_ALLOWED_CHAT_IDS: '5', TELEGRAM_ALLOWED_USER_IDS: '5', TELEGRAM_STATE_FILE: at('telegram-state.json') }, []);

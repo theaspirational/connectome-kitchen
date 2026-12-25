@@ -66,7 +66,7 @@ test('2h --commit pins the exact older commit and digest; new adds only the agen
   assert.doesNotMatch(human, /trust on first use/iu);
   assert.doesNotMatch(fs.readFileSync(log, 'utf8'), /"ls-remote"/u);
   const after = inventory(w.home), out = defaultOut(w);
-  for (const added of ['connectome', 'connectome/new-agent', 'connectome/new-agent/system', 'connectome/new-agent/agent.yaml']) delete after[added];
+  for (const added of ['connectome', 'connectome/new-agent', 'connectome/new-agent/agent.yaml']) delete after[added];
   assert.deepEqual(after, before);
   assert.equal(fs.statSync(out).mode & 0o777, 0o600);
   assert.deepEqual(core.changes, ['declaration ' + out]);

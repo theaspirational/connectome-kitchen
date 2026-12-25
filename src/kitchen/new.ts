@@ -141,7 +141,7 @@ export async function newDeclaration(args: NewArgs, seams?: TemplateGitSeams, tr
   // The folder of everything the declaration names, whichever place the declaration itself goes to.
   try {
     requireAncestors(path.join(folder, 'agent.yaml'), uid, realHost);
-    fs.mkdirSync(path.dirname(instance.inputs.dir), { mode: 0o700, recursive: true });
+    fs.mkdirSync(folder, { mode: 0o700, recursive: true });
   } catch { throw new KitchenError('E_DECL', 'the agent\'s folder cannot be made: ' + folder + ' needs parents of this account that nobody else can write to'); }
   writeDeclaration(out, lines.join('\n') + '\n');
   return { status: 0, core: { changed: true, changes: ['declaration ' + out], template: templateView(extendsRef), ...(agent && { binding: agent.binding }),
