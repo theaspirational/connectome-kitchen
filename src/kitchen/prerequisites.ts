@@ -157,7 +157,7 @@ function checkBun(min: string, need: Need, seams: CheckSeams): Found {
       : process.versions['bun'] !== undefined ? { version: process.versions['bun'], path: process.execPath } : null;
     if (own && !versionAtLeast(versionCore(own.version) ?? '0.0.0', min)) {
       found.state = found.state === 'ok' ? 'old' : found.state;
-      found.detail = 'Kitchen runs on Bun ' + own.version + ' at ' + own.path + ', older than ' + min +
+      found.detail = 'connectome-kitchen runs on Bun ' + own.version + ' at ' + own.path + ', older than ' + min +
         '. Once a newer Bun is installed, run kitchen-bootstrap.sh again (KITCHEN_BUN=<its path>)' + (copy.state === 'ok' ? ' with ' + copy.path : '');
       return found;
     }
@@ -176,13 +176,13 @@ function checkBun(min: string, need: Need, seams: CheckSeams): Found {
 
 /** The python3.M that apt would install for this template here, or why there is none. */
 export function aptPython(pin: PythonPin, platform: Platform): { minor: string } | { reason: string } {
-  if (onMac(platform)) return pin.tags.includes('cp312') ? { minor: '3.12' } : { reason: 'Kitchen installs only CPython 3.12 on macOS' };
+  if (onMac(platform)) return pin.tags.includes('cp312') ? { minor: '3.12' } : { reason: 'connectome-kitchen installs only CPython 3.12 on macOS' };
   const minor = DEFAULT_PYTHON[platform.id]?.[platform.versionId];
   const wanted = pin.tags.map(tag => '3.' + tag.slice(3)).join(' or ');
-  if (!supported(platform)) return { reason: 'Kitchen installs Python only on Ubuntu or Debian (x86-64); this is ' + platform.name };
-  if (!minor) return { reason: platform.name + ' is not a release Kitchen knows the Python of' };
+  if (!supported(platform)) return { reason: 'connectome-kitchen installs Python only on Ubuntu or Debian (x86-64); this is ' + platform.name };
+  if (!minor) return { reason: platform.name + ' is not a release connectome-kitchen knows the Python of' };
   if (!pin.tags.includes(cpythonTag(minor + '.0')) || !versionAtLeast(minor + '.99', pin.min_version))
-    return { reason: 'Python ' + wanted + ' is not in the default package archive of ' + platform.name + ' (it has Python ' + minor + '), and Kitchen does not add other package archives' };
+    return { reason: 'Python ' + wanted + ' is not in the default package archive of ' + platform.name + ' (it has Python ' + minor + '), and connectome-kitchen does not add other package archives' };
   return { minor };
 }
 
@@ -232,7 +232,7 @@ function checkCodex(codex: NonNullable<Need['codex']>, need: Need, seams: CheckS
   return { tool: 'codex', title, minimum: codex.min, state, required: codex.required,
     installable: reason === 'not-found' || reason === 'below-minimum' || reason === undefined,
     detail: codex.required ? 'Codex CLI ' + codex.min + ' or newer is required for the local Codex subscription route; ' + found
-      : 'optional: ' + why + '; ' + found + '. Kitchen checks it again once the route is chosen' };
+      : 'optional: ' + why + '; ' + found + '. connectome-kitchen checks it again once the route is chosen' };
 }
 
 /** Checks every tool `need` names. Nothing is written or installed. */
@@ -256,7 +256,7 @@ export function templateNeed(template: TemplateDeclaration, tools: Record<string
   // Node only for the Git form, which runs Kitchen on Node: its archive reader is verified on Node only (system-tools.ts).
   const node = template.pins.cook && template.pins.node && isSystemEngine(template.pins.node) ? template.pins.node.min_version : undefined;
   return { scope: 'agent',
-    ...(node && { node, nodeFor: 'the Git form runs Kitchen on Node, whose archive reader is verified on Node only' }),
+    ...(node && { node, nodeFor: 'the Git form runs connectome-kitchen on Node, whose archive reader is verified on Node only' }),
     ...(isSystemEngine(template.pins.bun) && { bun: template.pins.bun.min_version }),
     ...(template.pins.python && { python: template.pins.python }),
     ...(codexMin && codexRequired !== false && { codex: { min: codexMin, required: codexRequired === true } }),
@@ -338,7 +338,7 @@ export function planFor(found: Found, platform: Platform, dir: string, context: 
       python: 'Install CPython ' + minors + ' with its venv module (' + PYTHON_DOWNLOAD + ' or the system\'s packages), owned by root',
       codex: 'Install the Codex CLI ' + version + ' or newer: bun add -g @openai/codex@' + version + ' (or npm install -g; ' + CODEX_PACKAGE + ')',
     };
-    return { tool: found.tool, title: found.title, instructions: 'Kitchen installs prerequisites on Ubuntu and Debian (x86-64) only; this is ' +
+    return { tool: found.tool, title: found.title, instructions: 'connectome-kitchen installs prerequisites on Ubuntu and Debian (x86-64) only; this is ' +
       platform.name + ' (' + platform.arch + '). ' + words[found.tool] };
   }
   if (onMac(platform) && found.tool !== 'codex') return macPlan(found, dir, sudo);
@@ -481,15 +481,12 @@ export interface OfferSeams extends CheckSeams {
   check?: (need: Need) => Found[];
 }
 
-const STATE_WORD: Record<State, string> = { ok: 'OK', missing: 'MISSING', old: 'TOO OLD', unusable: 'NOT USABLE', optional: 'OPTIONAL' };
-const pad = (text: string, width: number) => text.length >= width ? text + ' ' : text + ' '.repeat(width - text.length);
-
+/** One line for each tool: what is there, or what is missing and why the copy that is there does not do. */
 export function showFound(ui: KitchenUI, found: readonly Found[]): void {
   for (const f of found) {
-    ui.note(pad(f.title, 12) + pad(STATE_WORD[f.state], 11) + (f.version ?? '-') + (f.path ? ' at ' + f.path : '') +
-      (f.state === 'ok' ? '' : '  (needs ' + (f.needs ?? f.minimum + ' or newer') + ')'));
-    if (f.state !== 'ok') ui.note('    ' + f.detail);
-    for (const note of f.notes ?? []) ui.note('    ' + note);
+    if (f.state === 'ok') ui.note('✔ ' + f.title.replace(/ [0-9./]+$/u, '') + ' ' + f.version + ' at ' + f.path);
+    else if (f.state !== 'optional') ui.note('✖ ' + (f.installable && f.state === 'missing' ? f.title + ' is not here yet' : f.installable && f.state === 'old' ? f.title + ': the one here is ' + f.version : f.title + ': ' + f.detail));
+    for (const note of f.notes ?? []) ui.note(note);
   }
 }
 
@@ -513,8 +510,8 @@ export function installCommands(found: readonly Found[], platform: Platform, roo
 /** Prints a refusal's install_commands (the caller of ensurePrerequisites does, once). */
 export function showInstallCommands(ui: KitchenUI, commands: unknown): void {
   if (!Array.isArray(commands) || !commands.length) return;
-  ui.note('Run these commands (or have an administrator run them), then start Kitchen again:');
-  for (const line of commands) if (typeof line === 'string') ui.note('  ' + line);
+  ui.note('To install it by hand, or to have an administrator do it, run these commands and start again:');
+  for (const line of commands) if (typeof line === 'string') ui.plain('  ' + line);
 }
 
 function refusal(found: readonly Found[], why: string, commands: string[], _ui?: KitchenUI): KitchenError {
@@ -523,78 +520,78 @@ function refusal(found: readonly Found[], why: string, commands: string[], _ui?:
     { install_commands: commands, prerequisites: found.map(f => ({ tool: f.tool, state: f.state, ...(f.version && { version: f.version }), ...(f.path && { path: f.path }) })) });
 }
 
+/** Quiet while it works: what a command said is shown only when it fails. */
 function realRun(ui: KitchenUI): (argv: readonly string[]) => number {
   return argv => {
-    const restore = ui.interview?.release?.();
+    const restore = ui.interview?.release?.(), asks = argv.at(-1) === '-v';
     try {
-      const out = spawnSync(argv[0]!, argv.slice(1), { cwd: '/', stdio: ['inherit', 2, 2],
+      const out = spawnSync(argv[0]!, argv.slice(1), { cwd: '/', stdio: ['inherit', asks ? 2 : 'pipe', asks ? 2 : 'pipe'], encoding: 'utf8', maxBuffer: 64 << 20,
         env: { PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', HOME: accountInfo().homedir, LC_ALL: 'C', DEBIAN_FRONTEND: 'noninteractive' } });
+      if (!asks && out.status !== 0) for (const line of ((out.stdout ?? '') + (out.stderr ?? '')).trimEnd().split('\n').slice(-15)) ui.note('  ' + line);
       return out.error ? -1 : out.status ?? -1;
     } finally { restore?.(); }
   };
 }
 
 /**
- * Checks `need`, shows the result, and where a required tool is missing or too old offers to install it (per tool or
- * all at once), showing the exact commands first. Without a terminal it refuses with the commands. After installing it
- * checks again and returns the new result; it throws E_HOST_PREREQ while a required tool is still missing.
+ * Checks `need`, shows the result, and where a required tool is missing or too old offers to install it: a box for each,
+ * ticked. With `yes` it installs them without asking (the caller has asked). Without a terminal it refuses with the
+ * commands, and so it does when nothing is ticked. After installing it checks again and returns the new result; it
+ * throws E_HOST_PREREQ while a required tool is still missing. With `quiet` it says nothing when nothing is missing.
  */
-export async function ensurePrerequisites(need: Need, ui: KitchenUI, seams: OfferSeams = {}): Promise<Found[]> {
+export async function ensurePrerequisites(need: Need, ui: KitchenUI, seams: OfferSeams = {}, how: { yes?: boolean; quiet?: boolean } = {}): Promise<Found[]> {
   const platform = seams.platform ?? readPlatform();
   const check = seams.check ?? ((n: Need) => checkPrerequisites(n, platform, seams));
   const root = seams.root ?? process.geteuid?.() === 0;
   const found = check(need);
+  if (how.quiet && !found.some(f => f.required && f.state !== 'ok')) return found;
+  ui.section('What the agent runs on');
   showFound(ui, found);
   const failing = found.filter(f => f.required && f.state !== 'ok').sort((a, b) => ORDER.indexOf(a.tool) - ORDER.indexOf(b.tool));
-  if (!failing.length) { ui.success('Prerequisites found'); return found; }
+  const ready = (all: readonly Found[]) => ui.success('Ready: ' + all.filter(f => f.state === 'ok').map(f => f.title.replace(/ [0-9./]+$/u, '') + ' ' + f.version).join(', '));
+  if (!failing.length) { ready(found); return found; }
   const manual = installCommands(found, platform, root, seams.dirs);
   const questions = ui.inputUnavailable ? undefined : ui.interview;
-  if (!questions) throw refusal(found, 'missing prerequisites', manual, ui);
+  if (!questions && !how.yes) throw refusal(found, 'something the agent runs on is missing', manual, ui);
   const dir = fs.mkdtempSync(path.join(seams.tmp ?? os.tmpdir(), 'kitchen-prerequisites-'));
   try {
     fs.chmodSync(dir, 0o700);
     const bunPlanned = failing.some(f => f.tool === 'bun' && f.installable);
     const plans = failing.filter(f => f.installable).map(f => planFor(f, platform, dir, { root, bunPlanned, ...(seams.dirs && { dirs: seams.dirs }) }));
     const offers = plans.filter(isPlan);
-    for (const f of failing.filter(f => !f.installable)) ui.note(f.title + ': ' + f.detail);
     for (const p of plans.filter(p => !isPlan(p)) as Instructions[]) ui.note(p.title + ': ' + p.instructions);
-    if (!offers.length) throw refusal(found, 'missing prerequisites Kitchen cannot install here', manual, ui);
+    if (!offers.length) throw refusal(found, 'connectome-kitchen cannot install what is missing here', manual, ui);
     const sudo = root ? [] : [seams.sudo ?? '/usr/bin/sudo'];
-    ui.note('Kitchen can install ' + offers.map(p => p.title).join(', ') + ' on ' + platform.name + ' with these commands' + (root ? '' : ' (sudo asks for your password)') + ':');
-    for (const p of offers) {
-      ui.note(p.title + ': ' + p.source);
-      if (p.fetch) {
-        ui.note('  download ' + p.fetch.url + ' to ' + p.fetch.file);
-        ui.note('  check its SHA-256 against ' + p.fetch.sums + ' (refused on a mismatch)');
-        if (p.fetch.extract) ui.note('  extract ' + p.fetch.extract.member + ' to ' + p.fetch.extract.to);
-      }
-      for (const argv of p.commands) ui.note('  ' + shellLine([...sudo, ...argv]));
+    const kept = (p: Plan) => {
+      const own = failing.find(f => f.tool === p.tool);
+      return own?.state === 'old' && own.path && !p.commands.flat().includes(own.path) ? ' Your own ' + own.version + ' at ' + own.path + ' stays as it is.' : '';
+    };
+    let accepted: Plan[] = [...offers];
+    if (!how.yes) {
+      ui.note('What is missing can be installed now' + (root ? '' : ', with your administrator password') + '. Untick everything to get the commands for an administrator instead.');
+      const ticked = await questions!.checklist('Install',
+        offers.map(p => ({ label: p.title, checked: true, detail: p.source[0]!.toUpperCase() + p.source.slice(1) + '.' + kept(p) })));
+      accepted = offers.filter((_, i) => ticked[i]);
     }
-    const all = 'Install all of them', each = 'Choose for each tool', none = 'Install nothing (show the commands for an administrator)';
-    const choice = await questions.select('Install the missing prerequisites?', [all, each, none], none);
-    const accepted: Plan[] = [];
-    if (choice === all) accepted.push(...offers);
-    else if (choice === each) for (const p of offers) if (await questions.confirm('Install ' + p.title + '?')) accepted.push(p);
     // Codex installs with the Bun planned with it.
     if (accepted.some(p => p.tool === 'codex') && bunPlanned && !accepted.some(p => p.tool === 'bun')) {
-      ui.note('The Codex CLI installs with the Bun above, which was not chosen; the Codex CLI is not installed either.');
+      ui.note('The Codex CLI needs the Bun that was not ticked, so it is not installed either.');
       accepted.splice(accepted.findIndex(p => p.tool === 'codex'), 1);
     }
-    if (!accepted.length) throw refusal(found, 'prerequisites were not installed (declined)', manual, ui);
+    if (!accepted.length) throw refusal(found, 'nothing was ticked, so nothing was installed', manual, ui);
     const run = seams.run ?? realRun(ui);
     if (!root) {
       const sudoPath = sudo[0]!;
       let usable = false;
       try { fs.accessSync(sudoPath, fs.constants.X_OK); usable = true; } catch { /* none */ }
       if (!usable) throw refusal(found, 'sudo is not available (' + sudoPath + ') to install them as root', manual, ui);
-      ui.note('sudo may ask for the password of ' + accountInfo().username + ' (Kitchen does not see or keep it).');
+      ui.note('sudo asks for the password of ' + accountInfo().username + '. connectome-kitchen does not see it.');
       if (run([sudoPath, '-v']) !== 0) throw refusal(found, 'sudo did not grant administrator rights', manual, ui);
     }
     const transport = seams.transport ?? systemTransport;
     for (const p of accepted) {
-      ui.section('Install ' + p.title);
       if (p.fetch) {
-        const stop = ui.spinner('Download and check ' + p.fetch.url);
+        const stop = ui.spinner('Download ' + p.title + ' and check its SHA-256');
         try { await fetchVerified(p.fetch, transport); stop(true); }
         catch (error) {
           stop(false);
@@ -602,20 +599,19 @@ export async function ensurePrerequisites(need: Need, ui: KitchenUI, seams: Offe
           throw refusal(found, 'could not install ' + p.title + ': ' + why, manual, ui);
         }
       }
+      const stop = ui.spinner('Install ' + p.title);
       for (const argv of p.commands) {
         const line = [...sudo, ...argv];
-        ui.note('$ ' + shellLine(line));
         const status = run(line);
-        if (status !== 0) throw refusal(found, 'could not install ' + p.title + ': `' + shellLine(line) + '` exited with ' + status, manual, ui);
+        if (status !== 0) stop(false);
+        if (status !== 0) throw refusal(found, p.title + ' could not be installed, for the reason above', manual, ui);
       }
-      ui.success('Installed ' + p.title);
+      stop(true);
     }
-    ui.section('Check prerequisites again');
     const again = check(need);
-    showFound(ui, again);
     if (again.some(f => f.required && f.state !== 'ok'))
-      throw refusal(again, 'prerequisites are still missing', installCommands(again, platform, root, seams.dirs), ui);
-    ui.success('Prerequisites found');
+      throw refusal(again, 'something is still missing', installCommands(again, platform, root, seams.dirs), ui);
+    ready(again);
     return again;
   } finally {
     try { fs.rmSync(dir, { recursive: true, force: true }); }

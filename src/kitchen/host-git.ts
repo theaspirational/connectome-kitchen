@@ -50,7 +50,7 @@ export const legacyHostRepoPath = (decl: Pick<Declaration, 'paths'>, pin: Pick<G
 function legacyNote(decl: Pick<Declaration, 'paths'>, pin: Pick<GitHostPin, 'commit'>): string {
   const legacy = legacyHostRepoPath(decl, pin);
   try { fs.lstatSync(legacy); } catch { return ''; }
-  return ' (' + legacy + ', an earlier Kitchen\'s copy in the old layout, which may be shallow, is not used and is left as it is)';
+  return ' (' + legacy + ', an earlier connectome-kitchen\'s copy in the old layout, which may be shallow, is not used and is left as it is)';
 }
 
 /** What a receipt says of the Git-form Host. `verified` is true only after a check of the repository in this op. */

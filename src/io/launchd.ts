@@ -180,7 +180,7 @@ class Manager {
     const text = read(this.file);
     if (text === null || !this.enabled()) return null;
     const unit = readStableUnit(text);
-    if (unit === null) throw new Error(this.file + ' is not a unit Kitchen can run on macOS');
+    if (unit === null) throw new Error(this.file + ' is not a unit connectome-kitchen can run on macOS');
     return plistText(this.label, programArguments(unit, this.log), null);
   }
   /** The job is this unit's: loaded from its plist, and starting its launcher. */
@@ -224,7 +224,7 @@ class Manager {
     const wanted = this.wanted(), held = read(this.plist);
     if (held === wanted) return;
     const info = fs.lstatSync(this.plist, { throwIfNoEntry: false });
-    if (info && (!info.isFile() || info.uid !== process.getuid!() || !held?.includes(MARKER))) throw new Error(this.plist + ' was not written by Kitchen');
+    if (info && (!info.isFile() || info.uid !== process.getuid!() || !held?.includes(MARKER))) throw new Error(this.plist + ' was not written by connectome-kitchen');
     if (wanted === null) { fs.unlinkSync(this.plist); return; }
     fs.mkdirSync(path.dirname(this.plist), { recursive: true, mode: 0o700 });
     const temporary = path.join(path.dirname(this.plist), '.' + this.label + '.' + process.pid);

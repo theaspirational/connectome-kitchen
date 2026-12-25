@@ -1,5 +1,5 @@
 /** Shared collection/validation for install and update. Only closed prompt keys reach the editor. */
-import { AmbiguousBinding, modelBindings, selectAgent, validateInstallAnswer, type InstanceDeclaration, type InstallPrompt, type TemplateDeclaration } from './decl.js';
+import { AmbiguousBinding, modelBindings, selectAgent, validateInstallAnswer, type AgentRoute, type InstanceDeclaration, type InstallPrompt, type TemplateDeclaration } from './decl.js';
 import { KitchenError } from './errors.js';
 import type { Interview, KitchenUI } from './prompt.js';
 import { isJsonDeclaration, parseDeclaration, type Json } from './yaml.js';
@@ -39,11 +39,11 @@ export function accepts(prompt: InstallPrompt, value: Json | undefined, template
 }
 
 export async function askAnswer(interview: Interview, prompt: InstallPrompt, template: TemplateDeclaration,
-  ui: KitchenUI, fallback?: string): Promise<string | undefined> {
-  if (prompt.help) ui.note(prompt.help);
+  ui: KitchenUI, fallback?: string, turnedOn = false): Promise<string | undefined> {
+  if (prompt.help && !turnedOn) ui.note(prompt.help);
   const param = prompt.key.startsWith('settings.') && template.parameters?.[prompt.key.slice(9)];
-  if (param && param.connector && param.kind === 'optional_id' && (!fallback || fallback === 'off')) {
-    if (!await interview.confirm('Enable ' + param.connector + '?')) return 'off';
+  if (param && param.connector && param.kind === 'optional_id' && !turnedOn && (!fallback || fallback === 'off')) {
+    if (!await interview.confirm('Turn on ' + connectorName(param.connector) + '?')) return 'off';
     fallback = undefined;
   }
   for (;;) {
@@ -51,7 +51,43 @@ export async function askAnswer(interview: Interview, prompt: InstallPrompt, tem
       : await interview.text(prompt.label, fallback);
     if (value === undefined && !prompt.required) return undefined;
     if (accepts(prompt, value, template)) return value;
-    ui.note('Answer is missing or invalid; try again.');
+    ui.note(whyNot(prompt, value, template));
+  }
+}
+
+/** What is wrong with an answer, and one that would do. */
+export function whyNot(prompt: InstallPrompt, value: string | null | undefined, template: TemplateDeclaration): string {
+  if (prompt.choices) return 'Pick one of the ' + prompt.choices.length + ' answers in the list by its number or with the arrows.';
+  const { key } = prompt, kind = key.startsWith('settings.') ? template.parameters?.[key.slice(9)]?.kind : undefined;
+  const { min, max } = prompt.validation ?? {}, number = /^[0-9]+$/u.test(value ?? '') ? Number(value) : undefined;
+  if (number !== undefined && min !== undefined && number < min) return value + ' is too small: the smallest that works is ' + min + '.' + (prompt.default ? ' ' + prompt.default + ' is a good start.' : '');
+  if (number !== undefined && max !== undefined && number > max) return value + ' is too large: the largest that works is ' + max + '.' + (prompt.default ? ' ' + prompt.default + ' is a good start.' : '');
+  const [rule, example] = key === 'git.email' ? ['An email address is needed', 'mac@example.com']
+    : key === 'git.name' ? ['Use Latin letters, digits, spaces and . _ ( ) -', 'My agent']
+      : kind === 'integer' ? ['A whole number is needed, digits only', prompt.default ?? '160000']
+        : kind === 'optional_id' ? ['Your numeric ID is needed, digits only, not your @name', '123456789']
+          : kind === 'title' ? ['Use up to 64 letters, digits, spaces and . _ \' -, starting with a letter or a digit', 'Mac']
+            : key === 'name' ? ['Use up to 64 characters', 'Mac']
+              : /^(?:home|paths\.|inputs\.|tools\.)/u.test(key) ? ['A full path is needed, starting with /', prompt.default ?? '/home/me/agent']
+                : ['It has to fit ' + (prompt.validation?.pattern ? 'the pattern ' + prompt.validation.pattern.source : 'what the template allows here'), prompt.default];
+  return (value ? '"' + value.slice(0, 60) + '" does not work here. ' : 'This needs an answer. ') + rule + (example ? ', for example ' + example : '') + '.';
+}
+
+const CYRILLIC: Record<string, string> = Object.fromEntries(('а-a б-b в-v г-h ґ-g д-d е-e є-ie ж-zh з-z и-y і-i ї-i й-i к-k л-l м-m н-n о-o п-p р-r с-s т-t у-u ф-f х-kh ц-ts ч-ch ш-sh щ-shch ' +
+  'ь- ю-iu я-ia ы-y э-e ё-e ъ- ў-u').split(' ').map(pair => pair.split('-') as [string, string]));
+/** The name for the folder and the service of an agent called `title`: a-z, 0-9 and -, from a letter, at most 31. */
+export function technicalName(title: string): string {
+  // Composed first: й and ї are letters of their own, not и and і with a mark to drop.
+  const latin = [...title.normalize('NFC').toLowerCase()].map(char => CYRILLIC[char] ?? char.normalize('NFKD').replace(/\p{M}/gu, '')).join('');
+  const word = latin.replace(/['’]/gu, '').replace(/[^a-z0-9]+/gu, '-').replace(/^-+|-+$/gu, '');
+  const from = /^[a-z]/u.test(word) ? word : 'agent' + (word && '-' + word);
+  return from.slice(0, 31).replace(/-+$/u, '');
+}
+/** `name`, or the first of name-2, name-3, … that nothing is kept under yet. */
+export function unusedName(name: string, taken: (name: string) => boolean): string {
+  for (let n = 1;; n++) {
+    const end = n === 1 ? '' : '-' + n, next = name.slice(0, 31 - end.length).replace(/-+$/u, '') + end;
+    if (!taken(next)) return next;
   }
 }
 
@@ -59,36 +95,80 @@ export const requiredAnswers = (keys: readonly string[]) =>
   new KitchenError('E_DECL', 'missing or invalid required install answers: ' + keys.join(', '), { required_prompts: keys });
 
 
-/** The table, not an install question or a model's spelling, supplies these choices. */
-export async function askModel(template: TemplateDeclaration, ui: KitchenUI, current?: string): Promise<string> {
-  const table = modelBindings(template)!;
-  const models = [...new Set(Object.values(table).flatMap(route => route.models))];
-  const exact = models.filter(model => !model.endsWith('*'));
-  const free = 'Enter another model ID';
-  const patterns = models.filter(model => model.endsWith('*'));
-  const fallback = current ?? template.agent.model;
-  if (patterns.length) {
-    ui.note('Allowed model prefixes: ' + patterns.join(', '));
-    exact.push(free);
+export const connectorName = (id: string) => id[0]!.toUpperCase() + id.slice(1);
+
+/** How a person gets at a model through a route, by what the route needs. Another route is named by its id. */
+export function routeLabel(id: string, route: AgentRoute): string {
+  const secrets = route.secrets ?? [];
+  if (route.provider === 'openai-codex' && !secrets.length) return 'ChatGPT subscription (sign in with the Codex CLI)';
+  if (secrets.includes('CODEX_GATE_TOKEN')) return 'Codex gateway (its address and your token)';
+  if (secrets.includes('ANTHROPIC_API_KEY')) return 'Claude API key';
+  if (secrets.includes('ANTHROPIC_AUTH_TOKEN')) return 'Claude auth token';
+  if (secrets.includes('OPENAI_API_KEY')) return 'OpenAI API key';
+  return id + ' (' + route.provider + ')';
+}
+
+/** What to call a credential when asking for it; the name in the declaration follows in brackets. */
+export function secretLabel(name: string): string {
+  const words = { ANTHROPIC_API_KEY: 'Your Claude API key', ANTHROPIC_AUTH_TOKEN: 'Your Claude auth token', OPENAI_API_KEY: 'Your OpenAI API key',
+    CODEX_GATE_TOKEN: 'Your Codex gateway token', CODEX_BASE_URL: 'The address of the Codex gateway', TELEGRAM_BOT_TOKEN: 'The bot token from @BotFather' }[name];
+  return words ? words + ' (' + name + ')' : 'Secret ' + name;
+}
+
+/**
+ * The model and, where the template has several routes, how the agent gets at it: first the route, then one of its models.
+ * The table, not an install question or a model's spelling, supplies these choices.
+ */
+export async function askModel(template: TemplateDeclaration, ui: KitchenUI, current?: string, binding?: string, fixed = false): Promise<{ model: string; binding?: string }> {
+  const table = modelBindings(template)!, interview = ui.interview!;
+  const offers = (id: string, model: string | undefined) => model !== undefined && table[id]!.models.some(m => m.endsWith('*') ? model.startsWith(m.slice(0, -1)) : m === model);
+  // `fixed`: an agent that runs keeps its route here (`kitchen update --model` changes it).
+  const ids = fixed && binding !== undefined && Object.hasOwn(table, binding) ? [binding] : Object.keys(table), wanted = current ?? template.agent.model;
+  let id = ids[0]!;
+  if (ids.length > 1) {
+    const labels = ids.map(key => routeLabel(key, table[key]!));
+    // Two routes with one name are told apart by their ids.
+    const names = labels.map((label, i) => labels.indexOf(label) === labels.lastIndexOf(label) ? label : label + ' (' + ids[i] + ')');
+    const before = binding !== undefined && ids.includes(binding) ? binding : ids.find(key => offers(key, wanted)) ?? id;
+    for (;;) {
+      const answer = await interview.select('How does the agent get to its model?', names, names[ids.indexOf(before)]);
+      if (typeof answer === 'string') { id = ids[names.indexOf(answer)]!; break; }
+      ui.note('Choose one of the ways listed.');
+    }
   }
-  const prompt: InstallPrompt = { key: 'agent.model', label: 'Agent model', required: true };
+  const models = table[id]!.models, exact = models.filter(model => !model.endsWith('*')), patterns = models.filter(model => model.endsWith('*'));
+  const other = 'Another model' + (patterns.length ? ' (' + patterns.join(', ') + ')' : '');
+  const choices = patterns.length ? [...exact, other] : exact;
+  const fallback = offers(id, wanted) ? wanted : exact[0];
+  const prompt: InstallPrompt = { key: 'agent.model', label: 'Model', required: true };
   for (;;) {
-    const selected = await ui.interview!.select(prompt.label, exact, exact.includes(fallback ?? '') ? fallback : patterns.length ? free : undefined);
-    const model = selected === free ? await ui.interview!.text('Model ID', fallback) : selected;
-    if (accepts(prompt, model ?? undefined, template)) return model as string;
-    ui.note('Choose a listed model or enter a model ID.');
+    const selected = await interview.select(prompt.label, choices, exact.includes(fallback ?? '') ? fallback : patterns.length ? other : undefined);
+    const model = selected === other ? await interview.text('Model ID', fallback) : selected;
+    if (typeof model === 'string' && accepts(prompt, model, template) && offers(id, model)) return { model, ...(ids.length > 1 && { binding: id }) };
+    ui.note('Choose a listed model, or enter the ID of one this route takes.');
   }
+}
+
+/** Which connectors to turn on, asked once with a box for each. Undefined where the terminal asks nothing. */
+export async function askConnectors(interview: Interview, prompts: readonly InstallPrompt[], template: TemplateDeclaration,
+  current: (key: string) => Json | undefined): Promise<Map<string, boolean>> {
+  const items = prompts.map(prompt => {
+    const value = current(prompt.key) ?? prompt.default;
+    return { label: connectorName(template.parameters![prompt.key.slice(9)]!.connector!), checked: value !== undefined && value !== 'off', ...(prompt.help && { detail: prompt.help }) };
+  });
+  const ticked = await interview.checklist('What may the agent use besides this chat and its memory?', items);
+  return new Map(prompts.map((prompt, i) => [prompt.key, ticked[i]!]));
 }
 
 export async function chooseBindingId(error: AmbiguousBinding, template: TemplateDeclaration, ui?: KitchenUI): Promise<string> {
   if (!ui?.interview) throw error;
   const table = modelBindings(template)!;
-  const labels = error.options.map(id => id + ' (' + table[id]!.provider + ')');
+  const labels = error.options.map(id => id + ': ' + routeLabel(id, table[id]!));
   for (;;) {
-    const answer = await ui.interview.select('Model binding', labels);
+    const answer = await ui.interview.select('How does the agent get to its model?', labels);
     const index = answer === undefined || answer === null ? -1 : labels.indexOf(answer);
     if (index >= 0) return error.options[index]!;
-    ui.note('Choose one of the matching bindings.');
+    ui.note('Choose one of the ways listed.');
   }
 }
 

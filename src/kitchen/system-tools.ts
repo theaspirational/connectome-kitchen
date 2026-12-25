@@ -61,7 +61,7 @@ export function kitchenBunMinimum(decl: Pick<Declaration, 'pins'>): string {
 /** The Node running Kitchen against `pins.node` (a template that still names the Node to run Kitchen on). */
 function legacyNodeCheck(decl: Pick<Declaration, 'pins'>): ToolCheck {
   const pin = decl.pins.node, version = process.versions.node;
-  if (!pin) return { ok: false, detail: 'Kitchen runs on Bun ' + kitchenBunMinimum(decl) + ' or newer; this is Node ' + version + ' at ' +
+  if (!pin) return { ok: false, detail: 'connectome-kitchen runs on Bun ' + kitchenBunMinimum(decl) + ' or newer; this is Node ' + version + ' at ' +
     process.execPath + '. Install Bun from ' + BUN_INSTALL + ' and run kitchen-bootstrap.sh again so the kitchen launcher uses it' };
   if (!isSystemEngine(pin)) {
     let same = false;
@@ -70,7 +70,7 @@ function legacyNodeCheck(decl: Pick<Declaration, 'pins'>): ToolCheck {
   }
   const where = 'Node ' + version + ' at ' + process.execPath;
   if (!versionAtLeast(versionCore(version) ?? '0.0.0', pin.min_version))
-    return { ok: false, detail: 'Node ' + pin.min_version + ' or newer is required to run Kitchen on Node; this is ' + where +
+    return { ok: false, detail: 'Node ' + pin.min_version + ' or newer is required to run connectome-kitchen on Node; this is ' + where +
       '. Run kitchen-bootstrap.sh again so the kitchen launcher uses Bun' };
   // Cook's archive reader drives zlib through a call verified on these Node versions only (src/pylike/tarfile.ts).
   if ((decl.pins as { cook?: unknown }).cook && !STEPWISE_RUNTIMES.includes(version))
@@ -92,13 +92,13 @@ export function runtimeCheck(decl: Pick<Declaration, 'pins'>): ToolCheck {
   const where = 'Bun ' + version + ' at ' + process.execPath;
   if ((decl.pins as { cook?: unknown }).cook) {
     const node = decl.pins.node && !isSystemEngine(decl.pins.node) ? decl.pins.node.version : NODE_VERSION;
-    return { ok: false, detail: 'the Git form builds with Cook, whose package archives Kitchen reads on Node ' + STEPWISE_RUNTIMES.join(' or ') +
+    return { ok: false, detail: 'the Git form builds with Cook, whose package archives connectome-kitchen reads on Node ' + STEPWISE_RUNTIMES.join(' or ') +
       ' only; this is ' + where + '. Install Node ' + node + ' from ' + NODE_INSTALL + ' and run kitchen-bootstrap.sh with KITCHEN_NODE=<its path> so ' +
-      'the kitchen launcher runs Kitchen on it, or use the offline release archive' };
+      'the kitchen launcher runs connectome-kitchen on it, or use the offline release archive' };
   }
   const min = kitchenBunMinimum(decl);
   if (!versionAtLeast(versionCore(version) ?? '0.0.0', min))
-    return { ok: false, detail: 'Bun ' + min + ' or newer is required to run Kitchen; this is ' + where + '. Install Bun from ' +
+    return { ok: false, detail: 'Bun ' + min + ' or newer is required to run connectome-kitchen; this is ' + where + '. Install Bun from ' +
       BUN_INSTALL + ' and run kitchen-bootstrap.sh again so the kitchen launcher uses it' };
   return { ok: true, detail: where + ', at least ' + min };
 }

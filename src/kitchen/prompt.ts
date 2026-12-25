@@ -8,12 +8,17 @@ import { stripVTControlCharacters } from 'node:util';
 import { KitchenError } from './errors.js';
 import type { SecretScrubber } from './secrets.js';
 
+export interface CheckItem { label: string; detail?: string; checked: boolean }
+
 export interface Interview {
   text(label: string, fallback?: string): Promise<string | undefined>;
   /** A missing value is a skip; null is an invalid choice. */
   select(label: string, choices: readonly string[], fallback?: string): Promise<string | null | undefined>;
+  /** Boxes to tick (Space) and one Enter for all of them: which are ticked, in the order of `items`. */
+  checklist(label: string, items: readonly CheckItem[]): Promise<boolean[]>;
   password(label: string): Promise<string>;
-  confirm(label: string): Promise<boolean>;
+  /** Enter alone means `fallback` (no). */
+  confirm(label: string, fallback?: boolean): Promise<boolean>;
   /** Hands the terminal to a child (sudo's password prompt): line mode until the returned function restores it. */
   release?(): () => void;
   close(): void;
@@ -24,6 +29,8 @@ export interface KitchenUI {
   inputUnavailable?: boolean;
   section(title: string): void;
   note(text: string): void;
+  /** Outside the frame, so that a line with a command in it can be copied whole. */
+  plain(text: string): void;
   success(text: string): void;
   failure(text: string): void;
   spinner(label: string): (ok: boolean) => void;
@@ -33,6 +40,18 @@ const aborted = () => new KitchenError('E_ABORTED', 'the interview was cancelled
 const repaint = '\r\x1b[2K';
 const tint = (color: number, text: string) => '\x1b[' + color + 'm' + text + '\x1b[0m';
 const hint = (fallback: string | undefined) => fallback === undefined ? '' : ' [' + fallback + ']';
+const columns = () => process.stderr.isTTY ? Math.max(40, process.stderr.columns || 80) : Infinity;
+
+/** `text` in lines of at most `width`, broken at spaces; a longer word keeps a line of its own. */
+export function wrap(text: string, width: number): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const word of text.split(' ')) {
+    if (line && line.length + 1 + word.length > width) { lines.push(line); line = word; }
+    else line = line ? line + ' ' + word : word;
+  }
+  return [...lines, line];
+}
 
 class Display implements KitchenUI {
   interview?: Interview;
@@ -40,6 +59,12 @@ class Display implements KitchenUI {
   constructor(readonly scrubber: SecretScrubber, readonly rich: boolean) {}
 
   label(text: string): string { return (this.rich ? tint(36, '│') + '  ' : '  ') + text; }
+  /** Wrapped inside the frame. Text that starts with spaces is a list's line and stays whole. */
+  private framed(text: string): string {
+    const width = columns() - 4;
+    if (!text.startsWith(' ')) return wrap(text, width).map(line => this.label(line)).join('\n');
+    return text.length > width ? text : this.label(text);
+  }
   private emit(text: string, decorate: (safe: string) => string): void {
     const safe = text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '?');
     if (this.scrubber.unsafe(text) || this.scrubber.unsafe(safe)) return;
@@ -49,9 +74,10 @@ class Display implements KitchenUI {
   section(title: string): void {
     this.emit(title, safe => (this.rich ? tint(36, '┌─ ◆ ') + safe + tint(36, ' ─') : '== ' + safe + ' ==') + '\n');
   }
-  note(text: string): void { this.emit(text, safe => this.label(safe) + '\n'); }
-  private result(text: string, ok: boolean, clear = ''): void {
-    this.emit(text, safe => clear + (this.rich
+  note(text: string): void { this.emit(text, safe => this.framed(safe) + '\n'); }
+  plain(text: string): void { this.emit(text, safe => (safe.startsWith(' ') ? safe : wrap(safe, columns() - 1).join('\n')) + '\n'); }
+  private result(text: string, ok: boolean): void {
+    this.emit(text, safe => (this.rich
       ? tint(ok ? 32 : 31, ok ? '└─ ✔ ' : '└─ ✖ ')
       : ok ? 'OK: ' : 'Failed: ') + safe + '\n');
   }
@@ -75,14 +101,15 @@ class Display implements KitchenUI {
       if (done) return;
       done = true;
       if (timer) clearInterval(timer);
-      this.result(label, ok, this.rich ? repaint : '');
+      if (!this.rich) this.result(label, ok);
+      else this.emit(label, safe => repaint + this.label(tint(ok ? 32 : 31, ok ? '✔ ' : '✖ ') + safe) + '\n');
     };
   }
 }
 
-export function openKitchenUI(scrubber: SecretScrubber, noColor: boolean): KitchenUI {
+export function openKitchenUI(scrubber: SecretScrubber, plain: boolean): KitchenUI {
   const terminal = isatty(0) && isatty(2);
-  const display = new Display(scrubber, terminal && !noColor);
+  const display = new Display(scrubber, terminal && !plain);
   if (terminal) {
     // Own a separate, CLOEXEC handle. Do not instantiate process.stdin: main
     // replaces fd 0 before resolution, even when the terminal is still available.
@@ -104,7 +131,6 @@ export function terminalInputUnavailable(alternative?: string): KitchenError {
     (alternative ? ' or use ' + alternative : '') + ')');
 }
 
-type Arrow = 'up' | 'down';
 type Key = { name?: string };
 
 /**
@@ -176,9 +202,10 @@ class TerminalInterview implements Interview {
     return reader;
   }
 
+  /** An empty `label`: the caller draws the question itself (menu). */
   private async ask(label: string, echo: boolean, secret = false, handle?: (input: string, key?: Key) => void): Promise<string> {
     if (this.closed) throw aborted();
-    const prompt = this.display.label(label);
+    const prompt = label === '' ? '' : this.display.label(label);
     if (this.display.scrubber.unsafe(label) || this.display.scrubber.unsafe(prompt))
       throw new KitchenError('E_DECL', 'the question cannot be displayed safely');
     const reader = this.reader ??= this.begin();
@@ -195,7 +222,7 @@ class TerminalInterview implements Interview {
           if (handle) input.off('keypress', handle);
           if (QUESTION_STREAMS) this.endQuestion();
           if (secret) this.display.scrubber.register(value);
-          if (!echo) process.stderr.write('\n');
+          if (!echo && prompt) process.stderr.write('\n');
           resolve(value);
         });
       });
@@ -209,41 +236,96 @@ class TerminalInterview implements Interview {
     return value === '' ? fallback : value;
   }
 
-  async select(label: string, choices: readonly string[], fallback?: string): Promise<string | null | undefined> {
-    let focus = fallback === undefined ? -1 : choices.indexOf(fallback);
-    let viaArrow = false;
-    for (const [i, choice] of choices.entries()) this.display.note((i === focus && this.display.rich ? '› ' : '  ') + (i + 1) + ') ' + choice);
-    const title = label + hint(fallback) + ' (arrows or number): ';
-    const value = await this.ask(title, true, false, (input, key) => {
-      const arrow: Arrow | undefined = key?.name === 'up' || key?.name === 'down' ? key.name : undefined;
-      if (!arrow) {
-        if (/^[0-9]$/u.test(input) || key?.name === 'backspace') viaArrow = false;
-        return;
+  /**
+   * A list that is redrawn in place: arrows (or a number) move, Space ticks where `ticked` is given, Enter ends it. The
+   * list is then taken off the screen. Returns the row it stood on (-1: none yet) and the number typed.
+   */
+  private async menu(label: string, items: readonly CheckItem[], focus: number, keys: string, ticked?: boolean[]): Promise<{ focus: number; typed: string }> {
+    const { scrubber } = this.display, width = columns() - 4;
+    if (scrubber.unsafe([label, ...items.flatMap(item => [item.label, item.detail ?? ''])].join('\n')))
+      throw new KitchenError('E_DECL', 'the question cannot be displayed safely');
+    let typed = '', height = 0;
+    const cut = (text: string) => text.length > width ? text.slice(0, width - 1) + '…' : text;
+    const clear = () => { if (height) process.stderr.write('\x1b[' + height + 'A\r\x1b[J'); };
+    const draw = () => {
+      const lines = wrap(label, width);
+      for (const [i, item] of items.entries()) {
+        const row = cut((i === focus ? '› ' : '  ') + (ticked ? (ticked[i] ? '[x] ' : '[ ] ') : i + 1 + ') ') + item.label);
+        lines.push(i === focus ? tint(36, row) : row);
+        if (item.detail) lines.push(...wrap(item.detail, width - 6).map(line => tint(2, '      ' + line)));
       }
-      viaArrow = true;
-      focus = focus < 0 ? (arrow === 'up' ? choices.length - 1 : 0)
-        : (focus + choices.length + (arrow === 'up' ? -1 : 1)) % choices.length;
-      const selected = (focus + 1) + ') ' + choices[focus]!;
-      if (this.display.scrubber.unsafe(selected)) return;
-      if (this.display.rich) {
-        const rendered = repaint + this.display.label(title + tint(36, '› ' + selected));
-        if (!this.display.scrubber.unsafe(title + '› ' + selected) && !this.display.scrubber.unsafe(rendered))
-          process.stderr.write(rendered);
-      } else {
-        process.stderr.write('\n');
-        this.display.note('Selected ' + selected);
-      }
+      clear();
+      height = lines.push(tint(2, cut(keys)));
+      process.stderr.write(lines.map(line => this.display.label(line) + '\n').join(''));
+    };
+    draw();
+    await this.ask('', false, false, (input, key) => {
+      const name = key?.name;
+      if (name === 'up' || name === 'down') {
+        typed = '';
+        focus = focus < 0 ? (name === 'up' ? items.length - 1 : 0) : (focus + items.length + (name === 'up' ? -1 : 1)) % items.length;
+      } else if (input === ' ' && ticked) ticked[focus] = !ticked[focus];
+      else if (name === 'backspace') typed = typed.slice(0, -1);
+      else if (/^[0-9]$/u.test(input)) {
+        typed += input;
+        const row = Number(typed) - 1;
+        if (row in items) focus = row;
+        if (ticked) { if (row in items) ticked[row] = !ticked[row]; typed = ''; }
+      } else return;
+      draw();
     });
-    if (viaArrow) return choices[focus];
+    clear();
+    return { focus, typed };
+  }
+  /** The one line that stays of an answered list. */
+  private answered(label: string, answer: string): void {
+    process.stderr.write(this.display.label(label.replace(/[?:]$/u, '') + ': ' + tint(36, answer)) + '\n');
+  }
+
+  async select(label: string, choices: readonly string[], fallback?: string): Promise<string | null | undefined> {
+    const at = fallback === undefined ? -1 : choices.indexOf(fallback);
+    if (this.display.rich) {
+      const { focus, typed } = await this.menu(label, choices.map(choice => ({ label: choice, checked: false })), at, 'Up and down or a number, then Enter');
+      const picked = typed && !(Number(typed) - 1 in choices) ? null : focus < 0 ? fallback : choices[focus]!;
+      if (picked) this.answered(label, picked);
+      return picked;
+    }
+    this.display.note(label);
+    for (const [i, choice] of choices.entries()) this.display.note('  ' + (i + 1) + ') ' + choice);
+    const value = (await this.ask('Number' + (at < 0 ? '' : ' [' + (at + 1) + ']') + ': ', true)).trim();
     if (value === '') return fallback;
-    return /^[1-9][0-9]*$/u.test(value.trim()) ? choices[Number(value.trim()) - 1] ?? null : null;
+    return /^[1-9][0-9]*$/u.test(value) ? choices[Number(value) - 1] ?? null : null;
+  }
+
+  async checklist(label: string, items: readonly CheckItem[]): Promise<boolean[]> {
+    const ticked = items.map(item => item.checked);
+    const names = () => items.filter((_, i) => ticked[i]).map(item => item.label).join(', ') || 'none';
+    if (this.display.rich) {
+      await this.menu(label, items, 0, 'Space ticks a box, up and down move, Enter goes on', ticked);
+      this.answered(label, names());
+      return ticked;
+    }
+    this.display.note(label);
+    for (const [i, item] of items.entries()) {
+      this.display.note('  ' + (i + 1) + ') [' + (item.checked ? 'x' : ' ') + '] ' + item.label);
+      if (item.detail) this.display.note(item.detail);
+    }
+    for (;;) {
+      const value = (await this.ask('Numbers to change, or Enter [' + names() + ']: ', true)).trim();
+      if (value === '') return ticked;
+      for (const word of value.split(/[\s,]+/u)) {
+        const i = Number(word) - 1;
+        if (i in ticked) ticked[i] = !ticked[i];
+        else this.display.note('There is no ' + word + '.');
+      }
+    }
   }
 
   password(label: string): Promise<string> { return this.ask(label + ' (hidden): ', false, true); }
 
-  async confirm(label: string): Promise<boolean> {
-    const value = await this.ask(label + ' [y/N] ', true);
-    return /^y(?:es)?$/iu.test(value.trim());
+  async confirm(label: string, fallback = false): Promise<boolean> {
+    const value = (await this.ask(label + (fallback ? ' [Y/n] ' : ' [y/N] '), true)).trim();
+    return value === '' ? fallback : /^y(?:es)?$/iu.test(value);
   }
 
   release(): () => void {

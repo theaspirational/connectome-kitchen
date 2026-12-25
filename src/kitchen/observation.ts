@@ -54,8 +54,10 @@ export function existingObservation(keep: string, body: RecordBody, uid: number)
   try {
     const found = read(keep, body, uid);
     if (!found) return null;
-    if (found.blobs.length !== body.blobs.length || found.blobs.some((blob, index) =>
-      blob.path !== body.blobs[index]!.path || blob.oid !== body.blobs[index]!.oid)) throw conflict();
+    // The answers decide which files of the template are read (a connector's, once it is on), so a later fetch may read
+    // others. The same file at the same commit is the same; the fetch receipts name each one read.
+    const oids = new Map(found.blobs.map(blob => [blob.path, blob.oid]));
+    if (body.blobs.some(blob => oids.has(blob.path) && oids.get(blob.path) !== blob.oid)) throw conflict();
     return found;
   } catch { throw conflict(); }
 }

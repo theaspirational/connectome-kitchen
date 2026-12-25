@@ -1,0 +1,75 @@
+/** What a person at a terminal reads in place of the JSON receipt (src/kitchen/main.ts): what happened and what to do next. */
+import type { Outcome } from './ops.js';
+import path from 'node:path';
+import { agentCommand, agents, homely, typed } from './typed.js';
+
+const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' ? value as Record<string, unknown> : {};
+const text = (value: unknown): string | undefined => typeof value === 'string' && value ? value : undefined;
+
+export const HELP = [
+  'kitchen is the command of connectome-kitchen, which installs, runs, updates and removes Connectome agents.',
+  '',
+  'AGENT is the name of its folder in ~/connectome. Leave it out when there is only one agent. For an agent that',
+  'is elsewhere, name its settings file instead: --decl /full/path/to/agent.yaml',
+  '',
+  '  kitchen chat AGENT       talk to the agent; /detach leaves it running',
+  '  kitchen stop AGENT       stop it; its memory and conversation stay (remove is the same)',
+  '  kitchen start AGENT      start it again',
+  '  kitchen readback AGENT   show what is installed and whether it runs',
+  '  kitchen verify AGENT     check everything, changing nothing',
+  '  kitchen update AGENT     move it to another release (--plan-only: only show what changes)',
+  '  kitchen remote AGENT     back up its memory to a private Git repository',
+  '  kitchen login AGENT      sign in again with a ChatGPT subscription',
+  '',
+  '  kitchen install --from github.com/OWNER/TEMPLATE    set up a new agent from a template',
+  '',
+  'Also: new, fetch, plan, prepare, prerequisites, version. Everything, with the JSON receipts for scripts:',
+  'https://github.com/theaspirational/connectome-kitchen/blob/main/docs/kitchen-cli.md',
+];
+
+const DOING: Record<string, string> = { new: 'write the declaration', install: 'install the agent', login: 'sign in', remote: 'set up the backup', chat: 'open the chat',
+  prerequisites: 'install what is missing', fetch: 'fetch the parts', plan: 'make the plan', prepare: 'build the agent', verify: 'finish the checks', start: 'start the agent',
+  readback: 'read everything back', remove: 'stop the agent', update: 'update the agent' };
+
+export function humanOutcome(op: string | undefined, outcome: Outcome, decl: string | null): string[] {
+  const core = outcome.core as Record<string, unknown>, file = decl ?? undefined;
+  const checks = (Array.isArray(core['checks']) ? core['checks'] : []) as { name: string; ok: boolean; detail: string }[];
+  const red = checks.filter(check => !check.ok);
+  const lines: string[] = [], next = (what: string, command: string) => lines.push(what, '  ' + typed(command));
+  if (outcome.status !== 0) {
+    // The checks below say it better than the list of their names.
+    const why = red.length && core['error_code'] === 'E_CHECK' ? red.length + ' of ' + checks.length + ' checks did not pass' : text(core['msg']);
+    if (core['msg'] === '--decl is required') {
+      const names = [...agents().keys()];
+      return names.length ? ['Which agent? On this account:', ...names.map(name => '  ' + typed('kitchen ' + (op ?? 'chat') + ' ' + name))]
+        : ['Which agent? Name its settings file:', '  ' + typed('kitchen ' + (op ?? 'chat') + ' --decl /full/path/to/agent.yaml')];
+    }
+    lines.push('Could not ' + (DOING[op ?? ''] ?? 'do that') + '.', ...(why ? ['Why: ' + why + (text(core['error_code']) ? ' (' + String(core['error_code']) + ')' : '')] : []));
+    for (const check of red) lines.push('  ✖ ' + check.name + ': ' + check.detail);
+    if (op === undefined) next('What it can do:', 'kitchen help');
+    return lines;
+  }
+  if (op === 'version') return ['connectome-kitchen ' + String(core['version'])];
+  if (op === 'start') {
+    lines.push('The agent is running.');
+    if (file) next('Talk to it:', agentCommand('chat', file));
+  } else if (op === 'remove') {
+    const kept = record(core['retained']);
+    const all = [kept['state'], kept['data_dir'], kept['secrets_file'], kept['builds']], folder = file && path.dirname(file);
+    const whole = folder && all.every(each => typeof each === 'string' && each.startsWith(folder + '/'));
+    if (whole) lines.push('The agent is stopped. Its memory, conversation, settings and credentials stay in its folder:', '  ' + homely(folder),
+      'To delete the agent for good, delete that folder.');
+    else lines.push('The agent is stopped. These stay on this computer:');
+    if (!whole) for (const [what, key] of [['its memory', 'state'], ['its conversation', 'data_dir'], ['its credentials', 'secrets_file'], ['its program', 'builds']] as const)
+      if (text(kept[key])) lines.push('  ' + what + ': ' + String(kept[key]));
+    if (file) next('Start it again:', agentCommand('start', file));
+  } else if (op === 'verify') lines.push('All ' + checks.length + ' checks passed.');
+  else if (op === 'update') lines.push(core['plan_only'] === true ? 'Nothing was changed: this is only the plan.' : core['changed'] === true ? 'The agent is updated.' : 'There was nothing to change.');
+  else if (op === 'login') lines.push('Signed in.');
+  else if (op === 'plan' || op === 'fetch' || op === 'prepare' || op === 'readback') {
+    lines.push({ plan: 'The plan holds. Nothing was changed.', fetch: 'Every part is here and has the right SHA-256.', prepare: 'The agent is built. Nothing was started.', readback: 'Everything is as it was installed.' }[op]);
+    for (const check of checks) lines.push('  ✔ ' + check.name + ': ' + check.detail);
+    lines.push('The whole receipt is JSON. To see it, put | cat after the command.');
+  }
+  return lines;
+}

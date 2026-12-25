@@ -475,12 +475,18 @@ function frozenPaths(value: Json, at: string): string[] {
 function resource(value: Json, at: string, key: string, storedPython: boolean) {
   stateKey(key, at);
   const kind = choices(mapping(value, at).kind, join(at, 'kind'), ['git', 'empty']);
-  const record = closed(value, at, kind === 'git' ? ['kind', 'seed'] : ['kind'], kind === 'git' ? ['frozen', 'init'] : ['frozen']);
+  const record = closed(value, at, kind === 'git' ? ['kind', 'seed'] : ['kind'], kind === 'git' ? ['frozen', 'init', 'first_note'] : ['frozen']);
   const frozen = optional(record.frozen, join(at, 'frozen'), frozenPaths);
   const fields = frozen === undefined ? {} : { frozen };
   if (kind !== 'git') return { ...fields, kind };
   const init = optional(record.init, join(at, 'init'), (v, p) => stateInit(v, p, storedPython));
-  return { ...fields, kind, seed: commitPin(record.seed, join(at, 'seed')), ...(init === undefined ? {} : { init }) };
+  // A file added to a new resource only, in a commit after the seed's, with one setting in place of every `{}`.
+  const first_note = optional(record.first_note, join(at, 'first_note'), (v, p) => {
+    const note = closed(v, p, ['path', 'parameter', 'lines']);
+    return { path: relative(note.path!, join(p, 'path')), parameter: parameterName(note.parameter as string, join(p, 'parameter')),
+      lines: list(note.lines!, join(p, 'lines'), (line, q) => string(line, q, /^[ -~]{0,400}$/u, 'a line of at most 400 printable ASCII characters')) };
+  });
+  return { ...fields, kind, seed: commitPin(record.seed, join(at, 'seed')), ...(init === undefined ? {} : { init }), ...(first_note === undefined ? {} : { first_note }) };
 }
 /**
  * `init: {okfy: {runtime, venv, command, sha256, commit}}`: the pinned OKFy CLI mints the pack's bundle_uid at the
@@ -510,7 +516,7 @@ function stateInit(value: Json, at: string, storedPython: boolean) {
 
 const word = (value: Json | undefined, at: string) => string(value, at, WORD, 'a word matching ' + WORD.source);
 const parameterName = (value: string, at: string) => string(value, at, PARAMETER_NAME, 'a parameter name matching ' + PARAMETER_NAME.source);
-const PARAMETER_KINDS = ['word', 'text', 'sha256', 'integer', 'optional_id', 'toggle'] as const;
+const PARAMETER_KINDS = ['word', 'text', 'title', 'sha256', 'integer', 'optional_id', 'toggle'] as const;
 function parameterValue(value: Json, at: string, kind: (typeof PARAMETER_KINDS)[number]): string {
   switch (kind) {
     case 'toggle': return choices(value, at, ['on', 'off'] as const);
@@ -523,6 +529,8 @@ function parameterValue(value: Json, at: string, kind: (typeof PARAMETER_KINDS)[
     }
     case 'word': return word(value, at);
     case 'text': return string(value, at, /^[ -~]{0,1024}$/u, 'at most 1024 printable ASCII characters');
+    // A name in any script: letters, marks, digits, single spaces and . _ ' ’ -, starting with a letter or a digit.
+    case 'title': return string(value, at, /^(?=.{1,64}$)[\p{L}\p{N}][\p{L}\p{M}\p{N}._'’-]*(?: [\p{L}\p{M}\p{N}._'’-]+)*$/u, 'a name of at most 64 letters, digits, spaces and . _ \' -');
     case 'sha256': return sha256(value, at);
   }
 }
@@ -907,7 +915,8 @@ export interface InstallPrompt {
   default?: string;
   choices?: readonly string[];
   required: boolean;
-  validation?: { enum?: readonly string[]; pattern?: RegExp; minLength?: number; maxLength?: number };
+  /** `min` and `max` bound a whole number. */
+  validation?: { enum?: readonly string[]; pattern?: RegExp; minLength?: number; maxLength?: number; min?: number; max?: number };
 }
 
 // Only these instance slots may be prompted. Account, derived root and frozen agreements
@@ -959,7 +968,8 @@ export function validateInstallAnswer(prompt: InstallPrompt, value: Json | undef
   const rule = prompt.validation;
   if ((prompt.choices && !prompt.choices.includes(answer)) || (rule?.enum && !rule.enum.includes(answer)) ||
       (rule?.pattern && !rule.pattern.test(answer)) ||
-      answer.length < (rule?.minLength ?? 1) || answer.length > (rule?.maxLength ?? 4096))
+      answer.length < (rule?.minLength ?? 1) || answer.length > (rule?.maxLength ?? 4096) ||
+      (rule?.min !== undefined && Number(answer) < rule.min) || (rule?.max !== undefined && Number(answer) > rule.max))
     throw new DeclError(key, 'does not satisfy its install validation');
   return promptDecoder(key, template)!(answer, key);
 }
@@ -990,14 +1000,21 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
       return v;
     };
     const validation = optional(p.validation, join(pointer, 'validation'), (v, k) => {
-      const r = closed(v, k, [], ['enum', 'pattern', 'minLength', 'maxLength']);
+      const r = closed(v, k, [], ['enum', 'pattern', 'minLength', 'maxLength', 'min', 'max']);
+      const whole = (v: Json, k: string) => {
+        if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1) throw new DeclError(k, 'must be a positive integer');
+        return v;
+      };
+      const min = optional(r.min, join(k, 'min'), whole), max = optional(r.max, join(k, 'max'), whole);
+      if ((min !== undefined || max !== undefined) && template.parameters?.[key.slice(9)]?.kind !== 'integer') throw new DeclError(k, 'min and max belong to an integer setting');
+      if ((min ?? 1) > (max ?? Infinity)) throw new DeclError(k, 'min exceeds max');
       const values = optional(r.enum, join(k, 'enum'), options);
       const pattern = optional(r.pattern, join(k, 'pattern'), promptPattern);
       const minLength = optional(r.minLength, join(k, 'minLength'), length);
       const maxLength = optional(r.maxLength, join(k, 'maxLength'), length);
       if ((minLength ?? 1) > (maxLength ?? 4096)) throw new DeclError(k, 'minLength exceeds maxLength');
       return { ...(values && { enum: values }), ...(pattern && { pattern }),
-        ...(minLength && { minLength }), ...(maxLength && { maxLength }) };
+        ...(minLength && { minLength }), ...(maxLength && { maxLength }), ...(min && { min }), ...(max && { max }) };
     });
     const choices = optional(p.choices, join(pointer, 'choices'), options);
     if (promptTool(key) && (p.default !== undefined || choices || validation?.enum))
@@ -1095,7 +1112,7 @@ function parseResolvedFields(data: Json, stored: boolean) {
       throw new DeclError('agent.secrets', 'with connector secrets declared, the Codex Gate takes CODEX_GATE_TOKEN and CODEX_BASE_URL together');
     checkCliRoute(agent, template.agent_clis);
     if (localCodex({ agent }) && !template.agent_clis?.codex)
-      throw new DeclError('agent_clis.codex', 'local openai-codex needs an explicit policy; Kitchen does not use the personal Codex login');
+      throw new DeclError('agent_clis.codex', 'local openai-codex needs an explicit policy; connectome-kitchen does not use the personal Codex login');
 
     for (const name of CLI_NAMES) {
       const pin = template.agent_clis?.[name]?.pin;
@@ -1146,7 +1163,7 @@ export function resolveDeclarations(instance: InstanceDeclaration, template: Tem
     ...(Object.keys(policies).length ? { agent_clis: policies } : {}), ...(profile && { profile }), ...(plugin && { plugin }), agent });
 }
 
-type AgentRoute = { provider: string; secrets?: readonly string[] };
+export type AgentRoute = { provider: string; secrets?: readonly string[] };
 function checkCliRoute(agent: AgentRoute, policies: CliPolicies | undefined, at = 'agent_clis'): void {
   if (policies?.codex && !localCodex({ agent }))
     throw new DeclError(join(at, 'codex'), 'only valid for a local openai-codex subscription');

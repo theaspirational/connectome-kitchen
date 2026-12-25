@@ -29,22 +29,22 @@ export async function chooseCodexAuth(ui: KitchenUI, apiKey = false): Promise<Lo
   if (ui.inputUnavailable) throw terminalInputUnavailable();
   const { interview } = ui;
   if (!interview) throw new KitchenError('E_CONTRACT', 'Codex login requires an interactive terminal');
-  const choices = ['device-code', 'import auth.json', ...(apiKey ? ['API key (OpenAI Responses)'] : [])];
+  const [code, file, key] = ['In a browser, with a code that you type there', 'From a Codex login file (auth.json) that only this agent will use', 'With an OpenAI API key instead'];
+  const choices = [code!, file!, ...(apiKey ? [key!] : [])];
   for (;;) {
-    const answer = await interview.select('Codex login', choices, choices[0]);
-    if (answer === 'device-code') return { method: 'device-code' };
-    if (answer === 'API key (OpenAI Responses)') return { method: 'api-key' };
-    if (answer === 'import auth.json') {
-      ui.note('Warning: Codex refresh tokens rotate and are single-use. Two clients sharing this login can revoke the entire token family.');
-      ui.note('Import only to transfer a dedicated login. Stop using the source login, including other copies.');
-      if (!await interview.confirm('Import despite the refresh-token sharing risk?'))
+    const answer = await interview.select('How do you want to sign in to ChatGPT?', choices, choices[0]);
+    if (answer === code) return { method: 'device-code' };
+    if (answer === key) return { method: 'api-key' };
+    if (answer === file) {
+      ui.note('A login file works in one place only. If you go on using it elsewhere, both places can be signed out. So use one that nothing else needs any more.');
+      if (!await interview.confirm('Use this login for the agent alone?'))
         throw new KitchenError('E_ABORTED', 'auth.json import was not accepted');
-      const source = await interview.password('Absolute path to the source auth.json');
+      const source = await interview.password('Full path of that auth.json');
       if (path.basename(source) !== 'auth.json' || !path.isAbsolute(source) || path.resolve(source) !== source)
         throw authError('import requires one canonical absolute path to auth.json');
       return { method: 'import', file: source };
     }
-    ui.note('Choose a listed login method.');
+    ui.note('Choose one of the list.');
   }
 }
 
@@ -102,8 +102,10 @@ async function deviceCode(ctx: Context, cli: CliFact, ui: KitchenUI): Promise<vo
         if (url && code && !shown) {
           shown = true;
           // This short-lived one-time code is displayed only on the interactive UI.
-          ui.note('Open ' + DEVICE_URL + ' and enter this one-time code: ' + code);
-          ui.note('Continue only if you started this login yourself. Do not share the code.');
+          ui.note('Open this page, sign in to ChatGPT there, and type this code:');
+          ui.plain('  ' + DEVICE_URL);
+          ui.plain('  ' + code);
+          ui.note('Do it only if you started this yourself, and give the code to nobody. Waiting for you there, for up to 15 minutes.');
         }
       });
     };
@@ -112,7 +114,7 @@ async function deviceCode(ctx: Context, cli: CliFact, ui: KitchenUI): Promise<vo
     child.once('error', () => { clean(); reject(authError('the Codex device login could not be launched')); });
     child.once('close', exit => {
       clean();
-      if (cancelled || exit !== 0 || !shown) reject(authError('Codex device login did not finish; check device login is enabled for the account and retry'));
+      if (cancelled || exit !== 0 || !shown) reject(authError('the sign-in did not finish; if ChatGPT refused the code, allow device codes for Codex in its security settings and try again'));
       else resolve();
     });
   });
@@ -167,7 +169,7 @@ export async function bindCodexLocked(ctx: Context, cli: CliFact, ui: KitchenUI,
     confirmStopped(ctx);
   }
   confirmStatus(ctx, cli);
-  ui.success('Codex login status confirmed');
+  ui.success('Signed in to ChatGPT');
   return { status: 0, core: { changed: ctx.changes.length > 0, authenticated: true, changes: ctx.changes } };
 }
 
@@ -188,7 +190,7 @@ export async function login(caller: Caller, ui: KitchenUI): Promise<Outcome> {
   const { decl, policy } = release, codex = policy.agent_clis?.codex;
   if (!offersCodexLogin(decl)) throw noLogin();
   if (!codex) throw new KitchenError('E_NOT_PREPARED', 'the prepared Codex CLI is missing');
-  ui.section('Bind credentials');
+  ui.section('Sign in');
   const choice = await chooseCodexAuth(ui);
   if (choice.method === 'api-key') throw new Error('unavailable login choice');
   ui.interview?.close();

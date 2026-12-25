@@ -5,6 +5,7 @@
 # commands first and runs them only after a yes at the terminal; as an unprivileged account the install runs through
 # sudo, which asks for the password itself.
 #   sh install-bun.sh <x.y.z>           show the commands and offer to run them (needs a terminal)
+#   sh install-bun.sh --yes <x.y.z>     run them without asking (the caller has asked)
 #   sh install-bun.sh --print <x.y.z>   only print the commands for an administrator
 # Exit 0 once /usr/local/bin/bun is that version (or, with --print, once the commands are printed), 1 otherwise.
 set -eu
@@ -13,9 +14,9 @@ export PATH
 umask 022
 
 say() { printf 'install-bun: %s\n' "$*" >&2; }
-usage() { say 'usage: sh install-bun.sh [--print] <x.y.z>'; exit 2; }
-print_only=no
-if [ "${1-}" = --print ]; then print_only=yes; shift; fi
+usage() { say 'usage: sh install-bun.sh [--print|--yes] <x.y.z>'; exit 2; }
+print_only=no yes=no
+case ${1-} in --print) print_only=yes; shift ;; --yes) yes=yes; shift ;; esac
 [ "$#" = 1 ] || usage
 version=$1
 case $version in [0-9]*.[0-9]*.[0-9]*) ;; *) usage ;; esac
@@ -38,7 +39,7 @@ manual() {
 }
 case "$os_id:$arch" in
   ubuntu:x86_64|debian:x86_64) ;;
-  *) say "Kitchen installs Bun on Ubuntu or Debian (x86-64) only; this is ${os_name:-an unknown system} ($arch). Install Bun $version or newer from https://bun.com/docs/installation, owned by root at /usr/local/bin/bun or /usr/bin/bun."
+  *) say "connectome-kitchen installs Bun on Ubuntu or Debian (x86-64) only; this is ${os_name:-an unknown system} ($arch). Install Bun $version or newer from https://bun.com/docs/installation, owned by root at /usr/local/bin/bun or /usr/bin/bun."
      exit 1 ;;
 esac
 if [ "$print_only" = yes ]; then
@@ -55,7 +56,7 @@ if [ -x /usr/bin/unzip ]; then unzip_cmd=unzip
 elif [ -x /usr/bin/python3 ]; then unzip_cmd=python3
 else say "unpacking the zip needs unzip or python3 (sudo apt-get install -y unzip). Then run:"; manual; exit 1
 fi
-if ! [ -t 0 ] || ! [ -t 2 ]; then
+if [ "$yes" = no ] && { ! [ -t 0 ] || ! [ -t 2 ]; }; then
   say "no terminal to confirm at. To install Bun $version as /usr/local/bin/bun, run (or have an administrator run):"
   manual
   exit 1
@@ -64,6 +65,7 @@ fi
 dir=$(mktemp -d /tmp/kitchen-bun.XXXXXX)
 trap 'rm -rf "$dir"' EXIT
 trap 'exit 1' HUP INT TERM
+if [ "$yes" = no ]; then
 say "Bun $version: the official $zip from github.com/oven-sh/bun, checked against its SHASUMS256.txt, installed root-owned as /usr/local/bin/bun."
 say "It will run:"
 printf '  %s\n' "$fetch_cmd $dir/SHASUMS256.txt $base/SHASUMS256.txt" "$fetch_cmd $dir/$zip $base/$zip" \
@@ -74,6 +76,7 @@ printf 'install-bun: Install Bun %s with these commands? [y/N] ' "$version" >&2
 answer=
 read -r answer || answer=
 case $answer in y|Y|yes|Yes|YES) ;; *) say 'Not installed. Run the commands above (or have an administrator run them), then start again.'; exit 1 ;; esac
+fi
 if [ -n "$sudo" ]; then
   [ -x /usr/bin/sudo ] || { say 'sudo is not available here. Have an administrator run:'; manual; exit 1; }
   say "sudo may ask for the password of $(id -un)."
@@ -86,7 +89,7 @@ if ! (cd "$dir" && grep "  $zip\$" SHASUMS256.txt | sha256sum -c --status -); th
   say "checksum mismatch: $zip is not the file SHASUMS256.txt lists ($(grep "  $zip\$" "$dir/SHASUMS256.txt" | cut -c1-64)); it was deleted and nothing was installed"
   exit 1
 fi
-say "checksum OK: $(sha256sum "$dir/$zip" | cut -c1-64)  $zip"
+[ "$yes" = yes ] || say "checksum OK: $(sha256sum "$dir/$zip" | cut -c1-64)  $zip"
 if [ "$unzip_cmd" = unzip ]; then
   (cd "$dir" && unzip -q -o "$zip" "$asset/bun") || { say "could not unpack $asset/bun from $zip"; exit 1; }
 else
@@ -103,4 +106,4 @@ ${sudo:+/usr/bin/sudo} /usr/bin/install -D -o root -g root -m 0755 "$dir/$asset/
   { say 'installing /usr/local/bin/bun failed'; exit 1; }
 got=$(/usr/local/bin/bun --version) || { say '/usr/local/bin/bun does not run'; exit 1; }
 [ "$got" = "$version" ] || { say "/usr/local/bin/bun is Bun $got, not $version"; exit 1; }
-say "installed Bun $got at /usr/local/bin/bun"
+[ "$yes" = yes ] || say "installed Bun $got at /usr/local/bin/bun"

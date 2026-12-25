@@ -6,6 +6,7 @@ import { DECL_SCHEMA, TOOL_DEFAULTS, modelBindings, readTemplateDeclaration, val
   validateTemplateCommit, validateTemplateSource, type TemplateDeclaration, type TemplateReference } from './decl.js';
 import { askModel, chooseBinding } from './install-answers.js';
 import type { KitchenUI } from './prompt.js';
+import { agentFolder } from './typed.js';
 import { resolveLatest } from './cli-pins.js';
 import type { Transport } from './download.js';
 import { KitchenError } from './errors.js';
@@ -59,7 +60,16 @@ Promise<{ ref: TemplateReference; template: TemplateDeclaration }> {
   } catch (error) { declarationFailure(error, 'template: template.yaml is not UTF-8'); }
 }
 
-export function starterInstance(extendsRef: TemplateReference, name: string, user: string, home: string) {
+export function starterInstance(extendsRef: TemplateReference, name: string, user: string, home: string, folder = agentFolder(home, name)) {
+  const base = folder + '/program';
+  return { schema: DECL_SCHEMA, extends: extendsRef, name, user, home,
+    paths: { base, root: base + '/' + name, unit_dir: home + '/.config/systemd/user',
+      secrets_file: folder + '/credentials/secrets.json', data_dir: folder + '/conversation', state: folder + '/memory' },
+    inputs: { dir: folder + '/downloads' },
+  };
+}
+/** The starter of releases before that folder: each part in its own place under home. Read, never written. */
+export function scatteredStarter(extendsRef: TemplateReference, name: string, user: string, home: string) {
   const base = home + '/.local/share/connectome';
   return { schema: DECL_SCHEMA, extends: extendsRef, name, user, home,
     paths: { base, root: base + '/' + name, unit_dir: home + '/.config/systemd/user',
@@ -93,8 +103,9 @@ export async function newDeclaration(args: NewArgs, seams?: TemplateGitSeams, tr
   let cliPolicy: { agent_clis?: TemplateDeclaration['agent_clis'] } = template;
   if (modelBindings(template) || args.model !== undefined) {
     try {
-      const model = args.model ?? (ui?.interview && modelBindings(template) ? await askModel(template, ui) : template.agent.model);
-      const validated = validateInstanceDeclaration({ ...instance, ...(model !== undefined && { agent: { model } }) });
+      const asked = args.model === undefined && ui?.interview && modelBindings(template) ? await askModel(template, ui) : undefined;
+      const model = asked?.model ?? args.model ?? template.agent.model;
+      const validated = validateInstanceDeclaration({ ...instance, ...(model !== undefined && { agent: { ...asked, model } }) });
       const route = await chooseBinding(validated.agent, template, ui);
       agent = { model: route.agent.model, binding: route.agent.binding };
       cliPolicy = route;

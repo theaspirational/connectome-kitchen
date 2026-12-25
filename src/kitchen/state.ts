@@ -71,7 +71,7 @@ export function renameNoReplace(bun: string, from: string, to: string): 'renamed
   // Name the Bun when it is what failed: a missing executable, or one that is no Bun this Kitchen is qualified on.
   const version = bunVersion(bun);
   const which = version === undefined ? bun + ' does not run as Bun' : versionAtLeast(version, KITCHEN_BUN) ? '' : bun + ' is Bun ' + version;
-  const tool = which ? '; ' + which + ': Kitchen needs Bun ' + KITCHEN_BUN + ' or newer (install it from ' + BUN_INSTALL + ', or set tools.bun)' : '';
+  const tool = which ? '; ' + which + ': connectome-kitchen needs Bun ' + KITCHEN_BUN + ' or newer (install it from ' + BUN_INSTALL + ', or set tools.bun)' : '';
   throw new KitchenError('E_HOST_PREREQ', (result === 'unknown'
     ? 'atomic publication could not be confirmed, inspect the destination before retrying'
     : 'atomic publication requires Bun with bun:ffi and Linux renameat2 RENAME_NOREPLACE') + tool);
@@ -191,13 +191,17 @@ export interface Target {
   seed?: Extract<Resource, { kind: 'git' }>['seed'];
   /** The declared state init: run only for a fresh target, in its scratch (see prepareState). */
   init?: NonNullable<Extract<Resource, { kind: 'git' }>['init']>;
+  /** The file a fresh target gets after its init: where, and its text with the setting in it. */
+  firstNote?: { path: string; text: string };
   frozen: string[];
 }
 
 export function stateTargets(decl: Declaration): Target[] {
   return [
     ...Object.entries(decl.state ?? {}).map(([key, entry]) => ({ key, path: path.join(decl.paths.state, key),
-      kind: entry.kind, ...(entry.kind === 'git' ? { seed: entry.seed, ...(entry.init ? { init: entry.init } : {}) } : {}),
+      kind: entry.kind, ...(entry.kind === 'git' ? { seed: entry.seed, ...(entry.init ? { init: entry.init } : {}),
+        ...(entry.first_note ? { firstNote: { path: entry.first_note.path, text: entry.first_note.lines.map(line => line.replaceAll('{}', () =>
+          decl.settings?.[entry.first_note!.parameter] ?? decl.parameters?.[entry.first_note!.parameter]?.default ?? '') + '\n').join('') } } : {}) } : {}),
       frozen: [...(entry.frozen ?? [])].sort() })),
     { key: 'data_dir', path: decl.paths.data_dir, kind: 'data_dir', frozen: [] },
   ];
@@ -633,6 +637,14 @@ export function prepareState(
         minted = mintInScratch(t.key, t.init, root, t.seed!.commit, args => git(decl.tools.git, ['-C', root, ...args]), notes.host ?? realHost, notes.log);
         uids.set(t.key, recordedUid({ init: minted })!);
         step('state-init', s);
+      }
+      if (t.firstNote !== undefined) {
+        const file = path.join(root, t.firstNote.path);
+        fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o755 });
+        fs.writeFileSync(file, t.firstNote.text, { flag: 'wx', mode: 0o644 });
+        for (const args of [['add', '--', t.firstNote.path], ['commit', '--quiet', '--no-verify', '-m', 'Add ' + t.firstNote.path + ' from the installation\'s answers']])
+          if (git(decl.tools.git, ['-C', root, '-c', 'core.hooksPath=/dev/null', ...args]).status !== 0)
+            throw new KitchenError('E_STATE_SEED', 'state.' + t.key + ': the first note could not be committed');
       }
       checks.push(...genericChecks(decl, t, root, uid));
       checkFailure(checks);

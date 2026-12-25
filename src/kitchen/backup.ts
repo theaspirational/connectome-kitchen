@@ -90,7 +90,7 @@ export async function offerBackup(ctx: Context, ui: KitchenUI, repo: string, url
     for (const {full} of present) {
       const st = fs.lstatSync(full);
       if (!st.isFile() || st.uid !== ctx.uid || st.nlink !== 1 || (st.mode & 0o077) || !(agent ? fs.readFileSync(full, 'utf8').includes(MARKER) : fs.readFileSync(full, 'utf8').startsWith(marker+'\n')))
-        throw new KitchenError('E_UNIT_CONFLICT', 'existing backup unit is not managed by Kitchen');
+        throw new KitchenError('E_UNIT_CONFLICT', 'existing backup unit is not managed by connectome-kitchen');
     }
     ui.note('A backup schedule is configured. Check it with ' + (agent ? status : 'systemctl --user status ' + unit));
     if (!await q.confirm('Disable automatic backup and remove its schedule?')) return 'unchanged';

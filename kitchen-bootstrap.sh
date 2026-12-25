@@ -73,7 +73,7 @@ script=$bundle_target/kitchen.mjs
 # The system Bun, checked before anything is written. At a terminal, a missing or older Bun is offered for installation
 # with install-bun.sh (beside this script): the official release zip from github.com/oven-sh/bun, checksum-checked,
 # as /usr/local/bin/bun; without one, the refusal prints the same commands.
-need_bun="Bun $min_bun or newer is required to run Kitchen; install it from https://bun.com/docs/installation and put bun on PATH, or set KITCHEN_BUN to its absolute path"
+need_bun="Bun $min_bun or newer is required to run connectome-kitchen; install it from https://bun.com/docs/installation and put bun on PATH, or set KITCHEN_BUN to its absolute path"
 at_least() {
   # x.y.z >= x.y.z, numerically
   old_ifs=$IFS; IFS=.; set -- $1 $2; IFS=$old_ifs
@@ -100,7 +100,7 @@ node=${KITCHEN_NODE-}
 bun=${KITCHEN_BUN-}
 if [ -n "$node" ]; then
   # The Git form: Kitchen on that Node, with the heap its archive reader requires (src/pylike/tarfile.ts).
-  need_node="Node $min_node or newer is required to run Kitchen for the Git form (KITCHEN_NODE); install it from https://nodejs.org/en/download"
+  need_node="Node $min_node or newer is required to run connectome-kitchen for the Git form (KITCHEN_NODE); install it from https://nodejs.org/en/download"
   case $node in /*) ;; *) die "KITCHEN_NODE must be an absolute path. $need_node" ;; esac
   resolved=$(existing "$node" 2>/dev/null) || die "$node does not exist. $need_node"
   node=$resolved
@@ -177,10 +177,13 @@ owned_launcher() {
     digest_now=$(digest "$launcher") && record_json "$digest_now" | cmp -s -- "$record" -
 }
 launcher_tmp=$(mktemp "$bindir/.kitchen.XXXXXX")
+# These act on the runtime before connectome-kitchen can put its own environment in place, which trusts the system's
+# certificates only. A shell that sets them (a proxy, a company's certificate) is not to change or stop it.
+unset='unset NODE_EXTRA_CA_CERTS NODE_OPTIONS NODE_USE_ENV_PROXY NODE_USE_SYSTEM_CA BUN_OPTIONS'
 if [ -n "$node" ]; then
-  printf '#!/bin/sh\nexec %s --max-old-space-size=2048 %s "$@"\n' "$node" "$script" >"$launcher_tmp"
+  printf '#!/bin/sh\n%s\nexec %s --max-old-space-size=2048 %s "$@"\n' "$unset" "$node" "$script" >"$launcher_tmp"
 else
-  printf '#!/bin/sh\nexec %s %s %s "$@"\n' "$bun" "$bun_flags" "$script" >"$launcher_tmp"
+  printf '#!/bin/sh\n%s\nexec %s %s %s "$@"\n' "$unset" "$bun" "$bun_flags" "$script" >"$launcher_tmp"
 fi
 chmod 0755 "$launcher_tmp"
 launcher_sha=$(digest "$launcher_tmp")

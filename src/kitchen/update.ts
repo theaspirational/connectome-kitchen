@@ -345,7 +345,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     selected = retained?.policy.agent_clis;
     if (selected) {
       for (const name of CLI_NAMES) {
-        if (selected[name]?.source === 'system') cliWarnings.push(name + ': rollback cannot restore a system CLI; it is outside Kitchen control');
+        if (selected[name]?.source === 'system') cliWarnings.push(name + ': rollback cannot restore a system CLI; it is outside connectome-kitchen control');
       }
       if (cliChecks(rollback!.decl, selected, uid).some(check => !check.ok &&
             CLI_NAMES.some(name => check.name === 'agent_cli.' + name && selected?.[name]?.source === 'system')))

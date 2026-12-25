@@ -107,8 +107,8 @@ const SKIP_WORDS: Record<SystemSkip, string> = {
   'not-found': 'none was found on PATH or in ' + SYSTEM_PATH, size: 'the executable is too large',
   permissions: 'the executable must belong to this account or root and not be group- or world-writable',
   ancestors: 'its directories must belong to this account or root and not be group- or world-writable',
-  'unparseable-version': 'it does not report a version Kitchen can read', 'below-minimum': 'it is older than that',
-  changed: 'it changed while Kitchen read it', unusable: 'it could not be run',
+  'unparseable-version': 'it does not report a version connectome-kitchen can read', 'below-minimum': 'it is older than that',
+  changed: 'it changed while connectome-kitchen read it', unusable: 'it could not be run',
 };
 /** Names the tool, its minimum, why the system copy was refused, and where to get it. */
 export function systemCliRefusal(name: CliName, minimum: string | undefined, declared: string | undefined, reason: SystemSkip | undefined): string {
@@ -123,7 +123,7 @@ const pinnedPath = (keep: string, name: CliName, pin: CliPin) => path.join(keep,
 export async function resolveAgentClis(decl: Declaration, uid: number, keep: string, skips: CliSystemSkips): Promise<CliFacts> {
   if (!localCodex(decl)) return {};
   if (!decl.agent_clis?.codex)
-    throw new KitchenError('E_DECL', 'local openai-codex needs an explicit agent_clis.codex policy; Kitchen does not use the personal Codex login');
+    throw new KitchenError('E_DECL', 'local openai-codex needs an explicit agent_clis.codex policy; connectome-kitchen does not use the personal Codex login');
   const facts: CliFacts = {};
   for (const name of CLI_NAMES) {
     const policy = decl.agent_clis?.[name];
@@ -186,8 +186,8 @@ export function cliChecks(decl: Declaration, facts: CliFacts, uid: number): Chec
     let ok = false;
     try { ok = digest(fact.path, uid, fact.source === 'pinned') === fact.sha256; } catch { /* drift */ }
     checks.push({ name: 'agent_cli.' + name, ok, detail: fact.source === 'system'
-      ? (ok ? 'system CLI matches the build; it is outside Kitchen control and rollback cannot restore it'
-        : 'system CLI changed or disappeared since the build; Kitchen cannot restore it')
+      ? (ok ? 'system CLI matches the build; it is outside connectome-kitchen control and rollback cannot restore it'
+        : 'system CLI changed or disappeared since the build; connectome-kitchen cannot restore it')
       : (ok ? 'the pinned CLI matches the build' : 'the pinned CLI does not match the build') });
   }
   if (localCodex(decl)) {

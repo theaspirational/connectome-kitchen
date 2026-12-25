@@ -3,8 +3,9 @@
  * byte for byte, with this checkout's Kitchen and connector launchers. For macOS, what a machine must run is exchanged
  * for its darwin-arm64 build of the same version; everything else is the same on both systems.
  *
- *   bun scripts/build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> [--telegram <checkout>] [--release <name>]
+ *   bun scripts/build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> --setup <file> [--telegram <checkout>] [--release <name>]
  *                                                                                                     (after bun run build)
+ * - template.yaml's questions, the agent's own name and its first note: from --setup, the template repository's setup.json;
  * - host.gz (macOS): Chronicle's addon and OpenTUI's library, from the npm tarballs of the versions already in the tree,
  *   each checked against the registry's integrity value;
  * - okfy.gz (macOS): every platform wheel, from PyPI by the digest it publishes, at the same version; requirements.txt then pins it;
@@ -23,11 +24,11 @@ import { parseArgs } from 'node:util';
 import { pack, treeDigest, unpack } from '../dist/kitchen/store.js';
 import { zipMember } from '../dist/kitchen/prerequisites.js';
 
-const { values: options, positionals: [platform, ...given] } = parseArgs({ allowPositionals: true, options: { telegram: { type: 'string' }, release: { type: 'string' } } });
+const { values: options, positionals: [platform, ...given] } = parseArgs({ allowPositionals: true, options: { setup: { type: 'string' }, telegram: { type: 'string' }, release: { type: 'string' } } });
 const [source, out] = given.map(word => path.resolve(word)), mac = platform === 'macos-arm64';
-if (!out || given.length !== 2 || (!mac && platform !== 'ubuntu-24.04-x86_64')) throw new Error('usage: build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> [--telegram <checkout>] [--release <name>]');
+if (!out || !options.setup || given.length !== 2 || (!mac && platform !== 'ubuntu-24.04-x86_64')) throw new Error('usage: build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> --setup <file> [--telegram <checkout>] [--release <name>]');
 const here = path.dirname(fileURLToPath(import.meta.url)), repo = path.resolve(here, '..');
-const release = path.join(out, 'connectome-bundle-memory'), work = path.join(out, 'work');
+const release = path.join(out, 'connectome-agent'), work = path.join(out, 'work');
 fs.mkdirSync(out); fs.mkdirSync(release); fs.mkdirSync(work);
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const must = (ok, why) => { if (!ok) throw new Error(why); };
@@ -161,13 +162,26 @@ for (const [name, { tree_sha256 }] of Object.entries(connectors)) {
   const external = next.externals[name];
   external.sha256 = sha256(fs.readFileSync(path.join(work, name, external.script.split(tree_sha256 + '/')[1])));
 }
-next.install.prompts['settings.shell'].help = next.install.prompts['settings.shell'].help.replace('of this Linux user', 'of this account');
 // Claude by an API key too: the Linux template's only Claude route takes a subscription token.
 const routes = next.agent.model_bindings;
 if (routes.claude && !Object.values(routes).some(r => r.secrets?.includes('ANTHROPIC_API_KEY')))
   next.agent.model_bindings = Object.fromEntries(Object.entries(routes).flatMap(([id, route]) =>
     id === 'claude' ? [[id, route], ['claude-api', { ...route, secrets: ['ANTHROPIC_API_KEY'] }]] : [[id, route]]));
 for (const route of Object.values(next.agent.model_bindings)) if (route.profile) route.profile.version++;
+// The questions, in the words of the template's own repository, and what the person's answer to the first one is put into.
+const setup = JSON.parse(fs.readFileSync(options.setup, 'utf8')), { state: noted, ...firstNote } = setup.first_note;
+next.install = setup.install;
+Object.assign(next.parameters, setup.parameters);
+next.state[noted].first_note = firstNote;
+const recipe = JSON.parse(fs.readFileSync(path.join(media, next.agent.recipe.input), 'utf8'));
+for (const binding of setup.bindings) if (!next.agent.bindings.some(old => old.at === binding.at)) {
+  must(/^\/[a-z]+$/u.test(binding.at) && typeof recipe[binding.at.slice(1)] === 'string', 'setup binds a slot the recipe does not have: ' + binding.at);
+  recipe[binding.at.slice(1)] = null;
+  next.agent.bindings.push(binding);
+}
+const recipeBytes = JSON.stringify(recipe, null, 2) + '\n';
+fs.writeFileSync(path.join(media, next.agent.recipe.input), recipeBytes);
+next.agent.recipe.sha256 = sha256(recipeBytes);
 template = JSON.stringify(next, null, 2) + '\n';
 fs.writeFileSync(path.join(media, 'template.yaml'), template);
 
@@ -177,7 +191,7 @@ git(media, 'init', '-q', '-b', 'main');
 git(media, 'add', '-A');
 const when = git(path.join(work), 'clone', '-q', '--bare', path.join(source, 'agent.bundle'), 'linux.git') || git(path.join(work, 'linux.git'), 'log', '-1', '--format=%cI', linux.commit);
 execFileSync('git', ['-c', 'user.name=Connectome Kitchen', '-c', 'user.email=kitchen@invalid', 'commit', '-q', '-m', platform + ' media from ' + linux.commit],
-  { cwd: media, env: { ...process.env, GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when } });
+  { cwd: media, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when } });
 const commit = git(media, 'rev-parse', 'HEAD');
 git(media, 'bundle', 'create', '-q', path.join(release, 'agent.bundle'), 'main');
 
@@ -203,11 +217,21 @@ put('PACKAGES', shared.map(pin => pin.input + ' ' + [fs.statSync(path.join(media
 fs.cpSync(path.join(source, 'licenses'), path.join(release, 'licenses'), { recursive: true });
 const from = JSON.parse(fs.readFileSync(path.join(source, 'RELEASE.json'), 'utf8'));
 const name = options.release ?? from.release;
-put('RELEASE.json', JSON.stringify({ release: name, platform, channel: 'bundle:main', commit, template_sha256: sha256(template),
+// What the first screen of install.sh lists (scripts/build-installer.sh).
+const hostTree = path.join(work, 'host');
+if (!fs.existsSync(hostTree)) { fs.mkdirSync(hostTree); await unpack(path.join(media, next.pins.host.input), hostTree); }
+const versions = Object.fromEntries([['host', '.'], ...['agent-framework', 'context-manager', 'membrane', 'chronicle'].map(id => [id, 'node_modules/@animalabs/' + id])]
+  .map(([id, dir]) => [id, JSON.parse(fs.readFileSync(path.join(hostTree, dir, 'package.json'), 'utf8')).version]));
+const okfyTree = path.join(work, 'okfy');
+if (!fs.existsSync(okfyTree)) { fs.mkdirSync(okfyTree); await unpack(path.join(media, okfyPin.input), okfyTree); }
+versions.okfy = files(okfyTree).map(file => /(?:^|\/)okfy-([0-9.]+)-py3-none-any\.whl$/u.exec(file)?.[1]).find(Boolean);
+versions.bun = minimums.bun; versions.python = minimums.python.split('.').slice(0, 2).join('.');
+must(Object.values(versions).every(Boolean), 'a version is missing: ' + JSON.stringify(versions));
+put('RELEASE.json', JSON.stringify({ release: name, platform, versions, channel: 'bundle:main', commit, template_sha256: sha256(template),
   made_from: { platform: from.platform, commit: linux.commit, host: from.sources?.host?.commit ?? spec.pins.host.commit, okfy: spec.externals.memory.commit },
   kitchen: { commit: git(repo, 'rev-parse', 'HEAD'), cli_sha256: sha256(cli) }, ...(mac && { host, okfy }), ...connectors }, null, 2) + '\n');
 put('SHA256SUMS', files(release).sort().map(name => sha256(fs.readFileSync(path.join(release, name))) + '  ' + name + '\n').join(''));
-const archive = 'connectome-bundle-memory-' + name + '-' + platform + '.tar.gz';
-execFileSync('tar', ['-czf', path.join(out, archive), '-C', out, 'connectome-bundle-memory'], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+const archive = 'connectome-agent-' + name + '-' + platform + '.tar.gz';
+execFileSync('tar', ['-czf', path.join(out, archive), '-C', out, 'connectome-agent'], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
 fs.rmSync(work, { recursive: true });
 console.log(sha256(fs.readFileSync(path.join(out, archive))) + '  ' + archive);

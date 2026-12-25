@@ -508,7 +508,7 @@ function hostChecks(ctx: Context, withLinger: boolean): Check[] {
   }
   if (MAC) {
     const ok = decl.paths.unit_dir === unitDirectory();
-    checks.push({ name: 'host.unit_dir', ok, detail: ok ? 'the unit directory Kitchen gives launchd its agents from' : 'paths.unit_dir must be ' + unitDirectory() });
+    checks.push({ name: 'host.unit_dir', ok, detail: ok ? 'the unit directory connectome-kitchen gives launchd its agents from' : 'paths.unit_dir must be ' + unitDirectory() });
   } else {
     const runtime = process.env['XDG_RUNTIME_DIR'];
     let runtimeOk = false;
@@ -875,7 +875,7 @@ export function ensureKeep(ctx: Pick<Context, 'uid' | 'keep' | 'changes'> & { de
   if ((fs.lstatSync(ctx.keep).mode & 0o7777) !== 0o700) throw new KitchenError('E_HOST_PREREQ', 'the kitchen directory under the root must be mode 0700');
 }
 /** What a Kitchen operation that finds this agent's kitchen lock held says (stderr) before it waits for it. */
-export const LOCK_WAIT = 'kitchen: another Kitchen operation on this agent (prepare, start, update, remove, login or readback) '
+export const LOCK_WAIT = 'kitchen: another connectome-kitchen operation on this agent (prepare, start, update, remove, login or readback) '
   + 'holds its kitchen lock; this one waits for it to finish and does nothing until then: ';
 
 /**
@@ -1060,7 +1060,7 @@ const stableFiles = (decl: Declaration, unit: string) => {
     launcher, launcherText: launcherText(decl.paths.root) };
 };
 /** What `start` alone repairs: the stable unit is exactly the one an earlier Kitchen release wrote, without UnsetEnvironment=. */
-export const FORMER_UNIT_DETAIL = 'the stable unit is the one an earlier Kitchen release wrote, without UnsetEnvironment= (the manager\'s environment still '
+export const FORMER_UNIT_DETAIL = 'the stable unit is the one an earlier connectome-kitchen release wrote, without UnsetEnvironment= (the manager\'s environment still '
   + 'reaches the launcher, run.sh and the Host): run kitchen start, which rewrites it, reloads and restarts the service; '
   + 'update and verify do not rewrite it, and remove retires it as it is';
 /** A stable agent whose unit file is exactly the former text (no UnsetEnvironment=), owned by this account. */
@@ -1106,7 +1106,7 @@ function stableUnitReport(ctx: Context): Check {
   const name = 'unit.launch', files = stableFiles(ctx.decl, ctx.unit);
   let link = false;
   try { link = fs.lstatSync(files.unit).isSymbolicLink(); } catch { /* absent */ }
-  if (link) return { name, ok: false, detail: 'the deployed unit is bound to a build (a link and drop-ins): launch: stable needs the one-time migration, which Kitchen does not do' };
+  if (link) return { name, ok: false, detail: 'the deployed unit is bound to a build (a link and drop-ins): launch: stable needs the one-time migration, which connectome-kitchen does not do' };
   if (holds(files.unit, files.formerUnitText, ctx.uid, 0o644)) return { name, ok: false, detail: FORMER_UNIT_DETAIL };
   if (!holds(files.unit, files.unitText, ctx.uid, 0o644) || !holds(files.launcher, files.launcherText, ctx.uid, 0o700))
     return { name, ok: false, detail: 'the stable unit file or the root\'s launcher is missing or not the bytes the engine writes' };
@@ -1194,7 +1194,7 @@ const SYSTEMD_WORD = /^\/[A-Za-z0-9_./:@+-]+$/u;
 export function localCheckDropin(ctx: Context): { file: string; body: string } {
   const words = [ctx.decl.tools.env, ctx.decl.home, process.execPath, CLI_PATH, locatorPath(ctx.keep)];
   if (!words.every(word => SYSTEMD_WORD.test(word)))
-    throw new KitchenError('E_HOST_PREREQ', 'the local check of every start needs Kitchen\'s runtime, the kitchen CLI and the root at paths without whitespace or special characters');
+    throw new KitchenError('E_HOST_PREREQ', 'the local check of every start needs connectome-kitchen\'s runtime, the kitchen CLI and the root at paths without whitespace or special characters');
   return { file: path.join(ctx.decl.paths.unit_dir, ctx.unit + '.d', LOCAL_CHECK_DROPIN),
     body: '# Written by kitchen: its local checks run before the Host on every start of this unit. A red check fails the start.\n'
       + '[Service]\nExecStartPre=' + localCheckCommand(ctx) + '\n' };
@@ -1525,8 +1525,8 @@ function layOutCook(ctx: Context, log: (line: Record<string, unknown>) => void =
   return { path: target, created: true, commit: pin.commit, recovered_temporary: recovery.recovered, uncertain_temporary_left: recovery.uncertain };
 }
 
-const CHILD_TREE_REFUSAL = 'the recipe names fleet child recipes (modules.fleet.children), which Cook walks and Kitchen does not: '
-  + 'Kitchen declares no runtime-only agent secret to Cook for such a recipe tree, and the lock Cook made omits one; '
+const CHILD_TREE_REFUSAL = 'the recipe names fleet child recipes (modules.fleet.children), which Cook walks and connectome-kitchen does not: '
+  + 'connectome-kitchen declares no runtime-only agent secret to Cook for such a recipe tree, and the lock Cook made omits one; '
   + 'connector_secrets with runtime-only agent secrets is unsupported with child recipes unless a walked recipe declares each name';
 
 const LOCK_READ_LIMIT = 4 * 1024 * 1024;
@@ -2046,16 +2046,16 @@ export function stoppedBindingGuard(ctx: Pick<Context, 'decl' | 'unit'>, deploye
         state.Result !== 'success' || state.KillMode !== 'control-group' || (state.Job !== '' && state.Job !== '0') ||
         !/^(?:0|[1-9][0-9]*)$/u.test(state.InactiveEnterTimestampMonotonic) ||
         !fragmentShows({ ...ctx, decl: deployed.decl }, deployed.build, state) || pointer(ctx) !== deployed.build)
-      throw new KitchenError('E_UNIT', 'Kitchen could not confirm the deployed unit is cleanly stopped with no pending manager job' + STOP_OPERATOR);
+      throw new KitchenError('E_UNIT', 'connectome-kitchen could not confirm the deployed unit is cleanly stopped with no pending manager job' + STOP_OPERATOR);
     if (state.InactiveEnterTimestampMonotonic === '0')
-      throw new KitchenError('E_UNIT', 'Kitchen could not confirm a stop interval: the deployed unit must stay enabled ' +
+      throw new KitchenError('E_UNIT', 'connectome-kitchen could not confirm a stop interval: the deployed unit must stay enabled ' +
         'and must have stopped at least once since the user manager started' + STOP_OPERATOR);
     return state.InactiveEnterTimestampMonotonic;
   };
   const stoppedSince = snapshot();
   return () => {
     if (snapshot() !== stoppedSince)
-      throw new KitchenError('E_UNIT', 'Kitchen detected a different stop interval for the deployed unit; rerun the switch preflight' + STOP_OPERATOR);
+      throw new KitchenError('E_UNIT', 'connectome-kitchen detected a different stop interval for the deployed unit; rerun the switch preflight' + STOP_OPERATOR);
   };
 }
 
@@ -2237,8 +2237,8 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
   const activation = first ? 'first' : upgrade ? 'upgrade' : 'same_release';
   if (!first && (stable !== null) !== (v.deployed!.decl.launch === 'stable'))
     throw new KitchenError('E_UNIT', stable ? 'launch: stable: the deployed release ' + path.basename(previous!) + ' runs the build-bound unit (a link and '
-      + 'drop-ins); the one-time migration to the stable launcher is not done by Kitchen. Nothing was changed'
-      : 'the deployed release ' + path.basename(previous!) + ' runs the stable launcher; leaving it (launch: stable removed) is not done by Kitchen. Nothing was changed',
+      + 'drop-ins); the one-time migration to the stable launcher is not done by connectome-kitchen. Nothing was changed'
+      : 'the deployed release ' + path.basename(previous!) + ' runs the stable launcher; leaving it (launch: stable removed) is not done by connectome-kitchen. Nothing was changed',
     { checks: v.checks });
   const activationView = () => showUnitProperties(guardArgv(ctx.unit, decl.tools.systemctl, 'readonly', '/dev/null'),
     ctx.unit, ['ActiveState', 'SubState', 'MainPID', 'UnitFileState', ...RELEASE_PROPERTIES]);
@@ -2405,7 +2405,7 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
     const systemChanged = cliChecks(v.deployed.decl, facts, ctx.uid).some(check =>
       !check.ok && Object.entries(facts).some(([name, fact]) => check.name === 'agent_cli.' + name && fact.source === 'system'));
     if (systemChanged) rollback = { ...rollback, confirmed: false,
-      detail: rollback.detail + '; Kitchen cannot restore the previous system CLI: it has changed' };
+      detail: rollback.detail + '; connectome-kitchen cannot restore the previous system CLI: it has changed' };
   }
   if (update && rollback?.confirmed) update.state = 'rolled_back';
   // The secrets model (stable_launch, or a root that has held a stable release): Kitchen deletes no secret file. The engine's

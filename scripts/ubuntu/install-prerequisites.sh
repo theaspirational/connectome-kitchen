@@ -7,7 +7,10 @@ export PATH
 umask 022
 die() { printf '%s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die 'Run this step as administrator.'
-case "$#,${1-}" in 0,) codex=no;; 1,--codex) codex=yes;; *) die 'Usage: install-prerequisites.sh [--codex]';; esac
+unset NODE_OPTIONS NODE_USE_SYSTEM_CA BUN_OPTIONS
+# --yes: install what is missing without asking (install.sh has asked); --codex: also the Codex CLI.
+yes= codex=no
+for each; do case $each in --yes) yes=--yes;; --codex) codex=yes;; *) die 'Usage: install-prerequisites.sh [--yes] [--codex]';; esac; done
 cd "$(dirname "$0")"
 protected() {
   [ ! -L "$1" ] && [ "$(stat -c %u "$1")" = 0 ] && [ "$((0$(stat -c %a "$1") & 022))" = 0 ] ||
@@ -20,9 +23,10 @@ sha256sum --check --quiet SHA256SUMS
 for dir in /usr /usr/local /usr/local/bin /usr/local/sbin /usr/local/libexec; do
   if [ -e "$dir" ] || [ -L "$dir" ]; then protected "$dir"; [ -d "$dir" ] || die "Expected a directory at $dir."; fi
 done
-# Only replace a helper of an earlier release: rc.2, then rc.3 and rc.4.
+# Only replace a helper of an earlier release: rc.2, rc.3 and rc.4, then rc.5.
 known='aafea7ef3bd766e4d520e1b45573c3892627fc17be81562ca87c43d2a81ae784 383629537d49535fe83605ee82601d9cd343645d30ad56d398901c686e43f2ab
-8ff40ffebc270ec5ce8df389a465f1d4f25ce17f5c5a8cd0458bcea413f3a1da 05c6daa0ddff358a91eb8196709faa77a42d0c615b6695e281771a1eab6b7126'
+8ff40ffebc270ec5ce8df389a465f1d4f25ce17f5c5a8cd0458bcea413f3a1da 05c6daa0ddff358a91eb8196709faa77a42d0c615b6695e281771a1eab6b7126
+a622a7520064775cea9f1dedf9df12a868591e12b8ee5048978fbec696924115'
 for dest in /usr/local/sbin/kitchen-store /usr/local/libexec/kitchen-store.mjs; do
   if [ -e "$dest" ] || [ -L "$dest" ]; then
     protected "$dest"
@@ -42,10 +46,10 @@ find_bun() {
   done
   return 1
 }
-if ! find_bun; then sh ./install-bun.sh 1.5.0; find_bun || die 'Need system Bun 1.5.0 or newer.'; fi
-set -- --bun 1.5.0 --python 3.12.0:cp312
+if ! find_bun; then sh ./install-bun.sh $yes 1.5.0; find_bun || die 'Need system Bun 1.5.0 or newer.'; fi
+set -- $yes --bun 1.5.0 --python 3.12.0:cp312
 if [ "$codex" = yes ]; then set -- "$@" --codex 0.177.4; fi
-/usr/bin/env -i HOME=/root PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C "$n" --no-install --no-env-file --config=/dev/null ./kitchen-0.1.0.mjs prerequisites "$@" >/dev/null || die 'prerequisites are missing (see above)'
+/usr/bin/env -i HOME=/root PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C TERM="${TERM:-dumb}" "$n" --no-install --no-env-file --config=/dev/null ./kitchen-0.1.0.mjs prerequisites "$@" >/dev/null || die 'prerequisites are missing (see above)'
 for dir in /usr/local/sbin /usr/local/libexec; do
   [ -d "$dir" ] || install -d -o root -g root -m 755 "$dir"
 done
@@ -64,4 +68,5 @@ trap 'rm -rf "$work"' EXIT
 /usr/bin/env -i PATH=/usr/bin:/bin HOME="$work" git clone -q --bare --branch main agent.bundle "$work/media"
 commit=$(cat COMMIT)
 cut -d' ' -f1 PACKAGES | while read -r name; do /usr/bin/env -i PATH=/usr/bin:/bin HOME="$work" git -C "$work/media" cat-file blob "$commit:$name"; done |
-  /usr/local/sbin/kitchen-store install --python "$python" $(cut -d' ' -f2 PACKAGES)
+  /usr/local/sbin/kitchen-store install --python "$python" $(cut -d' ' -f2 PACKAGES) >"$work/said" || die 'The shared packages could not be installed.'
+if [ -n "$yes" ]; then echo 'OKFy, Shell and Telegram are in /opt/connectome.'; else cat "$work/said"; fi
