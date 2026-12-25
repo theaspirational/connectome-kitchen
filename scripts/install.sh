@@ -308,6 +308,8 @@ $(short "$decl").terminal"
     grep -q "$commit" "$decl" || follow_release "$commit" || die "$decl was not changed: connectome-kitchen did not write it."
     "$k" install --decl "$decl" --accept-pin --bundle "$bundle" || { say "$again"; exit 1; }
   elif grep -q "$commit" "$decl"; then
+    # An update to this release that was cut off is finished here; after one that was not, this changes nothing.
+    done=$("$k" update --decl "$decl" --bundle "$bundle" --to "$commit" 2>&1) || { printf '%s\n' "$done"; say "$again"; exit 1; }
     say "This agent runs $release already."
     ask 'Go through its questions again, to change its settings or turn Shell or Telegram on or off? [y/N]' n || { say "Nothing was changed. Talk to it:
   $(kitchen_command chat)"; return; }

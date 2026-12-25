@@ -151,12 +151,18 @@ kitchen update --bundle "$was/agent.bundle" --to "$(cat "$was/COMMIT")" || fail 
 back=$(wait_main) || fail 'the earlier release does not run'; now
 [ "$(release)" = "$old" ] && [ "$(hosts)" = 1 ] || fail 'the earlier release is not back'
 chat back.log 'on the earlier release' MOCK-REPLY-OK
+step 'the one command updates'
+installer "$b" whole.log 'Number [1]' '' 'Continue?' y 'Update the agent' y -- || fail update
+wait_main >/dev/null || fail 'no running Host after the update'; now; strip whole.log 25
+[ "$(release)" != "$old" ] && [ "$(hosts)" = 1 ] || fail 'the new release does not run alone'
+kitchen update --bundle "$was/agent.bundle" --to "$(cat "$was/COMMIT")" || fail 'the way back'
+back=$(wait_main) || fail 'the earlier release does not run'
 step 'an update cut off while it exchanges the Hosts'
 cut_when '[ "$(pid_of)" != "$back" ]'
 next=$(wait_main) || fail 'the manager did not finish what it was asked'; now
 [ "$(release)" != "$old" ] && [ "$(hosts)" = 1 ] || fail 'the exchange was not finished'
-step 'the one command updates'
-installer "$b" update.log 'Number [1]' '' 'Continue?' y 'Update the agent' y -- || fail update
+step 'the one command finishes it'
+installer "$b" update.log 'Number [1]' '' 'Continue?' y 'questions again' n -- || fail update
 fourth=$(wait_main) || fail 'no running Host after the update'; now
 [ "$(release)" != "$old" ] && [ "$(hosts)" = 1 ] || fail 'the new release does not run alone'
 kitchen verify || fail 'verify after the update'
