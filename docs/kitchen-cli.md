@@ -1,4 +1,4 @@
-# Kitchen CLI contract — 0.1.0
+# connectome-kitchen CLI contract — 0.1.0
 
 `kitchen` prepares and starts an agent on Linux x64 using the engine's `dispatch` (`src/engine.ts`).
 It accepts either a standalone declaration or an instance of a pinned template, with optional state resources,
@@ -35,7 +35,7 @@ sh kitchen-bootstrap.sh "$HOME/.local/share/connectome"
 
 There is no download. The script verifies the bundle with `sha256sum -c`
 and installs the 0444 bundle in its own digest-named directory under `<base>/.kitchen/`.
-Kitchen runs on the machine's own Bun: `KITCHEN_BUN` if set, else the first `bun` on PATH, else
+connectome-kitchen runs on the machine's own Bun: `KITCHEN_BUN` if set, else the first `bun` on PATH, else
 `/usr/local/bin/bun` or `/usr/bin/bun`, 1.4.4 or newer; the script refuses a missing or older Bun
 (or a `bun` that is not Bun) before writing anything and names it in the launcher by its canonical
 path. At a terminal it offers a missing or older Bun with `install-bun.sh` beside it (the official
@@ -47,22 +47,22 @@ It records the launcher path and byte digest in `<base>/.kitchen/launcher.json`
 and prints the Bun it chose. Run it again after moving to another Bun.
 A new installation path changes the drop-in: keep the old installation until
 you follow **Updating the local check** below. For an incompatible release,
-see [Moving an agent from an older Kitchen](#moving-an-agent-from-an-older-kitchen) instead.
+see [Moving an agent from an older connectome-kitchen](#moving-an-agent-from-an-older-connectome-kitchen) instead.
 
 The launcher starts Bun with `--no-install --no-env-file --config=/dev/null`, so Bun reads no `.env`
-file or `bunfig.toml` from the working directory and installs no package; Kitchen starts its own
+file or `bunfig.toml` from the working directory and installs no package; connectome-kitchen starts its own
 children (the systemd guard, the local check, the stable launch check, plugins) the same way. A
 template that still declares `pins.node` for a prebuilt release is accepted, and that Node is not used.
 
-The Git form builds with Cook, and Kitchen reads its package archives (in the engine and in the Cook
+The Git form builds with Cook, and connectome-kitchen reads its package archives (in the engine and in the Cook
 adapter) with an archive reader verified on Node only: it drives Node's zlib through a call verified
-on Node 22.23.3 and 24.14.0 (`src/pylike/tarfile.ts`). The Git form therefore runs Kitchen on Node:
+on Node 22.23.3 and 24.14.0 (`src/pylike/tarfile.ts`). The Git form therefore runs connectome-kitchen on Node:
 `KITCHEN_NODE=<absolute path to node 24.14.0> sh kitchen-bootstrap.sh <base>` writes a launcher that
-runs Kitchen on that Node with `--max-old-space-size=2048` (the archive reader requires a V8 heap
+runs connectome-kitchen on that Node with `--max-old-space-size=2048` (the archive reader requires a V8 heap
 limit of 2,048 MiB, and on a host with less than 4 GiB of memory Node's default is below that); the
-template's `pins.node` names that Node. Kitchen on Bun refuses a Git-form declaration (`host.runtime`,
-`E_HOST_PREREQ`) with these words. The Cook adapter, which Kitchen starts as a Node process of its
-own, gets the same flag from Kitchen. Whoever starts the bundle without the launcher passes the flag
+template's `pins.node` names that Node. connectome-kitchen on Bun refuses a Git-form declaration (`host.runtime`,
+`E_HOST_PREREQ`) with these words. The Cook adapter, which connectome-kitchen starts as a Node process of its
+own, gets the same flag from connectome-kitchen. Whoever starts the bundle without the launcher passes the flag
 themselves; `prepare` then names it before anything is built (`E_ENGINE`, *the V8 heap limit is below
 the 2048 MiB the tar reader is sized for; start Node with --max-old-space-size=2048*) in place of a
 bare engine refusal. Prebuilt releases run no Cook and need no Node.
@@ -90,6 +90,12 @@ the empty lock directory with `rmdir`. Keep the digest-named installations.
 
 ## Invocation
 
+`kitchen` is the command of connectome-kitchen. A person names an agent by its folder's name in `~/connectome`:
+`kitchen chat my-agent`. With only one agent there the name can be left out. `stop` is another word for `remove`. The
+name stands for `--decl ~/connectome/<name>/agent.yaml`, the form below, which scripts and receipts use; it works for
+`chat`, `start`, `stop`, `remove`, `readback`, `verify`, `update`, `remote` and `login`, and a link in that folder is
+followed. `kitchen help` lists the commands in words.
+
 ```
 kitchen new <name> --from <source> [--commit <commit>] [--out <absolute path>] [--model <id>] [--human]
 kitchen chat [--decl <absolute agent.yaml>] [--secrets-fd <n>]
@@ -108,7 +114,8 @@ kitchen version
 ```
 
 - In a terminal, chat uses stdout for Host output. Success in chat, remote setup and TUI installation uses the terminal UI. Redirected installer output keeps its JSON receipt.
-- For other operations **stdout** carries exactly one JSON line, the receipt `{"contract": "connectome.kitchen-cli/v1", "op", "core", "meta"}`.
+- `start`, `remove`, `verify`, `readback` and `update` at a terminal (stdout and stderr) say in words what they did, on stderr, and print no receipt.
+- For other operations, and for those whenever stdout is not a terminal, **stdout** carries exactly one JSON line, the receipt `{"contract": "connectome.kitchen-cli/v1", "op", "core", "meta"}`.
   `meta` contains `kitchen`, `node`, `decl_sha256` (or null), and `exit`; `op` is null when invocation parsing
   fails. The withholding rules below can replace the normal envelope.
   **stderr** carries nothing a caller may parse. `--human` adds a short rendering to stderr on the operations
@@ -119,11 +126,11 @@ kitchen version
   `launch: stable`; see [The stable launcher](#the-stable-launcher-launch-stable)): the checks of `verify --local` on
   the given build rather than `current`, then the build's Host admission, the check its own pinned plugin declares
   (run from the build's own Host app; no pin is required). A build without one (no `launch: stable`) gets the build verify only (`host_admission: none`,
-  which is not a check of state compatibility); an opted-in build without one is refused. It starts no Kitchen
+  which is not a check of state compatibility); an opted-in build without one is refused. It starts no connectome-kitchen
   command; `verify --local` starts no check. Exit 0 or 3.
 - **One operation per agent.** `prepare`, `start` (activate, reapply), `update` (switch, rollback), `remove`, `login`
   (and `readback`, once the lock exists) hold the agent's kitchen lock (`<root>/kitchen/.state-lock`) for the whole
-  operation. A second one that finds it held writes on stderr that another Kitchen operation on this agent holds it,
+  operation. A second one that finds it held writes on stderr that another connectome-kitchen operation on this agent holds it,
   with the lock's path, then waits; it does nothing until the first one ends. `launch-check` takes no lock.
 - **Exit status:** 0 done (for `verify` and `readback`: every check is green); 1 refused or failed (a kitchen code, or
   `E_ENGINE` with the engine's own receipt inside); 2 unusable invocation or declaration (`E_CONTRACT`, `E_DECL`), or
@@ -157,7 +164,7 @@ kitchen version
   which any field is credential-shaped or contains a bound value (raw or JSON-escaped) is replaced whole:
   only the operation, a closed diagnostic code, boolean `changed`, a fixed message and `withheld: true` remain
   (exit at least 1). The replacement contains no original `changes` or provenance.
-- Deployment commands refuse to run as root (`version` is just a query). Kitchen refuses a declaration whose
+- Deployment commands refuse to run as root (`version` is just a query). connectome-kitchen refuses a declaration whose
   `user` is not the effective account, or whose
   `home` is outside the account home from passwd. A private subtree may serve as the deployment home;
   inherited `HOME` cannot select it.
@@ -199,18 +206,18 @@ A template with the system forms of `pins.bun` and `pins.python` (and a binding 
 `source: system`) runs on the machine's own tools. `kitchen install` at a terminal checks them right after the template
 is trusted, before the interview, and shows one line per tool: `OK`, `MISSING`, `TOO OLD`, `NOT USABLE` or `OPTIONAL`,
 with the version and path found. Bun is checked where the administrator's package helper runs it (the first of
-`/usr/local/bin/bun`, `/usr/bin/bun`, root-owned, at the minimum), together with the Bun running Kitchen and
+`/usr/local/bin/bun`, `/usr/bin/bun`, root-owned, at the minimum), together with the Bun running connectome-kitchen and
 `tools.bun`; Python is `tools.python` (or the first `python3.M`/`python3` on PATH), root-controlled CPython with `venv`.
 The Codex CLI is shown as optional until the route is chosen; for the local Codex route it is checked again after the
 interview, and offered the same way.
 
-Node is checked only where something needs it. The Git form, which runs Kitchen on Node, needs the system `pins.node`
+Node is checked only where something needs it. The Git form, which runs connectome-kitchen on Node, needs the system `pins.node`
 (checked before the interview, at `/usr/local/bin/node` or `/usr/bin/node`). A connector that runs on the machine's Node declares
-`externals.<id>.node: {min_version}` in the template; once the interview enables it, Kitchen checks the root-owned
+`externals.<id>.node: {min_version}` in the template; once the interview enables it, connectome-kitchen checks the root-owned
 `/usr/local/bin/node` (the path such a connector's command or launcher names) and offers it the same way, and `verify`
 reports it as `host.external.<id>.node`. A disabled connector needs nothing.
 
-For each missing or older tool, on Ubuntu or Debian (x86-64), Kitchen shows the exact commands and runs nothing until the
+For each missing or older tool, on Ubuntu or Debian (x86-64), connectome-kitchen shows the exact commands and runs nothing until the
 user chooses *Install all of them* or answers yes per tool (the default answer installs nothing):
 
 | Tool | Method | Verification |
@@ -218,19 +225,19 @@ user chooses *Install all of them* or answers yes per tool (the default answer i
 | Bun | `https://github.com/oven-sh/bun/releases/download/bun-v<min>/bun-linux-x64.zip` (`-baseline` without AVX2), `bun` installed with `install -D -o root -g root -m 0755` to `/usr/local/bin/bun` | SHA-256 against the release's `SHASUMS256.txt`, then the zip member's size and CRC-32 |
 | Node.js (only where needed) | `https://nodejs.org/dist/v<min>/node-v<min>-linux-x64.tar.gz`, unpacked root-owned into `/usr/local` (`tar --strip-components=1 --no-same-owner --no-overwrite-dir`, members `bin include lib share`) | SHA-256 against the release's `SHASUMS256.txt` |
 | Python | `apt-get update`, `apt-get install -y python3.M python3.M-venv`, only where the release's default archive has that Python (Ubuntu 24.04 for 3.12); no other package archive is added | apt's signed archive |
-| Codex CLI | `env BUN_INSTALL_GLOBAL_DIR=/usr/local/lib/bun-global BUN_INSTALL_BIN=/usr/local/bin BUN_INSTALL_CACHE_DIR=<cache> bun add -g @openai/codex@<min>` with the root-owned Bun, run as `sh -c` so that root makes the cache directory and removes it (no Node; Bun runs no install scripts). Kitchen runs the native executable of the platform package `codex-linux-x64` (beside the wrapper as Bun installs it, or under it as npm does), not its Node wrapper | the registry's integrity hash, checked by Bun |
+| Codex CLI | `env BUN_INSTALL_GLOBAL_DIR=/usr/local/lib/bun-global BUN_INSTALL_BIN=/usr/local/bin BUN_INSTALL_CACHE_DIR=<cache> bun add -g @openai/codex@<min>` with the root-owned Bun, run as `sh -c` so that root makes the cache directory and removes it (no Node; Bun runs no install scripts). connectome-kitchen runs the native executable of the platform package `codex-linux-x64` (beside the wrapper as Bun installs it, or under it as npm does), not its Node wrapper | the registry's integrity hash, checked by Bun |
 
-Kitchen installs the minimum version the template names (the version it was verified with). Downloads go to a private
+connectome-kitchen installs the minimum version the template names (the version it was verified with). Downloads go to a private
 scratch directory under `/tmp` and are refused on a checksum mismatch, before anything privileged runs; the scratch is
 removed afterwards. As the agent account the privileged commands run through `sudo` (`sudo -v` first; sudo asks for the
-password on the terminal, and Kitchen neither sees nor keeps it). Without `sudo`, when sudo refuses, when the user
-declines, on another system, or without a terminal, Kitchen refuses with `E_HOST_PREREQ` and the receipt's
+password on the terminal, and connectome-kitchen neither sees nor keeps it). Without `sudo`, when sudo refuses, when the user
+declines, on another system, or without a terminal, connectome-kitchen refuses with `E_HOST_PREREQ` and the receipt's
 `install_commands`: the same steps as shell commands (`curl`, `sha256sum -c`, `sudo ...`) for an administrator. After
 installing it checks again and continues the install. `kitchen prerequisites --bun <x.y.z> --python
 <x.y.z>:<cp3NN,...> [--node <x.y.z>] [--codex <x.y.z>]` runs the same check and offer for the root-owned copies only (the
 release's `install-prerequisites.sh` uses it as root; `--node` checks `/usr/local/bin/node` for connectors that run on
 Node). `kitchen-bootstrap.sh` offers Bun itself with `install-bun.sh` (the same GitHub release zip and check), since
-Kitchen cannot run without it.
+connectome-kitchen cannot run without it.
 
 On macOS (Apple silicon) the same checks and offers put every tool under `/opt/connectome`, root-owned: Bun's
 `bun-darwin-aarch64.zip` and a CPython 3.12 of `astral-sh/python-build-standalone` by their published SHA-256 lists, and
@@ -239,25 +246,41 @@ the Codex CLI as above. `--secrets-fd` takes a file there, not a pipe. A service
 
 ## Install and update a friend's template
 
-After installing the verified Kitchen launcher and meeting the template's host prerequisites,
+After installing the verified connectome-kitchen launcher and meeting the template's host prerequisites,
 run this as the account that will own the agent:
 
 ```sh
-kitchen install --from example.org/team/my-template --dir "$HOME/my-agent"
+kitchen install --from example.org/team/my-template
 # Later, review and apply changes from the same template source:
-kitchen update --decl "$HOME/my-agent/agent.yaml" --plan-only --human
-kitchen update --decl "$HOME/my-agent/agent.yaml" --human
+kitchen update my-agent --plan-only
+kitchen update my-agent
 ```
+
+**One folder per agent.** A new agent lives in `~/connectome/<name>`, or in `--dir`:
+
+| In the folder | What it is | Slot |
+|---|---|---|
+| `agent.yaml` | its settings (the declaration) | |
+| `memory/` | its Git resource, if the template has exactly one: the repository itself | `paths.resources.<key>` |
+| `conversation/` | the Host's DATA_DIR | `paths.data_dir` |
+| `secrets/keys/`, `secrets/sign-in/` | the secrets file; other state, with the private Codex login | `paths.secrets_file`, `paths.state` |
+| `system/program/`, `system/downloads/` | its own copy of the program; the read-only input store | `paths.base`, `inputs.dir` |
+
+Outside it are only what the account's agents share (the store and the runtimes under `/opt/connectome` or
+`/usr/local`, the `kitchen` command) and the service's entry (`paths.unit_dir`). Deleting the folder of a stopped agent
+deletes the agent. An agent installed before this layout keeps its own places, and `update` moves nothing: the ownership
+records name each directory by path and inode, and connectome-kitchen never adopts a moved one. The one-line installer
+makes a link to its folder in `~/connectome`, so that its name works.
 
 Install resolves the source like [new](#starting-from-a-template). Compare the
 displayed commit and SHA-256 of `template.yaml` with the author's published
 values before answering `y`. Even with an explicit commit, use only a source
 you trust: `plan` can run its pinned plugin. The installer writes nothing
 before your answers are accepted: if you decline or cancel, it has not
-written `agent.yaml` (or created `--dir`), fetched pinned inputs, run
-template code or written a secrets file. `--dir` places this
-declaration (default: the working directory); it does not relocate the
-deployment home or root. Kitchen will not replace an existing `agent.yaml`
+written `agent.yaml` (or created its folder), fetched pinned inputs, run
+template code or written a secrets file. `--dir` is the agent's folder
+(default: `~/connectome/<name>`, once the name is answered); a declaration
+that you wrote keeps the paths in it. connectome-kitchen will not replace an existing `agent.yaml`
 on the `--from` form.
 
 **A new install never takes over a deployed agent.** The `--from` form (and
@@ -268,12 +291,14 @@ or stopped. Install then stops at `answers` with `E_STATE_EXISTS`. The
 message names that root. Install has published no declaration or secrets
 file, created no `--dir` and run no step: it does not fetch, prepare or
 start, so it does not restart a running agent or start a stopped one. The
-receipt has no resume hint. Kitchen does not record where that agent's
+receipt has no resume hint. connectome-kitchen does not record where that agent's
 declaration lives. Use the `agent.yaml` it was installed with for its
 supported lifecycle: `kitchen update --decl …` (or `start`, `readback` or
 `chat` with that `--decl`). To install a separate agent, answer with
 another agent name, or another `paths.base` where the starter prompts for
-it; the root is derived from them. A root that was only prepared and never
+it; the root is derived from them. The same refusal covers a name whose service
+file is already in `paths.unit_dir`, wherever that agent's root is: two agents
+of one account cannot share a name. A root that was only prepared and never
 started has no `current` and is installed as new. A declaration you answered
 or edited (including one that `install` itself completed) is not a starter.
 `install --decl` resumes it onto its deployed root as before, within the
@@ -302,10 +327,10 @@ secrets), the starter remains and the receipt's resume hint uses it. A later ref
 completed declaration and private file. Fix the reason in the receipt
 and run its `kitchen install --decl /absolute/path/to/agent.yaml` hint.
 Resume uses the same commit and checks its digest again, not the source's
-current HEAD. If resume changes a YAML declaration, Kitchen warns on stderr
+current HEAD. If resume changes a YAML declaration, connectome-kitchen warns on stderr
 before rewriting it as JSON; comments are not kept. Skipping an optional
 question keeps an existing value even if it fails that prompt's validation;
-Kitchen reports the prompt key and still checks the declaration itself.
+connectome-kitchen reports the prompt key and still checks the declaration itself.
 A valid existing secrets file is reused without asking for
 or replacing its contents; if it is an empty descriptor placeholder,
 supply the descriptor again. If a process was killed during publication,
@@ -316,7 +341,7 @@ exact stale directory privately; it may contain values.
 **Without a terminal.** Use an answers file containing a flat YAML or JSON
 mapping from prompt keys to non-secret **strings**, and take responsibility
 for the trust decision with `--yes`. Prefer an explicitly reviewed commit
-when skipping confirmation. Without `--commit`, Kitchen prints a trust-on-first-use
+when skipping confirmation. Without `--commit`, connectome-kitchen prints a trust-on-first-use
 warning and includes it in the receipt. If the terminal cannot be opened for
 input (for example, after `su`), log in as the agent account or use the
 unattended options. For the example block below, a YAML file might be:
@@ -385,15 +410,17 @@ install:
   matches the whole string and supports simple ASCII atoms (including
   `.` and character classes), optional `^`/`$` anchors, and at most one
   variable repetition (`?`, `*`, `+`, `{n,m}`, `{n,}`); fixed repeats such
-  as `{2}` are also allowed. Groups, alternation, lookarounds and backreferences
+  as `{2}` are also allowed. `min` and `max` bound the setting of an `integer` parameter. Groups, alternation, lookarounds and backreferences
   are not supported. Defaults and choices must satisfy the target type
   and added constraints. The block is closed; at most 64 prompts and 32
   strings in each choices/enum list are allowed.
+- A prompt for a parameter of kind `title` asks for the agent's own name in any script; when the template also asks for
+  `name`, install derives that folder and service name from it (`Мій Mac` becomes `mii-mac`) instead of asking twice.
 - Paths must still pass the [closed schema and path layout](#closed-standalone-schema)
   against the chosen home, and filesystem ancestors must be safe. Changing
   name or home recomputes unchanged generated starter paths; explicitly
   chosen paths are not automatically moved. For portable templates, prefer
-  Kitchen's layout defaults unless the operator needs to choose a path.
+  connectome-kitchen's layout defaults unless the operator needs to choose a path.
 - `launch` (optional) is a default for the instance `install` creates. `tui`:
   see [Standalone terminal](#standalone-terminal). `stable`: only for a
   [prebuilt Host release](prebuilt-host.md). Install writes `launch: stable`
@@ -411,7 +438,7 @@ install:
 `kitchen new my-agent --from example.org/team/my-template` fetches the chosen commit into a private bare Git
 scratch and reads and validates only its `template.yaml`. The source is a lowercase DNS host and path with
 no scheme, user or port, or a canonical absolute path to a trusted local repository owned by this account.
-With no `--commit`, Kitchen resolves `HEAD`: this is **trust on first use**. Compare the commit and
+With no `--commit`, connectome-kitchen resolves `HEAD`: this is **trust on first use**. Compare the commit and
 `template.yaml` SHA-256 in the receipt (also shown with `--human`) with the author's published values
 **before** running `fetch` or `plan`; `plan` runs the pinned template plugin. An explicit commit avoids
 following `HEAD`, but does not by itself tell you who authored it.
@@ -440,7 +467,7 @@ an exact Git object ID (40 or 64 lowercase hex digits), and the lowercase SHA-25
   template's recipe, optional seed, plugin and other pinned inputs in the same store by their own digests.
   For an offline operation, a missing manifest is `E_INPUT_MISSING` at `extends`; a wrong digest or unsafe
   object is `E_INPUT_DIGEST`. `new`, `install`, `fetch` and `update` are the operations that contact a template source.
-- Kitchen validates both documents before merging: strict syntax, credential scan and a closed schema for
+- connectome-kitchen validates both documents before merging: strict syntax, credential scan and a closed schema for
   each layer. Templates declare the available routes and own the recipe, stack pins and state
   seeds. Instances own identity, paths, tools, input-store location, Git identity, settings,
   frozen agreements and frozen CLI pins. `agent.model` selects a declared route;
@@ -513,7 +540,7 @@ your pinned Host supports.
   The explicit legacy `agent.auth: api-key` choice maps to `legacy-api-key` and
   adds `OPENAI_API_KEY` to the template's own credential slots while skipping Codex
   login and CLI provisioning. Without a table even `openai-codex` accepts any valid
-  model ID: Kitchen does not infer the provider or validate provider support from
+  model ID: connectome-kitchen does not infer the provider or validate provider support from
   the model string. New tables declare an `openai-responses` binding instead of using `agent.auth`.
 - The selected binding is stored in the resolved declaration, release policy, build
   lock (`agent_binding`) and receipts. Other bindings' inputs, plugins and credential
@@ -532,7 +559,7 @@ keys are accepted. The resolved form after merging an instance and template must
 | --- | --- |
 | `schema` | Literal `connectome.kitchen-agent/v1` |
 | `name`, `user`, `home` | Agent name `^[a-z][a-z0-9-]{0,30}$`; account name `^[a-z_][a-z0-9_-]{0,31}$`; the effective account's home or a private subtree of it |
-| `paths` | `{base, root, unit_dir, secrets_file, data_dir?, state?}`; `root` must be exactly `base/<name>`. Defaults: `data_dir = <home>/.local/state/connectome/<name>`, `state = <home>/.local/share/connectome-state/<name>` |
+| `paths` | `{base, root, unit_dir, secrets_file, data_dir?, state?, resources?}`; `root` must be exactly `base/<name>`. Defaults: `data_dir = <home>/.local/state/connectome/<name>`, `state = <home>/.local/share/connectome-state/<name>`. `resources` places single state resources, `{<key>: <absolute path>}`, instead of `<state>/<key>`; each key must be a state resource of the template, and no two paths may contain one another |
 | `tools?` | `{systemctl?, loginctl?, git?, sudo?, bun?, env?, codex?}`; Codex and Bun have separate lookup rules. Other tools default to `/usr/bin/<key>`. Use maintained system executables, not shell command strings |
 | `inputs` | `{dir}`: absolute store directory |
 | `git?` | `{name, email}`: plain Git identity, required if any resource is `git`. Otherwise it is unused |
@@ -540,8 +567,8 @@ keys are accepted. The resolved form after merging an instance and template must
 | `launch?` | Instance only: `stable` opts this agent in to [the stable launcher](#the-stable-launcher-launch-stable). Absent (the default): the build-bound unit and its local check, unchanged (its rollback stop is proven first: [A first start that failed](#operations)). `install` writes `stable` into its own starter for a prebuilt release whose template sets `install.launch: stable` ([prebuilt-host.md](prebuilt-host.md)) |
 | `build?` | `{network?}`: for prebuilt Host only `none` (default); for Cook, `public` (default) or `none` (isolation policy, not a guarantee of an offline install) |
 | `profile?` | `{id, version}`: one profile, ID is a word and version a positive safe integer |
-| `parameters?` | `{<name>: {kind, default?}}`; name matches `^[a-z][a-z0-9_]{0,31}$`, kind is `word`, `text`, or `sha256`; default, when supplied, follows that kind |
-| `pins.node` | `{version, sha256}`: `24.14.0` and digest of the Node **executable**; or the system form `{min_version}`: the Node running Kitchen must be that version or newer (a Cook build also needs a Node its archive reader is verified on, 24.14.0) |
+| `parameters?` | `{<name>: {kind, default?}}`; name matches `^[a-z][a-z0-9_]{0,31}$`, kind is `word`, `text`, `title` (a name in any script), `sha256`, `integer`, `optional_id` or `toggle`; default, when supplied, follows that kind |
+| `pins.node` | `{version, sha256}`: `24.14.0` and digest of the Node **executable**; or the system form `{min_version}`: the Node running connectome-kitchen must be that version or newer (a Cook build also needs a Node its archive reader is verified on, 24.14.0) |
 | `pins.bun` | `{version, input, sha256, url?}`; or the system form `{min_version}`: the machine's Bun, `tools.bun` (by default the first `bun` on PATH, else `/usr/local/bin/bun`, one beside Node, or `~/.bun/bin/bun`), at that version or newer. A prebuilt build copies it and records its digest; Cook runs it in place |
 | `pins.python?` | System form only: `{min_version, tags}`, the machine's CPython for shared packages with `python/venv.json` (`tools.python`, by default the first `python3.M` for each tag, then `python3`, on PATH); required with any `state.<key>.init`. See [State init](#state-init-a-fresh-bundle_uid-from-okfy) |
 | `pins.cook` | Cook only: `{commit, input, sha256, url?}` |
@@ -658,11 +685,11 @@ A plain agent may omit `state`, `git`, `externals`, and `plugin`; it does not us
 ### Effective recipe and externals
 
 The pinned recipe is strict JSON: no duplicate keys, no `__proto__`, `constructor` or `prototype` key, and no
-`NaN` or infinities. Unlike the declaration and Kitchen's own records, which accept integers only, a recipe may hold
+`NaN` or infinities. Unlike the declaration and connectome-kitchen's own records, which accept integers only, a recipe may hold
 any finite number, with a fraction or an exponent (`0.7`, `1.25`, `1e-3`). A literal that overflows (`1e400`) is
 refused, and so is any number whose value is an integer beyond ±(2^53−1) (9007199254740991), however it is spelled:
 `9007199254740993`, `9007199254740993.0`, `1e20` and `1e21` are all `E_RECIPE`; quote such a value or use a smaller
-one. The pin is the digest of your original bytes. The effective recipe Kitchen publishes is written from the parsed
+one. The pin is the digest of your original bytes. The effective recipe connectome-kitchen publishes is written from the parsed
 value, so the spelling is normalized: `1.250` becomes `1.25`, `1e-3` becomes `0.001`, an integral value written with a
 fraction or an exponent (`1.0`, `2e3`, `1e15`) becomes the integer (`1`, `2000`, `1000000000000000`), and `-0`
 becomes `0`. Every other value is kept exactly, so the effective recipe reads back with the values you wrote.
@@ -701,7 +728,7 @@ Checks are `host.external.<name>`, `external.<name>.launcher` for the digest, an
 
 ### Atomic publication
 
-Kitchen uses Bun for the two Linux `renameat2` flags that Node 24 cannot pass.
+connectome-kitchen uses Bun for the two Linux `renameat2` flags that Node 24 cannot pass.
 A publish uses `RENAME_NOREPLACE`. A declaration edit uses `RENAME_EXCHANGE`,
 checks the displaced inode, metadata and contents and swaps back on a conflict.
 If the exchange cannot be confirmed, inspect the retained scratch directory.
@@ -768,7 +795,7 @@ sudo install -D -o root -g root -m 0644 dist/kitchen-store.mjs /usr/local/libexe
 sudo install -D -o root -g root -m 0755 scripts/kitchen-store /usr/local/sbin/kitchen-store
 ```
 
-**Operators** run Kitchen as the agent account. On a miss, `kitchen fetch --human` stages the verified
+**Operators** run connectome-kitchen as the agent account. On a miss, `kitchen fetch --human` stages the verified
 archives in the account's private inputs and prints one `admin_command` covering all missing trees.
 `kitchen install` pauses at `packages` with `E_HOST_PREREQ` and prints that command and a resume command.
 Even `--yes` leaves package installation to the administrator. Check the pins against the approved release
@@ -784,7 +811,7 @@ runs during installation. A successful prefix survives a failed batch. Rerun fet
 command. Different versions coexist. Removing an agent leaves the shared trees in place for other agents
 and rollback. The original account retains its private fetch cache.
 
-On a hit Kitchen verifies the installed tree directly and skips staging its archive. Fetch reports
+On a hit connectome-kitchen verifies the installed tree directly and skips staging its archive. Fetch reports
 `shared_packages` with `verified` or `needs_install`. Plan, prepare, verify and the local launch check
 validate the whole tree in addition to the launcher. Receipts report `tree_verified` separately from
 `launcher_verified`. A changed tree fails verification and requires administrator attention.
@@ -815,7 +842,7 @@ be absent. Store ancestors must be real directories of the account or root, not 
 - For an instance, Git fetches the exact commit into a private bare repository, with no checkout or caller Git
   configuration. A local source is trusted operator configuration: use a real Git directory owned by the account,
   not group/other-writable. Otherwise Git uses HTTPS, without redirects or interactive credentials. If a shallow
-  fetch of the commit fails, Kitchen tries the advertised branches and tags and still requires the exact commit.
+  fetch of the commit fails, connectome-kitchen tries the advertised branches and tags and still requires the exact commit.
   It checks the manifest's digest before parsing it. Every pin with no `url` names a regular blob at its
   `input` path in that commit. Even with a complete cache, Git must supply the manifest and resolve those entries.
 - An absent pin with a `url` uses HTTPS with the system trust store. Downloads follow at most five HTTPS
@@ -828,9 +855,9 @@ be absent. Store ancestors must be real directories of the account or root, not 
   call, kitchen forwards SIGINT or SIGTERM to the whole Git process group, force-stops lingering helpers,
   removes its private Git scratch, and exits 130 or 143 without retrying Git.
 - A standalone pin with no `url` can be copied from `<inputs.dir>/staged/<input>`. Hand-stage a regular file of
-  the same account; Kitchen never changes it. Move old name-addressed inputs here, keeping their declared
+  the same account; connectome-kitchen never changes it. Move old name-addressed inputs here, keeping their declared
   relative paths. Missing pins with no source are reported together (`E_INPUT_MISSING`).
-- Inputs are limited to 1 GiB, the template to 1 MiB, and the parsed recipe to 8 MiB. Kitchen verifies the
+- Inputs are limited to 1 GiB, the template to 1 MiB, and the parsed recipe to 8 MiB. connectome-kitchen verifies the
   pinned digest on the opened descriptor and checks content for the declared role, even on cache hits.
   In particular, a pinned recipe must be strict JSON (finite numbers allowed, see
   [Effective recipe and externals](#effective-recipe-and-externals)) without credential-shaped content, credential bindings
@@ -888,15 +915,15 @@ pins:
   `E_HOST_DEPENDENCY_SOURCE`). Git runs as for templates: no caller or system configuration, no credential helper or prompt,
   no redirects, HTTPS only, objects checked on receipt (`transfer.fsckObjects`). The fetch is made in a scratch
   directory beside it (`.<commit prefix>.kitchen-new-*`) and published by a no-replace rename.
-- After every fetch, and before every use, Kitchen checks the repository: real directories and single-name regular
+- After every fetch, and before every use, connectome-kitchen checks the repository: real directories and single-name regular
   files of this account that others cannot write (no symbolic link, hard link or alternates; parents real directories
   of the account or root), the commit is a commit, its tree is `pins.host.tree`, every object of that tree is present,
   the repository is not shallow and every object of the commit's history is present, and the branch is at the commit.
   A copy that fails (a shallow one too) is refused and **never repaired, replaced or removed**: remove it to fetch
   again. A fetch never publishes over anything: where a concurrent fetch published first, its copy is used after the
   same check (and refused if it fails it), and this fetch removes only its own scratch.
-- The directory is versioned (`host-v2`). An earlier Kitchen of this form fetched `--depth=1` into
-  `<paths.base>/.kitchen/host/<commit>.git`; Cook cannot use such a shallow copy. This Kitchen never reads, uses, moves
+- The directory is versioned (`host-v2`). An earlier connectome-kitchen of this form fetched `--depth=1` into
+  `<paths.base>/.kitchen/host/<commit>.git`; Cook cannot use such a shallow copy. This connectome-kitchen never reads, uses, moves
   or removes anything under `.kitchen/host/`: it fetches a complete copy into `host-v2` (`kitchen fetch`, or `prepare`
   with `build.network: public`). Until then, offline `prepare` refuses with `E_OFFLINE` and `verify` reports
   `input.pins.host` red, both saying there is no fetched copy and, where the old copy is there, naming it as not used
@@ -905,7 +932,7 @@ pins:
   The release identity binds commit and tree: the declaration (with `git`, `commit` and `tree`) is in the release
   policy, and the profile records `{commit, tree}` (the URL, like a bundle's `input` and `url`, is provenance only).
   The private path is part of the build request (`cook.host_repo`), as a bundle's input path is: a build prepared by
-  an earlier Kitchen of the Git form (from `.kitchen/host/`) has another request id and is not reused; `prepare` makes a
+  an earlier connectome-kitchen of the Git form (from `.kitchen/host/`) has another request id and is not reused; `prepare` makes a
   new one. The bundle form's request is unchanged.
 - `plan` fetches and checks nothing: its `host_git` says `commit_expected`, `tree_expected`, the path and
   `checked: false`. `prepare` and `kitchen fetch` report `host_git` with `verified: true` only after the check above
@@ -963,7 +990,7 @@ external packages and normal input and state checks.
 
 `--tui` is therefore a separate foreground lifecycle, not a terminal on a
 service. `kitchen update` does not cover it: with no deployed release it stops
-at `deployed` with `E_NOT_PREPARED`, changing nothing. Kitchen offers no
+at `deployed` with `E_NOT_PREPARED`, changing nothing. connectome-kitchen offers no
 locator or service for a terminal profile to make it updateable. For an agent
 you want both to update and to chat with at a terminal, install the service
 (without `--tui`; for a [prebuilt release](prebuilt-host.md), one whose
@@ -1027,18 +1054,18 @@ A state target is either absent or already kitchen's. An empty directory or dang
 `E_STATE_EXISTS`. Even a safe empty `data_dir` is not adopted. An existing target must match the marker's path,
 device and inode and its nonce file. Markers live at `<root>/kitchen/state/<key>.json` (0400), including
 `data_dir.json`. A new `empty` or `data_dir` is 0700 and empty apart from its 0400 `.kitchen-origin` file.
-For a Git resource the nonce is in `.git/kitchen-origin`. Kitchen initializes a private Git work tree from its
+For a Git resource the nonce is in `.git/kitchen-origin`. connectome-kitchen initializes a private Git work tree from its
 verified seed bundle, checks out the pinned commit on `main`, removes the temporary seed refs, compacts it,
 sets only its local identity and checks its HEAD, repository root, modes and Git configuration. Seed failures
-are `E_STATE_SEED`; failed generic or template checks are `E_STATE_CHECK`. Kitchen never reseeds or repairs an
+are `E_STATE_SEED`; failed generic or template checks are `E_STATE_CHECK`. connectome-kitchen never reseeds or repairs an
 existing target.
 
 1. A per-target pending journal precedes each private 0700 scratch beside the target. The scratch's private
    wrapper has a nonce; the initialized payload inside it is what gets published.
-2. Kitchen takes a value-free inventory as soon as it initializes and checks each scratch. The prepare-phase template check
+2. connectome-kitchen takes a value-free inventory as soon as it initializes and checks each scratch. The prepare-phase template check
    runs once with a single view: fresh targets use scratch paths, existing targets use live paths. A red check
    removes the scratches and publishes no resource.
-3. Kitchen compares each inventory immediately after the check returns and again before writing the marker.
+3. connectome-kitchen compares each inventory immediately after the check returns and again before writing the marker.
    The marker is written exclusively; then the payload is published using kernel `RENAME_NOREPLACE` via
    `tools.bun` and `bun:ffi`. The target's inventory, including its device/inode, must still match
    the initial inventory. Changing bytes **or mode** fails the check. A change detected after rename is reported
@@ -1067,10 +1094,10 @@ deployed release. Follow [Start, rotation and upgrades](#start-rotation-and-upgr
 
 ### State init: a fresh `bundle_uid` from OKFy
 
-When checking an existing release during an update, Kitchen recognizes the earlier
+When checking an existing release during an update, connectome-kitchen recognizes the earlier
 `init.okfy.python` field that recorded an interpreter inside the package. It verifies
 the stored policy and template in their original form. The update target needs the
-current `venv` form below. Kitchen preserves the existing pack and its UID.
+current `venv` form below. connectome-kitchen preserves the existing pack and its UID.
 
 A Git state resource can opt in so that each fresh install of a template gets its own OKFy `bundle_uid`, rather than a
 copy of the seed's:
@@ -1091,9 +1118,9 @@ state:
         commit: <40-hex>              # OKFy's source commit: recorded in the marker, not verified
 ```
 
-OKFy owns the format and mints the UID. Kitchen runs it **once**, only for a **fresh target**, inside the private scratch.
+OKFy owns the format and mints the UID. connectome-kitchen runs it **once**, only for a **fresh target**, inside the private scratch.
 The order is: after the seed checkout and identity setup, before the inventory, the template check, the marker and the
-`RENAME_NOREPLACE`. Kitchen never runs it for `import`, `update` (which requires every resource to exist), an existing or
+`RENAME_NOREPLACE`. connectome-kitchen never runs it for `import`, `update` (which requires every resource to exist), an existing or
 adopted pack, or a target that is already published. Declaring `init` later on an existing pack changes nothing in it. Plugin
 hooks stay read-only.
 
@@ -1114,7 +1141,7 @@ version, tag, venv module; without `--python` it takes the first of `/usr/local/
 `/usr/local/bin/python3`, `/usr/bin/python3`), creates `/opt/connectome/venv/sha256/<tree>` with `python -I -m venv`,
 installs the package's wheels with `pip install --no-index --find-links python/wheels --only-binary :all: --no-deps
 --require-hashes --no-compile -r python/requirements.txt` (no network; the wheels are unpacked, none of their code runs),
-uninstalls pip, keeps only the interpreter links in `bin/`, checks the result like Kitchen does and publishes it with
+uninstalls pip, keeps only the interpreter links in `bin/`, checks the result like connectome-kitchen does and publishes it with
 a no-replace rename. A package tree with `python/venv.json` counts as installed only with a venv that checks out:
 
 - the venv holds exactly `bin/`, `lib/` and `pyvenv.cfg`; `pyvenv.cfg` says `include-system-site-packages = false` and
@@ -1125,10 +1152,10 @@ a no-replace rename. A package tree with `python/venv.json` counts as installed 
   `INSTALLER`, `RECORD` and `REQUESTED` in each `.dist-info`; no other file, no startup hook (`*.pth`, `__editable__*`,
   `*.egg-link`, `._pth`), no link; every entry root's and not group/other-writable.
 
-Kitchen checks this on every use of the package (`package.<tree>`), and the prebuilt build records the base interpreter
+connectome-kitchen checks this on every use of the package (`package.<tree>`), and the prebuilt build records the base interpreter
 it found (path, version, sha256 per package tree) in its lock as `runtimePython`.
 
-**The runtime pin.** Before anything of the runtime runs, Kitchen checks:
+**The runtime pin.** Before anything of the runtime runs, connectome-kitchen checks:
 
 - the runtime directory, its ancestors and the console script follow the engine's external-server rule: root-maintained,
   not group/other-writable, readable by the agent account, with no link in the runtime's own path;
@@ -1140,7 +1167,7 @@ it found (path, version, sha256 per package tree) in its lock as `runtimePython`
   `bin/python` is a root-maintained executable; the base interpreter lies in `<prefix>/bin/`.
 
 Each rule refuses with `E_STATE_INIT_PIN` ("OKFy was not run: ...") before any process is started. Right before the
-start, Kitchen checks again that the base interpreter is the file it hashed (device, inode, size, mtime, ctime).
+start, connectome-kitchen checks again that the base interpreter is the file it hashed (device, inode, size, mtime, ctime).
 
 **The manifest, `connectome.kitchen-runtime/v1`.** It is UTF-8 text: the line `connectome.kitchen-runtime/v1`, then one
 line per entry of the tree, the runtime directory itself included. Every line, the last one too, ends in `\n`. Each entry
@@ -1164,10 +1191,10 @@ and its `okfy-1.0.dist-info/` interleave as `okfy`, `okfy-1.0.dist-info`, `okfy-
 directory's children gives a different digest for such trees. The digest is the lowercase hex SHA-256 of the whole
 text.
 
-**The call.** Kitchen starts the venv's `bin/python` with `-I -S -B -c <bootstrap>`: isolated (no environment, no user
+**The call.** connectome-kitchen starts the venv's `bin/python` with `-I -S -B -c <bootstrap>`: isolated (no environment, no user
 site, no script directory on the path), **without automatic site startup** (`-S`: no `site-packages` on the path, no `.pth`
 file read, no `sitecustomize`), and with no bytecode writes. Its environment is exactly `PATH=/usr/bin:/bin`,
-`HOME=/nonexistent`, `LC_ALL=C`, Kitchen's Git isolation variables, and `core.hooksPath=/dev/null` and
+`HOME=/nonexistent`, `LC_ALL=C`, connectome-kitchen's Git isolation variables, and `core.hooksPath=/dev/null` and
 `core.fsmonitor=false` through `GIT_CONFIG_COUNT`. Its working directory is `/`. The interpreter's own startup (its
 frozen modules and the standard library's `encodings`) comes from the machine's root-controlled installation. The
 bootstrap then checks, before any code of the console script runs:
@@ -1187,16 +1214,16 @@ package, its search locations) must lie in that `site-packages`. Only then does 
 runtime, never through a shebang. If any check fails, the bootstrap prints `E_KITCHEN_RUNTIME_NOT_CONFINED <check>` and
 exits 125. If the scratch is untouched, the result is `E_STATE_INIT_PIN` naming the check, and OKFy's code has not run.
 
-**What the pin does not cover.** It is not a hermetic build, and Kitchen does not claim one. The machine's Python (its
+**What the pin does not cover.** It is not a hermetic build, and connectome-kitchen does not claim one. The machine's Python (its
 binary, standard library and `lib-dynload`), the dynamic loader and shared libraries, the kernel and the host's
-`/usr/bin/git` (which OKFy runs) are the machine's own, trusted because root controls them; Kitchen records the base
+`/usr/bin/git` (which OKFy runs) are the machine's own, trusted because root controls them; connectome-kitchen records the base
 interpreter's version and digest, and a change to them does not change the package digest. The pin binds bytes, not
 intent: the bootstrap's checks are a second layer against accidents, not a sandbox.
 
 **The CLI contract** (agreed with OKFy; the argv and codes live in one place, `OKFY_CONTRACT` in
 `src/kitchen/okfy-init.ts`): `<okfy> migrate seed-uid <bundle>`.
 
-| OKFy outcome | Kitchen |
+| OKFy outcome | connectome-kitchen |
 | --- | --- |
 | exit 0, one stdout line `{"bundle_uid":"<uuid4>","commit":"<40-hex>"}` | Accepted only if `commit` is HEAD on `main`, its only parent is the seed commit, the diff touches only `meta/purpose.md`, the work tree and index are clean with no other ref, and the new `meta/purpose.md` contains the UID (the seed's does not). |
 | exit 2 with stderr's first line starting with `E_SEED_UID_PRESENT`, `E_SEED_UID_NOT_FRESH`, `E_SEED_UID_STATE` or `E_MIGRATE_TARGET`, and the scratch untouched | `E_STATE_INIT_REFUSED` with `okfy_code`; the scratch is discarded and nothing is published. |
@@ -1262,8 +1289,8 @@ plugin:
 `{protocol, hook, config, host: {commit}}`, result `{protocol, hook, preflight}`) declares which check runs: the
 Host's admission CLI as a plain relative path inside the Host app and its closed verdict schema (`facts`, the
 codes of the `recipe` and `host-isolation` checks with the facts each carries, the CLI's own `errors`), or `null`:
-Kitchen's core names no strategy. The Host commit in the request is information only: the pin fixes which release is
-checked, never whether a check is named, and Kitchen keys nothing on it. The shipped bundle-memory plugin names
+connectome-kitchen's core names no strategy. The Host commit in the request is information only: the pin fixes which release is
+checked, never whether a check is named, and connectome-kitchen keys nothing on it. The shipped bundle-memory plugin names
 `extensions/bundle-memory/scripts/preflight-bundle-memory.ts` (with the verdict schema as at connectome-host a7e82f56,
 which the Host's extension-only layout keeps unchanged; the Host moved the CLI there from `scripts/pilot/`) for every Host
 commit; a release whose Host app lacks that script is refused at prepare (`script-missing`), and one whose CLI answers
@@ -1272,7 +1299,7 @@ hook needs a nonempty list of declared resource keys or `data_dir` in `readback`
 needs a name. Optional `config` is a data mapping, not a place for credentials or live state paths.
 
 The dependency paragraph below describes Cook builds. For [prebuilt releases](prebuilt-host.md),
-the release tree supplies these dependencies and Kitchen re-hashes the tree before readback.
+the release tree supplies these dependencies and connectome-kitchen re-hashes the tree before readback.
 The same plugin trust and no-write requirements apply.
 
 - **A plugin is trusted code.** It runs as the agent's account, with that account's rights to read and write files,
@@ -1284,18 +1311,18 @@ The same plugin trust and no-write requirements apply.
   trusted code of the same rank: pinned by cook's lock, installed by the pinned cook when the build was prepared,
   and protected by account-only permissions. Before a readback hook runs, kitchen checks that `build_app` and its
   ancestors up to the build are directories of this account, not group/other-writable, and that `current` names a
-  prepared build. Kitchen does **not** re-hash `node_modules` before readback, and the docs say so.
+  prepared build. connectome-kitchen does **not** re-hash `node_modules` before readback, and the docs say so.
 - **Writes.** All hooks are specified to write nothing. `switch_preflight` uses the read-only
   Node permission mode described below. The other hooks run with the account's ordinary rights.
   The conformance suite (§4, 2e) checks that for the shipped plugin, with value-free inventories of every path a
   hook is given, before and after. That is evidence about this plugin, not isolation.
 
-Kitchen reads at most 8 MiB of source and verifies the opened bytes. `plan`, `prepare` and `verify` use the
+connectome-kitchen reads at most 8 MiB of source and verifies the opened bytes. `plan`, `prepare` and `verify` use the
 pinned object; `verify --local` and stopped readback use `kitchen/releases/<request-id>/plugin.mjs`, published
 with the release policy and checked against it. A different plugin pin changes the request ID. A candidate
 release never selects the local check or readback plugin.
 
-Kitchen checks the running executable against `pins.node`, then starts it via `process.execPath`
+connectome-kitchen checks the running executable against `pins.node`, then starts it via `process.execPath`
 with a fixed loader under `/` and exactly `PATH=/usr/bin:/bin`
 and `LC_ALL=C` plus `HOME=<private scratch>` for readback hooks. The loader reads a length-prefixed request
 and the module bytes from its own stdin pipe; it does not inherit the caller's fd 0 or create a request file.
@@ -1320,9 +1347,9 @@ Opt-in per agent: the instance declaration says `launch: stable` (written by `in
 - **Opt-in.** Refused (`E_DECL`, `launch: stable is refused: ...`, before anything is written, by `plan`, `prepare`,
   `verify` and `start` alike) unless the agent's plugin has the `host_admission` capability and declares a check
   (script and verdict schema). No pin and no version pair is required for the opt-in: the target release's own Host
-  app carries the script, or its prepare refuses it (`script-missing`, not activatable). An agent without one keeps the build verify only, which Kitchen does not call a check of
+  app carries the script, or its prepare refuses it (`script-missing`, not activatable). An agent without one keeps the build verify only, which connectome-kitchen does not call a check of
   state compatibility. Every engine call of an opted-in agent passes `stable_launch: {check: [node, kitchen,
-  launch-check, --locator, <root>/kitchen/unit-locator]}`. Kitchen does not migrate an agent deployed with the
+  launch-check, --locator, <root>/kitchen/unit-locator]}`. connectome-kitchen does not migrate an agent deployed with the
   build-bound unit in place, nor take a stable one back. Adding `launch: stable` to such an agent: `prepare` is refused by
   the engine (`E_ENGINE`, `engine_error_code: E_DEPLOY_FAILED`, its message redacted), `verify` reports `unit.launch`
   red (the deployed unit is bound to a build), and `start` changes nothing (`E_NOT_PREPARED`; `E_UNIT` if it finds a
@@ -1343,11 +1370,11 @@ Opt-in per agent: the instance declaration says `launch: stable` (written by `in
   `ExecCondition=<root>/launch check`, `ExecStart=<root>/launch run --headless` (Cook's run.sh argument, as the build-bound unit passes it), `TimeoutStartSec=90s`,
   `UnsetEnvironment=MCPL_AGENT_OVERLAY_FILE BASH_ENV SHELLOPTS BASHOPTS PS4` (so the service
   manager's environment gives none of them to the check, the launcher, run.sh's bash or the Host).
-  A stable unit an earlier Kitchen release wrote without that line (exactly those bytes, recorded as owned) is the engine's own file: verify and
+  A stable unit an earlier connectome-kitchen release wrote without that line (exactly those bytes, recorded as owned) is the engine's own file: verify and
   readback report `unit.launch` red and name `kitchen start`, which rewrites it, reloads and restarts the service. `update`
   does not repair it: at the deployed commit or any other it refuses at its first step (`E_CHECK`, failed_step `deployed`,
   nothing changed) and names start; run start, then update. `remove` retires that unit as it is (no start first); any other
-  bytes at the unit path are still `E_UNIT_CONFLICT`. The root's launcher an earlier Kitchen release wrote (its check
+  bytes at the unit path are still `E_UNIT_CONFLICT`. The root's launcher an earlier connectome-kitchen release wrote (its check
   does not remove an earlier check's `.refused` as it begins; exactly those bytes, recorded as owned) is the engine's own
   file too: verify and readback report `unit.launch` red (not the bytes the engine writes), the next activation replaces
   it before `current` moves, and `remove` retires it as it is, with either unit; any other bytes at the launcher path are
@@ -1406,7 +1433,7 @@ Opt-in per agent: the instance declaration says `launch: stable` (written by `in
   launch: a start that failed before any check of B began (no marker, `admitted` unchanged, and, for a restart the
   activation issued, no main process) is the only one undone by pointer and restart, as before. A nonce armed is not a
   restart issued: a restart is the activation's own only once it was sent (or its call failed with the outcome
-  unknown). A restart that Kitchen's gate refused before sending it (`service-manager gate refused`), or one never
+  unknown). A restart that connectome-kitchen's gate refused before sending it (`service-manager gate refused`), or one never
   sent because its nonce or hold could not be written, is no restart issued: with no check of B begun, A is restored
   and restarted, and `launch.reconciled.nonce` is null whenever no restart was sent. A stop that was sent and failed
   (its reply lost included) is read back the same way. Before every recovery or rollback stop, of a running or a
@@ -1436,7 +1463,7 @@ Opt-in per agent: the instance declaration says `launch: stable` (written by `in
 - **Secrets.** Secret files are the release's own, `<build>/secret-files/<env>`, and so are the paths in its
   `secrets.env` ([`connector_secrets`](#connector-secrets): each child's `*_FILE` names the admitted release's file; a websocket token
   stays a direct value). Nothing of an opted-in agent reads `state/secret-files`.
-- **The secrets model.** Kitchen and the engine write a release's secret files (`secrets.env`,
+- **The secrets model.** connectome-kitchen and the engine write a release's secret files (`secrets.env`,
   `secret-files/<env>`) only by creating a new file of their own (a private temporary linked to the name: nothing is
   ever replaced). They never overwrite, and never delete, a file they did not create in the same operation, and an
   existing file of unknown origin is a refusal, decided before any change, never "check, then replace". At start (and
@@ -1455,10 +1482,10 @@ Opt-in per agent: the instance declaration says `launch: stable` (written by `in
   directory the start made is removed only while empty: one that now holds a file the start did not create (or is no
   longer that directory) is left in place and named in `secret_files_undo.left` and the message, for separate cleanup.
   `state/secrets-model.json` (0600, schema `connectome.secrets-model/v1`, paths and identities only, never a value) is
-  written before the first secret file of the model and never removed by Kitchen or the engine (`remove` keeps it); it
+  written before the first secret file of the model and never removed by connectome-kitchen or the engine (`remove` keeps it); it
   only ever allows a file to be left as it is. Do not delete it: without it (and with every build's launch metadata
   gone) the root falls back to the oracle's behaviour, and existing files of a stable release are refused as unknown.
-- **Superseded releases.** After a confirmed start, Kitchen deletes no secret file of another release (an earlier
+- **Superseded releases.** After a confirmed start, connectome-kitchen deletes no secret file of another release (an earlier
   operation wrote them): they are listed, paths only, in `secrets_cleanup.left` for the operator to inspect and delete
   (`secrets_cleanup.removed` is always empty). prepare never discards an unprepared build holding a secret file (a
   doubtful tree): it refuses, leaves the tree in place and names it for separate cleanup. The
@@ -1477,17 +1504,24 @@ Opt-in per agent: the instance declaration says `launch: stable` (written by `in
 ### The service on macOS
 
 On macOS (Apple silicon) the same stable unit runs under launchd. The unit file, its enablement link, the launcher, the
-ownership records and every check, hold and proof above are the same; Kitchen's manager guard answers the `systemctl
+ownership records and every check, hold and proof above are the same; connectome-kitchen's manager guard answers the `systemctl
 --user` calls with `launchctl` (`src/io/launchd.ts`). A build-bound service has no equivalent there: `host.platform`
 refuses a declaration without `launch: stable` (or `tui`), and `paths.unit_dir` must be `~/.config/systemd/user`.
 
 - **What launchd gets.** `daemon-reload` writes `~/Library/LaunchAgents/connectome-<name>.plist` from the unit and
-  removes it with the unit. It holds the launcher's path and no secret, build or model. A file of that name Kitchen did
-  not write is refused, never replaced. macOS announces the new background item once.
+  removes it with the unit. It holds the launcher's path and no secret, build or model. A file of that name connectome-kitchen did
+  not write is refused, never replaced. macOS announces the new background item once and lists it as Connectome, the name
+  of a link to `/usr/bin/env` beside the launcher.
 - **Every start is checked.** launchd has no `ExecCondition=`, so the job itself runs `<root>/launch check` first, within
-  the same 90 s, and becomes `<root>/launch run` only when admitted. That covers Kitchen's starts, the login's and
+  the same 90 s, and becomes `<root>/launch run` only when admitted. That covers connectome-kitchen's starts, the login's and
   launchd's own. A refused start ends and is not repeated. `start` and `update` return after the verdict, as with systemd.
-  A start or a stop once asked for is carried out even if that Kitchen is killed or its terminal closed.
+  A start or a stop once asked for is carried out even if that connectome-kitchen is killed or its terminal closed.
+- **The name macOS shows.** When the agent, or a command it runs, asks for something that macOS protects (the music
+  library, Documents, the local network), the window names the program that launchd started. So a build's Bun is there the
+  program of a small application, `Connectome.app` in the build, and the window says "Connectome" and that the agent works
+  without it. Bun's bytes and signature are unchanged and nothing needs a developer account. macOS keeps an answer for the
+  application's identifier and Bun's signature, so it outlives an update; builds before this had a plain `bun` and asked
+  as "bun", per build. An agent run in a terminal asks under the terminal's name.
 - **Log.** `~/Library/Logs/connectome/connectome-<name>.log` in place of the journal, readable by the account only. A
   start sets a log over 10 MB aside as `.log.1`.
 - **By hand.** `launchctl print gui/$(id -u)/connectome-<name>` shows the service, `launchctl bootout
@@ -1501,23 +1535,23 @@ What launchd does not guarantee, and so differs from Linux:
   in through fast user switching. `host.login_session` refuses a start from an account that is not logged in.
 - A Host that keeps failing is started again every ten seconds, without systemd's limit on repeated starts.
 - A stop gives the agent 60 seconds, not 90, before it is killed. launchd ends a job's process group, not a control
-  group. Kitchen's own stop also ends the other processes the agent had started; `launchctl bootout` and a logout do
+  group. connectome-kitchen's own stop also ends the other processes the agent had started; `launchctl bootout` and a logout do
   not reach one that made a session of its own, such as a background command of the Shell connector.
 
-## Moving an agent from an older Kitchen
+## Moving an agent from an older connectome-kitchen
 
 For releases that recorded `tools.python3` instead of `tools.bun`, use a first start, not an
 in-place upgrade. This works for standalone agents and `launch: stable` template instances.
-The agent is down from the old Kitchen's `remove` until the new Kitchen's `start` confirms.
+The agent is down from the old connectome-kitchen's `remove` until the new connectome-kitchen's `start` confirms.
 This is not a zero-downtime update.
 
 1. Make sure [host Bun](#atomic-publication) and the pinned inputs are available. With the
-   **old Kitchen**, run `kitchen remove --decl <decl>` and wait for `confirmed: true`.
-   If `<root>/state/secret-files/` contains files, the new Kitchen's `start` refuses to run until you
+   **old version**, run `kitchen remove --decl <decl>` and wait for `confirmed: true`.
+   If `<root>/state/secret-files/` contains files, the new connectome-kitchen's `start` refuses to run until you
    inspect and remove them as described in the [retirement notes](#retiring-a-deployed-unit).
 2. Keep the same declaration, root, state paths and `paths.data_dir` (`DATA_DIR`). Leave `<root>/kitchen/` intact:
    its state records establish ownership, and the retired records in `releases/` do not block a first start.
-3. With the **new Kitchen**, run `kitchen prepare --decl <decl>`,
+3. With the **new version**, run `kitchen prepare --decl <decl>`,
    then `kitchen verify --decl <decl>`. Check that existing state reports `created: false` in the
    prepare receipt. Once verification passes, run `kitchen start --decl <decl>` and verify again.
 
@@ -1529,7 +1563,7 @@ deployment paths; the deployed release and the engine's ownership manifest estab
 managed. A normally retired deployment reports `classification: deployed`, `confirmed: true`.
 Running `remove` on a unit already absent is a no-op (`classification: absent`, `changed: false`, exit 0).
 
-Kitchen holds both the kitchen and deployment locks. Before its first stop it checks all unit artifacts and
+connectome-kitchen holds both the kitchen and deployment locks. Before its first stop it checks all unit artifacts and
 the manager's loaded fragment and drop-ins, then fsyncs a private `<root>/kitchen/retire.json`. It only
 stops an owned, active or activating invocation. After confirming inactivity, it removes the unit link,
 enablement links, engine drop-in and `current`; it reloads and confirms that the manager shows
@@ -1540,7 +1574,7 @@ removed only if empty. Unrelated unit files are never retired.
 After an interruption, rerun the same `remove` (`classification: partial`). It uses the journal even if
 `current` and the unit link are gone. Before the stopped checkpoint, any new stop still needs the exact
 proved fragment and drop-in set, no pending reload, and the same `InvocationID` and `MainPID`. After that
-checkpoint, if someone started the unit, kitchen refuses instead of sending another stop. Kitchen never
+checkpoint, if someone started the unit, kitchen refuses instead of sending another stop. connectome-kitchen never
 reloads to authorize a stop. Foreign bytes, targets or file kinds cause `E_UNIT_CONFLICT`; there is no
 automatic adoption or replacement. On a late refusal, inspect `changes` and `remaining` along with the
 manager and `retire.json` / `retire-step`. An incomplete initial journal is never
@@ -1572,7 +1606,7 @@ rebuild it.
   The deployed checks still use the archived template and policy.
 - `readback.running`: `running`, `stopped` or `other`, with manager properties and local-check uptake.
 - `readback.state`: `ok` or `red` on the checks, `failed` on invalid copy/result, `not_read` when the
-  manager has not positively confirmed a stop, or `unsupported` when undeclared. Kitchen reports ownership
+  manager has not positively confirmed a stop, or `unsupported` when undeclared. connectome-kitchen reports ownership
   metadata even when it cannot open any live resource files. For requested copies it also checks the origin
   and frozen digest; plugin values go under `state.template`.
 - `readback.milestone`: `observed` means a verified stopped snapshot holds the record, not that live state
@@ -1657,7 +1691,7 @@ Changing the caller's inherited `HOME` does not select a different account home.
 boot, restart on failure or an operator's restart), a red check stops the unit before the Host. There is no build,
 engine plan or Review in the local check. The drop-in is not an engine-managed artifact.
 
-Kitchen's engine runner only admits its own guard invocation, its exact adapter
+connectome-kitchen's engine runner only admits its own guard invocation, its exact adapter
 argv during prepare, or the health argv declared by the validated lock of the
 build used as the child's working directory. If a running release is restored,
 its own lock supplies the expected health command. The guard has five modes:
@@ -1672,22 +1706,22 @@ until a `daemon-reload`. So the local check counts as installed only when the ma
 guard's read-only `show`: the drop-in is among the unit's `DropInPaths`; the unit's effective `ExecStartPre` holds
 kitchen's command as a **blocking** command, that is a record with `path=<env>`, the full command above in `argv[]=`, and `ignore_errors=no` (the same argv with `ignore_errors=yes`, an
 `ExecStartPre=-...` line of a later drop-in, does not count: its failure would not stop the start; nor does anything
-an empty `ExecStartPre=` of a later drop-in has reset); and `NeedDaemonReload=no`. Kitchen reads the property as
+an empty `ExecStartPre=` of a later drop-in has reset); and `NeedDaemonReload=no`. connectome-kitchen reads the property as
 such records, whitespace around braces and `;` not significant; a value it cannot read so (a brace or `;` inside a
 command line, a field without `=`, no `path`, `argv[]` or `ignore_errors`) is not counted as taken up: fail closed. `verify` and `readback` report `unit.local_check` red until then; `start` asks for the reload
 whenever the check is not taken up (so a reload that failed, or one interrupted after the files were written, is asked
 for again) and never lets the unit start, by kitchen or by the engine, before the manager shows it.
 The blocking check is exercised against a stand-in manager; real-manager restart and reboot evidence is pending.
 
-*Kitchen's, and nobody else's.* The drop-in path is claimed with an ownership record,
+*connectome-kitchen's, and nobody else's.* The drop-in path is claimed with an ownership record,
 `<root>/kitchen/local-check.json`: the digests of the bodies kitchen published there, the next one written before it is
 published. Writing the record is an effect of `start` and is listed in its `changes` (`ownership record <path>`) the
 moment it is written, even if publication fails. A first claim (nothing at the path) is published with a
 no-replace rename. On first or same-release start, a file with exactly the body kitchen would write is recorded
 as kitchen's, including on a running unit. A build upgrade requires an existing ownership record and matching
-locator; it never adopts an unrecorded drop-in. **Kitchen never replaces a
+locator; it never adopts an unrecorded drop-in. **connectome-kitchen never replaces a
 file at that path**: not an operator's drop-in, a directory or another account's file, and not a body kitchen itself
-published earlier for another kitchen install, Node or root either. Kitchen cannot replace a file conditionally and
+published earlier for another kitchen install, Node or root either. connectome-kitchen cannot replace a file conditionally and
 atomically (an operator saving it between kitchen's look and the rename would lose the edit), so each of these refuses
 `start` with `E_UNIT_CONFLICT` before anything is written; the update of kitchen's own earlier body is the operator's
 (below). A first start whose retirement kitchen confirms (next paragraph) removes the drop-in again: kitchen first renames it aside, to a name
@@ -1703,7 +1737,7 @@ the candidate's `secrets.env`; a unit not loaded and stopped needs no stop. A un
 then (or a manager that does not answer) gets no stop, and its links are left in place: the rollback failed and is
 not confirmed. This proof, and the same proof before the stop of a unit renamed between releases, is the engine's on
 purpose: the oracle's unit stops it unproven (a declared divergence, `CONTRACT.md`, `stable_launch`). That attempt
-can itself fail (the manager refuses the stop, say), and the engine then reports "rollback recovery also failed". So a missing `current` is no evidence that the unit is gone. Kitchen **confirms** the
+can itself fail (the manager refuses the stop, say), and the engine then reports "rollback recovery also failed". So a missing `current` is no evidence that the unit is gone. connectome-kitchen **confirms** the
 retirement itself: no `current`, no unit link `<unit_dir>/<unit>`, no `<unit_dir>/default.target.wants/<unit>` (a
 dangling link counts as there), and the manager confirms positive inactivity (`inactive` or `failed`, dead or failed
 substate, and PID 0). Only a confirmed retirement removes kitchen's drop-in and the failed candidate's `secrets.env` (in either delivery mode,
@@ -1721,7 +1755,7 @@ proven-build sweep removes that file if the build is no longer current. If you w
 review and remove that private file yourself only once you have confirmed retirement.
 
 The start gate also checks the loaded release. A manager can report the installed symlink itself as
-`FragmentPath`, not its build target. Kitchen checks the symlink on disk and requires the loaded
+`FragmentPath`, not its build target. connectome-kitchen checks the symlink on disk and requires the loaded
 `90-connectome-env.conf` and the single non-optional `EnvironmentFiles` entry for this build's
 `secrets.env`. Do not add or reset `EnvironmentFile=` in operator drop-ins; the symlink alone
 cannot distinguish a previous definition still cached by the manager.
@@ -1756,10 +1790,10 @@ its rollback runs**.
    a different stack digest, the declaration is refused. Any digest change needs the target template's check
    to approve that exact transition; unsupported, absent, irrelevant and negative results are not approval.
    Changing `agreed` after launch is a separate explicit policy change, allowed only while positively stopped.
-   If the frozen list changes, an agreement under the new list is required. Kitchen never reseeds or migrates state.
+   If the frozen list changes, an agreement under the new list is required. connectome-kitchen never reseeds or migrates state.
 3. The deployed unit must be active or positively stopped, and the manager must show the deployed fragment.
    The locator stays byte-identical, as does the drop-in unless you follow *Updating the local check* above.
-   Kitchen reloads a stale manager view and refuses
+   connectome-kitchen reloads a stale manager view and refuses
    if the existing check still is not taken up. The engine installs the candidate, reloads and only then starts
    its unit. It never starts the old release on the way to the new one. Same-release starts also go through the
    engine: stopped units start after a reload even if nothing else differs; an unchanged running unit does not
@@ -1800,14 +1834,14 @@ For a `bundle:` source, rollback offline needs `--bundle` media carrying the tar
 `refs/heads/<channel>` and a current state compatible with it ([Rollback](prebuilt-host.md#install-a-then-update-to-b)).
 By default, `update` follows the source's current `HEAD` like `new`.
 `--to` takes a full lowercase Git commit ID (40 digits for SHA-1 or 64 for
-SHA-256), or a retained 64-hex build ID, not a branch, tag or abbreviation. Kitchen fetches the exact commit
+SHA-256), or a retained 64-hex build ID, not a branch, tag or abbreviation. connectome-kitchen fetches the exact commit
 in isolated Git scratch, validates `template.yaml` and computes its SHA-256.
 If that reference and CLI pins/selection match both the deployed release and the declaration,
 the receipt says `changed: false`; nothing is written or started. If only
 the deployed release matches, apply realigns the declaration to it with the
 same atomic compare-and-replace. The receipt says `changed: true` and
 `declaration: "target"`, and `--human` reports "declaration realigned to the
-deployed release". Kitchen checks the target template bytes but skips the
+deployed release". connectome-kitchen checks the target template bytes but skips the
 deployment lifecycle, including `verify` and `start`; the running agent is
 not restarted. If Git cannot supply the target, the receipt names the
 fetch failure with `E_FETCH`.
@@ -1829,19 +1863,19 @@ When a legacy template adds a model table, an entry can adopt the deployed
 `legacy` or `legacy-api-key` route. The entry must allow the deployed model
 and have the same provider, credential slots, declared CLI policy, and
 plugin/profile policy. Run `update` without `--model` or pass the same model.
-Kitchen reports mismatches if no entry qualifies. If several qualify, use
+connectome-kitchen reports mismatches if no entry qualifies. If several qualify, use
 `--binding <id>` to select one without a prompt, or use `--interactive`.
 Adoption is a plain update, not a switch: it can run while the agent is active,
 keeps existing credentials, frozen CLI pins and Codex home, and records the new
-binding ID in the release and lock and the ID change in the diff. Kitchen records
+binding ID in the release and lock and the ID change in the diff. connectome-kitchen records
 `agent.legacy_storage: true` in the agent declaration to keep its existing
 credential and Codex paths on future runs. Do not edit that field to move storage.
 To undo adoption, use `update --to <pre-adoption build ID or commit>`. The
 implicit route must still match the deployed provider, model, credential slots,
-CLI policy and plugin/profile; Kitchen reports any mismatch and leaves the
+CLI policy and plugin/profile; connectome-kitchen reports any mismatch and leaves the
 deployment unchanged. This is also a plain update: it keeps the same secrets
 file and Codex home with no credential collection or switch preflight. The diff
-shows the return to the implicit binding ID, and Kitchen clears
+shows the return to the implicit binding ID, and connectome-kitchen clears
 `agent.legacy_storage`. A binding that did not retain legacy storage cannot
 roll back to an implicit route this way.
 
@@ -1865,7 +1899,7 @@ main/control PID or pending systemd job. It rechecks the same monotonic stop
 timestamp through the activation gate and refuses if the stop interval changed.
 Keep the unit enabled; it must have stopped at least once since the user manager
 started so that the manager can report a stop timestamp.
-Kitchen never stops the unit for you or checks for writers outside its cgroup:
+connectome-kitchen never stops the unit for you or checks for writers outside its cgroup:
 the operator must keep those writers and Review quiescent through activation.
 Do not edit the binding in place to switch a deployed agent. The target's optional
 `switch_from` list names allowed predecessor binding IDs; an empty list denies every
@@ -1879,7 +1913,7 @@ bundle-memory plugin does not yet provide this hook, so its binding switches
 are refused until it can prove Review has settled.
 
 The switch preserves state paths, resources and frozen agreements. Before
-changing anything or collecting credentials, Kitchen calls `switch_preflight`
+changing anything or collecting credentials, connectome-kitchen calls `switch_preflight`
 on the stopped release. The plugin receives
 `{protocol, hook: "switch_preflight", from, to, config, paths: {data_dir, state}}`:
 binding IDs, the pinned plugin config and the authoritative state paths.
@@ -1892,7 +1926,7 @@ access (including loopback and `fetch`) and signals remain available. File
 writes, subprocesses, workers and native add-ons are blocked. This is trusted
 code with Node permission limits, not a sandbox.
 
-Kitchen does not reseed, re-agree DNA, reset frontiers or project history;
+connectome-kitchen does not reseed, re-agree DNA, reset frontiers or project history;
 a preflight-approved pair still has to pass the target's ordinary checks. When the target
 declares a check hook, its verify request includes
 `binding_switch: {from, to}` and the new agent's binding, provider and model.
@@ -1925,7 +1959,7 @@ change placement, identity of the unit or tool paths. No new secret names
 or values are prompted by update; use the ordinary secrets source. A
 preview can ask the same questions but discards the answers.
 
-- **Preview:** Kitchen stages candidate inputs in disposable private scratch
+- **Preview:** connectome-kitchen stages candidate inputs in disposable private scratch
   and runs `plan`, not `prepare` or `start`. It writes no declaration, live
   store object, deployment metadata or numbered receipt; only an optional
   `--receipt` output is kept. The plan's top-level request ID names the real
@@ -1938,10 +1972,10 @@ preview can ask the same questions but discards the answers.
   It replaces just the `extends.commit` and `extends.sha256` scalars, preserving
   the rest of the bytes, file mode and ownership. An interactive apply that
   collected answers also writes those fields and re-encodes the instance as
-  JSON, with other values unchanged. Kitchen warns on stderr before this
+  JSON, with other values unchanged. connectome-kitchen warns on stderr before this
   removes YAML comments. Use a real, single-linked
   file of this account, not writable by group or others. The atomic replace
-  requires Linux `renameat2` exchange. Kitchen refuses if the file changed
+  requires Linux `renameat2` exchange. connectome-kitchen refuses if the file changed
   since it was read. Do not edit the declaration or replace its parents
   during the update; the lock coordinates kitchen, not arbitrary editors.
 - **Activate:** The CLI runs `fetch → plan → prepare → verify → start`, and
@@ -1952,7 +1986,7 @@ preview can ask the same questions but discards the answers.
 - **Failure:** A failed step before activation or a confirmed activation
   rollback restores the original declaration bytes, provided the file still
   matches the candidate. Verified inputs, build records and other completed
-  effects are not undone. If activation or rollback is unconfirmed, Kitchen
+  effects are not undone. If activation or rollback is unconfirmed, connectome-kitchen
   keeps the candidate and reports what to inspect. If an unrelated edit
   races the restore, it is not overwritten; inspect the receipt and compare
   the declaration with the deployed `current` before retrying.
@@ -1976,7 +2010,7 @@ declared account's home may hold disposable preview or transition inputs.
 Once no update or helper is still using them, inspect the exact
 directories from the interrupted run and save any declaration backup you
 need in a private location. Then remove those scratch directories, not the live
-declaration or deployment; do not use a wildcard to remove them. Kitchen
+declaration or deployment; do not use a wildcard to remove them. connectome-kitchen
 does not automatically remove scratch left by prior runs.
 
 The aggregate receipt records `previous_extends`, `target_extends`, each
@@ -2018,7 +2052,7 @@ a legacy Anthropic template).
   not lexical. System discovery uses the normal fixed systemd executable search
   directories, not your inherited shell PATH. To choose a trusted executable
   elsewhere, set the instance's `tools.codex` to its absolute
-  path. Kitchen records and invokes the resolved file; supported Codex npm
+  path. connectome-kitchen records and invokes the resolved file; supported Codex npm
   launchers are resolved to their native payloads rather than hashing the JS wrapper.
   If `auto` rejects a system candidate or finds none, the plan and prepare receipts
   give the first relevant system rejection in `agent_cli_system_skips`, keyed by CLI:
@@ -2026,10 +2060,10 @@ a legacy Anthropic template).
   `not-found`, `changed` or `unusable`. The reason is not part of the build identity.
 - **Exact pin:** `version` and the archive SHA-256, with an optional HTTPS
   `url` or template-relative `input` for a mirror/staged archive. With
-  neither, Kitchen uses the exact public npm tarball. The supported packages
+  neither, connectome-kitchen uses the exact public npm tarball. The supported packages
   are the Linux x64 native variants of the [OpenAI Codex npm package](https://www.npmjs.com/package/@openai/codex)
   (the `<version>-linux-x64` npm version). Fetch verifies the archive
-  like the other inputs. Kitchen extracts only the native executable at the
+  like the other inputs. connectome-kitchen extracts only the native executable at the
   expected member path in a gzip-compressed USTAR or GNU tar without extended
   headers. It streams the archive and native member, with separate 1 GiB
   limits for the compressed archive and executable, and a 2 GiB ceiling for
@@ -2053,7 +2087,7 @@ a legacy Anthropic template).
 - `update --to` uses a retained release's exact frozen pins and selection, not
   today's tag. If several CLI versions or selections were built from one
   commit, use the retained build ID shown in the ambiguous-commit receipt.
-  A system CLI is **outside Kitchen's control**. The prepare receipt and
+  A system CLI is **outside connectome-kitchen's control**. The prepare receipt and
   `connectome.lock` record its resolved path, version and executable SHA-256
   with `reproducible: false`. They do not capture its libraries or mutable
   dependencies. Verify flags changed or missing executable bytes, and rollback
@@ -2073,13 +2107,13 @@ kitchen install --from <template-source> --dir "$HOME/my-agent"
 After reviewing the pins and answering the setup questions, choose a method in
 **Bind credentials**:
 
-1. **Device-code (default).** Kitchen runs `codex login --device-auth` once the
+1. **Device-code (default).** connectome-kitchen runs `codex login --device-auth` once the
    selected executable is prepared. Open the verification URL and enter the
    short code shown in the terminal. Continue only if you initiated the login;
-   do not share the code. Kitchen checks `codex login status` before starting.
+   do not share the code. connectome-kitchen checks `codex login status` before starting.
 2. **Import `auth.json`.** Only for transfer of a dedicated ChatGPT login.
    Codex refresh tokens are single-use and rotate: two clients using copies
-   can revoke the entire token family. Kitchen asks you to acknowledge this
+   can revoke the entire token family. connectome-kitchen asks you to acknowledge this
    explicitly before it copies a private 0600 file. Stop using the source
    profile and all other copies. Do not copy the login into multiple agents.
 3. **API key (legacy templates only).** Explicit tables offer OpenAI Responses
@@ -2092,7 +2126,7 @@ After reviewing the pins and answering the setup questions, choose a method in
    Use a model supported by the OpenAI Responses API. Rotate this key via the
    ordinary private secrets source and restart, not via the Codex login command.
 
-Kitchen sets `CODEX_BINARY` and `CODEX_HOME` in the managed service
+connectome-kitchen sets `CODEX_BINARY` and `CODEX_HOME` in the managed service
 environment. Host 760d382d passes the binary to its subscription adapter; the
 adapter obtains the home from the environment, spawns `codex app-server`,
 and reads that home's `auth.json`. The install login uses the CLI's device
@@ -2100,7 +2134,7 @@ flow so an operator can authorize before the Host starts. An inference-gate
 configuration using `CODEX_GATE_TOKEN` does not use this local login.
 
 The home is `<paths.state>/codex-home`, a distinct, deployment-owned 0700
-directory. Kitchen does not read or reuse `~/.codex` by default. The login
+directory. connectome-kitchen does not read or reuse `~/.codex` by default. The login
 file is secret state, not a build artifact: no contents in receipts, unit env
 files, logs or readback copies. The one-time device code is only displayed
 in the terminal. `remove` keeps the home, including `auth.json`. A rollback
@@ -2119,7 +2153,7 @@ and restart the agent after status is confirmed. Do not start the unit
 out of band during login. At a first unattended install, if there is no
 private login yet, install stops before start with a prepared build; use
 this same login command, then resume `install --decl`. If a newer CLI
-changes the device-output format, Kitchen refuses rather than relaying raw
+changes the device-output format, connectome-kitchen refuses rather than relaying raw
 child output; use a supported pin or explicitly import a dedicated login.
 
 `kitchen login` reports that there is nothing to log into for deployments
@@ -2130,7 +2164,7 @@ ordinary secrets source.
 
 Declare logical environment names on each model binding (or in `agent.secrets`
 for standalone and legacy templates).
-Names are uppercase environment identifiers, excluding the process, loader, systemd and Kitchen namespaces
+Names are uppercase environment identifiers, excluding the process, loader, systemd and connectome-kitchen namespaces
 and the names forwarded in the unit environment (for example `PATH`, `HOME`, `NODE_OPTIONS`,
 `LD_PRELOAD`, `XDG_RUNTIME_DIR` and `DATA_DIR`), and the five names the stable unit unsets
 (`MCPL_AGENT_OVERLAY_FILE`, `BASH_ENV`, `SHELLOPTS`, `BASHOPTS`, `PS4`: the launcher sources `secrets.env`
@@ -2138,7 +2172,7 @@ after systemd removed them, so a secret under one would give it back to run.sh's
 every agent secret, connector token, and secret file name and environment name, so a release prepared before the
 rule is refused at its next prepare, start, update or verify before its `secrets.env` is read. Under stable_launch the engine
 refuses such a direct or file environment name too, before it plans, writes or reads `secrets.env`.
-`remove` alone still reads such a declaration (one an earlier Kitchen release accepted), so a deployment that already
+`remove` alone still reads such a declaration (one an earlier connectome-kitchen release accepted), so a deployment that already
 holds one is retired with its unchanged declaration; the reservation refuses activation, never retirement.
 Reserved names are `E_DECL`; `agent.mode` and
 `--mock` are not accepted.
@@ -2162,12 +2196,12 @@ For descriptor mode, feed the JSON object through a pipe or socket, or open a re
 descriptor; the filesystem mode rules above apply to path-based inputs. A terminal, directory, closed
 descriptor, stdout or stderr is refused. Use a blocking descriptor: a nonblocking read that returns
 `EAGAIN` is refused as `E_SECRETS` (`descriptor`). Close the writing end to signal EOF. Do not pass both
-ends of a socket to Kitchen: if the peer's write side stays open, Kitchen can hang waiting for EOF.
+ends of a socket to connectome-kitchen: if the peer's write side stays open, connectome-kitchen can hang waiting for EOF.
 `--secrets-fd` is accepted by `start`, `update` and `install`; other ops refuse it as `E_CONTRACT`. In particular,
 `start --secrets-fd 0` is for piped input, not interactive terminal input. Do not put values in the
 command or shell history.
 
-Kitchen replaces its inherited environment with the effective account's `HOME`, `USER`, `LOGNAME`,
+connectome-kitchen replaces its inherited environment with the effective account's `HOME`, `USER`, `LOGNAME`,
 fixed `PATH=/usr/bin:/bin` and `LC_ALL=C`, and the user-manager runtime directory and bus under
 `/run/user/<uid>`. It closes the supplied descriptor and replaces fd 0 with `/dev/null` before any child
 runs. The install and interactive update interviews use a separate terminal
@@ -2257,9 +2291,9 @@ connector_secrets:
   `"token": "${<NAME>}"` exactly; and `"tokenTransport": "header"` exactly, with no `token` parameter in the url.
   The token then goes only in the upgrade request's `Authorization: Bearer` header, never in the url: at the pinned
   agent-framework an absent, `null` or `"query"` mode appends it to the url as `?token=`, and any other value is
-  refused by the framework, so Kitchen refuses all of those. The bound token value must be one a header carries as
+  refused by the framework, so connectome-kitchen refuses all of those. The bound token value must be one a header carries as
   configured (printable ASCII, no space at either end, the framework's own rule); another value is refused before
-  any Host starts (`E_SECRETS` `route`, and a red `secrets.env` in `verify --local`). These are refused (`E_RECIPE`) without quoting the url or field. The secret goes into the unit environment directly. Kitchen does not resolve
+  any Host starts (`E_SECRETS` `route`, and a red `secrets.env` in `verify --local`). These are refused (`E_RECIPE`) without quoting the url or field. The secret goes into the unit environment directly. connectome-kitchen does not resolve
   the reference: the Host does at start, as for a connector's `${NAME}` env reference. A literal token, another name, or a token with anything else (`"Bearer ${...}"`) is refused.
 - Every secret and env name is a valid, non-reserved secret name ([Secrets and live mode](#secrets-and-live-mode)).
   Each is declared once and does not occur in `agent.secrets`. A token and a file binding's env name go into the
@@ -2291,17 +2325,17 @@ connector_secrets:
   empty result as absent, and with the token absent it starts the local Codex login instead of the Gate. So a value
   that is empty after `trim()` (spaces, tabs, no-break or ideographic spaces) is refused before any Host starts:
   `E_SECRETS` with reason `route` at `plan`, `prepare` and `start`, and a red `secrets.env` check in `verify --local`,
-  which runs before every unit start. Kitchen never lets a bad Gate value switch the provider; it fails closed.
+  which runs before every unit start. connectome-kitchen never lets a bad Gate value switch the provider; it fails closed.
 - `CODEX_BASE_URL` is supplied through the secrets source like `agent.secrets`, but it is **not a confidential
   value**: it is the Gate's route address, declared explicitly by name, and the pinned Host shows it whole. The Host
   names the endpoint in its credential source (`openai-codex via <CODEX_BASE_URL>`), and on an auth failure (401/403)
   that name goes into the auth-rejected message and the ops alert's data, which the framework writes to
-  `failures.log` and its traces. Kitchen keeps it out of its own receipts and logs, but cannot keep it out of the
+  `failures.log` and its traces. connectome-kitchen keeps it out of its own receipts and logs, but cannot keep it out of the
   Host's diagnostics. So no credential may ride in it: with connector secrets declared, the Gate base URL must be
   an absolute `https://` or `http://` URL in printable ASCII without spaces, with no userinfo (no `@` at all), no
   backslash, no query and no fragment (no `?` or `#` at all, even empty). Anything else is refused like a blank Gate
   value (`E_SECRETS` `route`, and a red `secrets.env` in `verify --local`). Its **path must not contain a secret or a
-  private identifier** either; Kitchen cannot tell a path segment from a token, so that part is the operator's.
+  private identifier** either; connectome-kitchen cannot tell a path segment from a token, so that part is the operator's.
 - Every other credential-named env name or field, and every other `${...}`, is still refused (`E_RECIPE`).
   The one exception for a declared reference is matched by its structural member path (`mcpServers` → server →
   `env` → name, or → `token`), so no other key, however spelled, gets it.
@@ -2349,22 +2383,22 @@ So:
   is stopped). A malformed identity record is refused too (`not repaired`): with the unit stopped, delete the record
   and the files together. Deleting only the record leaves the files unproven, and the next `start` refuses them.
 
-The engine without Kitchen's policy keeps the oracle's rule: before activation it inspects only the previous
+The engine without connectome-kitchen's policy keeps the oracle's rule: before activation it inspects only the previous
 release's file names, and a file already at a name only the new release declares is refused (*secret file must be
 declared*), its bytes untouched.
 
 The Cook that builds the release must list every direct and file env name in its lock (`credentials` or
 `requirements`). Otherwise the engine refuses the build with "lock omits a declared required secret". The pinned Cook
 (33ca463) lists only names it finds in the recipe: each `${NAME}` reference, the Anthropic pair for any provider but
-`openai-codex`, and each `requirements` entry. So Kitchen adds every other delivered name (for example the Gate pair,
+`openai-codex`, and each `requirements` entry. So connectome-kitchen adds every other delivered name (for example the Gate pair,
 or `OPENAI_API_KEY`) to the **effective** recipe as a cook-only requirement, `{exposeAs: NAME, required: false}`: a
 name, no value, as the engine's generated recipe does. The pinned recipe is not changed and must still declare no
 requirements. A deployment whose names Cook already finds gets no block, so its effective recipe and release digest
 stay the same.
 
-Kitchen adds the block only to a recipe that Cook walks on its own. Cook also walks every
+connectome-kitchen adds the block only to a recipe that Cook walks on its own. Cook also walks every
 `modules.fleet.children[].recipe`, whether or not fleet is enabled (33ca463 `src/walker.ts`). It merges `requirements`
-over all walked recipes by key, and the parent's entry wins (`src/requirements.ts`). Kitchen does not read child
+over all walked recipes by key, and the parent's entry wins (`src/requirements.ts`). connectome-kitchen does not read child
 recipes, so an entry added to the parent could change what a child's requirement exposes. So a recipe that names child
 recipes gets no added block, and each runtime-only name must come from a walked recipe. If every name is declared that
 way, prepare works with the recipe as written. Otherwise Cook's lock leaves a name out, and prepare fails with
@@ -2392,15 +2426,15 @@ pinned Bun on the Host's entry point). On that route:
 - **Visible, not confidential:** `CODEX_BASE_URL` may appear whole in Host diagnostics, ops alerts and the
   framework's `failures.log` (see the `CODEX_BASE_URL` rule above). Keep secrets and private identifiers out of it.
 
-**Not isolated** (limits; Kitchen does not claim them, and does not change them):
+**Not isolated** (limits; connectome-kitchen does not claim them, and does not change them):
 
 - **Local Codex login.** `openai-codex` without the Gate pair starts the local Codex app-server with the Host's
-  **whole** environment, every connector token, path and agent secret included. Kitchen still accepts that route
+  **whole** environment, every connector token, path and agent secret included. connectome-kitchen still accepts that route
   beside connector secrets; it is not isolated.
 - **Fleet.** With a fleet module enabled in the recipe, each fleet child gets the Host's whole environment, with a few
   names set or removed.
 - **The Host's update launcher.** A Host installation started through its own service entry runs the update
-  launcher first, which replaces itself with the Host and keeps its whole environment. Kitchen's managed unit does
+  launcher first, which replaces itself with the Host and keeps its whole environment. connectome-kitchen's managed unit does
   not start it, but a deployment that does is not isolated by these rules.
 - **Before and inside the Host.** The unit's shell wrapper has the whole unit environment before the Host starts.
   Inside the Host, trusted modules, extensions, plugins and SDKs share one process environment, and an executable
@@ -2420,7 +2454,7 @@ the recipe's `requirements`. For example, `anthropic` reads
 environment names in `agent.secrets`; no credential goes into the recipe.
 This was source inspection only; no Host or provider was invoked. The cook adapter also requires the
 prepared lock to advertise the declared names. The pinned Cook derives the Anthropic names from the
-provider; for other names Kitchen declares them to Cook in the effective recipe (see above).
+provider; for other names connectome-kitchen declares them to Cook in the effective recipe (see above).
 
 ## Network
 
@@ -2525,7 +2559,7 @@ node scripts/kitchen-e2e.mjs --scratch "$HOME/kitchen-smoke" \
   strings and leaves the rendered prompt to the fake PTY test.
 
   With Node v24.14.0 and its npm on PATH, the local reviewed Cook checkout,
-  and GNU `time` installed, build Kitchen using `npm run build`, then run:
+  and GNU `time` installed, build connectome-kitchen using `npm run build`, then run:
 
   ```sh
   scratch=$(mktemp -d "$HOME/.kitchen-real-codex.XXXXXX")
@@ -2552,7 +2586,7 @@ node scripts/kitchen-e2e.mjs --scratch "$HOME/kitchen-smoke" \
   unchanged bundle form (profile and release-policy digests of a fixed declaration), the private repository (exact
   commit, wrong tree, missing commit, SHA-256, symbolic link/hard link/alternates/writable refusals, a tampered copy,
   `build.network: none` with and without a copy, the whole history with the pinned Cook's two fetch shapes run against
-  it, an earlier Kitchen's shallow copy in the old layout left exactly as it was offline, online and when a fetch or
+  it, an earlier connectome-kitchen's shallow copy in the old layout left exactly as it was offline, online and when a fetch or
   publication fails, a shallow copy or a missing or moved branch in `host-v2` refused and not replaced, a copy missing
   history, a shallow source, competing publishers: a complete or bad winner kept and used or refused, a failed late
   publication), and plan/prepare/verify/start and fetch through the driver with a
@@ -2575,7 +2609,7 @@ The old declaration keys `memory` and `agent.mode` and the transitional `plugin.
 fresh deployment with the pinned plugin rather than replacing its release policy in place. A slice-1 root is refused without a
 write or a numbered/explicit receipt copy. Keep that deployment running until you can retire it using the
 [slice-1 procedure](plans/kitchen-cli.md). Use new paths, or stop the unit and move the old root and **all** its
-state targets aside with a backup. Removing the root alone leaves foreign targets. Kitchen provides no import,
+state targets aside with a backup. Removing the root alone leaves foreign targets. connectome-kitchen provides no import,
 migration or adoption. Move staged files as described above. Slice 2b's development builds do not have release or locator records;
 use a fresh deployment for them too. Slice 2 uses
 `<root>/kitchen/.state-lock`, not slice 1's lock; do not try to add it to a slice-1 root.
@@ -2623,14 +2657,14 @@ that resets the blocking local check still prevents activation.
 
 ## Known limits in 0.1.0
 
-- **Secrets model: the scan-to-unlink window**. Kitchen and the engine never delete a doubtful tree
+- **Secrets model: the scan-to-unlink window**. connectome-kitchen and the engine never delete a doubtful tree
   or file they can see: prepare's discard refuses a build holding any secret file (left in place, named), and a
   rollback's undo deletes a file only while it is the inode it created, and its `secret-files/` directory only while
   empty. Nothing closes the window between that look and the unlink: a secret file that arrives in an unprepared build
   between prepare's scan and its recursive discard (src/deploy.ts, `prepare`, the `rmtree` after `releaseSecretFiles`)
   is deleted with the tree, and a file put at the undo's aside name between its inode check and its unlink
   (`removeCreatedFile`) is deleted instead of the engine's own. Both need another writer in the agent's own
-  `builds/<id>` while Kitchen holds the agent's lock.
+  `builds/<id>` while connectome-kitchen holds the agent's lock.
 - **Credential overwrites outside the secrets model** (operator-commanded writes to input files, not release files).
   `kitchen update` with a binding switch (an explicit different `--model` and a declared target binding) replaces an
   existing `paths.secrets_file` with the fresh credentials it collected (src/kitchen/update.ts, `replaceDeclaration`
@@ -2658,12 +2692,12 @@ that resets the blocking local check still prevents activation.
   race the replacement of fd 0 with `/dev/null`; scrubbing the environment after Node starts is
   not enough.
 - **Offline Cook builds are not guaranteed.** Use a [prebuilt release](prebuilt-host.md) instead. `build.network: public`
-  can reach package registries. Pinning and fetching Kitchen's inputs do not provide Cook's whole
+  can reach package registries. Pinning and fetching connectome-kitchen's inputs do not provide Cook's whole
   package closure, and `build.network: none` only enforces isolation. Offline CLI installation
   and store-only checks are separate from building the Host.
 - **External runtime coverage depends on the template.** Legacy external records pin launcher bytes.
   [Shared external packages](#shared-external-packages) also pin all files under the package root.
-  Kitchen leaves the source commit unverified. The separate `state.<key>.init.okfy` pin
+  connectome-kitchen leaves the source commit unverified. The separate `state.<key>.init.okfy` pin
   ([State init](#state-init-a-fresh-bundle_uid-from-okfy)) applies to the first prepare. It may point
   into the same installed runtime: a package with `python/venv.json`, whose venv the helper builds from the machine's
   Python. Its pin does not cover the machine's Python, the shared libraries the system's dynamic loader supplies (libc

@@ -1,6 +1,7 @@
 // The parts of the macOS service manager that are text: the unit it accepts, the agent it writes, the job it reads.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { invocation, plistText, programArguments, readJob, readStableUnit, STARTING } from '../../dist/io/launchd.js';
 import { COOK_RUN_ARGS, formerUnitText, unitText } from '../../dist/stable-launch.js';
@@ -20,6 +21,8 @@ test('the agent is a property list that holds every word of the start', () => {
   const service = read(plistText('connectome-e2e', words, null));
   assert.deepEqual(service.ProgramArguments, words);
   assert.deepEqual([service.Label, service.RunAtLoad, service.KeepAlive, service.ExitTimeOut, service.StartInterval], ['connectome-e2e', true, { SuccessfulExit: false }, 60, undefined]);
+  assert.equal(words[0], path.join(path.dirname(launcher), 'Connectome'), 'macOS lists a background item by this word');
+  assert.deepEqual(programArguments(readStableUnit(unitText(launcher, COOK_RUN_ARGS)), '/l', '/usr/bin/env').slice(1, 3), words.slice(1, 3));
   assert.deepEqual(words.slice(-5), [STARTING, '/Users/a/Library/Logs/x.log', '90', launcher, '--headless']);
   const timer = read(plistText('b', ['/bin/sh', '-c', 'a && b <c "d"'], '/l', { every: 300 }));
   assert.deepEqual([timer.ProgramArguments[2], timer.StartInterval, timer.KeepAlive, timer.StandardErrorPath], ['a && b <c "d"', 300, undefined, '/l']);

@@ -52,7 +52,7 @@ person stop.log "$k" stop mii-mac; said stop.log 'The agent is stopped'
 person start.log "$k" start; said start.log 'The agent is running'
 
 step 'Shell, turned on later with the same command'
-installer again.log 'Number [1]' '' 'Continue?' '' 'questions again' y 'then Enter' '' 'then Enter' '' 'your agent called?' '' 'Enter goes on' ' ' 'in tokens [' '' \
+installer again.log 'Number [1]' '' 'Continue?' '' 'questions again' y 'then Enter' '' 'your agent called?' '' 'Enter goes on' ' ' 'in tokens [' '' \
   'Keep these settings?' '' 'now? [Y/n]' '' 'idle' 'RUN-SHELL echo "shell $((20+3))"' 'SHELL-SAID' '/detach' || fail "it ended with $?"
 strip again.log 45
 grep -q 'SHELL-SAID.*shell 23' gate.log || fail 'the command did not run'
@@ -85,7 +85,7 @@ end repeat' 2>&1) || true
   done
   echo "$asked"; wait $asking || fail "asking ended with $?"
   case $asked in '“Connectome” would like to access Apple Music'*'the agent works without it'*) ;; *) fail 'macOS does not name Connectome';; esac
-  sudo sfltool dumpbtm 2>/dev/null | grep -B8 -A6 "connectome-.*plist" || true
+  sudo sfltool dumpbtm 2>/dev/null | grep -B6 'Identifier: .*connectome-mii-mac' >item.log || true; cat item.log; said item.log 'Name: Connectome'
 fi
 
 step 'stopped, and deleted with its folder'

@@ -69,8 +69,20 @@ export function readStableUnit(text: string): UnitDefinition | null {
 const xml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 export const MARKER = '<!-- Written by kitchen, which rewrites or removes it. -->';
 
-export function programArguments(unit: UnitDefinition, log: string): string[] {
-  return ['/usr/bin/env', ...UNSET_NAMES.flatMap(name => ['-u', name]), '/bin/sh', '-c', START, STARTING, log, String(unit.seconds), unit.launcher, ...unit.args];
+/**
+ * macOS lists a background item by the last word of its program's path (Login Items, and a notice when it is added), so
+ * that is a link to env(1) called Connectome beside the launcher, not `env`. The plists of rc.5 and before start `env`
+ * itself; they are accepted, and rewritten at the next start.
+ */
+const ENV = '/usr/bin/env';
+export const named = (unit: UnitDefinition): string => path.join(path.dirname(unit.launcher), 'Connectome');
+export function nameProgram(link: string): void {
+  const found = fs.lstatSync(link, { throwIfNoEntry: false });
+  if (!found) fs.symlinkSync(ENV, link);
+  else if (!found.isSymbolicLink() || fs.readlinkSync(link) !== ENV) throw new Error(link + ' was not written by connectome-kitchen');
+}
+export function programArguments(unit: UnitDefinition, log: string, program = named(unit)): string[] {
+  return [program, ...UNSET_NAMES.flatMap(name => ['-u', name]), '/bin/sh', '-c', START, STARTING, log, String(unit.seconds), unit.launcher, ...unit.args];
 }
 
 /** A launch agent. `every`: run it now and then every so many seconds; else keep it running unless it ends with 0. */
@@ -176,13 +188,14 @@ class Manager {
   }
   enabled(): boolean { try { return fs.readlinkSync(this.link) === this.file; } catch { return false; } }
   /** What launchd should have on disk for the unit: a plist, or none. */
-  wanted(): string | null {
+  wanted(program?: string): string | null {
     const text = read(this.file);
     if (text === null || !this.enabled()) return null;
     const unit = readStableUnit(text);
     if (unit === null) throw new Error(this.file + ' is not a unit connectome-kitchen can run on macOS');
-    return plistText(this.label, programArguments(unit, this.log), null);
+    return plistText(this.label, programArguments(unit, this.log, program), null);
   }
+  current(): boolean { const held = read(this.plist); return held === this.wanted() || held === this.wanted(ENV); }
   /** The job is this unit's: loaded from its plist, and starting its launcher. */
   ours(job: Job): boolean {
     const unit = readStableUnit(read(this.file) ?? '');
@@ -206,13 +219,13 @@ class Manager {
     const [active, sub] = { running: ['active', 'running'], starting: ['activating', 'condition'], waiting: ['activating', 'auto-restart'],
       stopping: ['deactivating', 'stop-sigterm'], failed: ['failed', 'failed'], stopped: ['inactive', 'dead'] }[phase];
     const known = job !== null || text !== null;
-    let wanted: string | null | undefined;
-    try { wanted = this.wanted(); } catch { wanted = undefined; }
+    let current = false;
+    try { current = this.current(); } catch { /* a unit that is not understood */ }
     return {
       ActiveState: active!, SubState: sub!, MainPID: phase === 'running' || phase === 'stopping' ? job!.pid! : '0', ControlPID: phase === 'starting' ? job!.pid! : '0',
       LoadState: known ? 'loaded' : 'not-found', FragmentPath: job && !this.ours(job) ? job.path : known ? this.file : '',
       UnitFileState: text === null ? '' : this.enabled() ? 'enabled' : 'disabled', DropInPaths: '', EnvironmentFiles: '', ExecStartPre: '',
-      NeedDaemonReload: known && (wanted === undefined || read(this.plist) !== wanted) ? 'yes' : 'no',
+      NeedDaemonReload: known && !current ? 'yes' : 'no',
       InvocationID: job?.pid ? invocation(job.runs, job.pid, run('/bin/ps', ['-o', 'lstart=', '-p', job.pid]).stdout.trim()) : '', Job: '', Result: phase === 'failed' ? 'exit-code' : 'success', KillMode: 'control-group',
       // Every start writes to the log first: while the unit is stopped, its time stays that of the end of the last run.
       InactiveEnterTimestampMonotonic: job === null && fs.existsSync(this.log) ? String(fs.statSync(this.log, { bigint: true }).mtimeNs / 1000n) : '0',
@@ -222,6 +235,7 @@ class Manager {
   /** The plist follows the unit file; a running job keeps what it was started from until its next start, as in systemd. */
   reload(): void {
     const wanted = this.wanted(), held = read(this.plist);
+    if (wanted !== null) nameProgram(named(readStableUnit(read(this.file)!)!));
     if (held === wanted) return;
     const info = fs.lstatSync(this.plist, { throwIfNoEntry: false });
     if (info && (!info.isFile() || info.uid !== process.getuid!() || !held?.includes(MARKER))) throw new Error(this.plist + ' was not written by connectome-kitchen');
@@ -256,7 +270,8 @@ class Manager {
   /** Always a new load, so what starts is what is on disk now. Returns after the verdict of its launch check. */
   start(): void {
     const unit = readStableUnit(read(this.file) ?? '');
-    if (unit === null || read(this.plist) !== this.wanted() || !this.enabled()) throw new Error(this.unit + ' is not loaded as written: daemon-reload first');
+    if (unit === null || !this.current() || !this.enabled()) throw new Error(this.unit + ' is not loaded as written: daemon-reload first');
+    this.reload();
     this.stop();
     const sent = run(this.launchctl, ['bootstrap', loginDomain(), this.plist]);
     if (sent.status !== 0) throw new Error('launchctl bootstrap ' + loginDomain() + ' ' + this.plist + ': ' + (sent.stderr.trim() || 'exit ' + sent.status));

@@ -1,9 +1,9 @@
 # Offline Host releases (Ubuntu 24.04 x86-64)
 
-**Decision: import an app in Kitchen, not a second Cook mode.** Cook's Host backend
+**Decision: import an app in connectome-kitchen, not a second Cook mode.** Cook's Host backend
 checks out sources and runs `bun install`. An offline cache is not a release, and
 isolating a build with `unshare` still requires user namespaces. Instead the release
-author supplies the entire runnable Host tree. Kitchen already owns input checks,
+author supplies the entire runnable Host tree. connectome-kitchen already owns input checks,
 instance bindings, state and activation. A versioned, in-process materializer fills
 a fresh engine build in place of the adapter. The ordinary Cook inputs, request
 identity and network/isolation rules remain separate.
@@ -32,10 +32,10 @@ identity and network/isolation rules remain separate.
    build: {network: none}
    ```
 
-   `pins.node` is optional here: Kitchen runs on Bun and a prebuilt Host runs no
+   `pins.node` is optional here: connectome-kitchen runs on Bun and a prebuilt Host runs no
    Cook, so no Node is used (an older template's `node` pin is accepted and unused).
    A release that ships no Bun uses the system form instead,
-   `bun: {min_version: 1.4.4}`, and no `bun` file: Kitchen then runs on the machine's
+   `bun: {min_version: 1.4.4}`, and no `bun` file: connectome-kitchen then runs on the machine's
    own Bun (the one the kitchen launcher names), and copies the machine's Bun
    (`tools.bun`, by default the first `bun` on PATH) into each build, recording its
    version and digest in the build's lock as `runtimeBun`. Both are checked before
@@ -64,7 +64,7 @@ identity and network/isolation rules remain separate.
    ```
 
    Here `none` is the only setting and the default. Use one runtime-ready recipe
-   with normal Kitchen bindings, default or disabled workspace, and packaged
+   with normal connectome-kitchen bindings, default or disabled workspace, and packaged
    extension entry files relative to the app (no extension sources). No Cook
    services, credential files, container templates or fleet children. Declare
    external servers and secrets as usual. Commit **all** selected input files at
@@ -77,14 +77,14 @@ identity and network/isolation rules remain separate.
    git rev-parse refs/heads/main
    ```
 
-3. Ship this file together with the verified offline [Kitchen
+3. Ship this file together with the verified offline [connectome-kitchen
    bootstrap](kitchen-cli.md#building-and-installing-the-cli), host Bun for
    atomic publication, and any required [administrator-installed
    runtimes](kitchen-cli.md#shared-external-packages) and helpers. Install
    prerequisites at stable paths. Stock Git, system libraries and a working
    systemd user manager for service agents are still needed. The Git file
    carries agent inputs, not an OS image. Authenticate the release and exact
-   template commit independently **before use**: Kitchen checks integrity, not
+   template commit independently **before use**: connectome-kitchen checks integrity, not
    the publisher's signature or the asserted source-to-binary relationship.
 
 ## Install A, then update to B
@@ -92,8 +92,8 @@ identity and network/isolation rules remain separate.
 As the agent account, using canonical absolute paths to regular bundle files:
 
 ```sh
-kitchen install --from bundle:main --commit "$A" --bundle /media/a/agent.bundle --dir "$HOME/my-agent"
-decl="$HOME/my-agent/agent.yaml"
+kitchen install --from bundle:main --commit "$A" --bundle /media/a/agent.bundle --dir "$HOME/connectome/my-agent"
+decl="$HOME/connectome/my-agent/agent.yaml"
 kitchen update --decl "$decl" --bundle /media/b/agent.bundle --to "$B" --plan-only
 kitchen update --decl "$decl" --bundle /media/b/agent.bundle --to "$B"
 ```
@@ -106,7 +106,7 @@ If install pauses for [administrator-installed shared
 packages](kitchen-cli.md#shared-external-packages) (`E_HOST_PREREQ`), it prints
 the reviewed `admin_command` and a resume command that keeps `--bundle` (and
 `--answers`, `--yes`, `--tui` as given). After the administrator installs the
-packages, run that resume command; Kitchen reopens the template from the same media.
+packages, run that resume command; connectome-kitchen reopens the template from the same media.
 
 For a prewritten instance or to resume, use `kitchen install --decl "$decl"
 --bundle /media/a/agent.bundle` (normal answers, confirmation and local secrets
@@ -114,12 +114,12 @@ rules). `fetch --decl` also takes `--bundle`; subsequent prepare and verify do
 not need the media. No HEAD lookup, registry resolution, device login, backup
 setup or automatic chat. Use exact CLI pins and local credentials.
 
-**Where `stable` comes from: the release's `install.launch`.** Kitchen does not
+**Where `stable` comes from: the release's `install.launch`.** connectome-kitchen does not
 make `stable` the default for all `bundle:` sources and does not add an install
 flag. Reasons:
 
 - The opt-in is valid only if the release's plugin names a Host admission check
-  that its app carries. Only the release author knows that. Kitchen checks the
+  that its app carries. Only the release author knows that. connectome-kitchen checks the
   plugin's `host_admission` capability whenever it reads the template. The
   release's own check then decides at `plan` and `prepare`, as for any stable
   agent.
@@ -137,7 +137,7 @@ How it is applied:
   `--from` install, or into a starter that an interrupted install left
   untouched.
 - A declaration that you wrote or edited keeps its own `launch`. Absent `launch`
-  means the build-bound unit; Kitchen never adds the opt-in to an agent that
+  means the build-bound unit; connectome-kitchen never adds the opt-in to an agent that
   might already be deployed without it.
 - A starter is for a new agent. If its answers name a root that is already
   deployed (its `current` is present, running or stopped), install refuses
@@ -188,24 +188,24 @@ release's compatibility plugin or stable Host admission rules apply as for any
 update, and resources, model and binding are kept, not rewound. Keep the media
 of each release you may want to return to.
 
-**Interrupted prepare.** Kitchen writes a build's import record before the
+**Interrupted prepare.** connectome-kitchen writes a build's import record before the
 engine marks the build prepared. If a prepare or update is cut off (or an older
-Kitchen was cut off after `.prepared` but before the record), the next `prepare`
+connectome-kitchen was cut off after `.prepared` but before the record), the next `prepare`
 or `update` for that release recovers by itself, without manual deletion. A
 prepared build that has **no record file**, was never activated (the engine's
 manifest owns only its directory, no unit or environment file in it) and is
 named by neither `current` nor `admitted` is discarded and materialized again
 from the verified release; the receipt says so (`interrupted Host import <id>
 discarded for materialization`) and the record comes from that new
-materialization only. Kitchen never rewrites a build that `current` or
+materialization only. connectome-kitchen never rewrites a build that `current` or
 `admitted` names, nor one whose record is present but does not match: those are
 refused (`E_OFFLINE` or `E_INPUT_DIGEST`), not replaced. A prebuilt release
 has no `build.network: public` escape; that is not needed for this recovery.
 
 ## Evidence
 
-Kitchen verifies the archive SHA-256 and the decoded `kitchen-package/v1`
-tree before publication. It copies pinned Bun, checks the SHA-256 of the copy
+connectome-kitchen verifies the archive SHA-256 and the decoded `kitchen-package/v1`
+tree before publication. It copies pinned Bun (on macOS as the program of `Connectome.app` in the build), checks the SHA-256 of the copy
 in the build at copy time, and locally writes the rendered
 runtime recipe, paths, launcher (`--no-install`), lock and unit; the normal
 engine delivers secrets. The lock has `prebuiltHost` instead of `cook`.

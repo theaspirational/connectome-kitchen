@@ -926,7 +926,7 @@ test('offline Git bundles through the user path: install --from makes a stable i
   const { first, second } = await offlineReleases(w, a, { model: 'changed-default-1', stable: true, install: { launch: 'stable', prompts } });
   // Nothing hand-written: the world's own declaration goes, and install writes the only instance.
   fs.rmSync(w.decl);
-  const dir = path.join(w.home, w.name), store = path.join(w.home, 'kitchen-inputs');
+  const dir = path.join(w.home, w.name), store = path.join(dir, 'system/downloads');
   w.decl = path.join(dir, 'agent.yaml');
   const answers = path.join(w.work, 'answers.json');
   fs.writeFileSync(answers, JSON.stringify({ home: w.home, 'tools.systemctl': path.join(w.tools, 'systemctl'),
@@ -947,6 +947,7 @@ test('offline Git bundles through the user path: install --from makes a stable i
     '--dir', dir, '--answers', answers, '--yes'));
   assert.deepEqual(Object.keys(installed.steps), ['fetch', 'plan', 'prepare', 'verify', 'start']);
   const instance = read(w);
+  w.root = instance.paths.root; w.paths = { ...w.paths, ...instance.paths, store: instance.paths.data_dir, ...instance.paths.resources };
   assert.equal(instance.launch, 'stable');
   assert.deepEqual(instance.extends, first.ref);
   assert.equal(instance.agent.model, undefined, 'the starter keeps the release default model');

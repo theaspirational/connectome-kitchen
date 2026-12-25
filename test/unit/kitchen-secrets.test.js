@@ -199,7 +199,7 @@ test('2i secret refusals: descriptor/source conflicts, strict JSON/name/value/bo
   bad(['start', '--secrets-fd', '739'], {}, 'descriptor');
   bad(['start', '--secrets-fd', '5'], {}, 'descriptor');
   bad(['start', '--secrets-fd', '0'], { shell: 'exec "$@" < .' }, 'descriptor');
-  bad(start, { shell: `exec /bin/bash -c 'export SHELL=/bin/bash; printf -v cmd "%q " "$@"; exec /usr/bin/script -qefc "$cmd" /dev/null' fixture "$@"` }, 'terminal');
+  bad(start, { shell: `exec /bin/bash -c 'export SHELL=/bin/bash; printf -v cmd "%q " "$@"; exec /usr/bin/script -qefc "set -o pipefail; $cmd 2>/dev/null | cat" /dev/null' fixture "$@"` }, 'terminal');
   for (const op of ['plan', 'prepare', 'verify', 'readback', 'version'])
     expect(launch(w, [op, '--secrets-fd', '0']), 2, 'E_CONTRACT');
   expect(launch(w, ['start', '--mock']), 2, 'E_CONTRACT');

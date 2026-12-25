@@ -32,7 +32,7 @@ const run = (label, argv, status = 0, code) => {
   return p;
 };
 assert.deepEqual(fs.readdirSync(w.home), []);
-const created = run('new', ['new', 'my-agent', '--from', t.directory, '--human']);
+const created = run('new', ['new', 'my-agent', '--from', t.directory, '--out', starter, '--human']);
 fs.writeFileSync(path.join(args.evidence, 'new-human.txt'), created.stderr);
 assert.match(created.stderr, /before running fetch or plan; plan runs the template's plugin/u);
 assert.deepEqual(created.receipt.core.template, { ...t.ref, bytes_verified: true, commit_observed: 'not observed' });
@@ -40,7 +40,7 @@ const raw = parseDeclaration(fs.readFileSync(starter, 'utf8'));
 assert.deepEqual(raw.extends, t.ref);
 assert.equal(raw.home, account.homedir);
 assert.equal(raw.user, account.username);
-assert.equal(raw.inputs.dir, account.homedir + '/kitchen-inputs');
+assert.equal(raw.inputs.dir, path.join(w.home, 'system/downloads'));
 assert.equal('pins' in raw, false);
 assert.deepEqual(fs.readdirSync(w.home), ['agent.yaml']);
 const invalid = run('plan-before-edit', ['plan', '--decl', starter], 2, 'E_DECL');

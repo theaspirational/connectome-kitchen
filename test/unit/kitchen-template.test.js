@@ -47,7 +47,7 @@ test('2f README-shaped YAML runs plan and prepare; git identity without a Git re
   const staged = stageTemplate(w, Buffer.from(template), 'github.com/example/my-agent-template');
   const instanceYaml = instanceExample.replace('<you>', 'example').replace('<40-hex template commit>', staged.pin.commit)
     .replace('<64-hex template digest>', staged.pin.sha256).replace('<account>', d.user).replaceAll('<home>', w.home)
-    .replace(w.home + '/kitchen-inputs', w.inputs).replace('<your-chosen-model>', 'my-choice')
+    .replace(/^( +dir: ).*$/mu, '$1' + w.inputs).replace('<your-chosen-model>', 'my-choice')
     + 'tools:\n  systemctl: ' + d.tools.systemctl + '\n  loginctl: ' + d.tools.loginctl + '\n';
   assert.doesNotMatch(instanceYaml, /<[^>]+>/u);
   fs.writeFileSync(w.decl, instanceYaml);

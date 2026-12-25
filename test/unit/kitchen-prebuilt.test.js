@@ -150,7 +150,7 @@ test('packaged CLI: a terminal install --from a release bundle starts a stable s
   assert.equal(instance.home, w.home);
   // One folder: everything of the agent is beside its settings, except the service's entry with the account's others.
   assert.deepEqual(fs.readdirSync(dir).sort(), ['agent.yaml', 'conversation', 'memory', 'secrets', 'system']);
-  w.root = instance.paths.root; w.paths = { ...w.paths, ...instance.paths, store: path.join(instance.paths.state, w.name, 'store'), ...instance.paths.resources };
+  w.root = instance.paths.root; w.paths = { ...w.paths, ...instance.paths, store: instance.paths.data_dir, ...instance.paths.resources };
   assert.equal(steps.prepare.core.launch.host_admission.ok, true);
   assert.equal(steps.prepare.core.network.provenance.local_action, 'materialization');
   const current = () => fs.readlinkSync(path.join(w.root, 'current'));
@@ -308,7 +308,7 @@ test('packaged CLI: a fresh starter whose answers name a deployed agent is refus
   // and the starter is left as it was.
   const leftDir = path.join(w.home, 'left', w.name), left = path.join(leftDir, 'agent.yaml');
   fs.mkdirSync(leftDir, { recursive: true, mode: 0o700 });
-  const starterBytes = JSON.stringify(starterInstance(first.ref, w.name, os.userInfo().username, os.userInfo().homedir), null, 2) + '\n';
+  const starterBytes = JSON.stringify(starterInstance(first.ref, { pack: { kind: 'git' } }, w.name, os.userInfo().username, os.userInfo().homedir, leftDir), null, 2) + '\n';
   fs.writeFileSync(left, starterBytes, { mode: 0o600 });
   refused(core(offlineCli(w, ['install', '--decl', left, '--bundle', first.file, '--answers', answers, '--yes']), 1), before);
   assert.equal(fs.readFileSync(left, 'utf8'), starterBytes);

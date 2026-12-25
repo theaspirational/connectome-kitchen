@@ -209,7 +209,7 @@ Documents the engine writes, which are also compared byte for byte:
 `OBJECT_FORMAT`, `PACKAGE`, `PATH`, `PLAN`, `RANGE`, `REQUIREMENT`, `RESERVED`,
 `VERSION`.
 
-For an uncoded failure inside Kitchen's Cook adapter, `E_COOK_FAILED` can
+For an uncoded failure inside connectome-kitchen's Cook adapter, `E_COOK_FAILED` can
 carry `cook_step` instead: `verify-checkout`, `install`, or
 `isolation-check`. It identifies the adapter operation, not an inferred
 upstream cause. It is never derived from Cook's output. A fourth value,
@@ -224,11 +224,11 @@ the command ran in the build (Cook's own run, or the adapter), the last
 64 KiB of what it wrote to stderr are kept in the failed build as
 `cook-failure.log`, mode 0600, made with `O_EXCL` and `O_NOFOLLOW` in a
 directory of the account whose path holds no symbolic link. No byte of
-that file is in the envelope or in a receipt; the Kitchen CLI's receipt
+that file is in the envelope or in a receipt; the connectome-kitchen CLI's receipt
 names its path (`cook_log`). The next prepare of the same request
 discards the incomplete build, the file with it.
 
-Kitchen (not the frozen Python oracle) also accepts a standalone external
+connectome-kitchen (not the frozen Python oracle) also accepts a standalone external
 stdio launcher binding in `external_data_args`: `launcher_sha256` pins the
 root-maintained executable itself, and requires a directory bound by the
 exact argv `["serve", path]`, with no flag or recipe environment overrides.
@@ -247,8 +247,8 @@ suffix classes above extend `msg`.
 - `connectome.kitchen/v<major>`. Removing or renaming a `core` key, changing
   the bytes of an emitted document, or changing an error code's meaning is a
   major bump. New optional request keys and new `meta` keys are minor.
-- Kitchen refuses an unknown major with `E_CONTRACT`; it never guesses.
-- On-disk schema markers (table in 2.4) version independently. Kitchen N reads
+- connectome-kitchen refuses an unknown major with `E_CONTRACT`; it never guesses.
+- On-disk schema markers (table in 2.4) version independently. connectome-kitchen N reads
   what N-1 and the frozen Python engine wrote and never migrates silently.
 - A `compilerVersion` integer (spawn already has one, `spawn/planner.py:186`)
   is bumped whenever emitted recipe or unit bytes change, and enters the
