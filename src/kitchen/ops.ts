@@ -2232,7 +2232,8 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
   const stable = ctx.stable ?? null;
   const red = v.checks.filter(check => !check.ok && check.name !== 'unit.local_check' && check.name !== 'unit.launch');
   if (!v.engineRefused && red.some(check => check.name === 'engine.prepared'))
-    throw new KitchenError('E_NOT_PREPARED', 'the build is not prepared: run prepare first. Nothing was changed', { checks: v.checks });
+    throw new KitchenError('E_NOT_PREPARED', 'the build is not prepared: run prepare first. Nothing was changed', { checks: v.checks,
+      ...(v.buildDir && fs.existsSync(path.join(v.buildDir, '.prepared')) ? { built: true } : {}) });
   if (red.length) {
     const first = red[0]!;
     return { core: { externals, secrets_file: secret, changed: false, error_code: 'E_CHECK', msg: 'verify is not green, nothing was started: ' + red.map(check => check.name).join(', '), first_code: /^(?:template|state)\./u.test(first.name) ? 'E_STATE_CHECK' : null, checks: v.checks }, status: 3 };
@@ -2836,7 +2837,15 @@ export function runOp(op: Exclude<Op, 'fetch' | 'readback' | 'remove' | 'update'
 async function startOrSayWhy(ctx: Context, descriptor?: ReadonlyMap<string, unknown>): Promise<Outcome> {
   const ran = pointer(ctx) !== null;
   try {
-    const outcome = await start(ctx, descriptor);
+    let outcome: Outcome;
+    try { outcome = await start(ctx, descriptor); } catch (error) {
+      // A stopped agent whose build is complete, but for the launch files that another connectome-kitchen wrote for it (a
+      // newer one came with another agent of this account): prepare writes this one's, and builds nothing.
+      if (ran || !(error instanceof KitchenError) || error.extra['built'] !== true) throw error;
+      const prepared = await prepare(ctx);
+      if (prepared.status !== 0) return prepared;
+      outcome = await start(ctx, descriptor);
+    }
     const lost = outcome.status === 0 ? null : lostConversation(ctx.decl, ran);
     if (lost !== null) (outcome.core as Record<string, unknown>)['msg'] = lost + '. ' + String(outcome.core['msg']);
     return outcome;

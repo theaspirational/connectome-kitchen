@@ -115,6 +115,8 @@ kitchen version
 ```
 
 - In a terminal, chat uses stdout for Host output. Success in chat, remote setup and TUI installation uses the terminal UI. Redirected installer output keeps its JSON receipt.
+- `start` of a stopped agent whose build was prepared by another connectome-kitchen release (a newer one came to the
+  account with another agent) prepares it first: this release's launch files are written, nothing is built.
 - `start`, `remove`, `verify`, `readback` and `update` at a terminal (stdout and stderr) say in words what they did, on stderr, and print no receipt.
 - For other operations, and for those whenever stdout is not a terminal, **stdout** carries exactly one JSON line, the receipt `{"contract": "connectome.kitchen-cli/v1", "op", "core", "meta"}`.
   `meta` contains `kitchen`, `node`, `decl_sha256` (or null), and `exit`; `op` is null when invocation parsing

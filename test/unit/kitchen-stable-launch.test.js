@@ -925,6 +925,32 @@ test('build-bound to stable: prepare refused by the engine, verify names the bou
   assert.equal(admitted(w), b);
 });
 
+// The launch files of a build name the connectome-kitchen that wrote them. A newer one comes to the account with another
+// agent; stop and start of this one, which was not touched, then ended at E_NOT_PREPARED.
+test('a stopped agent whose launch files another Kitchen release wrote starts again; a running one is left as it is', () => {
+  const w = stableWorld('launch-files-of-another');
+  const a = expect(launch(w, ['prepare'])).build_dir;
+  secretsIn(w);
+  expect(launch(w, ['start']));
+  const pointerFile = path.join(a, 'check.sha256'), ours = fs.readFileSync(pointerFile, 'utf8');
+  const another = () => {
+    const text = fs.readFileSync(path.join(a, 'checks', ours.trim()), 'utf8') + '# another release\n';
+    const revision = path.join(a, 'checks', sha256(text));
+    if (!fs.existsSync(revision)) fs.writeFileSync(revision, text, { mode: 0o500 });
+    fs.writeFileSync(pointerFile, sha256(text) + '\n', { mode: 0o600 });
+  };
+  another();
+  expect(launch(w, ['start']), 1, 'E_NOT_PREPARED');
+  assert.equal(unitState(w), 'active');
+  fs.writeFileSync(pointerFile, ours);
+  expect(launch(w, ['remove']));
+  another();
+  const again = expect(launch(w, ['start']));
+  assert.equal(again.build_dir, a, 'the same build');
+  assert.equal(fs.readFileSync(pointerFile, 'utf8'), ours);
+  assert.equal(unitState(w), 'active');
+});
+
 // A stable unit an earlier Kitchen release installed (no UnsetEnvironment=). Update neither repaired it (a no-op at the deployed
 // commit; a red verify at a new one) nor said so, and remove regenerated the unit's record instead of matching the one
 // installed (E_UNIT_CONFLICT). Update now refuses before any change and names start; remove retires exactly those bytes.
