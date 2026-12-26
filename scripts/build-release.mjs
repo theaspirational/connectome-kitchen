@@ -281,8 +281,9 @@ const extension = recipe.extensions['bundle-memory'];
 delete extension.source;
 extension.path = 'extensions/bundle-memory/' + extension.path;
 for (const binding of setup.bindings) {
-  must(/^\/[a-z]+$/u.test(binding.at) && typeof recipe[binding.at.slice(1)] === 'string', 'setup binds a slot the recipe does not have: ' + binding.at);
-  recipe[binding.at.slice(1)] = null;
+  const way = binding.at.split('/').slice(1), slot = way.pop(), holder = way.reduce((at, key) => at?.[key], recipe);
+  must(/^(?:\/[a-z]+)+$/u.test(binding.at) && typeof holder?.[slot] === 'string', 'setup binds a slot the recipe does not have: ' + binding.at);
+  holder[slot] = null;
   if (!next.agent.bindings.some(old => old.at === binding.at)) next.agent.bindings.push(binding);
 }
 const recipeBytes = JSON.stringify(recipe, null, 2) + '\n';

@@ -24,6 +24,7 @@ import { ADMIN_BIN, terminalPath } from '../io/platform.js';
 import { distinctReceipt, snapshotDeclaration } from './decl-edit.js';
 import { annotateContext, fetchCheckpoint, CLI_CONTRACT, operationFailure, receiptLine, writeAtomic } from './receipt.js';
 import { update, type UpdateOptions } from './update.js';
+import { adopt, type AdoptArgs } from './adopt.js';
 import { remote } from './remote.js';
 import { login } from './login.js';
 import { install, type InstallArgs } from './install.js';
@@ -35,7 +36,7 @@ import { agentCommand, agents, typed } from './typed.js';
 
 export { CLI_CONTRACT };
 
-interface Args { need?: Need; yes?: boolean; bundle?: string; op: Op | 'new' | 'install' | 'login' | 'remote' | 'chat' | 'version' | 'help' | 'launch-check' | 'prerequisites'; build?: string; decl: string | null; locator: string | null; receipt: string | null; human: boolean; secretsFd: number | null; localOnly: boolean; newArgs?: NewArgs; installArgs?: InstallArgs; to?: string; model?: string; binding?: string; planOnly?: boolean; interactive?: boolean; answers?: string; }
+interface Args { need?: Need; yes?: boolean; bundle?: string; adopt?: AdoptArgs; op: Op | 'new' | 'install' | 'adopt' | 'login' | 'remote' | 'chat' | 'version' | 'help' | 'launch-check' | 'prerequisites'; build?: string; decl: string | null; locator: string | null; receipt: string | null; human: boolean; secretsFd: number | null; localOnly: boolean; newArgs?: NewArgs; installArgs?: InstallArgs; to?: string; model?: string; binding?: string; planOnly?: boolean; interactive?: boolean; answers?: string; }
 
 function parseSecretFd(word: string | undefined): number {
   if (word === undefined || !/^\d+$/u.test(word)) throw new KitchenError('E_SECRETS', 'descriptor');
@@ -73,8 +74,8 @@ function parse(argv: readonly string[]): Args {
     if (!need.node && !need.bun && !need.python && !need.codex) throw new KitchenError('E_CONTRACT', 'prerequisites needs at least one tool');
     return { op, need, ...(yes && { yes }), decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
   }
-  if (op !== 'new' && op !== 'install' && op !== 'login' && op !== 'remote' && op !== 'chat' && !OPS.includes(op as Op)) throw new KitchenError('E_CONTRACT', 'the first word must be one of new, install, login, remote, chat, prerequisites, ' + OPS.join(', ') + ', version, or help');
-  const args: Args = { op: op as Op | 'new' | 'install' | 'login' | 'remote' | 'chat', decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
+  if (op !== 'new' && op !== 'install' && op !== 'login' && op !== 'remote' && op !== 'chat' && op !== 'adopt' && !OPS.includes(op as Op)) throw new KitchenError('E_CONTRACT', 'the first word must be one of new, install, login, remote, chat, adopt, prerequisites, ' + OPS.join(', ') + ', version, or help');
+  const args: Args = { op: op as Op | 'new' | 'install' | 'login' | 'remote' | 'chat' | 'adopt', decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
   if (op === 'install') {
     const settings: InstallArgs = { source: null, commit: null, dir: null, decl: null, answers: null, secretsFd: null, yes: false };
     for (let index = 0; index < rest.length; index++) {
@@ -127,6 +128,7 @@ function parse(argv: readonly string[]): Args {
       (found.size ? '. There is ' + [...found.keys()].join(', ') : '; for one elsewhere, give --decl with the full path of its agent.yaml'));
     args.decl = file;
   }
+  const from: Partial<AdoptArgs> = {};
   for (let index = 0; index < rest.length; index++) {
     const word = rest[index]!;
     if (word === '--decl' || word === '--receipt' || word === '--locator') {
@@ -138,6 +140,10 @@ function parse(argv: readonly string[]): Args {
       const file = rest[++index];
       if (!file || !path.isAbsolute(file)) throw new KitchenError('E_CONTRACT', '--bundle requires an absolute Git bundle path');
       args.bundle = file;
+    } else if ((word === '--data' || word === '--memory') && op === 'adopt' && !from[word.slice(2) as 'data' | 'memory']) {
+      const folder = rest[++index];
+      if (!folder || !path.isAbsolute(folder)) throw new KitchenError('E_CONTRACT', word + ' takes the full path of a folder');
+      from[word.slice(2) as 'data' | 'memory'] = folder;
     } else if (word === '--human' && !args.human) args.human = true;
     else if (word === '--secrets-fd') {
       if ((op !== 'start' && op !== 'update' && op !== 'chat') || args.secretsFd !== null) throw new KitchenError('E_CONTRACT', '--secrets-fd belongs to start, chat or update and is accepted once');
@@ -168,6 +174,10 @@ function parse(argv: readonly string[]): Args {
     else if (word === '--interactive' && op === 'update' && !args.interactive) args.interactive = true;
     else if (word === '--local' && !args.localOnly) args.localOnly = true;
     else throw new KitchenError('E_CONTRACT', 'unknown or repeated argument');
+  }
+  if (op === 'adopt') {
+    if (!from.data || !from.memory) throw new KitchenError('E_CONTRACT', 'adopt takes --data <the old agent\'s data folder> and --memory <the filled copy of the new agent\'s memory>');
+    args.adopt = { data: from.data, memory: from.memory };
   }
   if (args.locator !== null && (!args.localOnly || args.op !== 'verify' || args.decl !== null))
     throw new KitchenError('E_CONTRACT', '--locator belongs to verify --local and cannot be combined with --decl');
@@ -288,6 +298,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
       else if (args.op === 'remote') outcome = await remote(ctx = resolveCaller(caller), ui!);
       else if (args.op === 'login') outcome = await login(caller, ui!);
       else if (args.op === 'remove') outcome = remove(caller);
+      else if (args.op === 'adopt') outcome = await adopt(caller, args.adopt!);
       else if (args.op === 'fetch') {
         const current = caller;
         outcome = await fetchInputs(current, fetchFacts, () => fetchCheckpoint(current, fetchFacts), options.fetchSeams, { bundle: args.bundle });
@@ -298,7 +309,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
     }
   } catch (error) {
     // What the op had changed before it failed is reported, never hidden behind changed: false.
-    const changes = ctx?.changes ?? (args?.op === 'fetch' || args?.op === 'remove' || args?.op === 'update' || args?.op === 'login' ? caller?.changes : undefined) ?? [];
+    const changes = ctx?.changes ?? (args?.op === 'fetch' || args?.op === 'remove' || args?.op === 'update' || args?.op === 'login' || args?.op === 'adopt' ? caller?.changes : undefined) ?? [];
     outcome = operationFailure(error, args?.op, ctx ?? undefined, changes);
   } finally { ui?.interview?.close(); }
   if (ctx !== null) annotateContext(ctx, outcome);
@@ -336,11 +347,11 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
   }
   // A keep directory alone is not a publication; first-time refusals must not create receipts/.
   const keptUpdate = args?.op === 'update' && outcome.core['changed'] === true;
-  const keepContext = ctx ?? (args?.op === 'fetch' || args?.op === 'remove' || keptUpdate ? caller : null);
+  const keepContext = ctx ?? (args?.op === 'fetch' || args?.op === 'remove' || args?.op === 'adopt' || keptUpdate ? caller : null);
   const published = keepContext?.changes.some(change => change !== 'directory ' + keepContext.keep);
   // On a refusal, fetch only keeps a receipt if the receipt directory already exists. A Git observation
   // can also have reserved a numbered checkpoint during publication; finish exactly that receipt.
-  if (keepContext !== null && (args?.op === 'prepare' || args?.op === 'start' || args?.op === 'fetch' || args?.op === 'remove' || args?.op === 'update') &&
+  if (keepContext !== null && (args?.op === 'prepare' || args?.op === 'start' || args?.op === 'fetch' || args?.op === 'remove' || args?.op === 'update' || args?.op === 'adopt') &&
     ((outcome.status === 0 && (args.op !== 'remove' || fs.existsSync(keepContext.keep))) || (args.op !== 'fetch' && published) || fs.existsSync(path.join(keepContext.keep, 'receipts')))) {
     try {
       if (fetchFacts.receiptPath) writeAtomic(fetchFacts.receiptPath, line);

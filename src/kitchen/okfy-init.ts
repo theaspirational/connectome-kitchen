@@ -242,10 +242,10 @@ const leading = (line: string, code: string): boolean => line === code || line.s
  * never calls again on it.
  */
 /** The exact process Kitchen starts for `bundle`: the pinned interpreter, its flags, the bootstrap and its arguments. */
-export function okfyInvocation(pin: OkfyInitPin, proof: RuntimeProof, bundle: string): { file: string; args: string[]; env: Record<string, string>; cwd: string } {
+export function okfyInvocation(pin: OkfyInitPin, proof: RuntimeProof, bundle: string, argv = OKFY_CONTRACT.argv(bundle)): { file: string; args: string[]; env: Record<string, string>; cwd: string } {
   const minor = proof.venv.version.split('.').slice(0, 2).join('.');
   return { file: proof.python, env: okfyEnv(), cwd: '/',
-    args: ['-I', '-S', '-B', '-c', BOOTSTRAP, pin.venv, proof.prefix, minor, proof.venv.site, OKFY_CONTRACT.module, proof.command, ...OKFY_CONTRACT.argv(bundle)] };
+    args: ['-I', '-S', '-B', '-c', BOOTSTRAP, pin.venv, proof.prefix, minor, proof.venv.site, OKFY_CONTRACT.module, proof.command, ...argv] };
 }
 const NOT_CONFINED = /^E_KITCHEN_RUNTIME_NOT_CONFINED ([a-z_]{1,32})$/u;
 
@@ -288,6 +288,21 @@ export function runOkfy(key: string, pin: OkfyInitPin, proof: RuntimeProof, bund
 }
 
 type RetainedPin = Omit<OkfyInitPin, 'venv'> & { python: string };
+
+/**
+ * What the pinned OKFy finds wrong with the pages of `bundle` (`okfy validate`, read-only): its errors, not its warnings.
+ * Null where the declaration pins no OKFy that Kitchen can run.
+ */
+export function pageErrors(key: string, pin: OkfyInitPin | RetainedPin | undefined, bundle: string, host: Host): string[] | null {
+  if (pin === undefined || !('venv' in pin)) return null;
+  const call = okfyInvocation(pin, verifyRuntime(key, pin, host), bundle, ['validate', bundle]);
+  const done = spawnSync(call.file, call.args, { env: call.env, cwd: call.cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: OKFY_CONTRACT.timeoutMs, killSignal: 'SIGKILL', maxBuffer: 64 << 20 });
+  try {
+    const { findings } = JSON.parse(done.stdout) as { findings: { level: string; code: string; path: string; message: string }[] };
+    return findings.filter(each => each.level === 'error').map(each => each.path + ': ' + each.message + ' (' + each.code + ')');
+  } catch { throw new KitchenError('E_STATE_CHECK', 'state.' + key + ': OKFy did not check ' + bundle + ' (exit ' + String(done.status) + ')'); }
+}
 
 /**
  * The one call of the state path (src/kitchen/state.ts, prepareState): for a fresh target with `init.okfy`, inside its
