@@ -47,7 +47,7 @@ import type { SecretFile, ValidSecretFile } from './secrets.js';
 import { checkInputs, inputPath, inputView, readRecipeObject, readPluginObject, readTemplateObject,
   requireInputs, templateView, type VerifiedTemplate } from './inputs.js';
 import { git, checkStore, journaledScratch, occupied, prepareState, recoverScratch, renameNoReplace, requireAncestors,
-  stateChecks, stateTargets, statePreflight, readbackResources, writePrivate, treeInventory, snapshot, copyIsPrivate, type Check, type StateSeams } from './state.js';
+  inUse, stateChecks, stateTargets, statePreflight, readbackResources, writePrivate, treeInventory, snapshot, copyIsPrivate, type Check, type StateSeams } from './state.js';
 import { credential_shaped } from '../lock.js';
 import { lockFd, lockTool, MAC } from '../io/platform.js';
 import { inspectCommand, loggedIn, unitDirectory } from '../io/launchd.js';
@@ -1412,7 +1412,7 @@ function pluginAgent(decl: Declaration) {
 function pluginCheckRequest(ctx: Context, recipe: RecipeFacts, phase:
   { phase: 'plan' | 'local' } | { phase: 'verify'; binding_switch?: BindingSwitch } | { phase: 'prepare'; fresh: readonly string[] } |
   { phase: 'upgrade'; transition: Extract<CheckRequest, { phase: 'upgrade' }>['transition'] },
-  targets = Object.fromEntries(stateTargets(ctx.decl).map(t => [t.key, t.path]))): CheckRequest {
+  targets = Object.fromEntries(stateTargets(ctx.decl).map(t => [t.key, inUse(ctx.decl, t)]))): CheckRequest {
   const { decl } = ctx;
   const agent = { ...pluginAgent(decl), secrets: decl.agent.secrets ?? [] };
   const { data_dir, ...state } = targets;
@@ -2180,7 +2180,7 @@ export function switchPreflight(ctx: Context, deployed: Deployed, previewStore?:
     ...(next && canonicalJson(prior ?? null) !== canonicalJson(next) ?
       [{ side: 'target', pin: next, decl: ctx.decl, bytes: () => readPluginObject(read, ctx.uid, PLUGIN_LIMIT)?.bytes ?? null }] : []),
   ];
-  const { data_dir, ...state } = Object.fromEntries(stateTargets(deployed.decl).map(t => [t.key, t.path]));
+  const { data_dir, ...state } = Object.fromEntries(stateTargets(deployed.decl).map(t => [t.key, inUse(deployed.decl, t)]));
   const results = [];
   for (const { side, pin, decl, bytes } of plugins) {
     recheck();
@@ -2682,7 +2682,7 @@ async function readbackLocked(caller: Caller): Promise<Outcome> {
   checks.push(...backupChecks(decl));
 
   const resources = readbackResources(decl, uid, ctx.host ?? realHost);
-  const kitchen = resources.map(resource => resource.check);
+  const kitchen = resources.flatMap(resource => resource.checks);
   const pin = decl.plugin;
   const hasState = pin?.capabilities.includes('state') === true;
   const hasMilestone = pin?.capabilities.includes('milestone') === true;
@@ -2749,17 +2749,17 @@ class CopyError extends Error {}
 function readbackCopies(ctx: Context, deployed: Deployed, resources: ReturnType<typeof readbackResources>, scratch: string) {
   const { uid } = ctx;
   fs.chmodSync(scratch, 0o700);
-  const before = resources.map(resource => treeInventory(resource.target.path, uid));
+  const before = resources.map(resource => treeInventory(resource.at, uid));
   const copies = Object.fromEntries(resources.map(({ key }) => [key, path.join(scratch, key)]));
-  const copied = resources.map(({ key, target }, i) => {
+  const copied = resources.map(({ key, at }, i) => {
     const copy = copies[key]!;
-    snapshot(target.path, copy, uid);
+    snapshot(at, copy, uid);
     if (!copyIsPrivate(copy, scratch, uid)) throw new CopyError('the copy is not private');
     const inventory = treeInventory(copy, uid);
     if (inventory.content !== before[i]!.content) throw new CopyError('the copy does not match the live inventory');
     return inventory;
   });
-  if (!resources.every(({ target }, i) => treeInventory(target.path, uid).sha256 === before[i]!.sha256))
+  if (!resources.every(({ at }, i) => treeInventory(at, uid).sha256 === before[i]!.sha256))
     throw new CopyError('a live resource changed during copying');
   if (!isStopped(unitState(ctx)) || pointer(ctx) !== deployed.build)
     throw new CopyError('the unit left the stopped state or the release changed while it was copied');

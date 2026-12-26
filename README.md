@@ -23,6 +23,7 @@ It asks for a model, a name and what else the template wants to know, builds the
 ~/connectome/mac/
   agent.yaml      its settings
   memory/         what it remembers: notes with a Git history, for you to read too
+                  (memory-<id>/ beside it: the clean memory of a conversation that /session new began)
   conversation/   what you and it have said
   secrets/        the keys and sign-ins for its model
   system/         its own copy of its program

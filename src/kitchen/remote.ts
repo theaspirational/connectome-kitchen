@@ -5,7 +5,8 @@ import { repository } from '../lock.js';
 import { KitchenError } from './errors.js';
 import { lockKitchen, type Context, type Outcome } from './ops.js';
 import type { KitchenUI } from './prompt.js';
-import { git, stateChecks, stateTargets } from './state.js';
+import { memories } from './session-memory.js';
+import { git, inUse, stateChecks, stateTargets } from './state.js';
 
 const GITHUB = 'github.com';
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
@@ -38,7 +39,8 @@ export async function remote(ctx: Context, ui: KitchenUI, key?: string): Promise
   }
   const target = key ? gitTargets.find((t) => t.key === key) : gitTargets[0];
   if (!target) throw new KitchenError('E_DECL', 'select a declared Git state');
-  const { path, key: resource } = target;
+  // The memory of the conversation in use. An older conversation's keeps the backup it has.
+  const resource = target.key, path = inUse(ctx.decl, target);
   const run = (...args: string[]) => git(ctx.decl.tools.git, ['-C', path, ...args]);
   const result = (status: string): Outcome => ({
     status: 0,
@@ -80,6 +82,12 @@ export async function remote(ctx: Context, ui: KitchenUI, key?: string): Promise
     const url = remoteAddress(input);
     if (!url || ctx.scrubber.unsafe(url)) {
       ui.failure('Use owner/repo or a repository URL without a password, token or query.');
+      continue;
+    }
+    const taken = memories(ctx.decl, target.path).find((other) => other !== path && git(ctx.decl.tools.git,
+      ['-C', other, 'config', '--local', '--fixed-value', '--get', 'remote.origin.url', url]).status === 0);
+    if (taken) {
+      ui.failure('That repository is the backup of another memory of this agent, ' + taken + '. This one needs a repository of its own.');
       continue;
     }
     const fd = lockKitchen(ctx, true);

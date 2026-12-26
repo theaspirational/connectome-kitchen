@@ -1562,6 +1562,29 @@ This is not a zero-downtime update.
    then `kitchen verify --decl <decl>`. Check that existing state reports `created: false` in the
    prepare receipt. Once verification passes, run `kitchen start --decl <decl>` and verify again.
 
+## A conversation with a memory of its own
+
+`/session new` in the chat of a Bundle Memory agent begins a new conversation over a new, clean memory. The Host makes it
+beside the installed one and names it after the conversation: `memory-<session id>` next to `memory` in the agent's folder
+(`pack-<session id>` next to `pack` for an agent of the older layout). It holds what the agent started with, in a Git
+repository of its own. The Host names it in the conversation's entry of `sessions.json` (`memory`), so
+`/session switch` goes back to an older conversation together with its memory. connectome-kitchen makes, moves and deletes none
+of these folders, and the declaration and the recipe go on naming the installed one.
+
+What connectome-kitchen checks of the memory, it checks of the one in use: `prepare`, `verify`, `start` and `readback` run
+the generic, frozen and template checks on it, and `readback` copies that one. Its path stands in the check
+`state.<key>.in_use`, which is there only where it is not the installed one. The ownership record stays on the installed
+folder, so that one has to stay in its place, also when no conversation uses it. If the folder in use is gone, the agent
+does not start, and `start`, `chat` and `readback` say what to put back.
+
+**A new memory has no backup.** Its repository has no remote, and an existing schedule goes on pushing the older memory
+only. `readback` says so (`backup.memory-<session id>`). `kitchen remote` is about the memory in use and asks for a
+private repository of its own: one that another memory of the agent has is refused.
+
+**A release from before this** knows one memory only. While the conversation in use has one of its own, `sessions.json`
+says `version: 2`. The older Host's check refuses that, and so does `kitchen update --to` such a release, with nothing
+changed. Go back to the first conversation (`/session switch`) before you go back to such a release.
+
 ## Going on with an older agent's conversation
 
 For an agent of an ordinary Connectome Host, whose memory is another strategy's (`autobiographical`), that is to go on
@@ -2697,6 +2720,7 @@ rmdir "$UNIT_DIR/$UNIT.d" 2>/dev/null || true   # only where nothing of the oper
 systemctl --user daemon-reload
 # 2. The pack (outside the root; its ownership marker is in the root), then the store, then the root.
 keep "$PACK" "$BACKUP/pack"
+for own in "$PACK"-????????; do keep "$own" "$BACKUP/"; done   # memories that /session new made
 keep "$STORE" "$BACKUP/store"
 keep "$ROOT" "$BACKUP/root"
 ```

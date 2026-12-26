@@ -8,8 +8,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Declaration } from './decl.js';
+import { resourcePath, type Declaration } from './decl.js';
 import { isObj } from './recipe.js';
+import { ownMemory } from './session-memory.js';
 import type { Json } from './yaml.js';
 
 const entry = (file: string) => fs.lstatSync(file, { throwIfNoEntry: false });
@@ -32,11 +33,23 @@ function missing(data: string, ran: boolean): string | null {
   return entry(path.join(store, 'MANIFEST')) ? null : store;
 }
 
-/** In a person's words: that the conversation is gone, and what to do; or null. */
+/** The memory of its own that the conversation in use has, where its folder is not there. */
+function memoryGone(decl: Declaration): string | null {
+  for (const [key, resource] of Object.entries(decl.state ?? {})) {
+    const own = resource.kind === 'git' ? ownMemory(decl, resourcePath(decl, key)) : null;
+    if (own !== null && !entry(own)) return own;
+  }
+  return null;
+}
+
+/** In a person's words: that the conversation, or its memory, is gone, and what to do; or null. */
 export function lostConversation(decl: Declaration, ran: boolean): string | null {
   const data = decl.paths.data_dir;
   let gone: string | null;
   try { gone = missing(data, ran); } catch { return null; }
+  const memory = gone === null ? memoryGone(decl) : null;
+  if (memory !== null) return 'the memory of the agent\'s conversation is gone: ' + memory + ' is not there. The agent does not start, and does not go on over another memory. '
+    + 'If this folder is on another disk, connect that disk. Otherwise put it back from the latest backup and start the agent again';
   return gone === null ? null : 'the agent\'s conversation is gone: ' + gone + (entry(gone) ? ' is not complete' : ' is not there')
     + '. The agent does not start, and does not begin a new conversation in its place. If this folder is on another disk, connect that disk. '
     + 'Otherwise stop the agent, put back all of ' + data + ' (sessions.json and sessions/) from the latest backup that goes with its memory, and start it again. '
