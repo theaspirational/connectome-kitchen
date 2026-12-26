@@ -313,7 +313,7 @@ test('bundle-memory plugin: declares one check (script and verdict schema) for a
   assert.ok('result' in named, JSON.stringify(named));
   assert.equal(named.result.preflight.script, 'extensions/bundle-memory/scripts/preflight-bundle-memory.ts');
   assert.deepEqual(named.result.preflight.schema.facts.map(([name]) => name),
-    ['extensions', 'migrationPending', 'sessionIds', 'notOptedIn', 'memoryConnectors', 'connectors']);
+    ['extensions', 'migrationPending', 'sessionIds', 'notOptedIn', 'memoryConnectors', 'connectors', 'reselects']);
   assert.ok(Object.hasOwn(named.result.preflight.schema.codes['host-isolation'], 'connector-tool-prefix'));
   // Any other pin: the same check is named; the release's own Host app decides.
   for (const commit of ['c'.repeat(40), 'b'.repeat(40)]) assert.deepEqual(ask(commit), named, commit);

@@ -28,7 +28,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { hostAdmissionArgv, parseHostAdmission, runHostAdmission, runtimeRecipePath } from '../../dist/kitchen/host-admission.js';
+import { hostAdmissionArgv, parseHostAdmission, refusalWords, runHostAdmission, runtimeRecipePath } from '../../dist/kitchen/host-admission.js';
+import { host_admission } from '../../dist/plugins/bundle-memory.mjs';
 import { OKFY, git, kitchen, privateScratch, putObject, repinRecipe, sha256, sha256File, world } from '../kitchen/world.mjs';
 
 const root = privateScratch('host-admission');
@@ -36,7 +37,7 @@ const root = privateScratch('host-admission');
 const HOST_ADMISSION_SCRIPT = 'scripts/pilot/preflight-bundle-memory.ts';
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
-// The verdict schema of that CLI at a7e82f56 (the plugin names it, with the script): the fixed codes each
+// The verdict schema of that CLI (the plugin names it, with the script; the plugin's own is compared below): the fixed codes each
 // admission-only check can report (scripts/pilot/preflight-bundle-memory-report.ts CODE_TEXT, by the check in
 // preflight-bundle-memory-check.ts runPreflight that raises them), the facts each carries, the fact order and types
 // (FACT_TYPES) and the CLI's own refusals (RUN_FAILURE_TEXT).
@@ -44,13 +45,14 @@ const none = [[], []];
 const codes = (list, facts = {}) => Object.fromEntries(list.map(code => [code, facts[code] ?? none]));
 const SCHEMA = {
   facts: [['extensions', 'count'], ['migrationPending', 'boolean'], ['sessionIds', 'count'], ['notOptedIn', 'count'],
-    ['memoryConnectors', 'count'], ['connectors', 'count']],
+    ['memoryConnectors', 'count'], ['connectors', 'count'], ['reselects', 'boolean']],
   codes: {
     recipe: codes(['ok', 'recipe-url', 'recipe-not-found', 'recipe-not-regular', 'recipe-unreadable', 'recipe-invalid-json',
       'recipe-env-unset', 'recipe-guidance-env-reference', 'recipe-invalid', 'recipe-strategy', 'recipe-system-prompt',
       'recipe-context-unfit', 'recipe-extensions', 'recipe-extension-kind', 'recipe-extension-path', 'build-extension-missing'],
     { 'recipe-extensions': [['extensions'], []] }),
-    'host-isolation': codes(['ok', 'bundle-memory-config-invalid', 'legacy-store', 'session-index-not-regular',
+    'host-isolation': codes(['ok', 'bundle-memory-config-invalid', 'legacy-store', 'session-layout-refused', 'session-not-reselectable',
+      'session-index-not-regular',
       'session-index-unreadable', 'session-id-not-plain', 'sessions-symlink', 'sessions-not-directory', 'sessions-outside',
       'sessions-symlink-inside', 'sessions-special-file', 'sessions-mount-point', 'sessions-changed', 'server-file-not-regular',
       'overlay-not-regular', 'server-files-invalid', 'extension-no-tool-isolation', 'layout-changed', 'recipe-changed',
@@ -61,10 +63,10 @@ const SCHEMA = {
       'connector-tool-prefix', 'connector-launcher', 'connector-enabled-tools', 'connector-protected-path', 'shell-frontend-args',
       'shell-frontend-package', 'shell-env', 'shell-daemon-address', 'zulip-upload-roots', 'zulip-relative-state-path',
       'zulip-session-id'],
-    { ok: [['connectors'], []], 'legacy-store': [['migrationPending'], []], 'session-id-not-plain': [['sessionIds'], []],
+    { ok: [['connectors'], ['reselects']], 'legacy-store': [['migrationPending'], []], 'session-id-not-plain': [['sessionIds'], []],
       'connector-set': [['notOptedIn'], ['memoryConnectors']] }),
   },
-  errors: ['preflight-timeout', 'preflight-child-failed', 'preflight-no-report', 'preflight-report-too-large',
+  errors: ['preflight-timeout', 'preflight-child-exit', 'preflight-child-signal', 'preflight-child-failed', 'preflight-no-report', 'preflight-report-too-large',
     'preflight-report-invalid', 'preflight-error'],
 };
 
@@ -313,8 +315,37 @@ test('runner: only the exact admission-only verdict is read; duplicates, contrad
   const parsed = parseHostAdmission(green, SCHEMA);
   assert.deepEqual(parsed, { ok: true, checks: GREEN.checks });
   assert.equal(encode(parsed), green);
-  for (const error of ['preflight-timeout', 'preflight-child-failed', 'preflight-no-report', 'preflight-report-too-large', 'preflight-report-invalid', 'preflight-error'])
+  for (const error of SCHEMA.errors)
     assert.deepEqual(parseHostAdmission(encode({ ok: false, error }), SCHEMA), { ok: false, error }, error);
+});
+
+test('the bundle-memory plugin names this schema, and each way the check can end is said in words', () => {
+  assert.deepEqual(host_admission({ config: {}, host: { commit: 'a'.repeat(40) } }).preflight.schema, SCHEMA);
+  const s = standIn('ends');
+  const words = error => {
+    const verdict = s.run({ ok: false, error }, 1);
+    assert.deepEqual(verdict, { ok: false, reason: 'refused', status: 1, codes: [error], checks: [] });
+    return refusalWords(verdict);
+  };
+  assert.equal(words('preflight-timeout'), '(refused: preflight-timeout, the check took too long and was stopped)');
+  assert.equal(words('preflight-child-exit'), '(refused: preflight-child-exit, the check ended with an error of its own)');
+  assert.equal(words('preflight-child-signal'), '(refused: preflight-child-signal, the system ended the check, as it does when memory runs out)');
+  assert.equal(words('preflight-report-invalid'), '(refused: preflight-report-invalid)');
+  // An older Kitchen, whose schema has no such code, still refuses.
+  const older = { ...SCHEMA, errors: SCHEMA.errors.filter(code => !/child-(?:exit|signal)/u.test(code)) };
+  for (const error of ['preflight-child-exit', 'preflight-child-signal'])
+    assert.equal(parseHostAdmission(encode({ ok: false, error }), older), undefined);
+});
+
+test('a start that selects the one conversation again is admitted, and a missing conversation is a named refusal', () => {
+  const s = standIn('reselects');
+  const again = { ok: true, checks: [GREEN.checks[0], { name: 'host-isolation', ok: true, code: 'ok', facts: { connectors: 5, reselects: true } }] };
+  assert.deepEqual(s.run(again), { ok: true, status: 0, checks: again.checks });
+  for (const code of ['session-layout-refused', 'session-not-reselectable']) {
+    const verdict = s.run({ ok: false, checks: [GREEN.checks[0], { name: 'host-isolation', ok: false, code }] }, 1);
+    assert.deepEqual([verdict.ok, verdict.reason, verdict.codes], [false, 'refused', [code]]);
+    assert.match(refusalWords(verdict), new RegExp('^\\(refused: ' + code + ', .* ', 'u'));
+  }
 });
 
 // With a real Bun (KITCHEN_HOST_ADMISSION_BUN): DATA_DIR's .env files and bunfig.toml do not reach the check.

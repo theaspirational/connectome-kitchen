@@ -28,7 +28,7 @@ import { hostAdmissionRequest, namedPreflight, releaseLocalCheck, stableLaunchAr
 import type { Outcome } from './ops.js';
 import { BindingRecordMismatch, DeployedHomeMismatch, readLocatedRelease, readReleasePlugin } from './release.js';
 import type { readCurrentRelease } from './release.js';
-import { runHostAdmission } from './host-admission.js';
+import { refusalWords, runHostAdmission } from './host-admission.js';
 import type { HostAdmissionRequest, HostAdmissionVerdict } from './host-admission.js';
 import { SecretScrubber } from './secrets.js';
 
@@ -64,7 +64,7 @@ export interface LaunchCheckOptions {
 
 function verdictDetail(verdict: HostAdmissionVerdict): string {
   if (verdict.ok) return 'the build\'s Host admits its runtime recipe and the data directory (admission-only)';
-  return 'the build\'s Host admission refused (' + verdict.reason + (verdict.codes.length ? ': ' + verdict.codes.join(', ') : '') + ')';
+  return 'the build\'s Host admission refused ' + refusalWords(verdict);
 }
 
 export function launchCheck(locator: string, build: string, host: Host = realHost, scrubber = new SecretScrubber(), options: LaunchCheckOptions = {}): Outcome {

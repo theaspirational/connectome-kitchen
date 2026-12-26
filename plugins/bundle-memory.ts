@@ -894,22 +894,22 @@ const NO_FACTS: [string[], string[]] = [[], []];
 const codeTable = (list: string[], facts: Record<string, [string[], string[]]> = {}) =>
   Object.fromEntries(list.map(code => [code, facts[code] ?? NO_FACTS]));
 /**
- * The verdict schema of that CLI, as at connectome-host a7e82f562e0ae68e7e43766d29ae53e6abdde195: the fixed codes each
- * admission-only check can report (scripts/pilot/preflight-bundle-memory-report.ts CODE_TEXT, by the check in
- * preflight-bundle-memory-check.ts runPreflight that raises them; in the Host's extension-only layout, from
- * 9e8c99c9, the same files with the same table are under extensions/bundle-memory/scripts/), the facts each carries, the fact order and types
- * (FACT_TYPES) and the CLI's own refusals (RUN_FAILURE_TEXT). The same table test/unit/kitchen-host-admission.test.js
- * holds against the real Host.
+ * The verdict schema of that CLI: the fixed codes each admission-only check can report (CODE_TEXT in the script's own
+ * preflight-bundle-memory-report.ts, by the check in preflight-bundle-memory-check.ts that raises them), the facts each
+ * carries, the fact order and types (FACT_TYPES) and the CLI's own refusals (RUN_FAILURE_TEXT). It lists the codes of
+ * every Host this plugin serves; a code it does not know is refused without its name. The same table in
+ * test/unit/kitchen-host-admission.test.js is held against the real Host.
  */
-const SCHEMA_A7E82F56 = {
+const VERDICT_SCHEMA = {
   facts: [['extensions', 'count'], ['migrationPending', 'boolean'], ['sessionIds', 'count'], ['notOptedIn', 'count'],
-    ['memoryConnectors', 'count'], ['connectors', 'count']],
+    ['memoryConnectors', 'count'], ['connectors', 'count'], ['reselects', 'boolean']],
   codes: {
     recipe: codeTable(['ok', 'recipe-url', 'recipe-not-found', 'recipe-not-regular', 'recipe-unreadable', 'recipe-invalid-json',
       'recipe-env-unset', 'recipe-guidance-env-reference', 'recipe-invalid', 'recipe-strategy', 'recipe-system-prompt',
       'recipe-context-unfit', 'recipe-extensions', 'recipe-extension-kind', 'recipe-extension-path', 'build-extension-missing'],
     { 'recipe-extensions': [['extensions'], []] }),
-    'host-isolation': codeTable(['ok', 'bundle-memory-config-invalid', 'legacy-store', 'session-index-not-regular',
+    'host-isolation': codeTable(['ok', 'bundle-memory-config-invalid', 'legacy-store', 'session-layout-refused', 'session-not-reselectable',
+      'session-index-not-regular',
       'session-index-unreadable', 'session-id-not-plain', 'sessions-symlink', 'sessions-not-directory', 'sessions-outside',
       'sessions-symlink-inside', 'sessions-special-file', 'sessions-mount-point', 'sessions-changed', 'server-file-not-regular',
       'overlay-not-regular', 'server-files-invalid', 'extension-no-tool-isolation', 'layout-changed', 'recipe-changed',
@@ -920,14 +920,14 @@ const SCHEMA_A7E82F56 = {
       'connector-tool-prefix', 'connector-launcher', 'connector-enabled-tools', 'connector-protected-path', 'shell-frontend-args',
       'shell-frontend-package', 'shell-env', 'shell-daemon-address', 'zulip-upload-roots', 'zulip-relative-state-path',
       'zulip-session-id'],
-    { ok: [['connectors'], []], 'legacy-store': [['migrationPending'], []], 'session-id-not-plain': [['sessionIds'], []],
+    { ok: [['connectors'], ['reselects']], 'legacy-store': [['migrationPending'], []], 'session-id-not-plain': [['sessionIds'], []],
       'connector-set': [['notOptedIn'], ['memoryConnectors']] }),
   },
-  errors: ['preflight-timeout', 'preflight-child-failed', 'preflight-no-report', 'preflight-report-too-large',
+  errors: ['preflight-timeout', 'preflight-child-exit', 'preflight-child-signal', 'preflight-child-failed', 'preflight-no-report', 'preflight-report-too-large',
     'preflight-report-invalid', 'preflight-error'],
 };
 type HostAdmissionRequest = { config: unknown; host: { commit: string } };
 /** The check this strategy runs, the same for every Host commit: the target release's Host app carries it, or is refused. */
 export function host_admission(_request: HostAdmissionRequest) {
-  return { protocol: PROTOCOL, hook: 'host_admission', preflight: { script: HOST_ADMISSION_SCRIPT, schema: SCHEMA_A7E82F56 } };
+  return { protocol: PROTOCOL, hook: 'host_admission', preflight: { script: HOST_ADMISSION_SCRIPT, schema: VERDICT_SCHEMA } };
 }

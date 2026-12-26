@@ -109,6 +109,21 @@ export interface HostAdmissionCheck {
  */
 export type HostAdmissionReason = 'path-relative' | 'path-invalid' | 'script-missing' | 'start-failed' | 'timeout' | 'unparsable' | 'refused' | 'inconsistent';
 
+/** A person's words for the codes that say the check did not run through, or that the conversation stops the start. */
+const WORDS: Readonly<Record<string, string>> = {
+  'preflight-timeout': 'the check took too long and was stopped',
+  'preflight-child-exit': 'the check ended with an error of its own',
+  'preflight-child-signal': 'the system ended the check, as it does when memory runs out',
+  'preflight-child-failed': 'the check was interrupted, or how it ended is not known',
+  'preflight-no-report': 'the check ended without an answer',
+  'preflight-error': 'the check could not be started',
+  'session-layout-refused': 'the conversation is missing, not complete, or not what sessions.json says',
+  'session-not-reselectable': 'sessions.json is missing, and the conversation beside it may have unfinished work: put sessions.json back',
+};
+/** The fixed words of a refusal: the reason, and the schema's codes with what they mean where that is not plain. */
+export const refusalWords = ({ reason, codes }: { readonly reason: string | null; readonly codes: readonly string[] }): string =>
+  '(' + reason + (codes.length ? ': ' + codes.map(code => Object.hasOwn(WORDS, code) ? code + ', ' + WORDS[code]! : code).join('; ') : '') + ')';
+
 export type HostAdmissionVerdict =
   | { readonly ok: true; readonly status: 0; readonly checks: readonly HostAdmissionCheck[] }
   | { readonly ok: false; readonly reason: HostAdmissionReason; readonly status: number | null;

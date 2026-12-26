@@ -52,7 +52,7 @@ import { credential_shaped } from '../lock.js';
 import { lockFd, lockTool, MAC } from '../io/platform.js';
 import { inspectCommand, loggedIn, unitDirectory } from '../io/launchd.js';
 import { MAC_TMPDIR } from './process.js';
-import { runHostAdmission, runtimeRecipePath } from './host-admission.js';
+import { refusalWords, runHostAdmission, runtimeRecipePath } from './host-admission.js';
 import { checkHostRepository, ensureHostRepository, hostRepoPath, hostRepositoryCheck, plannedHostGit } from './host-git.js';
 import type { HostGitSeams } from './host-git.js';
 import type { HostAdmissionRequest, HostAdmissionSchema, HostAdmissionVerdict } from './host-admission.js';
@@ -1136,7 +1136,7 @@ export function readAdmissionRecord(keep: string, id: string): AdmissionRecord |
 }
 /** The fixed words of a verdict: green, or the reason and the schema's codes. */
 const admissionWords = (verdict: Pick<AdmissionRecord, 'ok' | 'reason' | 'codes'>): string => verdict.ok ? 'admitted'
-  : 'refused (' + verdict.reason + (verdict.codes.length ? ': ' + verdict.codes.join(', ') : '') + ')';
+  : 'refused ' + refusalWords(verdict);
 
 /** verify: a release of an opted-in agent is activatable only on a green recorded Host admission of its prepare. */
 function admissionCheck(ctx: Context, id: string): Check {
