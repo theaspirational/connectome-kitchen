@@ -51,6 +51,7 @@ import { git, checkStore, journaledScratch, occupied, prepareState, recoverScrat
 import { credential_shaped } from '../lock.js';
 import { lockFd, lockTool, MAC } from '../io/platform.js';
 import { inspectCommand, loggedIn, unitDirectory } from '../io/launchd.js';
+import { backupChecks } from './backup.js';
 import { lostConversation } from './conversation.js';
 import { MAC_TMPDIR } from './process.js';
 import { refusalWords, runHostAdmission, runtimeRecipePath } from './host-admission.js';
@@ -2676,6 +2677,7 @@ async function readbackLocked(caller: Caller): Promise<Outcome> {
   checks.push(...externalChecks(ctx, null));
   const lost = lostConversation(decl, false);
   if (lost !== null) checks.push({ name: 'conversation', ok: false, detail: lost });
+  checks.push(...backupChecks(decl));
 
   const resources = readbackResources(decl, uid, ctx.host ?? realHost);
   const kitchen = resources.map(resource => resource.check);

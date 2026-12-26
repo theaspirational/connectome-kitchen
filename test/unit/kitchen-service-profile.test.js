@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { backupUnits, offerBackup } from '../../dist/kitchen/backup.js';
+import { backupChecks, backupUnits, offerBackup } from '../../dist/kitchen/backup.js';
 import { askAnswer } from '../../dist/kitchen/install-answers.js';
 import { renderRecipe } from '../../dist/kitchen/recipe.js';
 import { validatePinnedRecipe } from '../../dist/kitchen/ops.js';
@@ -59,6 +59,19 @@ test('backup requires opt-in, pins origin, pushes only committed main, can be re
   assert.equal(run('ExecCondition'),0);
   assert.equal(run('ExecStart'),0);
   assert.equal(git('-C',repo,'rev-parse','main'),git('-C',url,'rev-parse','main'));
+  // How the last push ended, for readback: the manager's own words, faked here.
+  const systemctl=path.join(dir,'systemctl');
+  const said=(schedule,...lines)=>{
+    fs.writeFileSync(systemctl,'#!/bin/sh\n[ "$*" = "--user show --property=Result,ExecMainExitTimestamp '+name+'.service" ] || exit 1\nprintf "%s\\n" '+lines.map(l=>"'"+l+"'").join(' ')+'\n',{mode:0o700});
+    return backupChecks({state:{memory:{kind:'git'}},paths:{state:dir,data_dir:dir,unit_dir:schedule?unit_dir:dir,resources:{memory:repo}},tools:{git:'/usr/bin/git',systemctl}});
+  };
+  const at='ExecMainExitTimestamp=Sat 2026-12-26 03.00 UTC';
+  assert.deepEqual(said(true,'Result=success',at),[{name:'backup.memory',ok:true,detail:'the last push of the memory backup went through at Sat 2026-12-26 03.00 UTC'}]);
+  const [failed]=said(true,'Result=exit-code',at);
+  assert.equal(failed.ok,false);
+  assert.match(failed.detail,/^the last push of the memory backup failed at Sat 2026-12-26 03.00 UTC \(exit-code\)\. .*systemctl --user status kitchen-backup-/u);
+  assert.match(said(true,'Result=exec-condition','ExecMainExitTimestamp=')[0].detail,/not backed up: origin is no longer the destination/u);
+  assert.deepEqual([said(true,'Result=success','ExecMainExitTimestamp='),said(false,'Result=exit-code',at)],[[],[]]);
   git('-C',repo,'remote','set-url','origin',url+'-changed');
   assert.notEqual(run('ExecCondition'),0);
   assert.equal(await offerBackup(ctx,ui,repo),'disabled');

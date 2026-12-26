@@ -1031,8 +1031,9 @@ pushes committed main to the approved address shortly after setup and every
 five minutes thereafter. This requires noninteractive Git credentials and a
 trusted SSH host key for SSH. The timer never commits working files or
 force-pushes. Run `kitchen remote` again to remove the timer. A change to
-the origin URL requires new approval. Check the printed service name with
-`systemctl --user status` to see the last result.
+the origin URL requires new approval. `kitchen readback` says how the last push
+ended (the check `backup.<state>`, red when it failed); the printed service
+name with `systemctl --user status` says why.
 The optional prompt is skipped with `--answers` or `--yes`.
 
 ### Template settings
