@@ -24,6 +24,7 @@ export const KITCHEN_CODES = Object.freeze({
   E_STATE_INIT_PIN: 'the OKFy runtime of a state init is not the pinned, root-maintained tree; OKFy was not run and nothing was published',
   E_STATE_INIT_REFUSED: 'OKFy refused the seed before writing (see okfy_code); the scratch was discarded and nothing was published',
   E_STATE_INIT_UNCONFIRMED: 'OKFy\'s effect on the scratch is unconfirmed; the scratch was discarded and nothing was published; rerun prepare',
+  E_ADOPT: 'the older agent\'s conversation or the memory it filled cannot be taken over',
   E_DATA_DIR: 'the directory for DATA_DIR is not usable',
   E_SECRETS: 'the secrets source is not usable',
   E_ENVIRONMENT_FILE: 'the installed unit environment file is not usable',

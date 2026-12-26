@@ -20,6 +20,8 @@ export const HELP = [
   '  kitchen update AGENT     move it to another release (--plan-only: only show what changes)',
   '  kitchen remote AGENT     back up its memory to a private Git repository',
   '  kitchen login AGENT      sign in again with a ChatGPT subscription',
+  '  kitchen adopt AGENT --data FOLDER --memory FOLDER',
+  '                           go on with the conversation of an older agent, over the memory it filled',
   '',
   '  kitchen install --from github.com/OWNER/TEMPLATE    set up a new agent from a template',
   '',
@@ -29,7 +31,7 @@ export const HELP = [
 
 const DOING: Record<string, string> = { new: 'write the declaration', install: 'install the agent', login: 'sign in', remote: 'set up the backup', chat: 'open the chat',
   prerequisites: 'install what is missing', fetch: 'fetch the parts', plan: 'make the plan', prepare: 'build the agent', verify: 'finish the checks', start: 'start the agent',
-  readback: 'read everything back', remove: 'stop the agent', update: 'update the agent' };
+  readback: 'read everything back', remove: 'stop the agent', update: 'update the agent', adopt: 'take over the old agent' };
 
 const PARTS: Record<string, string> = { host: 'Connectome itself (its Host and framework)', host_packages: 'the packages it runs on', runtime: 'the Bun and Node it runs on',
   connectors: 'its connectors', plugin: "the template's checks of its memory", agent_clis: 'the Codex CLI it signs in with', profile: 'the settings of its memory extension', route: 'how it gets to its model' };
@@ -69,6 +71,17 @@ export function humanOutcome(op: string | undefined, outcome: Outcome, decl: str
   if (op === 'version') return ['connectome-kitchen ' + String(core['version'])];
   if (op === 'start') {
     lines.push('The agent is running.');
+    if (file) next('Talk to it:', agentCommand('chat', file));
+  } else if (op === 'adopt') {
+    const { data, memory_commit } = record(core['adopted']), left = record(core['not_carried']);
+    if (core['changed'] !== true) lines.push('The agent goes on with that conversation already. Nothing was changed.');
+    else {
+      lines.push('The agent is running. It goes on with the conversation of the old agent, over the memory at ' + String(memory_commit).slice(0, 12) + '.',
+        'The old agent is not changed: ' + homely(String(data)) + '. It is the way back: stop this agent, then start the old one. Never run both.');
+      const names = [...(Array.isArray(left['modules']) ? left['modules'] : []).map(each => 'its module ' + String(each)), ...(Array.isArray(left['files']) ? left['files'] : []).map(String)];
+      if (names.length) lines.push('Not taken over, because this agent has no place for it: ' + names.join(', ') + '. What of it still matters belongs in the memory.');
+      if (text(core['set_aside'])) lines.push('What this agent had said before is kept in ' + homely(String(core['set_aside'])) + '.');
+    }
     if (file) next('Talk to it:', agentCommand('chat', file));
   } else if (op === 'remove') {
     const kept = record(core['retained']);

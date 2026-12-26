@@ -52,6 +52,7 @@ import { credential_shaped } from '../lock.js';
 import { lockFd, lockTool, MAC } from '../io/platform.js';
 import { inspectCommand, loggedIn, unitDirectory } from '../io/launchd.js';
 import { lostConversation } from './conversation.js';
+import { adoptionPending } from './adopt-record.js';
 import { MAC_TMPDIR } from './process.js';
 import { refusalWords, runHostAdmission, runtimeRecipePath } from './host-admission.js';
 import { checkHostRepository, ensureHostRepository, hostRepoPath, hostRepositoryCheck, plannedHostGit } from './host-git.js';
@@ -2088,6 +2089,7 @@ export async function start(ctx: Context, descriptor?: ReadonlyMap<string, unkno
     if (!ctx.bindingSwitch) preventDirectSwitch(ctx);
     if (occupied(path.join(ctx.keep, 'retire.json')) || occupied(path.join(ctx.keep, 'retire-step')))
       throw new KitchenError('E_UNIT_CONFLICT', 'retirement is pending: finish kitchen remove before starting');
+    if (adoptionPending(ctx.keep)) throw new KitchenError('E_ADOPT', 'an adoption was cut in the middle: run the same kitchen adopt again before starting');
     ctx.bindingSwitch?.recheck();
     // Verification records the source that supplied the validated map, without reopening it.
     const v = await verification(ctx, delivery, log);
