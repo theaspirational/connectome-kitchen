@@ -21,7 +21,7 @@ import { offlineReleases, DEPENDENCY } from '../kitchen/offline-release.mjs';
 import { treeInventory } from '../../dist/kitchen/state.js';
 import { parseDeclaration } from '../../dist/kitchen/yaml.js';
 import { validateResolvedDeclaration } from '../../dist/kitchen/decl.js';
-import { runtimeManifest, okfyInvocation, OKFY_CONTRACT, verifyRuntime, runOkfy } from '../../dist/kitchen/okfy-init.js';
+import { runtimeManifest, okfyInvocation, OKFY_CONTRACT, pageErrors, verifyRuntime, runOkfy } from '../../dist/kitchen/okfy-init.js';
 import { ensureVenv, pythonProblem, verifyVenv, readVenvSpec } from '../../dist/kitchen/python-venv.js';
 import { realHost } from '../../dist/io/host.js';
 import { parents } from '../../dist/pylike/pathio.js';
@@ -104,6 +104,9 @@ def main():
     argv = sys.argv[1:]
     m = mode()
     log('call ' + ' '.join(argv[:2]) + ' mode=' + m + ' isolated=' + str(sys.flags.isolated) + ' no_site=' + str(sys.flags.no_site) + ' env=' + ','.join(sorted(os.environ)))
+    if len(argv) == 2 and argv[0] == 'validate':
+        sys.stdout.write(m if m.startswith('{') else 'no findings here')
+        return 1
     if len(argv) != 3 or argv[:2] != ['migrate', 'seed-uid']:
         sys.stderr.write('usage: okfy migrate seed-uid <bundle>\\n')
         return 64
@@ -540,6 +543,16 @@ test('the base interpreter is bound by identity: a change between the proof and 
   assert.throws(() => runOkfy('pack', rt.pin, changed, path.join(rt.dir, 'no-bundle'), 'f'.repeat(40), () => ({ status: 0, stdout: '' })),
     error => error.code === 'E_STATE_INIT_PIN' && /the interpreter changed after it was verified/u.test(error.message));
   assert.equal(fs.existsSync(rt.log), false);
+});
+
+test('the pages of a filled memory are checked by the same OKFy: its errors are named, its warnings are not (kitchen adopt)', { skip }, () => {
+  const rt = makeRuntime(fs.mkdtempSync(path.join(scratch, 'pages-'))), host = treeHost(rt.dir);
+  fs.writeFileSync(rt.control, JSON.stringify({ ok: false, findings: [{ level: 'warning', code: 'W_ORPHAN', path: 'notes/a', message: 'alone' },
+    { level: 'error', code: 'E_REQUIRED_FIELD', path: 'notes/b', message: 'no description' }] }));
+  assert.deepEqual(pageErrors('pack', rt.pin, rt.dir, host), ['notes/b: no description (E_REQUIRED_FIELD)']);
+  fs.writeFileSync(rt.control, 'broken');
+  assert.throws(() => pageErrors('pack', rt.pin, rt.dir, host), error => error.code === 'E_STATE_CHECK');
+  assert.equal(pageErrors('pack', undefined, rt.dir, host), null);
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

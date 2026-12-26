@@ -12,11 +12,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { realHost } from '../io/host.js';
 import { lockFd } from '../io/platform.js';
 import { adoptRecord, recordFile, refuse, type AdoptRecord } from './adopt-record.js';
 import { checkRecipe, lockKitchen, requireExistingState, resolveCaller, runOp, type Caller, type Context, type Outcome } from './ops.js';
 import { isObj, type Obj } from './recipe.js';
 import { remove } from './retire.js';
+import { pageErrors } from './okfy-init.js';
 import { git, occupied, stateTargets, writePrivate } from './state.js';
 import { parseJson } from './yaml.js';
 
@@ -48,9 +50,11 @@ function oldAgent(data: string, ctx: Context, agent: Obj, modules: Obj) {
   const before = isObj(recipe.agent) ? recipe.agent : {};
   if (isObj(before.strategy) && before.strategy.type === 'bundle-memory') refuse('the old agent has Bundle Memory already: its conversation belongs with its own memory. Update it, or restore both from its backup');
   const name = typeof before.name === 'string' && before.name ? before.name : 'agent';
-  if (name !== agent.name)
+  if (name !== agent.name) {
+    const setting = ctx.decl.agent.bindings?.find(each => each.at === '/agent/name')?.value.replace(/^parameters\./u, '');
     refuse('the old agent is called ' + JSON.stringify(name) + ' in its conversation and the new one ' + JSON.stringify(agent.name) + ': it would not know its own messages. ' +
-      'Give the new agent that name first (the setting of its template for /agent/name) and install it again');
+      (setting ? 'Write ' + setting + ': ' + JSON.stringify(name) + ' under settings in the agent.yaml of the new one, and run this again' : 'The template of the new agent has no setting for that name'));
+  }
   const left = Object.entries(isObj(recipe.modules) ? recipe.modules : {})
     .filter(([key, value]) => value !== false && value !== null && (modules[key] === false || modules[key] === undefined)).map(([key]) => key);
   return { session, store, meta: sessions[session] as Obj, modules: left,
@@ -83,6 +87,8 @@ function filledMemory(ctx: Context, memory: string) {
   const rows = value(memory, 'the filled memory cannot be read', 'diff', '--no-renames', '--raw', from, to).split('\n').map(row => row.split(/[ \t]/u));
   const odd = rows.filter(row => ['120000', '160000'].includes(row[1]!)).map(row => row.at(-1));
   if (odd.length) refuse('the filled memory holds links: ' + odd.join(', '));
+  const wrong = pageErrors(target.key, target.init?.okfy, memory, ctx.host ?? realHost) ?? [];
+  if (wrong.length) refuse('OKFy finds ' + wrong.length + ' page(s) of the filled memory wrong: ' + wrong.slice(0, 20).join('; '));
   return { pack: target.path, from, to, pages: rows.length, run };
 }
 
@@ -134,6 +140,9 @@ export async function adopt(caller: Caller, given: AdoptArgs): Promise<Outcome> 
   let record = known, carried: Record<string, unknown> = {};
   if (!record) {
     const old = oldAgent(data, ctx, agent, modules), filled = filledMemory(ctx, memory);
+    // The agent is built as its settings say now (its name above all) before anything is taken over.
+    const built = await runOp('prepare', ctx);
+    if (built.status !== 0) return built;
     const fd = lockKitchen(ctx), lock = fs.openSync(path.join(old.store, 'LOCK'), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     try {
       // Chronicle holds this lock while a Host has the store open; held here, no Host opens it during the copy.

@@ -109,6 +109,7 @@ kitchen verify --local --decl <absolute agent.yaml> [--receipt <absolute path>] 
 kitchen launch-check --locator <absolute unit-locator> <absolute build directory>
 kitchen start --decl <absolute agent.yaml> [--secrets-fd <n>] [--receipt <absolute path>] [--human]
 kitchen login --decl <absolute agent.yaml> [--human]
+kitchen adopt --decl <absolute agent.yaml> --data <absolute folder> --memory <absolute folder> [--receipt <absolute path>] [--human]
 kitchen update --decl <absolute agent.yaml> [--to <commit-or-build-id>] [--bundle <absolute file>] [--model <id>] [--binding <id>] [--plan-only] [--interactive] [--secrets-fd <n>] [--receipt <absolute path>] [--human]
 kitchen version
 ```
@@ -177,7 +178,7 @@ kitchen version
 | 0 | Success (no error code); a successful replay may be unchanged. |
 | 1 | `E_INPUT_MISSING`, `E_INPUT_DIGEST`, `E_RECIPE`, `E_HOST_PREREQ`, `E_NOT_PREPARED`, `E_OFFLINE`, `E_ENGINE`, `E_UNIT`, `E_UNIT_CONFLICT`, `E_RECEIPT`, `E_FAILED` |
 | 1 | `E_DECL_EXISTS`, `E_ABORTED`, `E_TEMPLATE`, `E_FETCH`, `E_INPUT_STORE`, `E_PLUGIN` |
-| 1 | `E_STATE_EXISTS`, `E_STATE_SEED`, `E_STATE_CHECK`, `E_DATA_DIR` |
+| 1 | `E_STATE_EXISTS`, `E_STATE_SEED`, `E_STATE_CHECK`, `E_DATA_DIR`, `E_ADOPT` |
 | 1 | `E_STATE_INIT_PIN`, `E_STATE_INIT_REFUSED`, `E_STATE_INIT_UNCONFIRMED` |
 | 2 | `E_CONTRACT`, `E_DECL`, `E_SUDO`, `E_SECRETS` |
 | 3 | `E_CHECK` |
@@ -1559,6 +1560,44 @@ This is not a zero-downtime update.
 3. With the **new version**, run `kitchen prepare --decl <decl>`,
    then `kitchen verify --decl <decl>`. Check that existing state reports `created: false` in the
    prepare receipt. Once verification passes, run `kitchen start --decl <decl>` and verify again.
+
+## Going on with an older agent's conversation
+
+For an agent of an ordinary Connectome Host, whose memory is another strategy's (`autobiographical`), that is to go on
+with Bundle Memory. The older agent and its folder are only read. They are the way back.
+
+1. **Install a new agent** from the template, with a name of its own. Leave the connectors that the older one uses off
+   for now: two agents must not answer in the same places. Have a word with it if you like; what it says before the
+   move is set aside.
+2. **Clone its memory for the older agent to fill:** `git clone ~/connectome/<new>/memory <folder>`. The older agent
+   goes on as it is, writes there and commits. Whatever only its old memory, its lessons, its identity files or its
+   workspace holds has to be in there: a Bundle Memory agent has none of these modules.
+3. **Give the new agent the older one's name in the conversation** (`agent.name` of the old recipe) in its
+   `agent.yaml`, under `settings`, where the template has a setting for it (`agent_name`). Without it the agent would
+   take its own messages for someone else's. `adopt` compares the two, and says what to write.
+4. **Stop the older agent** and keep it from starting by itself: `systemctl --user disable --now <its service>`.
+5. `kitchen adopt <new> --data <the older one's DATA_DIR> --memory <folder>`
+6. Turn the connectors on (run the install command again).
+
+`adopt` first looks at everything, and refuses with `E_ADOPT` and what to do, with nothing changed: the older Host still
+has its store open (Chronicle's lock); the names differ; the filled memory is not committed, does not go on from the new
+agent's own, changes `dna/`, holds a link, or has a page that the pinned OKFy finds wrong (`okfy validate`); the new
+agent has reviewed a conversation of its own already; the disk is too small. It builds the agent if its settings
+changed. Then it copies the store of the older agent's active session into the new `DATA_DIR` and compares every file by
+its SHA-256, holding Chronicle's lock on the original. Only then it stops the new agent, writes `<root>/kitchen/adopt.json`,
+moves the new memory forward to the filled one, puts the conversation in place (the new agent's own goes to
+`.before-adopt` in its `DATA_DIR`) and starts it. After an interruption run the same command again; until then `start`
+refuses. Run once more after it is done, it changes nothing.
+
+The Host finds the older conversation on that start and begins its account at its last complete turn: older messages are
+not reviewed and stay in the history search, and the first window opens with a note that says so and with the last turns
+word for word. The older agent's summaries stay in the store and are not shown.
+
+Not taken over, and named in the receipt (`not_carried`): modules that this agent does not have, and every other file of
+the older `DATA_DIR`. Other sessions of the older agent stay with it.
+
+**The way back:** `kitchen stop <new>`, then start the older agent. It goes on from where it was stopped, and knows
+nothing of what was said after the move.
 
 ## Retiring a deployed unit
 
