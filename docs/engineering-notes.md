@@ -106,7 +106,8 @@ The tracked `scripts/` tools, by purpose:
   `scripts/kitchen-real-codex-e2e.mjs` (opt-in real Codex binary witness),
   `scripts/kitchen-host-git-e2e.mjs` (the Git-form Host on a disposable stand).
 - `scripts/build-release.mjs` makes a release of this checkout for macOS (Apple silicon) or Ubuntu from an unpacked
-  Linux one, exchanging only platform binaries of the same versions. `connectors/`: the launchers it puts into the Shell
+  Linux one: the Host, its stack and OKFy from checkouts of their commits, the recipe and the questions from the template's
+  repository, Kitchen and its plugin from this one, and for macOS the platform binaries of the same versions. `connectors/`: the launchers it puts into the Shell
   and Telegram packages, which are the same bytes on both systems. What ships beside them:
   `scripts/macos/install-prerequisites.sh`, `scripts/macos/kitchen-store` and `scripts/macos/README.md`, and
   `scripts/ubuntu/install-prerequisites.sh` and `scripts/ubuntu/README.md`.

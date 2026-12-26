@@ -1,7 +1,7 @@
 name: Install
 on:
   push:
-    branches: [main, feat/first-impression]
+    branches: [main, feat/rc7]
 permissions:
   contents: read
 jobs:
@@ -16,13 +16,18 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: theaspirational/telegram-bot-mcpl, ref: 592ca2109eed6d2fc952c4d9541b89d7f6e71df5, path: telegram }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: 8fc10cba4450ce48c4d0968fe16343669e2f595f, path: host }
+        with: { repository: theaspirational/connectome-host, ref: feat/rc7, path: host }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/agent-framework, ref: 83cb4be3958384b2a0bf4f4e4f45fa38fca13746, path: agent-framework }
+        with: { repository: theaspirational/agent-framework, ref: 957d51d52cdee207358c4425423348d9a42d6d3a, path: agent-framework }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: feat/first-impression, path: template }
+        with: { repository: theaspirational/context-manager, ref: 23a85d85e7bcdb8640ab67ac719eee2e7fd08aee, path: context-manager }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/okfy, ref: a31781956175664cce89233c00fa6fba78bc6b2d, path: okfy }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: feat/rc7, path: template }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }
+      - uses: astral-sh/setup-uv@v6 # builds OKFy's wheels
       - name: Build connectome-kitchen and the releases
         run: bash test/install/ci.sh build
       - name: The installation

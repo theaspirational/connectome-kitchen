@@ -7,7 +7,7 @@ case $1 in
   build)
     bun install --frozen-lockfile --ignore-scripts && bun run build
     (cd telegram && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
-    sh test/install/releases.sh "$releases" published=v0.1.0-rc.5 next=v0.1.0-rc.5 ;;
+    sh test/install/releases.sh "$releases" published=v0.1.0-rc.5 next=v0.1.0-rc.6 ;;
   service|fresh)
     test=(bash test/install/service.sh "$releases/published" "$releases/next")
     [ "$1" = service ] || test=(bash test/install/fresh.sh "$releases/next")

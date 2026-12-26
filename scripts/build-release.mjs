@@ -1,21 +1,27 @@
 /**
- * A release of this checkout for one system from an earlier Linux release: the same Host, OKFy, seed, recipe and plugin,
- * byte for byte, with this checkout's Kitchen and connector launchers. For macOS, what a machine must run is exchanged
- * for its darwin-arm64 build of the same version; everything else is the same on both systems.
+ * A release of this checkout for one system from an earlier Linux release: the same connectors, plain dependencies and
+ * seed, byte for byte, with this checkout's Kitchen, plugin and connector launchers and the template repository's recipe
+ * and questions. For macOS, what a machine must run is exchanged for its darwin-arm64 build of the same version;
+ * everything else is the same on both systems.
  *
- *   bun scripts/build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> --setup <file> [--host <checkout> --agent-framework <checkout>] [--telegram <checkout>] [--release <name>]
+ *   bun scripts/build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> --template <checkout>
+ *     [--host <checkout> --agent-framework <checkout> [--context-manager <checkout>]] [--okfy <checkout>] [--telegram <checkout>] [--release <name>]
  *                                                                                                     (after bun run build)
- * - template.yaml's questions, the agent's own name and its first note: from --setup, the template repository's setup.json;
- * - host.gz: with --host and --agent-framework, their committed sources in place of those in the tree. The Host runs from
- *   its TypeScript, so nothing is built; what they depend on has to be what the tree already has;
+ * - recipe.json and template.yaml's questions, the agent's own name and its first note: from --template, the template's
+ *   repository (recipe.json and setup.json). A recipe names the Git form's copy of the extension; here it is the Host's;
+ * - host.gz: with --host, --agent-framework and --context-manager, their committed sources in place of those in the tree.
+ *   The Host runs from its TypeScript, so nothing is built. Chronicle is the version of the Host's package-lock.json;
+ *   every other dependency has to be in the tree already, in a version that their package.json take;
  * - host.gz (macOS): Chronicle's addon and OpenTUI's library, from the npm tarballs of the versions already in the tree,
  *   each checked against the registry's integrity value;
+ * - okfy.gz: with --okfy, the wheels of OKFy and its MCP adapter from that checkout (needs uv); its other dependencies
+ *   have to be the ones of the tree;
  * - okfy.gz (macOS): every platform wheel, from PyPI by the digest it publishes, at the same version; requirements.txt then pins it;
  * - shell.gz, telegram.gz: JavaScript on Bun, one package for both systems, with the launchers of connectors/; --telegram
  *   takes a built checkout of telegram-bot-mcpl (dist/) in place of the program in the package;
  * - template.yaml: the packages' digests, a route to Claude by an API key (claude-api), and the next profile version, which
  *   lets `kitchen update` move an agent of the source release to this one;
- * - Kitchen and the package helper from this checkout.
+ * - Kitchen, its Bundle Memory plugin and the package helper from this checkout.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,10 +31,11 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { pack, treeDigest, unpack } from '../dist/kitchen/store.js';
 import { zipMember } from '../dist/kitchen/prerequisites.js';
+import { parseVenvSpec } from '../dist/kitchen/python-venv.js';
 
-const { values: options, positionals: [platform, ...given] } = parseArgs({ allowPositionals: true, options: { setup: { type: 'string' }, host: { type: 'string' }, 'agent-framework': { type: 'string' }, telegram: { type: 'string' }, release: { type: 'string' } } });
+const { values: options, positionals: [platform, ...given] } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['template', 'host', 'agent-framework', 'context-manager', 'okfy', 'telegram', 'release'].map(name => [name, { type: 'string' }])) });
 const [source, out] = given.map(word => path.resolve(word)), mac = platform === 'macos-arm64';
-if (!out || !options.setup || given.length !== 2 || (!mac && platform !== 'ubuntu-24.04-x86_64')) throw new Error('usage: build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> --setup <file> [--host <checkout> --agent-framework <checkout>] [--telegram <checkout>] [--release <name>]');
+if (!out || !options.template || given.length !== 2 || (!mac && platform !== 'ubuntu-24.04-x86_64')) throw new Error('usage: build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> --template <checkout> [--host <checkout> --agent-framework <checkout> [--context-manager <checkout>]] [--okfy <checkout>] [--telegram <checkout>] [--release <name>]');
 const here = path.dirname(fileURLToPath(import.meta.url)), repo = path.resolve(here, '..');
 const release = path.join(out, 'connectome-agent'), work = path.join(out, 'work');
 fs.mkdirSync(out); fs.mkdirSync(release); fs.mkdirSync(work);
@@ -66,22 +73,25 @@ async function repack(name, pin, change) {
 }
 
 /** One file of an npm tarball, whose integrity is the registry's. */
+const tarballs = {};
 async function npmFile(name, version, member) {
-  const { dist } = JSON.parse(await get('https://registry.npmjs.org/' + name + '/' + version));
-  const tgz = await get(dist.tarball);
+  const { dist, tgz } = tarballs[name + version] ??= await (async () => {
+    const { dist } = JSON.parse(await get('https://registry.npmjs.org/' + name + '/' + version));
+    return { dist, tgz: await get(dist.tarball) };
+  })();
   must('sha512-' + createHash('sha512').update(tgz).digest('base64') === dist.integrity, name + ' integrity');
   const file = path.join(work, 'npm.tgz'), to = path.join(work, 'npm');
   fs.writeFileSync(file, tgz); fs.rmSync(to, { recursive: true, force: true }); fs.mkdirSync(to);
-  execFileSync('tar', ['-xzf', file, '-C', to, 'package/' + member, 'package/package.json']);
+  execFileSync('tar', ['-xzf', file, '-C', to, ...new Set(['package/' + member, 'package/package.json'])]);
   return { bytes: fs.readFileSync(path.join(to, 'package', member)), manifest: fs.readFileSync(path.join(to, 'package/package.json')), integrity: dist.integrity };
 }
 const isElf = file => { const fd = fs.openSync(file); const b = Buffer.alloc(4); fs.readSync(fd, b); fs.closeSync(fd); return b.equals(Buffer.from('\x7fELF')); };
 const versionOf = (tree, name) => JSON.parse(fs.readFileSync(path.join(tree, 'node_modules', name, 'package.json'), 'utf8')).version;
 
-/** The committed `parts` of `checkout` in place of `tree`'s. Its package.json has to be the tree's: the dependencies stay. */
+const clean = checkout => must(git(checkout, 'status', '--porcelain') === '', checkout + ' has uncommitted changes');
+/** The committed `parts` of `checkout` in place of `tree`'s. */
 function exchange(checkout, tree, parts) {
-  must(git(checkout, 'status', '--porcelain') === '', checkout + ' has uncommitted changes');
-  must(fs.readFileSync(path.join(checkout, 'package.json')).equals(fs.readFileSync(path.join(tree, 'package.json'))), checkout + ': package.json differs from the release\'s');
+  clean(checkout);
   for (const part of parts) {
     fs.rmSync(path.join(tree, part), { recursive: true });
     for (const row of git(checkout, 'ls-tree', '-r', 'HEAD', '--', part).split('\n')) {
@@ -94,12 +104,69 @@ function exchange(checkout, tree, parts) {
   }
   return git(checkout, 'rev-parse', 'HEAD');
 }
-must(!options.host === !options['agent-framework'], '--host and --agent-framework go together');
+/** What the Host and the stack's packages in `tree` depend on, as `<package> <dependency>`: the range, and the version in the tree. */
+const dependencies = tree => new Map(['.', ...fs.readdirSync(path.join(tree, 'node_modules/@animalabs')).map(name => 'node_modules/@animalabs/' + name)].flatMap(dir => {
+  const { name, dependencies = {} } = JSON.parse(fs.readFileSync(path.join(tree, dir, 'package.json'), 'utf8'));
+  return Object.entries(dependencies).map(([needed, range]) => [name + ' ' + needed, { range, version: fs.existsSync(path.join(tree, 'node_modules', needed)) ? versionOf(tree, needed) : undefined }]);
+}));
+/** The tree has each of them in a version that is taken. What the source release left out on purpose (discord.js) may stay out. */
+function dependenciesHold(tree, before) {
+  for (const [key, { range, version }] of dependencies(tree))
+    must(version === undefined ? before.has(key) && !before.get(key).version : Bun.semver.satisfies(version, range), key + ' ' + range + ': the tree has ' + (version ?? 'none'));
+}
+/** The wheels of the committed OKFy in `checkout`, in place of those in `tree`; what else it needs has to be the same. */
+function exchangeOkfy(checkout, tree) {
+  clean(checkout);
+  const from = path.join(work, 'okfy-source'), wheels = path.join(work, 'okfy-wheels'), file = path.join(tree, 'python/venv.json');
+  git(work, 'clone', '-q', '--no-hardlinks', checkout, from); git(from, 'checkout', '-q', '--detach', git(checkout, 'rev-parse', 'HEAD'));
+  // The version that wrote the wheels published so far: with it the same commit gives the same bytes.
+  fs.writeFileSync(path.join(work, 'build.txt'), 'hatchling==1.33.0\n');
+  for (const part of ['core', 'adapters/mcp']) execFileSync('uv', ['build', '-q', '--wheel', '--build-constraints', path.join(work, 'build.txt'), '--out-dir', wheels, path.join(from, part)],
+    { env: { ...process.env, SOURCE_DATE_EPOCH: git(from, 'log', '-1', '--format=%ct') }, stdio: ['ignore', 'inherit', 'inherit'] });
+  const spec = parseVenvSpec(fs.readFileSync(file, 'utf8')), venv = JSON.parse(fs.readFileSync(file, 'utf8')), requirements = path.join(tree, venv.requirements);
+  let pinned = fs.readFileSync(requirements, 'utf8');
+  const lock = Bun.TOML.parse(fs.readFileSync(path.join(from, 'adapters/mcp/uv.lock'), 'utf8'));
+  const made = fs.readdirSync(wheels).filter(name => name.endsWith('.whl')), plain = name => name.toLowerCase().replaceAll('_', '-');
+  must(made.length === 2 && Object.keys(spec.tags).length === 1, 'OKFy makes two wheels, for one Python');
+  for (const each of pinned.trim().split('\n')) {
+    const [, name, version] = /^([\w.-]+)==(\S+) --hash=/u.exec(each) ?? [], locked = lock.package.find(entry => entry.name === plain(name ?? ''));
+    must(locked && (locked.source.editable || locked.version === version), 'OKFy locks another version of ' + name + ' than the source release has');
+  }
+  const [[tag, old]] = Object.entries(venv.tags), now = Object.fromEntries(Object.entries(old).filter(([name]) => !/^okfy(_mcp)?-/u.test(name)));
+  for (const name of made) {
+    const bytes = fs.readFileSync(path.join(wheels, name)), [dist, version] = name.split('-');
+    const members = execFileSync('unzip', ['-Z1', path.join(wheels, name)], { encoding: 'utf8' }).split('\n').filter(each => each && !each.endsWith('/'));
+    const [was] = Object.keys(old).filter(each => each.startsWith(dist + '-'));
+    fs.rmSync(path.join(tree, venv.wheels, was)); fs.writeFileSync(path.join(tree, venv.wheels, name), bytes);
+    now[name] = { dist_info: dist + '-' + version + '.dist-info', files: Object.fromEntries(members.sort().map(each => [each, sha256(zipMember(bytes, each))])), sha256: sha256(bytes) };
+    pinned = pinned.replace(new RegExp('^' + dist + '==.*$', 'mu'), dist + '==' + version + ' --hash=sha256:' + sha256(bytes));
+  }
+  venv.tags = { [tag]: Object.fromEntries(Object.entries(now).sort(([a], [b]) => a < b ? -1 : 1)) };
+  writeVenv(file, venv); fs.writeFileSync(requirements, pinned);
+  // The Git form of the template takes the extension from here; this release has it in the Host.
+  fs.rmSync(path.join(tree, 'extension.git'), { recursive: true, force: true });
+  return git(from, 'rev-parse', 'HEAD');
+}
+/** venv.json, indented as it was. */
+function writeVenv(file, venv) {
+  const text = fs.readFileSync(file, 'utf8');
+  fs.writeFileSync(file, JSON.stringify(venv, null, /^\{\n( +)/u.exec(text)?.[1]) + (text.endsWith('\n') ? '\n' : ''));
+}
+must(!options.host === !options['agent-framework'] && (options.host || !options['context-manager']), '--host and --agent-framework go together, and --context-manager with them');
 const sources = {};
 const host = (mac || options.host) && await repack('host', spec.pins.host, async tree => {
   if (options.host) {
-    sources.host = exchange(path.resolve(options.host), tree, ['src', 'extensions', 'scripts', 'tsconfig.json']);
-    sources['agent-framework'] = exchange(path.resolve(options['agent-framework']), path.join(tree, 'node_modules/@animalabs/agent-framework'), ['src']);
+    const checkout = path.resolve(options.host), before = dependencies(tree);
+    sources.host = exchange(checkout, tree, ['src', 'extensions', 'scripts', 'tsconfig.json', 'package.json']);
+    for (const name of ['agent-framework', 'context-manager']) if (options[name])
+      sources[name] = exchange(path.resolve(options[name]), path.join(tree, 'node_modules/@animalabs', name), ['src', 'package.json']);
+    const { version } = JSON.parse(fs.readFileSync(path.join(checkout, 'package-lock.json'), 'utf8')).packages['node_modules/@animalabs/chronicle'];
+    if (version !== versionOf(tree, '@animalabs/chronicle')) {
+      const to = path.join(tree, 'node_modules/@animalabs/chronicle');
+      for (const leaf of fs.readdirSync(to)) fs.writeFileSync(path.join(to, leaf), (await npmFile('@animalabs/chronicle', version, leaf)).bytes);
+      sources.chronicle = 'npm:@animalabs/chronicle@' + version;
+    }
+    dependenciesHold(tree, before);
     template = template.replaceAll(spec.pins.host.commit, sources.host);
   }
   if (!mac) return {};
@@ -131,7 +198,12 @@ const host = (mac || options.host) && await repack('host', spec.pins.host, async
 });
 
 const okfyPin = spec.externals.memory.package;
-const okfy = mac && await repack('okfy', okfyPin, async tree => {
+const okfy = (mac || options.okfy) && await repack('okfy', okfyPin, async tree => {
+  if (options.okfy) {
+    sources.okfy = exchangeOkfy(path.resolve(options.okfy), tree);
+    template = template.replaceAll(spec.externals.memory.commit, sources.okfy);
+  }
+  if (!mac) return {};
   const file = path.join(tree, 'python/venv.json'), venv = JSON.parse(fs.readFileSync(file, 'utf8')), changed = {};
   let pinned = fs.readFileSync(path.join(tree, venv.requirements), 'utf8');
   for (const [tag, wheels] of Object.entries(venv.tags)) for (const [name, old] of Object.entries(wheels)) {
@@ -157,8 +229,7 @@ const okfy = mac && await repack('okfy', okfyPin, async tree => {
     changed[found.filename] = found.digests.sha256;
   }
   fs.writeFileSync(path.join(tree, venv.requirements), pinned);
-  const text = fs.readFileSync(file, 'utf8');
-  fs.writeFileSync(file, JSON.stringify(venv, null, /^\{\n( +)/u.exec(text)?.[1]) + (text.endsWith('\n') ? '\n' : ''));
+  writeVenv(file, venv);
   return changed;
 });
 
@@ -194,16 +265,25 @@ if (routes.claude && !Object.values(routes).some(r => r.secrets?.includes('ANTHR
   next.agent.model_bindings = Object.fromEntries(Object.entries(routes).flatMap(([id, route]) =>
     id === 'claude' ? [[id, route], ['claude-api', { ...route, secrets: ['ANTHROPIC_API_KEY'] }]] : [[id, route]]));
 for (const route of Object.values(next.agent.model_bindings)) if (route.profile) route.profile.version++;
+// The plugin that knows this release's Host.
+const plugin = fs.readFileSync(path.join(repo, 'dist/plugins/bundle-memory.mjs'));
+for (const route of Object.values(next.agent.model_bindings)) {
+  fs.writeFileSync(path.join(media, route.plugin.input), plugin);
+  route.plugin.sha256 = sha256(plugin);
+}
 // The questions, in the words of the template's own repository, and what the person's answer to the first one is put into.
-const setup = JSON.parse(fs.readFileSync(options.setup, 'utf8')), { state: noted, ...firstNote } = setup.first_note;
+const setup = JSON.parse(fs.readFileSync(path.join(options.template, 'setup.json'), 'utf8')), { state: noted, ...firstNote } = setup.first_note;
 next.install = setup.install;
 Object.assign(next.parameters, setup.parameters);
 next.state[noted].first_note = firstNote;
-const recipe = JSON.parse(fs.readFileSync(path.join(media, next.agent.recipe.input), 'utf8'));
-for (const binding of setup.bindings) if (!next.agent.bindings.some(old => old.at === binding.at)) {
+const recipe = JSON.parse(fs.readFileSync(path.join(options.template, 'recipe.json'), 'utf8'));
+const extension = recipe.extensions['bundle-memory'];
+delete extension.source;
+extension.path = 'extensions/bundle-memory/' + extension.path;
+for (const binding of setup.bindings) {
   must(/^\/[a-z]+$/u.test(binding.at) && typeof recipe[binding.at.slice(1)] === 'string', 'setup binds a slot the recipe does not have: ' + binding.at);
   recipe[binding.at.slice(1)] = null;
-  next.agent.bindings.push(binding);
+  if (!next.agent.bindings.some(old => old.at === binding.at)) next.agent.bindings.push(binding);
 }
 const recipeBytes = JSON.stringify(recipe, null, 2) + '\n';
 fs.writeFileSync(path.join(media, next.agent.recipe.input), recipeBytes);
@@ -255,7 +335,7 @@ versions.bun = minimums.bun; versions.python = minimums.python.split('.').slice(
 must(Object.values(versions).every(Boolean), 'a version is missing: ' + JSON.stringify(versions));
 put('RELEASE.json', JSON.stringify({ release: name, platform, versions, channel: 'bundle:main', commit, template_sha256: sha256(template),
   made_from: { platform: from.platform, commit: linux.commit, host: from.sources?.host?.commit ?? spec.pins.host.commit, okfy: spec.externals.memory.commit },
-  ...(options.host && { sources }), kitchen: { commit: git(repo, 'rev-parse', 'HEAD'), cli_sha256: sha256(cli) }, ...(host && { host }), ...(okfy && { okfy }), ...connectors }, null, 2) + '\n');
+  ...(Object.keys(sources).length && { sources }), kitchen: { commit: git(repo, 'rev-parse', 'HEAD'), cli_sha256: sha256(cli) }, ...(host && { host }), ...(okfy && { okfy }), ...connectors }, null, 2) + '\n');
 put('SHA256SUMS', files(release).sort().map(name => sha256(fs.readFileSync(path.join(release, name))) + '  ' + name + '\n').join(''));
 const archive = 'connectome-agent-' + name + '-' + platform + '.tar.gz';
 execFileSync('tar', ['-czf', path.join(out, archive), '-C', out, 'connectome-agent'], { env: { ...process.env, COPYFILE_DISABLE: '1' } });
