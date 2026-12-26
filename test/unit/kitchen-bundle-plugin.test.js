@@ -64,8 +64,9 @@ test('2e emitted plugin is a single ESM file with only node: static imports and 
 // The 2e grep rule (docs/plans/slice-2.md): no file under src/ names bundle-memory, OKFy, Chronicle or DNA. One documented
 // exception (docs/kitchen-cli.md "State init" and the slice-2 note): the opt-in fresh-pack initialisation
 // `state.<key>.init.okfy` may name OKFy, and only here: its module (whole file, OKFy only), its import and single call
-// site in the state path, the schema fields of init.okfy, and the three E_STATE_INIT_* descriptions. Spans are exact
-// lines, each allowed once; any other mention, or any bundle-memory, Chronicle or DNA mention anywhere, fails.
+// site in the state path, the schema fields of init.okfy, the three E_STATE_INIT_* descriptions, and in `kitchen adopt`
+// the check of a filled memory by the same pinned OKFy with its answer, and the ref OKFy sets at a first Review. Spans are
+// exact lines, each allowed once; any other mention, or any bundle-memory, Chronicle or DNA mention anywhere, fails.
 const GUARD = 'bundle.?memory|okfy|chronicle|dna';
 const OTHER_NAMES = /bundle.?memory|chronicle|dna/iu;
 const OKFY_MODULE = 'src/kitchen/okfy-init.ts';
@@ -81,6 +82,12 @@ const OKFY_SPANS = {
     "  const pointer = join(at, 'okfy'), pin = closed(record.okfy, pointer, ['runtime', storedPython ? 'python' : 'venv', 'command', 'sha256', 'commit']);",
     "    return { okfy: { ...fields, python } };",
     "  return { okfy: { ...fields, venv } };",
+  ],
+  "src/kitchen/adopt.ts": [
+    "import { pageErrors } from './okfy-init.js';",
+    "  if (run(target.path, 'rev-parse', '--verify', '--quiet', 'refs/okfy/epoch').status === 0)",
+    "  const wrong = pageErrors(target.key, target.init?.okfy, memory, ctx.host ?? realHost) ?? [];",
+    "  if (wrong.length) refuse('OKFy finds ' + wrong.length + ' page(s) of the filled memory wrong: ' + wrong.slice(0, 20).join('; '));",
   ],
   "src/kitchen/errors.ts": [
     "  E_STATE_INIT_PIN: 'the OKFy runtime of a state init is not the pinned, root-maintained tree; OKFy was not run and nothing was published',",

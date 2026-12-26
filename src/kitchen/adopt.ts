@@ -1,10 +1,10 @@
 /**
- * `kitchen adopt`: a new Bundle Memory agent goes on with the conversation of an older one, whose memory was another
- * strategy's, over a memory that the older agent filled beforehand.
+ * `kitchen adopt`: a new agent goes on with the conversation of an older one, whose memory was of another kind (another
+ * strategy's), over a memory that the older agent filled beforehand.
  *
  * The older agent and its folder are only read, and stay the way back. What is taken: the store of its active session,
  * whole, and the commits it made on a copy of the new agent's own memory (`git clone`), as a fast-forward. The Host
- * then begins its account at the end of that conversation by itself (its bundle-memory extension, first start).
+ * then begins its account at the end of that conversation by itself (its memory's first start).
  *
  * Everything is looked at and the conversation copied and compared before the new agent is stopped. From the record
  * (adopt.json) on, a run that is cut is finished by the same command, and `start` waits for it.
@@ -35,7 +35,7 @@ const json = (file: string, what: string): Obj => {
   return refuse(what);
 };
 
-/** The older agent's folder: its session, its name and what of it a Bundle Memory agent does not have. */
+/** The older agent's folder: its session, its name and what of it the new agent does not have. */
 function oldAgent(data: string, ctx: Context, agent: Obj, modules: Obj) {
   const own = [ctx.decl.paths.data_dir, ctx.decl.paths.root, ctx.decl.paths.state];
   if (own.some(each => (each + '/').startsWith(data + '/') || (data + '/').startsWith(each + '/'))) refuse(data + ' is the new agent\'s own folder; --data names the old agent\'s');
@@ -48,7 +48,8 @@ function oldAgent(data: string, ctx: Context, agent: Obj, modules: Obj) {
   // What the Host saved of the recipe it runs.
   const recipe = json(path.join(data, '.recipe.json'), data + ' has no readable .recipe.json, which says what the old agent is called');
   const before = isObj(recipe.agent) ? recipe.agent : {};
-  if (isObj(before.strategy) && before.strategy.type === 'bundle-memory') refuse('the old agent has Bundle Memory already: its conversation belongs with its own memory. Update it, or restore both from its backup');
+  const kind = (each: Obj) => isObj(each.strategy) ? each.strategy.type : undefined;
+  if (kind(before) === kind(agent)) refuse('the old agent has the same kind of memory already: its conversation belongs with its own memory. Update it, or restore both from its backup');
   const name = typeof before.name === 'string' && before.name ? before.name : 'agent';
   if (name !== agent.name) {
     const setting = ctx.decl.agent.bindings?.find(each => each.at === '/agent/name')?.value.replace(/^parameters\./u, '');
@@ -82,8 +83,10 @@ function filledMemory(ctx: Context, memory: string) {
   if (from !== to && run(memory, 'merge-base', '--is-ancestor', from, to).status !== 0)
     refuse('the filled memory does not go on from the new agent\'s own, ' + target.path + '. It has to be a git clone of it; if the new agent wrote since, git pull there');
   if (from === to) refuse('the filled memory holds nothing that the new agent does not have. The old agent fills it first, and commits');
-  const fixed = value(memory, 'the filled memory cannot be read', 'diff', '--no-renames', '--name-only', from, to, '--', 'dna', ...target.frozen);
-  if (fixed) refuse('the filled memory changes what belongs to the agent\'s DNA, which stays as installed: ' + fixed.split('\n').join(', '));
+  // With a page that stays as installed, the folder it is in: a new page beside it would be one of them.
+  const folders = target.frozen.map(each => path.dirname(each) === '.' ? each : path.dirname(each));
+  const fixed = !folders.length ? '' : value(memory, 'the filled memory cannot be read', 'diff', '--no-renames', '--name-only', from, to, '--', ...folders);
+  if (fixed) refuse('the filled memory changes what stays as installed: ' + fixed.split('\n').join(', '));
   const rows = value(memory, 'the filled memory cannot be read', 'diff', '--no-renames', '--raw', from, to).split('\n').map(row => row.split(/[ \t]/u));
   const odd = rows.filter(row => ['120000', '160000'].includes(row[1]!)).map(row => row.at(-1));
   if (odd.length) refuse('the filled memory holds links: ' + odd.join(', '));
@@ -131,7 +134,6 @@ export async function adopt(caller: Caller, given: AdoptArgs): Promise<Outcome> 
   const data = real(given.data, '--data'), memory = real(given.memory, '--memory');
   const recipe = parseJson(checkRecipe(decl).bytes.toString('utf8'), { numbers: 'finite' }) as Obj;
   const agent = isObj(recipe.agent) ? recipe.agent : {}, modules = isObj(recipe.modules) ? recipe.modules : {};
-  if (!isObj(agent.strategy) || agent.strategy.type !== 'bundle-memory') refuse('the new agent has no Bundle Memory');
   const known = adoptRecord(keep);
   if (known && (known.data !== data || known.memory !== memory))
     refuse('this agent ' + (known.state === 'copied' ? 'is being given' : 'goes on with') + ' the conversation of ' + known.data + ' and the memory of ' + known.memory + ' already');
@@ -145,7 +147,7 @@ export async function adopt(caller: Caller, given: AdoptArgs): Promise<Outcome> 
     if (built.status !== 0) return built;
     const fd = lockKitchen(ctx), lock = fs.openSync(path.join(old.store, 'LOCK'), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     try {
-      // Chronicle holds this lock while a Host has the store open; held here, no Host opens it during the copy.
+      // The store's own lock, held while a Host has it open; held here, no Host opens it during the copy.
       if (lockFd(lock, false) === 'held') refuse('the old agent is still running. Stop it, and keep it from starting by itself (systemctl --user disable --now <its service>), then run this again. Two agents must not answer in the same places');
       const bytes = sizeOf(old.store), room = fs.statfsSync(dataDir), free = room.bavail * room.bsize;
       if (free < bytes * 1.05) refuse('the old agent\'s conversation takes ' + bytes + ' bytes and the disk of ' + dataDir + ' has ' + free + ' free');

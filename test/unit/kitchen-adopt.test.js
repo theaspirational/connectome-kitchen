@@ -32,6 +32,7 @@ function tree(root) {
 /** An installed and started new agent, an older agent's stopped folder, and a clone of the new memory that the older one filled. */
 function made(label) {
   const w = world({ scratch: path.join(SCRATCH, label), node: NODE, account: os.userInfo().username });
+  fs.writeFileSync(w.decl, fs.readFileSync(w.decl, 'utf8').replace('    kind: git\n', '    kind: git\n    frozen: [dna/10-discipline.md]\n'));
   ok(run(w, 'prepare'), 'prepare');
   ok(run(w, 'start'), 'start');
   w.old = path.join(w.scratch, 'old-agent');
@@ -99,14 +100,15 @@ test('what does not fit is refused before anything of either agent changes, with
   w.recipe({ agent: { name: 'Soma' } });
   intact(/called "Soma" in its conversation and the new one "KitchenFixture"/u);
   w.recipe({ agent: { name: 'KitchenFixture', strategy: { type: 'bundle-memory' } } });
-  intact(/has Bundle Memory already/u, () => w.recipe({}));
+  intact(/has the same kind of memory already/u, () => w.recipe({}));
 
   fs.writeFileSync(path.join(w.filled, 'notes/loose.md'), 'x');
   intact(/filled memory has changes that are not committed/u, () => fs.rmSync(path.join(w.filled, 'notes/loose.md')));
   git(['-C', w.filled, 'checkout', '--quiet', 'HEAD~1']);
   intact(/holds nothing that the new agent does not have/u, () => git(['-C', w.filled, 'checkout', '--quiet', 'main']));
   const dna = fs.readdirSync(path.join(w.filled, 'dna'))[0];
-  for (const [what, words] of [[() => fs.appendFileSync(path.join(w.filled, 'dna', dna), 'more\n'), /changes what belongs to the agent's DNA/u],
+  for (const [what, words] of [[() => fs.appendFileSync(path.join(w.filled, 'dna', dna), 'more\n'), /changes what stays as installed: dna/u],
+    [() => fs.writeFileSync(path.join(w.filled, 'dna/99-more.md'), 'more\n'), /changes what stays as installed: dna\/99-more\.md/u],
     [() => fs.symlinkSync('/etc/passwd', path.join(w.filled, 'notes/link.md')), /holds links: notes\/link\.md/u]]) {
     what();
     commit(w.filled, 'odd');

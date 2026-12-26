@@ -1389,7 +1389,8 @@ Closed kitchen codes:
   `E_ABORTED` (install/update interview cancelled or first-use trust declined);
 - renamed from slice 1: `E_STATE_EXISTS`, `E_STATE_SEED`, `E_STATE_CHECK`, `E_DATA_DIR`.
 - added with `state.<key>.init.okfy` ([State init](../kitchen-cli.md#state-init-a-fresh-bundle_uid-from-okfy)): `E_STATE_INIT_PIN`,
-  `E_STATE_INIT_REFUSED`, `E_STATE_INIT_UNCONFIRMED`.
+  `E_STATE_INIT_REFUSED`, `E_STATE_INIT_UNCONFIRMED`;
+- added with [`kitchen adopt`](../kitchen-cli.md#going-on-with-an-older-agents-conversation): `E_ADOPT`.
 
 Exit statuses: 2 for `E_CONTRACT`, `E_DECL`, `E_SUDO` and `E_SECRETS`; 3 for `E_CHECK`; 1 for everything else.
 
@@ -1622,7 +1623,8 @@ adds positive kitchen tests with the options present.
   - a grep test: no file under `src/` names bundle-memory, OKFy, Chronicle or DNA. One documented exception:
     the opt-in fresh-pack initialisation `state.<key>.init.okfy` may name OKFy, and only in
     `src/kitchen/okfy-init.ts`, its import and single call site in `prepareState`, the `init.okfy` schema fields in
-    `decl.ts` and the three `E_STATE_INIT_*` descriptions. The guard lists these as exact lines, each allowed once, so
+    `decl.ts` and the three `E_STATE_INIT_*` descriptions; and `kitchen adopt`, which has the same pinned OKFy check a
+    filled memory and looks for the ref OKFy sets at a first Review. The guard lists these as exact lines, each allowed once, so
     the dependency stays visible and is not renamed away. A control test shows that any other mention still fails;
     see [State init](../kitchen-cli.md#state-init-a-fresh-bundle_uid-from-okfy);
   - readback copies of the pack and the store; `milestone: observed` from a stand-in boundary record; `not_observed`
