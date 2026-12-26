@@ -7,8 +7,8 @@
  *   bun scripts/build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> --template <checkout>
  *     [--host <checkout> --agent-framework <checkout> [--context-manager <checkout>]] [--okfy <checkout>] [--telegram <checkout>] [--release <name>]
  *                                                                                                     (after bun run build)
- * - recipe.json and template.yaml's questions, the agent's own name and its first note: from --template, the template's
- *   repository (recipe.json and setup.json). A recipe names the Git form's copy of the extension; here it is the Host's;
+ * - recipe.json and template.yaml's settings, what binds them (for each route its own) and questions, the agent's own name and
+ *   its first note: from --template, the template's repository (recipe.json, template.yaml and setup.json). A recipe names the Git form's copy of the extension; here it is the Host's;
  * - host.gz: with --host, --agent-framework and --context-manager, their committed sources in place of those in the tree.
  *   The Host runs from its TypeScript, so nothing is built. Chronicle is the version of the Host's package-lock.json;
  *   every other dependency has to be in the tree already, in a version that their package.json take;
@@ -270,6 +270,15 @@ const plugin = fs.readFileSync(path.join(repo, 'dist/plugins/bundle-memory.mjs')
 for (const route of Object.values(next.agent.model_bindings)) {
   fs.writeFileSync(path.join(media, route.plugin.input), plugin);
   route.plugin.sha256 = sha256(plugin);
+}
+// The settings and the slots of the recipe that they fill, as the template's own repository has them.
+const kept = JSON.parse(fs.readFileSync(path.join(options.template, 'template.yaml'), 'utf8'));
+Object.assign(next.parameters, kept.parameters);
+next.agent.bindings = kept.agent.bindings;
+for (const [id, route] of Object.entries(next.agent.model_bindings)) {
+  const from = kept.agent.model_bindings[id === 'claude-api' ? 'claude' : id];
+  must(from, 'the template repository has no route ' + id);
+  route.bindings = from.bindings;
 }
 // The questions, in the words of the template's own repository, and what the person's answer to the first one is put into.
 const setup = JSON.parse(fs.readFileSync(path.join(options.template, 'setup.json'), 'utf8')), { state: noted, ...firstNote } = setup.first_note;
