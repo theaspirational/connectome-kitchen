@@ -809,7 +809,7 @@ function loggedBoundary(json: Buffer, sequence: bigint): Record<string, Scalar> 
   const active = generation(raw.activeGeneration, 'active', raw.reviewedThroughSequence);
   const pending = raw.pendingGeneration === null ? { pendingGen: null } : generation(raw.pendingGeneration, 'pending', raw.reviewedThroughSequence);
   if (typeof pending.pendingGen === 'number'
-    && (pending.pendingGen !== (active.activeGen as number) + 1 || (pending.pendingThrough as number) <= (active.activeThrough as number)))
+    && (pending.pendingGen !== (active.activeGen as number) + 1 || (pending.pendingThrough as number) < (active.activeThrough as number)))
     throw new Error('invalid pending generation');
   return { loggedVersion: 3, loggedDnaSha256: raw.dnaSha256, loggedAnchor: raw.anchor,
     loggedReviewedThroughSequence: raw.reviewedThroughSequence, ...active, ...pending };

@@ -201,6 +201,17 @@ for (const [label, pkg] of [
     loggedAnchor: 1, loggedReviewedThroughSequence: 2, activeGen: 0, activeTag: 'gen.0', activeGitCommit: null, activeThrough: 0,
     pendingGen: 1, pendingTag: 'gen.1', pendingGitCommit: 'd'.repeat(40), pendingThrough: 2, packDnaSha256: digest });
 
+  // A core that a Gap Review changed waits for the next window with nothing newly reviewed: both boundaries are equal.
+  const again = JsStore.openOrCreate({ path: session });
+  try {
+    const both = { ...active, reviewedThroughSequence: 2 };
+    again.setStateJson(id, { version: 3, dnaSha256: digest, anchor: 1, reviewedThroughSequence: 2, activeGeneration: both,
+      pendingGeneration: pending, generations: [both], activeFiles: [] });
+  } finally { again.close(); }
+  const equal = fixture.inspect();
+  assert.ok(equal.checks.every(check => check.ok), JSON.stringify(equal));
+  assert.deepEqual([equal.values.activeThrough, equal.values.pendingThrough], [2, 2]);
+
   // A torn tail is not repaired or treated as an empty log. Inventory includes the corrupt bytes.
   const log = path.join(session, 'records.log'), end = fs.statSync(log).size;
   fs.appendFileSync(log, Buffer.from('REC\0'));
