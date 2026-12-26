@@ -317,12 +317,13 @@ $(short "$decl").terminal"
     "$k" install --decl "$decl" --accept-pin --bundle "$bundle" || { say "$again"; exit 1; }
   else
     say "${bold}What the update to $release would change${plain}"
-    "$k" update --decl "$decl" --bundle "$bundle" --to "$commit" --plan-only || die 'The update was not started, and the agent was not touched.'
+    # --interactive: a setting that this release does not take as it is gets asked for, here and again below.
+    "$k" update --decl "$decl" --bundle "$bundle" --to "$commit" --plan-only --interactive || die 'The update was not started, and the agent was not touched.'
     say 'Its memory and conversation stay. But once a newer release has written to them, an earlier one may not be able to
 read them. If you want a way back, stop the agent and copy its files first.'
     ask 'Update the agent now? [y/N]' n || { say "Not updated. The agent runs as before. To update it later:
   $(kitchen_command update) --bundle $bundle --to $commit"; return; }
-    "$k" update --decl "$decl" --bundle "$bundle" --to "$commit" || { say "$again"; exit 1; }
+    "$k" update --decl "$decl" --bundle "$bundle" --to "$commit" --interactive || { say "$again"; exit 1; }
     "$k" start --decl "$decl" # an agent that was stopped, or whose earlier update was cut off, is running after this one
   fi
 }
