@@ -188,7 +188,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
         const { ui } = options;
         if (missing.some(prompt => !editable(prompt.key))) throw requiredAnswers(missing.map(p => p.key));
         if (ui?.inputUnavailable) throw terminalInputUnavailable();
-        if (!ui?.interview) throw requiredAnswers(missing.map(p => p.key));
+        if (!ui?.interview) throw requiredAnswers(missing.map(p => p.key), '; at a terminal, update with --interactive asks for them');
         ui.section('Answer required update questions');
         ui.note('Update template commit: ' + target.commit);
         ui.note('template.yaml SHA-256: ' + target.sha256);

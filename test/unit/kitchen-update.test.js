@@ -310,6 +310,30 @@ test('refused stack transition, unreachable source and racing declaration edit d
   assert.deepEqual(snapshotTree(w.scratch, w.decl), racing);
 });
 
+test('a setting that the target needs is asked for at a terminal; without one the update ends with the way on, and A runs as it was', t => {
+  const { w, t2, commitTemplate } = fixture(t);
+  const A = current(w), before = fs.readFileSync(w.decl), calls = starts(w);
+  t2.parameters = { ...t2.parameters, room: { kind: 'integer', default: '160000' } };
+  t2.install = { prompts: { 'settings.room': { label: 'How much room', required: true, validation: { min: 82000 } } } };
+  const next = commitTemplate(t2);
+  // No terminal, asked for or not: nothing waits for an answer.
+  for (const args of [[], ['--plan-only'], ['--interactive'], ['--plan-only', '--interactive']]) {
+    const refused = result(invoke(w, 'update', ['--to', next.commit, ...args]), 'update', 2, 'E_DECL');
+    assert.match(refused.msg, /settings\.room.*--interactive/u);
+    assert.deepEqual(refused.required_prompts, ['settings.room']);
+    assert.deepEqual([current(w), fs.readFileSync(w.decl), starts(w)], [A, before, calls]);
+  }
+  const log = path.join(w.scratch, 'terminal.log');
+  const terminal = (...args) => kitchen(w, node, ['update', '--decl', w.decl, '--to', next.commit, '--interactive', ...args], { driver,
+    shell: 'exec /usr/bin/python3 -I "' + path.join(ROOT, 'test/kitchen/pty-drive.py') + '" "' + log + '" 60 "How much room" "90000" -- "$@"' });
+  assert.equal(terminal('--plan-only').status, 0, read(log));
+  assert.deepEqual([current(w), fs.readFileSync(w.decl)], [A, before]);
+  assert.equal(terminal().status, 0, read(log));
+  assert.notEqual(current(w), A);
+  const decl = parseDeclaration(read(w.decl));
+  assert.deepEqual([decl.settings, decl.extends], [{ room: '90000' }, next]);
+});
+
 test('SHA-256 Git repositories use the same HEAD resolution and take exact 64-hex --to', t => {
   const { w, a, b } = fixture(t, { objectFormat: 'sha256' });
   assert.equal(a.ref.commit.length, 64);

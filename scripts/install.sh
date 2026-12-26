@@ -322,7 +322,7 @@ $(short "$decl").terminal"
     say 'Its memory and conversation stay. But once a newer release has written to them, an earlier one may not be able to
 read them. If you want a way back, stop the agent and copy its files first.'
     ask 'Update the agent now? [y/N]' n || { say "Not updated. The agent runs as before. To update it later:
-  $(kitchen_command update) --bundle $bundle --to $commit"; return; }
+  $(kitchen_command update) --bundle $bundle --to $commit --interactive"; return; }
     "$k" update --decl "$decl" --bundle "$bundle" --to "$commit" --interactive || { say "$again"; exit 1; }
     "$k" start --decl "$decl" # an agent that was stopped, or whose earlier update was cut off, is running after this one
   fi

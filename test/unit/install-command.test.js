@@ -56,3 +56,7 @@ test('install.sh: without a release sealed into it, it installs nothing', () => 
   archive('v7', 'macos-arm64'); archive('v7', 'ubuntu-24.04-x86_64', { ...VERSIONS, host: '1.2.2' });
   assert.notEqual(spawnSync('sh', [path.join(scripts, 'build-installer.sh'), 'v7', dir]).status, 0, 'archives with different versions');
 });
+
+test('install.sh: the update it names for later can ask for a setting too, as the one it runs does', () => {
+  assert.match(sealed, /To update it later:\n +\$\(kitchen_command update\) --bundle \$bundle --to \$commit --interactive"/u);
+});

@@ -92,8 +92,8 @@ export function freeName(name: string, taken: (name: string) => boolean): string
   }
 }
 
-export const requiredAnswers = (keys: readonly string[]) =>
-  new KitchenError('E_DECL', 'missing or invalid required install answers: ' + keys.join(', '), { required_prompts: keys });
+export const requiredAnswers = (keys: readonly string[], wayOn = '') =>
+  new KitchenError('E_DECL', 'missing or invalid required install answers: ' + keys.join(', ') + wayOn, { required_prompts: keys });
 
 
 export const connectorName = (id: string) => id[0]!.toUpperCase() + id.slice(1);
