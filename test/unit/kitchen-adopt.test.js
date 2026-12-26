@@ -173,5 +173,11 @@ test('a run cut at any moment is finished by the same command, and the agent doe
     assert.equal(JSON.parse(fs.readFileSync(path.join(store, '.before-adopt/sessions.json'), 'utf8')).activeSessionId, 'a0b1c2d3', last);
     assert.equal(fs.existsSync(stage), false, last);
     ok(run(w, 'remove'), 'remove after ' + last);
+    if (last !== 'recorded') continue;
+    // All is taken over, and the run was cut before the start.
+    assert.equal(ok(adopt(w), 'taken over').changed, true);
+    assert.ok(fs.lstatSync(path.join(w.paths.unit_dir, w.unit)), 'the agent was started');
+    assert.equal(ok(adopt(w), 'once more').changed, false);
+    ok(run(w, 'remove'), 'remove');
   }
 });

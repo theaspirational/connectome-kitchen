@@ -137,7 +137,13 @@ export async function adopt(caller: Caller, given: AdoptArgs): Promise<Outcome> 
   const known = adoptRecord(keep);
   if (known && (known.data !== data || known.memory !== memory))
     refuse('this agent ' + (known.state === 'copied' ? 'is being given' : 'goes on with') + ' the conversation of ' + known.data + ' and the memory of ' + known.memory + ' already');
-  if (known?.state === 'adopted') return { status: 0, core: { changed: false, ...view(known) } };
+  // Taken over, but the run was cut before the start, or the start failed: only that is left.
+  const begin = async (done: Record<string, unknown>): Promise<Outcome> => {
+    const started = await runOp('start', ctx);
+    return started.status === 0 ? { status: 0, core: { changed: true, ...done, start: started.core } }
+      : { status: started.status, core: { ...started.core, ...done, changed: true, msg: 'the memory and the conversation are taken over, and the agent did not start: ' + String(started.core['msg']) } };
+  };
+  if (known?.state === 'adopted') return occupied(path.join(decl.paths.unit_dir, ctx.unit)) ? { status: 0, core: { changed: false, ...view(known) } } : begin(view(known));
 
   let record = known, carried: Record<string, unknown> = {};
   if (!record) {
@@ -198,9 +204,7 @@ export async function adopt(caller: Caller, given: AdoptArgs): Promise<Outcome> 
     syncDirectory(keep);
   } finally { fs.closeSync(fd); }
   const done = { ...view(record), ...carried, ...(occupied(path.join(dataDir, ASIDE)) ? { set_aside: path.join(dataDir, ASIDE) } : {}) };
-  const started = await runOp('start', ctx);
-  return started.status === 0 ? { status: 0, core: { changed: true, ...done, start: started.core } }
-    : { status: started.status, core: { ...started.core, ...done, changed: true, msg: 'the memory and the conversation are taken over, and the agent did not start: ' + String(started.core['msg']) } };
+  return begin(done);
 }
 
 const view = ({ data, memory, session, to }: AdoptRecord) => ({ adopted: { data, memory, session, memory_commit: to } });

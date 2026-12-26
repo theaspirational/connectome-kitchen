@@ -1588,7 +1588,8 @@ changed. Then it copies the store of the older agent's active session into the n
 its SHA-256, holding Chronicle's lock on the original. Only then it stops the new agent, writes `<root>/kitchen/adopt.json`,
 moves the new memory forward to the filled one, puts the conversation in place (the new agent's own goes to
 `.before-adopt` in its `DATA_DIR`) and starts it. After an interruption run the same command again; until then `start`
-refuses. Run once more after it is done, it changes nothing.
+refuses. Where only the start is left (it failed, or the agent was stopped since), the same command starts the agent. Run
+once more after it is done, it changes nothing.
 
 The Host finds the older conversation on that start and begins its account at its last complete turn: older messages are
 not reviewed and stay in the history search, and the first window opens with a note that says so and with the last turns
