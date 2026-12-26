@@ -18,7 +18,7 @@ import { readKitchenSecrets } from './secrets.js';
 import { openTemplateGit } from './template-git.js';
 import { rewriteTemplatePin } from './decl-spans.js';
 import { accepts, askAnswer, chooseBinding, chooseBindingId, field, noteJsonRewrite, readDocument, requiredAnswers, setField } from './install-answers.js';
-import { collectSecrets, publishNewFile, safeDirectory } from './install.js';
+import { answersFile, collectSecrets, publishNewFile, safeDirectory } from './install.js';
 import { bindCodexLocked, chooseCodexAuth, type LoginChoice } from './login.js';
 import type { BindingSwitch } from './plugin.js';
 import { occupied, requireAncestors } from './state.js';
@@ -31,6 +31,8 @@ export interface UpdateOptions {
   model?: string;
   binding?: string;
   planOnly: boolean;
+  /** Answers to the target's required questions. One given at the terminal is added, so the update after a preview does not ask again. */
+  answers?: string;
   descriptor?: ReadonlyMap<string, unknown>;
   fetchSeams?: FetchSeams;
   ui?: KitchenUI;
@@ -187,17 +189,24 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
         const editable = (key: string) => key === 'agent.model' || key.startsWith('git.') || key.startsWith('settings.');
         const { ui } = options;
         if (missing.some(prompt => !editable(prompt.key))) throw requiredAnswers(missing.map(p => p.key));
-        if (ui?.inputUnavailable) throw terminalInputUnavailable();
-        if (!ui?.interview) throw requiredAnswers(missing.map(p => p.key), '; at a terminal, update with --interactive asks for them');
-        ui.section('Answer required update questions');
-        ui.note('Update template commit: ' + target.commit);
-        ui.note('template.yaml SHA-256: ' + target.sha256);
+        const kept = options.answers !== undefined && occupied(options.answers) ? answersFile(options.answers) : {};
+        if (Object.keys(kept).some(key => !missing.some(prompt => prompt.key === key)))
+          throw new KitchenError('E_DECL', '--answers contains a key that this update does not ask for');
+        const open = missing.filter(prompt => !accepts(prompt, kept[prompt.key], targetTemplate));
+        if (open.length) {
+          if (ui?.inputUnavailable) throw terminalInputUnavailable('--answers');
+          if (!ui?.interview) throw requiredAnswers(open.map(p => p.key), '; at a terminal, update with --interactive asks for them');
+          ui.section('Answer required update questions');
+          ui.note('Update template commit: ' + target.commit);
+          ui.note('template.yaml SHA-256: ' + target.sha256);
+        }
         for (const prompt of missing) {
-          const answer = await askAnswer(ui.interview, prompt, targetTemplate, ui, prompt.default);
+          const answer = open.includes(prompt) ? await askAnswer(ui!.interview!, prompt, targetTemplate, ui!, prompt.default) : kept[prompt.key] as string;
           if (answer === undefined || caller.scrubber.unsafe(answer)) throw requiredAnswers([prompt.key]);
           answered.set(prompt.key, answer);
           setField(raw, prompt.key, answer);
         }
+        if (open.length && options.answers !== undefined) writeAtomic(options.answers, JSON.stringify(Object.fromEntries(answered)) + '\n');
         reencoded = JSON.stringify(raw, null, 2) + '\n';
       }
     }

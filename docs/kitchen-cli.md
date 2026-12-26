@@ -109,7 +109,7 @@ kitchen verify --local --decl <absolute agent.yaml> [--receipt <absolute path>] 
 kitchen launch-check --locator <absolute unit-locator> <absolute build directory>
 kitchen start --decl <absolute agent.yaml> [--secrets-fd <n>] [--receipt <absolute path>] [--human]
 kitchen login --decl <absolute agent.yaml> [--human]
-kitchen update --decl <absolute agent.yaml> [--to <commit-or-build-id>] [--bundle <absolute file>] [--model <id>] [--binding <id>] [--plan-only] [--interactive] [--secrets-fd <n>] [--receipt <absolute path>] [--human]
+kitchen update --decl <absolute agent.yaml> [--to <commit-or-build-id>] [--bundle <absolute file>] [--model <id>] [--binding <id>] [--plan-only] [--interactive] [--answers <absolute file>] [--secrets-fd <n>] [--receipt <absolute path>] [--human]
 kitchen version
 ```
 
@@ -1965,7 +1965,11 @@ the listed values, or run `update --interactive` on a TTY to answer missing
 model, Git identity or settings questions. Update does not interactively
 change placement, identity of the unit or tool paths. No new secret names
 or values are prompted by update; use the ordinary secrets source. A
-preview can ask the same questions but discards the answers.
+preview can ask the same questions but discards the answers, unless
+`--answers <absolute file>` names a file for them: a JSON mapping of prompt keys to
+answers. Valid answers in it are not asked for again, and those given at the
+terminal are added to it, so the same file given to the update after its
+preview carries them over. A key that the update does not ask for is refused.
 
 - **Preview:** connectome-kitchen stages candidate inputs in disposable private scratch
   and runs `plan`, not `prepare` or `start`. It writes no declaration, live

@@ -10,7 +10,7 @@
  *   kitchen fetch|plan|prepare|verify|readback|remove --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
  *   kitchen verify --local --locator <absolute unit-locator>   (the unit's ExecStartPre=: no store, no engine)
  *   kitchen start [--secrets-fd <n>] --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
- *   kitchen update --decl <absolute agent.yaml> [--to <commit>] [--plan-only] [--interactive] [--secrets-fd <n>] [--receipt <absolute path>] [--human]
+ *   kitchen update --decl <absolute agent.yaml> [--to <commit>] [--plan-only] [--interactive] [--answers <absolute file>] [--secrets-fd <n>] [--receipt <absolute path>] [--human]
  *   For bundle:<channel>, add --bundle <absolute file> to install, fetch or update. Pin --commit/--to explicitly.
  *   kitchen version
  *

@@ -66,7 +66,7 @@ interface InstallOptions {
   prerequisiteSeams?: OfferSeams;
 }
 
-function answersFile(file: string | null): Document {
+export function answersFile(file: string | null): Document {
   if (file === null) return {};
   try {
     const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);

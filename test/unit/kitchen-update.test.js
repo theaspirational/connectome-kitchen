@@ -328,7 +328,18 @@ test('a setting that the target needs is asked for at a terminal; without one th
     shell: 'exec /usr/bin/python3 -I "' + path.join(ROOT, 'test/kitchen/pty-drive.py') + '" "' + log + '" 60 "How much room" "90000" -- "$@"' });
   assert.equal(terminal('--plan-only').status, 0, read(log));
   assert.deepEqual([current(w), fs.readFileSync(w.decl)], [A, before]);
-  assert.equal(terminal().status, 0, read(log));
+  // --answers: what the preview was told goes on to the update, which then asks nothing, also without a terminal.
+  const answers = path.join(w.scratch, 'answers.json');
+  assert.equal(terminal('--plan-only', '--answers', answers).status, 0, read(log));
+  assert.deepEqual([JSON.parse(read(answers)), fs.statSync(answers).mode & 0o777, current(w)], [{ 'settings.room': '90000' }, 0o600, A]);
+  const other = path.join(w.scratch, 'other.json');
+  for (const [content, says] of [['{"settings.room":"1"}', /settings\.room/u], ['{"agent.model":"x"}', /does not ask for/u], ['[]', /--answers needs/u]]) {
+    fs.writeFileSync(other, content);
+    assert.match(result(invoke(w, 'update', ['--to', next.commit, '--answers', other]), 'update', 2, 'E_DECL').msg, says);
+    assert.equal(read(other), content);
+  }
+  assert.deepEqual([current(w), fs.readFileSync(w.decl)], [A, before]);
+  result(invoke(w, 'update', ['--to', next.commit, '--answers', answers]), 'update', 0);
   assert.notEqual(current(w), A);
   const decl = parseDeclaration(read(w.decl));
   assert.deepEqual([decl.settings, decl.extends], [{ room: '90000' }, next]);

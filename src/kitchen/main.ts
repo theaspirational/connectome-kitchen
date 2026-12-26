@@ -35,7 +35,7 @@ import { agentCommand, agents, typed } from './typed.js';
 
 export { CLI_CONTRACT };
 
-interface Args { need?: Need; yes?: boolean; bundle?: string; op: Op | 'new' | 'install' | 'login' | 'remote' | 'chat' | 'version' | 'help' | 'launch-check' | 'prerequisites'; build?: string; decl: string | null; locator: string | null; receipt: string | null; human: boolean; secretsFd: number | null; localOnly: boolean; newArgs?: NewArgs; installArgs?: InstallArgs; to?: string; model?: string; binding?: string; planOnly?: boolean; interactive?: boolean; }
+interface Args { need?: Need; yes?: boolean; bundle?: string; op: Op | 'new' | 'install' | 'login' | 'remote' | 'chat' | 'version' | 'help' | 'launch-check' | 'prerequisites'; build?: string; decl: string | null; locator: string | null; receipt: string | null; human: boolean; secretsFd: number | null; localOnly: boolean; newArgs?: NewArgs; installArgs?: InstallArgs; to?: string; model?: string; binding?: string; planOnly?: boolean; interactive?: boolean; answers?: string; }
 
 function parseSecretFd(word: string | undefined): number {
   if (word === undefined || !/^\d+$/u.test(word)) throw new KitchenError('E_SECRETS', 'descriptor');
@@ -159,6 +159,11 @@ function parse(argv: readonly string[]): Args {
         throw new KitchenError('E_CONTRACT', '--binding takes one binding ID');
       args.binding = binding;
     }
+    else if (word === '--answers' && op === 'update' && args.answers === undefined) {
+      const file = rest[++index];
+      if (!file || !path.isAbsolute(file)) throw new KitchenError('E_CONTRACT', '--answers takes one absolute path');
+      args.answers = file;
+    }
     else if (word === '--plan-only' && op === 'update' && !args.planOnly) args.planOnly = true;
     else if (word === '--interactive' && op === 'update' && !args.interactive) args.interactive = true;
     else if (word === '--local' && !args.localOnly) args.localOnly = true;
@@ -261,7 +266,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
     else if (args.op === 'update') {
       const original = snapshotDeclaration(args.decl!);
       caller = callerFromBytes(original.bytes, withScrubber);
-      outcome = await update(caller, original, { to: args.to ?? null, ...(args.bundle && { bundle: args.bundle }), planOnly: args.planOnly === true, ...(args.model !== undefined && { model: args.model }), ...(args.binding !== undefined && { binding: args.binding }),
+      outcome = await update(caller, original, { to: args.to ?? null, ...(args.bundle && { bundle: args.bundle }), planOnly: args.planOnly === true, ...(args.answers !== undefined && { answers: args.answers }), ...(args.model !== undefined && { model: args.model }), ...(args.binding !== undefined && { binding: args.binding }),
         ...(ui && { ui }),
         ...(descriptor === undefined ? {} : { descriptor }),
         ...(options.fetchSeams ? { fetchSeams: options.fetchSeams } : {}),
