@@ -1,0 +1,44 @@
+/**
+ * Whether the conversation an agent goes on with is gone from this computer.
+ *
+ * The Host then does not start, and does not begin another conversation in its place, so that its person learns of the
+ * loss. Its own words are in the service log, where nobody looks: this says the same where a person asks after the
+ * agent (`chat`, `start`, `readback`). It reads names and sessions.json only, opens no store and decides nothing:
+ * whatever it cannot tell is left to the Host.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Declaration } from './decl.js';
+import { isObj } from './recipe.js';
+import type { Json } from './yaml.js';
+
+const entry = (file: string) => fs.lstatSync(file, { throwIfNoEntry: false });
+
+/** What is missing, or null. `ran`: the agent has run before and does not start now, so there has to be a conversation. */
+function missing(data: string, ran: boolean): string | null {
+  if (!entry(data)) return ran ? data : null;
+  const index = path.join(data, 'sessions.json'), sessions = path.join(data, 'sessions');
+  if (!entry(index)) {
+    // With a store there, the Host selects it again or says why not.
+    const stores = entry(sessions)?.isDirectory() ? fs.readdirSync(sessions).filter(name => !name.startsWith('.')) : [];
+    return ran && stores.length === 0 && !entry(path.join(data, 'store')) ? index : null;
+  }
+  const value = JSON.parse(fs.readFileSync(index, 'utf8')) as Json;
+  if (!isObj(value) || !isObj(value.sessions) || typeof value.activeSessionId !== 'string' || !/^[A-Za-z0-9_-]+$/u.test(value.activeSessionId)) return null;
+  const session = value.sessions[value.activeSessionId];
+  // A first start that was cut is finished by the next one.
+  if (!isObj(session) || session.pendingCreation !== undefined) return null;
+  const store = path.join(sessions, value.activeSessionId);
+  return entry(path.join(store, 'MANIFEST')) ? null : store;
+}
+
+/** In a person's words: that the conversation is gone, and what to do; or null. */
+export function lostConversation(decl: Declaration, ran: boolean): string | null {
+  const data = decl.paths.data_dir;
+  let gone: string | null;
+  try { gone = missing(data, ran); } catch { return null; }
+  return gone === null ? null : 'the agent\'s conversation is gone: ' + gone + (entry(gone) ? ' is not complete' : ' is not there')
+    + '. The agent does not start, and does not begin a new conversation in its place. If this folder is on another disk, connect that disk. '
+    + 'Otherwise stop the agent, put back all of ' + data + ' (sessions.json and sessions/) from the latest backup that goes with its memory, and start it again. '
+    + 'Its memory is kept apart from the conversation';
+}

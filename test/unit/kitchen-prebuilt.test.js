@@ -190,6 +190,34 @@ test('packaged CLI: a terminal install --from a release bundle starts a stable s
   assert.deepEqual(identity(), inode);
   fs.unlinkSync(second.file);
   assert.equal(core(offlineCli(w, ['verify', '--local', '--decl', w.decl])).ok, true);
+
+  // Its conversation is gone: the service log is not where a person looks, so the commands about the agent say it.
+  const store = path.join(w.paths.store, 'sessions/a1b2c3d4'), index = path.join(w.paths.store, 'sessions.json');
+  const said = "the agent's conversation is gone: " + store + ' is not there. The agent does not start, and does not begin a new conversation in its place.';
+  const conversation = status => core(offlineCli(w, ['readback', '--decl', w.decl]), status).checks.find(check => check.name === 'conversation');
+  fs.mkdirSync(store, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(store, 'MANIFEST'), '');
+  fs.writeFileSync(index, JSON.stringify({ version: 1, activeSessionId: 'a1b2c3d4', sessions: { a1b2c3d4: { id: 'a1b2c3d4' } } }), { mode: 0o600 });
+  assert.equal(conversation(0), undefined);
+  fs.rmSync(path.dirname(store), { recursive: true });
+  const { ok, detail } = conversation(3);
+  assert.equal(ok, false);
+  assert.ok(detail.startsWith(said), detail);
+  assert.equal(spawnSync(path.join(w.tools, 'systemctl'), ['--user', 'stop', w.unit], { env: { ...process.env, HOME: w.home } }).status, 0);
+  // `chat` wants its answers on the terminal too, so they are read there.
+  const chat = spawnSync('/usr/bin/script', ['--quiet', '--return', '--command',
+    ['/usr/bin/python3', '-I', offlinePy, process.execPath, BUNDLE_CLI, 'chat', '--decl', w.decl].map(quote).join(' '), '/dev/null'], {
+    cwd: w.home, input: '', encoding: 'utf8', timeout: 120_000,
+    env: { HOME: w.home, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', TERM: 'dumb', NO_COLOR: '1', XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR ?? '' },
+  });
+  assert.equal(chat.status, 1, chat.stdout);
+  assert.ok(chat.stdout.replace(/\s+/gu, ' ').includes(said), chat.stdout);
+  // The same when a start fails, before its own reason; and when all of the conversation is gone, not only its folder.
+  fs.rmSync(index);
+  fs.rmSync(w.paths.secrets_file);
+  const start = core(offlineCli(w, ['start', '--decl', w.decl]), 2);
+  assert.equal(start.error_code, 'E_SECRETS');
+  assert.ok(start.msg.startsWith("the agent's conversation is gone: " + index + ' is not there. '), start.msg);
 });
 
 test('packaged CLI: the shared-package pause of a bundle install prints a resume that keeps --bundle', async () => {

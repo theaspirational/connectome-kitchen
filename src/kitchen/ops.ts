@@ -51,6 +51,7 @@ import { git, checkStore, journaledScratch, occupied, prepareState, recoverScrat
 import { credential_shaped } from '../lock.js';
 import { lockFd, lockTool, MAC } from '../io/platform.js';
 import { inspectCommand, loggedIn, unitDirectory } from '../io/launchd.js';
+import { lostConversation } from './conversation.js';
 import { MAC_TMPDIR } from './process.js';
 import { refusalWords, runHostAdmission, runtimeRecipePath } from './host-admission.js';
 import { checkHostRepository, ensureHostRepository, hostRepoPath, hostRepositoryCheck, plannedHostGit } from './host-git.js';
@@ -2673,6 +2674,8 @@ async function readbackLocked(caller: Caller): Promise<Outcome> {
   const local = deployed && !stableUnit ? localCheckReport(ctx) : null;
   if (local) checks.push(local);
   checks.push(...externalChecks(ctx, null));
+  const lost = lostConversation(decl, false);
+  if (lost !== null) checks.push({ name: 'conversation', ok: false, detail: lost });
 
   const resources = readbackResources(decl, uid, ctx.host ?? realHost);
   const kitchen = resources.map(resource => resource.check);
@@ -2822,7 +2825,20 @@ export function runOp(op: Exclude<Op, 'fetch' | 'readback' | 'remove' | 'update'
     case 'plan': return plan(ctx);
     case 'prepare': return prepare(ctx);
     case 'verify': return verify(ctx);
-    case 'start': return start(ctx, options.descriptor);
+    case 'start': return startOrSayWhy(ctx, options.descriptor);
+  }
+}
+/** `start`, whose failure says first that the conversation is gone, where it is: the Host says it in the service log only. */
+async function startOrSayWhy(ctx: Context, descriptor?: ReadonlyMap<string, unknown>): Promise<Outcome> {
+  const ran = pointer(ctx) !== null;
+  try {
+    const outcome = await start(ctx, descriptor);
+    const lost = outcome.status === 0 ? null : lostConversation(ctx.decl, ran);
+    if (lost !== null) (outcome.core as Record<string, unknown>)['msg'] = lost + '. ' + String(outcome.core['msg']);
+    return outcome;
+  } catch (error) {
+    const lost = error instanceof KitchenError ? lostConversation(ctx.decl, ran) : null;
+    throw lost === null ? error : new KitchenError((error as KitchenError).code, lost + '. ' + (error as KitchenError).detail, (error as KitchenError).extra);
   }
 }
 /** Use the active release's native terminal client or a standalone foreground profile. */
@@ -2839,9 +2855,14 @@ export async function chat(ctx: Context, terminal: number, term: string, descrip
       throw new KitchenError('E_CHECK', 'the prebuilt Host differs from the release');
     const pid = showUnit(guardArgv(ctx.unit, deployed.decl.tools.systemctl, 'readonly', '/dev/null'), ctx.unit, 'MainPID');
     if (!pid || !/^[1-9][0-9]*$/u.test(pid) || pointer(ctx) !== deployed.build)
-      throw new KitchenError('E_UNIT', 'No running Host. Check ' + inspectCommand(ctx.unit));
+      throw new KitchenError('E_UNIT', lostConversation(deployed.decl, true) ?? 'No running Host. Check ' + inspectCommand(ctx.unit));
     const runtime = lock['runtimeBun'];
-    return serviceChat(deployed.decl, app, pid, terminal, term, ctx.uid, isObj(runtime) ? runtime : undefined);
+    try { return serviceChat(deployed.decl, app, pid, terminal, term, ctx.uid, isObj(runtime) ? runtime : undefined); }
+    catch (error) {
+      // The unit tries again every few seconds, so its process can be one that is about to refuse.
+      const lost = lostConversation(deployed.decl, true);
+      throw lost === null ? error : new KitchenError('E_UNIT', lost);
+    }
   }
   requireForeground(ctx);
   if (!occupied(ctx.keep)) throw new KitchenError('E_NOT_PREPARED', 'install the agent first');
@@ -2880,7 +2901,7 @@ export async function chat(ctx: Context, terminal: number, term: string, descrip
       if (!preflight) throw new KitchenError('E_CHECK', 'missing Host preflight');
       const verdict = runHostAdmission({ ...(!decl.pins.cook && { prebuilt: true }), bun: hostBun(decl, build), app: hostAppDir(build, readLock(build, ctx.uid), ctx.uid),
         script: preflight.script, schema: preflight.schema, dataDir: decl.paths.data_dir, recipe: runtimeRecipePath(decl.paths.root, v.requestId), env });
-      if (!verdict.ok) throw new KitchenError('E_CHECK', 'Host preflight refused chat: ' + verdict.reason, { codes: verdict.codes });
+      if (!verdict.ok) throw new KitchenError('E_CHECK', lostConversation(decl, false) ?? 'the Host\'s check before chat ' + admissionWords(verdict), { codes: verdict.codes });
     }
     // Share the lifetime of the lock with the Host if the supervising CLI is interrupted.
     const child = spawnSync('/bin/bash', [script], { cwd: decl.paths.data_dir, env, stdio: [terminal, 1, 2, fd] });

@@ -960,6 +960,10 @@ same command. The terminal shows recent session text and live streaming replies
 and shares its session with enabled connectors. One terminal can attach
 at a time. Use separate agents for separate trust boundaries.
 
+When the agent's conversation is gone from its data directory, the Host does not
+start and does not begin another one in its place. `kitchen chat`, a `start` that
+fails, and `readback` then say so first, with what is missing and what to put back.
+
 #### Standalone terminal
 
 A template can default to an interactive Host with `install.launch: tui`.
@@ -1619,7 +1623,8 @@ rebuild it.
   the milestone request's `resource` explicitly selects the entry the hook must use for the record.
 
 A stopped unit is inactive or failed, with a dead or failed substate and MainPID 0, before and after copying.
-A running unit's live resource files are not opened. Missing or ambiguous manager status is red. Copies
+A running unit's live resource files are not opened, except `sessions.json`, read to tell whether the conversation it
+names is there (the red check `conversation` when it is not). Missing or ambiguous manager status is red. Copies
 preserve modes, are verified against the live inventory, and are rechecked after every hook. A bad copy,
 changed copy, or invalid protocol is red; a valid `unknown` answer is not. Readback exits 0 when every
 performed check is green, regardless of `unsupported`, `not_read`, `not_observed` or a valid `unknown`.
