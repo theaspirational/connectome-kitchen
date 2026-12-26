@@ -917,7 +917,7 @@ const VERDICT_SCHEMA = {
       'sessions-symlink-inside', 'sessions-special-file', 'sessions-mount-point', 'sessions-changed', 'server-file-not-regular',
       'overlay-not-regular', 'server-files-invalid', 'extension-no-tool-isolation', 'layout-changed', 'recipe-changed',
       'server-files-changed', 'build-changed', 'admission-refused', 'admission-error', 'companion-extensions',
-      'workspace-module-enabled', 'tool-presentation', 'module-not-supported', 'incompatible-features', 'connector-set',
+      'workspace-module-enabled', 'workspace-reaches-memory', 'tool-presentation', 'module-not-supported', 'incompatible-features', 'connector-set',
       'connector-embedded-id', 'duplicate-connector-id', 'memory-launcher', 'memory-bundle-mismatch', 'bundle-not-standalone',
       'store-bundle-overlap', 'memory-enabled-tools', 'duplicate-tool-prefix', 'connector-refused', 'connector-unsupported-fields',
       'connector-tool-prefix', 'connector-launcher', 'connector-enabled-tools', 'connector-protected-path', 'shell-frontend-args',

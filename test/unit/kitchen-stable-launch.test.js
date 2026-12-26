@@ -949,6 +949,12 @@ test('a stopped agent whose launch files another Kitchen release wrote starts ag
   assert.equal(again.build_dir, a, 'the same build');
   assert.equal(fs.readFileSync(pointerFile, 'utf8'), ours);
   assert.equal(unitState(w), 'active');
+  // Stopped by the service manager, not by kitchen: the release stays the current one.
+  assert.equal(spawnSync(path.join(w.tools, 'systemctl'), ['--user', 'stop', w.unit]).status, 0);
+  another();
+  expect(launch(w, ['start']));
+  assert.equal(fs.readFileSync(pointerFile, 'utf8'), ours);
+  assert.equal(unitState(w), 'active');
 });
 
 // A stable unit an earlier Kitchen release installed (no UnsetEnvironment=). Update neither repaired it (a no-op at the deployed

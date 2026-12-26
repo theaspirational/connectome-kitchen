@@ -14,8 +14,9 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { realHost } from '../io/host.js';
 import { lockFd } from '../io/platform.js';
+import { isStopped } from '../io/unit-state.js';
 import { adoptRecord, recordFile, refuse, type AdoptRecord } from './adopt-record.js';
-import { checkRecipe, lockKitchen, requireExistingState, resolveCaller, runOp, type Caller, type Context, type Outcome } from './ops.js';
+import { checkRecipe, lockKitchen, requireExistingState, resolveCaller, runOp, unitState, type Caller, type Context, type Outcome } from './ops.js';
 import { isObj, type Obj } from './recipe.js';
 import { remove } from './retire.js';
 import { pageErrors } from './okfy-init.js';
@@ -143,7 +144,7 @@ export async function adopt(caller: Caller, given: AdoptArgs): Promise<Outcome> 
     return started.status === 0 ? { status: 0, core: { changed: true, ...done, start: started.core } }
       : { status: started.status, core: { ...started.core, ...done, changed: true, msg: 'the memory and the conversation are taken over, and the agent did not start: ' + String(started.core['msg']) } };
   };
-  if (known?.state === 'adopted') return occupied(path.join(decl.paths.unit_dir, ctx.unit)) ? { status: 0, core: { changed: false, ...view(known) } } : begin(view(known));
+  if (known?.state === 'adopted') return occupied(path.join(decl.paths.unit_dir, ctx.unit)) && !isStopped(unitState(ctx)) ? { status: 0, core: { changed: false, ...view(known) } } : begin(view(known));
 
   let record = known, carried: Record<string, unknown> = {};
   if (!record) {

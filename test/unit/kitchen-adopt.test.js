@@ -178,6 +178,10 @@ test('a run cut at any moment is finished by the same command, and the agent doe
     assert.equal(ok(adopt(w), 'taken over').changed, true);
     assert.ok(fs.lstatSync(path.join(w.paths.unit_dir, w.unit)), 'the agent was started');
     assert.equal(ok(adopt(w), 'once more').changed, false);
+    // Its unit is there and does not run, as after a start that failed.
+    assert.equal(spawnSync(path.join(w.tools, 'systemctl'), ['--user', 'stop', w.unit]).status, 0);
+    assert.equal(ok(adopt(w), 'stopped').changed, true);
+    assert.equal(ok(adopt(w), 'and running').changed, false);
     ok(run(w, 'remove'), 'remove');
   }
 });
