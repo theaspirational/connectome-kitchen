@@ -598,6 +598,9 @@ function absent(file: string): boolean {
   catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
 }
 
+/** `/session new`: the memory in use can be the conversation's own, beside the one the recipe names. The Host finds it through sessions.json. */
+const ofSession = (pack: string, installed: string): boolean => pack.startsWith(installed + '-') && /^[0-9a-f]{8}$/u.test(pack.slice(installed.length + 1));
+
 function packChecks(request: CheckRequest): Check[] {
   const { recipe, externals, paths, git } = request;
   const r = object(recipe), a = object(r?.agent);
@@ -614,7 +617,7 @@ function packChecks(request: CheckRequest): Check[] {
   // The core has checked the actual positional external argument against the live path in the declaration.
   const serve = externals.memory?.script === undefined ? 0 : 1;
   if (typeof config?.bundlePath !== 'string' || server.args.length !== serve + 2 || server.args[serve] !== 'serve'
-    || server.args[serve + 1] !== config.bundlePath || (pack !== config.bundlePath && !request.fresh?.includes(key)))
+    || server.args[serve + 1] !== config.bundlePath || (pack !== config.bundlePath && !ofSession(pack, config.bundlePath) && !request.fresh?.includes(key)))
     return fail('the extension bundlePath must match the positional external pack path in the effective recipe');
   const dna = config.dnaSha256;
   if (typeof dna !== 'string' || !SHA.test(dna)) return fail('the effective recipe must pin the pack DNA digest');

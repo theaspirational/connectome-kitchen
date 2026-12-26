@@ -7,7 +7,8 @@ import type { Declaration } from './decl.js';
 import type { Context } from './ops.js';
 import { KitchenError } from './errors.js';
 import type { KitchenUI } from './prompt.js';
-import { requireAncestors, stateTargets } from './state.js';
+import { inUse, requireAncestors, stateTargets } from './state.js';
+import { memories } from './session-memory.js';
 import { MAC } from '../io/platform.js';
 import { inspectCommand, loginDomain, MARKER, nameProgram, plistText, readJob } from '../io/launchd.js';
 
@@ -67,9 +68,17 @@ export function backupAgent(home: string, repo: string, url: string, git: string
  * nobody looks. Nothing for a memory with no schedule, or whose push has not ended yet or is not known to the manager.
  */
 export function backupChecks(decl: Declaration): { name: string; ok: boolean; detail: string }[] {
-  return stateTargets(decl).filter(target => target.kind === 'git').flatMap(({ key, path: repo }) => {
+  const scheduled = (repo: string) => {
     const { name } = backupUnits(repo, '', decl.tools.git);
-    if (!fs.existsSync(MAC ? path.join(decl.home, 'Library/LaunchAgents', name + '.plist') : path.join(decl.paths.unit_dir, name + '.timer'))) return [];
+    return fs.existsSync(MAC ? path.join(decl.home, 'Library/LaunchAgents', name + '.plist') : path.join(decl.paths.unit_dir, name + '.timer')) ? name : null;
+  };
+  return stateTargets(decl).filter(target => target.kind === 'git').flatMap(target => {
+    // Each conversation with a memory of its own has a backup of its own, or none.
+    const all = memories(decl, target.path);
+    return all.map(repo => ({ repo, key: repo === target.path ? target.key : path.basename(repo), alone: repo === inUse(decl, target) && all.some(scheduled) }));
+  }).flatMap(({ key, repo, alone }) => {
+    const name = scheduled(repo);
+    if (name === null) return alone ? [{ name: 'backup.' + key, ok: true, detail: 'the memory in use is not backed up: ' + repo + '. The backup is of an older conversation\'s memory. kitchen remote sets one up, to a repository of its own' }] : [];
     const said = spawnSync(decl.tools.systemctl, MAC ? ['print', loginDomain() + '/' + name]
       : ['--user', 'show', '--property=Result,ExecMainExitTimestamp', name + '.service'], { encoding: 'utf8', timeout: 15000 });
     const field = (word: string) => new RegExp('^' + word + '=(.+)$', 'mu').exec(said.stdout ?? '')?.[1];

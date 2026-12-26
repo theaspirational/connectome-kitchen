@@ -13,6 +13,7 @@ import { digestFd, inputPath } from './inputs.js';
 import { BUN_INSTALL, bunVersion, KITCHEN_BUN, versionAtLeast } from './system-tools.js';
 import { KitchenError } from './errors.js';
 import { markerInitValid, mintInScratch, recordedUid, type MarkerInit } from './okfy-init.js';
+import { ownMemory } from './session-memory.js';
 
 export interface Check { name: string; ok: boolean; detail: string; code?: string; }
 
@@ -207,6 +208,12 @@ export function stateTargets(decl: Declaration): Target[] {
     { key: 'data_dir', path: decl.paths.data_dir, kind: 'data_dir', frozen: [] },
   ];
 }
+
+/** Where the resource in use lies: the target itself, or the memory of its own that the conversation in use has. */
+export const inUse = (decl: Declaration, t: Pick<Target, 'path' | 'kind'>): string => (t.kind === 'git' ? ownMemory(decl, t.path) : null) ?? t.path;
+/** Said where it is not the target: a person looks for the memory in the folder that was installed. */
+const inUseCheck = (t: Target, at: string): Check[] => at === t.path ? [] : [{ name: 'state.' + t.key + '.in_use', ok: true,
+  detail: 'the conversation in use has a memory of its own, made by /session new: ' + at + '. ' + t.path + ' stays with the older conversation' }];
 
 interface Marker {
   schema: typeof MARKER_SCHEMA;
@@ -463,8 +470,9 @@ export function stateChecks(decl: Declaration, uid: number, host: Host): Check[]
       const marker = readMarker(decl, t, uid);
       if (marker !== null && owns(t, marker, uid)) {
         const minted = recordedUid(marker);
+        const at = inUse(decl, t);
         return [{ name, ok: true, detail: 'path and nonce prove ownership' + (minted === null ? '' : '; bundle_uid ' + minted + ' minted by the state init at the first prepare') }, ...content,
-          ...genericChecks(decl, t, t.path, uid), frozenCheck(decl, t, t.path, uid, marker)];
+          ...inUseCheck(t, at), ...genericChecks(decl, t, at, uid), frozenCheck(decl, t, at, uid, marker)];
       }
     } catch { /* bad path or inaccessible proof */ }
     return [{ name, ok: false, detail: 'resource absent or not proved to belong to this kitchen; not adopted' }, ...content];
@@ -474,25 +482,27 @@ export function stateChecks(decl: Declaration, uid: number, host: Host): Check[]
 /** Readback may read the ownership records, but opens no live resource file for origin or frozen checks. */
 export function readbackResources(decl: Declaration, uid: number, host: Host) {
   return stateTargets(decl).map(target => {
-    const key = target.key, name = 'state.' + key;
+    const key = target.key, name = 'state.' + key, at = inUse(decl, target);
     let marker: Marker | null = null;
     try {
       requireAncestors(target.path, uid, host);
       requireAncestors(path.join(stateRecords(decl), '.path-check'), uid, host);
       const record = readMarker(decl, target, uid);
       if (record !== null && !occupied(pendingPath(decl, target)) && isResource(target, uid)
-        && checkStore(target.path, uid, true).ok) marker = record;
+        && checkStore(target.path, uid, true).ok && checkStore(at, uid, true).ok) marker = record;
     } catch { /* unavailable proof */ }
     const check: Check = { name: name + '.marker', ok: marker !== null, detail: marker === null
       ? 'no matching ownership record and private resource directory' : 'marker matches resource path; its nonce is checked on a copy' };
     const verifyCopy = (copy: string): Check[] => {
       if (marker === null) return [];
+      // The Host made it, so it has no nonce of Kitchen's: the conversation's entry names it.
+      if (at !== target.path) return [frozenCheck(decl, target, copy, uid, marker)];
       let ok = false;
       try { ok = matchesOrigin(target, copy, marker, uid); } catch { /* no copy origin */ }
       return [{ name: name + '.origin', ok, detail: ok ? 'the copy contains the recorded origin nonce' : 'the copy does not prove the recorded origin' },
         frozenCheck(decl, target, copy, uid, marker)];
     };
-    return { key, target, check, verifyCopy };
+    return { key, target, at, checks: [check, ...inUseCheck(target, at)], check, verifyCopy };
   });
 }
 
@@ -613,8 +623,8 @@ export function prepareState(
     for (const entry of entries) recoveries.set(entry.target.key, recoverState(decl, entry, uid, notes));
     for (const { target: t, present, marker } of entries) {
       if (present) {
-        paths[t.key] = t.path;
-        const existing = [...genericChecks(decl, t, t.path, uid), frozenCheck(decl, t, t.path, uid, marker!)];
+        const at = paths[t.key] = inUse(decl, t);
+        const existing = [...genericChecks(decl, t, at, uid), frozenCheck(decl, t, at, uid, marker!)];
         checks.push(...existing);
         checkFailure(checks);
         continue;
