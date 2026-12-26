@@ -7,6 +7,8 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { world, kitchen, privateScratch, putObject, PACK_FILES } from '../kitchen/world.mjs';
 import { parseDeclaration } from '../../dist/kitchen/yaml.js';
+import { readbackResources, stateChecks, statePreflight } from '../../dist/kitchen/state.js';
+import { realHost } from '../../dist/io/host.js';
 
 const scratch = privateScratch('state');
 const driver = path.resolve('test/kitchen/driver.mjs');
@@ -211,6 +213,35 @@ test('2b absent resource with an unjournaled marker is foreign, not recovered', 
   assert.equal(core(prep(w), 1).error_code, 'E_STATE_EXISTS');
   assert.equal(fs.readFileSync(marker(w, 'pack'), 'utf8'), before);
   assert.equal(fs.existsSync(w.paths.pack), false);
+});
+
+test('a directory put back at its path from a backup is still this kitchen\'s; one without its nonce, or a link, is not', () => {
+  const root = path.join(scratch, 'put-back'), data = path.join(root, 'data'), record = path.join(root, 'kitchen/state/data_dir.json');
+  const nonce = 'a'.repeat(32), empty = hash('[]');
+  for (const dir of [path.dirname(record), data]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(data, '.kitchen-origin'), nonce + '\n', { mode: 0o400 });
+  const [dev, ino] = identity(data);
+  fs.writeFileSync(record, JSON.stringify({ schema: 'connectome.kitchen-state/v1', key: 'data_dir', kind: 'data_dir', path: data, dev, ino,
+    nonce, seed_sha256: null, seed_commit: null, frozen: { paths: [], list_sha256: empty, sha256: empty } }) + '\n', { mode: 0o400 });
+  const decl = { paths: { root, data_dir: data } }, uid = process.geteuid();
+  const origin = () => stateChecks(decl, uid, realHost).find(row => row.name === 'state.data_dir.origin').ok;
+  // readback opens no live file, so it proves the nonce on a copy only.
+  const resource = () => readbackResources(decl, uid, realHost).find(row => row.key === 'data_dir'), read = () => resource().check.ok;
+  const copied = () => resource().verifyCopy(data).find(row => row.name === 'state.data_dir.origin')?.ok;
+  const admitted = () => { try { statePreflight(decl, uid, realHost); return true; } catch (error) { assert.equal(error.code, 'E_STATE_EXISTS'); return false; } };
+  assert.deepEqual([origin(), admitted(), read(), copied()], [true, true, true, true]);
+  // As an unpacked archive: other inodes, every file as it was.
+  fs.renameSync(data, data + '-lost');
+  assert.equal(spawnSync('cp', ['-a', data + '-lost', data]).status, 0);
+  assert.notDeepEqual(identity(data), [dev, ino]);
+  assert.deepEqual([origin(), admitted(), read(), copied()], [true, true, true, true]);
+  fs.chmodSync(path.join(data, '.kitchen-origin'), 0o600);
+  fs.writeFileSync(path.join(data, '.kitchen-origin'), 'b'.repeat(32) + '\n');
+  fs.chmodSync(path.join(data, '.kitchen-origin'), 0o400);
+  assert.deepEqual([origin(), admitted(), read(), copied()], [false, false, true, false]);
+  fs.rmSync(data, { recursive: true });
+  fs.symlinkSync(data + '-lost', data);
+  assert.deepEqual([origin(), admitted(), read(), copied()], [false, false, false, undefined]);
 });
 
 const frozenRel = 'meta/purpose.md';

@@ -269,7 +269,7 @@ kitchen update my-agent
 Outside it are only what the account's agents share (the store and the runtimes under `/opt/connectome` or
 `/usr/local`, the `kitchen` command) and the service's entry (`paths.unit_dir`). Deleting the folder of a stopped agent
 deletes the agent. An agent installed before this layout keeps its own places, and `update` moves nothing: the ownership
-records name each directory by path and inode, and connectome-kitchen never adopts a moved one. The one-line installer
+records name each directory by its path, and connectome-kitchen never adopts a moved one. The one-line installer
 makes a link to its folder in `~/connectome`, so that its name works.
 
 Install resolves the source like [new](#starting-from-a-template). Compare the
@@ -1051,8 +1051,9 @@ profile. Quote setting values such as "off" in YAML.
 all of the inputs, the effective recipe, host prerequisites, the engine's path preflight, and the secrets file
 before writing. A missing secrets file is allowed and made later as `{}`, 0600 in an account-owned 0700 directory.
 A state target is either absent or already kitchen's. An empty directory or dangling link is occupied, too:
-`E_STATE_EXISTS`. Even a safe empty `data_dir` is not adopted. An existing target must match the marker's path,
-device and inode and its nonce file. Markers live at `<root>/kitchen/state/<key>.json` (0400), including
+`E_STATE_EXISTS`. Even a safe empty `data_dir` is not adopted. An existing target must match the marker's path
+and its nonce file. One put back at its path from a full backup, nonce file included, is still kitchen's; the marker's
+device and inode only record where it was made. Markers live at `<root>/kitchen/state/<key>.json` (0400), including
 `data_dir.json`. A new `empty` or `data_dir` is 0700 and empty apart from its 0400 `.kitchen-origin` file.
 For a Git resource the nonce is in `.git/kitchen-origin`. connectome-kitchen initializes a private Git work tree from its
 verified seed bundle, checks out the pinned commit on `main`, removes the temporary seed refs, compacts it,
@@ -1235,7 +1236,7 @@ for it again.
 
 **Interruption.** The UID exists only in the scratch until the no-replace rename, so a crash before the rename publishes
 nothing. The rerun's journal recovery removes the proved scratch, and the clean prepare that follows mints in a new one. A crash after
-the rename is recognised: the journal's publication record, the marker (path, device, inode, nonce) and the initial
+the rename is recognised: the journal's publication record, the marker (path, nonce) and the initial
 inventory prove the pack. The rerun clears the journal and takes the existing-target path, with no OKFy call and the
 recorded UID. If the published pack changed meanwhile, `prepare` and `verify` stay red with `state.<key>.content`
 (`E_STATE_CHECK`) as above.

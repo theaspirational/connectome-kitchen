@@ -284,18 +284,22 @@ function readPending(decl: Declaration, t: Target, uid: number): Pending | null 
 const matchesPending = (marker: Marker, pending: Pending | null): boolean =>
   pending?.publication !== undefined && hash(marker) === hash(pending.publication.marker);
 
-function matchesResource(t: Target, marker: Marker, uid: number): boolean {
-  const info = fs.lstatSync(t.path, { bigint: true });
-  return info.isDirectory() && Number(info.uid) === uid && sameInode(marker, inode(info));
-}
+const isResource = (t: Target, uid: number): boolean => {
+  const info = fs.lstatSync(t.path);
+  return info.isDirectory() && info.uid === uid;
+};
 
 function matchesOrigin(t: Target, root: string, marker: Marker, uid: number): boolean {
   return (t.kind !== 'git' || fs.lstatSync(path.join(root, '.git')).isDirectory())
     && privateText(originPath(t, root), uid, 0o400, 64) === marker.nonce + '\n';
 }
 
+/**
+ * The recorded path and the nonce inside prove the resource. The marker's device and inode do not count: they are
+ * new when the directory is put back from a backup, and can be when a disk is moved or the machine starts again.
+ */
 function owns(t: Target, marker: Marker, uid: number): boolean {
-  try { return matchesResource(t, marker, uid) && matchesOrigin(t, t.path, marker, uid); }
+  try { return isResource(t, uid) && matchesOrigin(t, t.path, marker, uid); }
   catch { return false; }
 }
 
@@ -459,7 +463,7 @@ export function stateChecks(decl: Declaration, uid: number, host: Host): Check[]
       const marker = readMarker(decl, t, uid);
       if (marker !== null && owns(t, marker, uid)) {
         const minted = recordedUid(marker);
-        return [{ name, ok: true, detail: 'path, device, inode and nonce prove ownership' + (minted === null ? '' : '; bundle_uid ' + minted + ' minted by the state init at the first prepare') }, ...content,
+        return [{ name, ok: true, detail: 'path and nonce prove ownership' + (minted === null ? '' : '; bundle_uid ' + minted + ' minted by the state init at the first prepare') }, ...content,
           ...genericChecks(decl, t, t.path, uid), frozenCheck(decl, t, t.path, uid, marker)];
       }
     } catch { /* bad path or inaccessible proof */ }
@@ -476,11 +480,11 @@ export function readbackResources(decl: Declaration, uid: number, host: Host) {
       requireAncestors(target.path, uid, host);
       requireAncestors(path.join(stateRecords(decl), '.path-check'), uid, host);
       const record = readMarker(decl, target, uid);
-      if (record !== null && !occupied(pendingPath(decl, target)) && matchesResource(target, record, uid)
+      if (record !== null && !occupied(pendingPath(decl, target)) && isResource(target, uid)
         && checkStore(target.path, uid, true).ok) marker = record;
     } catch { /* unavailable proof */ }
     const check: Check = { name: name + '.marker', ok: marker !== null, detail: marker === null
-      ? 'no matching ownership record and private resource directory' : 'marker matches resource path, device and inode' };
+      ? 'no matching ownership record and private resource directory' : 'marker matches resource path; its nonce is checked on a copy' };
     const verifyCopy = (copy: string): Check[] => {
       if (marker === null) return [];
       let ok = false;
