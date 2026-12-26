@@ -22,6 +22,7 @@ import { spawnSync } from 'node:child_process';
 import { launcherText, unitText } from '../../dist/stable-launch.js';
 import { launchCheck } from '../../dist/kitchen/launch-check.js';
 import { runPlugin, PROTOCOL } from '../../dist/kitchen/plugin.js';
+import { lostConversation } from '../../dist/kitchen/conversation.js';
 import { OPT_IN_REFUSED } from '../../dist/kitchen/ops.js';
 import { realHost } from '../../dist/io/host.js';
 
@@ -49,6 +50,8 @@ const stableWorld = (label, stable = {}) => {
   fs.writeFileSync(path.join(w.tools, 'host-executions'), '');
   return w;
 };
+/** The stand-in Host leaves no conversation, so a start that fails says that first (test/unit/kitchen-conversation.test.js). */
+const gone = w => lostConversation({ paths: { data_dir: w.paths.store } }, true) + '. ';
 const secretsIn = w => fs.writeFileSync(w.paths.secrets_file, JSON.stringify(w.values) + '\n');
 /** A new exact Host pin: one more commit of the world's Host repository, its bundle pinned in the declaration. */
 const newHostPin = (w, label) => {
@@ -214,7 +217,7 @@ test('start C refused by its launch check: CHECK_REFUSED names C; nothing of C o
   const result = launch(flow, ['start']);
   assert.equal(result.status, 1, result.stdout);
   const core = result.receipt.core;
-  assert.ok(core.msg.startsWith('release ' + path.basename(C) + ': CHECK_REFUSED: '), core.msg);
+  assert.ok(core.msg.startsWith(gone(flow) + 'release ' + path.basename(C) + ': CHECK_REFUSED: '), core.msg);
   assert.equal(core.launch.refusal, 'CHECK_REFUSED');
   assert.equal(core.rollback.confirmed, false);
   assert.match(core.rollback.detail, /^CHECK_REFUSED: /u);
@@ -446,7 +449,7 @@ test('cold start of the deployed release, restart cut off after the Host ran: re
   const core = result.receipt.core;
   assert.equal(core.activation, 'same_release');
   assert.doesNotMatch(core.msg, /restored/u);
-  assert.ok(core.msg.startsWith('release ' + path.basename(a) + ': ROLLBACK_REFUSED: '), core.msg);
+  assert.ok(core.msg.startsWith(gone(w) + 'release ' + path.basename(a) + ': ROLLBACK_REFUSED: '), core.msg);
   assert.equal(core.launch.refusal, 'ROLLBACK_REFUSED');
   assert.equal(core.launch.reconciled.launched, true);
   assert.equal(core.launch.reconciled.admitted_nonce_matches, true);
@@ -797,7 +800,7 @@ test('the opt-off keeps its pair gate: a new Host pin of a build-bound agent sti
   newHostPin(w, 'b');
   expect(launch(w, ['prepare']));
   const refused = expect(launch(w, ['start']), 3, 'E_CHECK');
-  assert.equal(refused.msg, 'the target has no compatibility check');
+  assert.equal(refused.msg, gone(w) + 'the target has no compatibility check');
   assert.equal(refused.compatibility, 'unsupported');
   assert.equal(fs.readlinkSync(path.join(w.root, 'current')), a);
 });
@@ -879,7 +882,7 @@ test('FRESH_CHECK_FAILED: the fresh restart ran A, then timed out; reconciled as
   fs.rmSync(path.join(w.tools, 'fake-systemd', w.unit + '.main-pid'));
   assert.equal(result.status, 1, result.stdout);
   const core = result.receipt.core;
-  assert.ok(core.msg.startsWith('release ' + path.basename(a) + ': FRESH_CHECK_FAILED: '), core.msg);
+  assert.ok(core.msg.startsWith(gone(w) + 'release ' + path.basename(a) + ': FRESH_CHECK_FAILED: '), core.msg);
   assert.match(core.msg, /reconciled: the release is running/u);
   assert.equal(core.launch.reconciled?.fresh?.outcome, 'running', JSON.stringify(core.launch));
   assert.equal(core.launch.reconciled.fresh.held, false);

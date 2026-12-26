@@ -222,7 +222,7 @@ test('offline bootstrap installs and reuses only matching bytes and records the 
   assert.equal(used.status, 0, used.stderr);
   const receipt = JSON.parse(used.stdout);
   assert.equal(receipt.core.version, '0.1.0');
-  assert.equal(receipt.meta.bun, '1.4.4', 'Kitchen runs on Bun');
+  assert.equal(receipt.meta.bun, spawnSync(realBun, ['--version'], { encoding: 'utf8' }).stdout.trim(), 'Kitchen runs on Bun');
   const replay = w.invoke();
   assert.equal(replay.status, 0, replay.stderr);
   assert.equal(fs.statSync(bundle).ino, old);

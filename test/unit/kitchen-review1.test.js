@@ -188,7 +188,7 @@ test('P1-6 and P2: readback reads the store only with positive evidence of a sto
   fs.mkdirSync(session, { mode: 0o700 });
   const lost = run(w, 'readback');
   assert.equal(lost.status, 3);
-  assert.deepEqual(red(lost), ['template.memory.store.sessions']);
+  assert.deepEqual(red(lost), ['conversation', 'template.memory.store.sessions']);
   fs.rmdirSync(session);
   fs.renameSync(kept, session);
   ok(run(w, 'readback'), 'readback again');
