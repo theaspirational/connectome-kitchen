@@ -125,7 +125,7 @@ test('a connector turned on or off later: the keys that stay are kept, the new o
     const write = value => fs.writeFileSync(file, JSON.stringify(value), { mode: 0o600 });
     const collect = (names, answers, more = {}) => {
       const asked = [], notes = [];
-      return collectSecrets(file, uid, names, { scrubber: new SecretScrubber(), ui: { note: line => notes.push(line), interview: answers && { password: async label => { asked.push(label); return answers.shift(); } } }, ...more })
+      return collectSecrets(file, uid, names, { scrubber: new SecretScrubber(), ui: { note: line => notes.push(line), interview: answers && { confirm: async words => { asked.push(words.split(' ')[0]); return more.yes; }, password: async label => { asked.push(label); return answers.shift(); } } }, ...more })
         .then(outcome => ({ outcome, asked, notes }), error => ({ error, asked, notes }));
     };
     const GATE = 'gate-value-of-the-test', BOT = 'bot-value-of-the-test';
@@ -155,6 +155,11 @@ test('a connector turned on or off later: the keys that stay are kept, the new o
     const cut = await collect(['CODEX_GATE_TOKEN', 'TELEGRAM_BOT_TOKEN'], [], { running });
     assert.deepEqual([cut.outcome, cut.asked], [{ content: JSON.stringify({ CODEX_GATE_TOKEN: GATE, TELEGRAM_BOT_TOKEN: BOT }) + '\n', replaces: true }, []]);
     assert.match(cut.notes[0], /The agent still runs with this one, so it stays: The bot token/u);
+    // Keys that came by --secrets-fd are not written down unasked.
+    write({});
+    const yes = await collect(['TELEGRAM_BOT_TOKEN'], [], { running, yes: true }), no = await collect(['TELEGRAM_BOT_TOKEN'], ['another-value-of-it'], { running, yes: false });
+    assert.deepEqual([yes.asked, JSON.parse(yes.outcome.content)], [['Keep'], { TELEGRAM_BOT_TOKEN: BOT }]);
+    assert.deepEqual([no.asked.length, JSON.parse(no.outcome.content)], [2, { TELEGRAM_BOT_TOKEN: 'another-value-of-it' }]);
     // What cannot be read is not replaced.
     fs.writeFileSync(file, '{'); assert.equal((await collect(['TELEGRAM_BOT_TOKEN'], [BOT])).error.detail, 'not_json');
     write({ TELEGRAM_BOT_TOKEN: BOT }); fs.chmodSync(file, 0o644); assert.equal((await collect([], [])).error.detail, 'mode');

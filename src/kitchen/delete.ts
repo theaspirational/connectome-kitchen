@@ -461,7 +461,11 @@ export async function deleteAgent(decl: string, options: OpOptions, ui: KitchenU
   // Of these and of the next the settings are not known, and they can use what the agents of before one folder share.
   }), ...hidden.filter(({ root }) => root !== caller.layer.paths.root).map(({ root }) => ({ name: path.basename(root), places: [root, path.join(home, 'kitchen-inputs')] }))];
   const unread = copies.filter(each => each.unread).map(each => ({ name: path.basename(each.path), places: [each.path, path.join(home, 'kitchen-inputs')] }));
-  const survey = (brief = false) => surveyAgent(caller, decl, [...others, ...unread], where, brief), plan = survey();
+  const survey = (brief = false) => {
+    const found = surveyAgent(caller, decl, [...others, ...unread], where, brief);
+    found.stays.push(...copies.filter(({ of }) => of === decl).map(({ path, why }) => ({ path, why })));
+    return found;
+  }, plan = survey();
   if (planOnly) return { status: 0, core: { changed: false, plan_only: true, agents: [agentView(plan)] } };
   if (!ui.interview) throw new KitchenError('E_CONTRACT', 'kitchen delete' + TERMINAL);
   showAgent(ui, plan);

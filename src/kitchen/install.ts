@@ -303,9 +303,13 @@ export async function collectSecrets(file: string, uid: number, names: readonly 
     for (const name of names) { const value = stored.get(name); if (fits(name, value)) values.set(name, value); }
     // A change that was cut off before its build: the build that runs still has what left the file, and takes nothing else.
     const running = names.every(name => values.has(name)) ? new Map<string, unknown>() : options.running?.() ?? new Map<string, unknown>(), back: string[] = [];
-    for (const name of names) { const value = running.get(name); if (!values.has(name) && fits(name, value)) { values.set(name, value); back.push(name); } }
-    if (back.length) ui?.note('The agent still runs with this one, so it stays: ' + back.map(secretLabel).join(', ') +
-      '. To give it another one, turn that connector off, let the installation finish, and turn it on again.');
+    for (const name of names) if (!values.has(name) && fits(name, running.get(name))) back.push(name);
+    // An empty file may be of a person who gives the keys by --secrets-fd: none is written down for them unasked.
+    if (back.length && (stored.size || await questions?.confirm('Keep in ' + homely(file) + ' what the agent runs with now (' + back.map(secretLabel).join(', ') + ')? Otherwise you are asked for it', true))) {
+      for (const name of back) values.set(name, running.get(name) as string);
+      if (stored.size) ui?.note('The agent still runs with this one, so it stays: ' + back.map(secretLabel).join(', ') +
+        (back.every(name => multiline.includes(name)) ? '. To give it another one, turn that connector off, let the installation finish, and turn it on again.' : ''));
+    }
     if (gone.length) ui?.note('No longer needed, so it is deleted: ' + gone.map(secretLabel).join(', '));
   }
   if (descriptor) {

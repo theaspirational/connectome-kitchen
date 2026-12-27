@@ -342,7 +342,8 @@ way to the model), the values that are still declared stay, only the missing one
 longer declared is deleted from the file and named on the screen. Once the new build runs, `install` also deletes the secret files of earlier builds, those that
 the engine's record proves to be its own; a way back to one of them (`update --to`) makes them again from the secrets file. An empty file is a descriptor placeholder: supply the descriptor again, or
 answer the questions, and the values are kept in the file from then on. A value that is missing only because an
-earlier change was cut off before its build is taken from the build that runs. To give a connector another key, turn it off, let the installation finish, and turn it on. If a process was killed during publication,
+earlier change was cut off before its build is taken from the build that runs (from an empty file only after a yes, since
+that may be of an agent whose keys come by `--secrets-fd`). To give a connector another key, turn it off, let the installation finish, and turn it on. If a process was killed during publication,
 a private `.kitchen-secrets-*` or `.kitchen-declaration-*` staging directory may remain **inside** the
 secrets directory. Once you know no install is still using it, remove the
 exact stale directory privately; it may contain values.

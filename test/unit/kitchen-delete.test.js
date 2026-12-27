@@ -468,6 +468,7 @@ test('a copy of an agent is not another agent', async () => {
     assert.equal(error, undefined, error?.stack);
     assert.equal(has(w.at('connectome/test')), false);
     assert.deepEqual(tree(copy), before);
+    assert.match(ui.text(), /a-backup {2}\(it is a copy of|test-backup {2}\(it is a copy of/u);
   }
   const w = home('copy-uninstall'); bootstrap(w); fs.cpSync(w.at('connectome/test'), w.at('test-backup'), { recursive: true });
   const before = tree(w.at('test-backup')), ui = screen({ type: 'uninstall' }), { outcome, error } = await all(w, ui);
