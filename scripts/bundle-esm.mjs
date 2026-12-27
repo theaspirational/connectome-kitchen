@@ -116,7 +116,9 @@ export async function bundle(root, entry) {
   const top = await visit(path.resolve(root, entry));
   const header = [...builtins].map(([spec, { ref }]) => 'import * as ' + ref + ' from ' + JSON.stringify(spec) + ';');
   const footer = [...top.names].map(name => 'export const ' + name + ' = ' + top.ref + '[' + JSON.stringify(name) + '];');
-  const code = ['#!/usr/bin/env node', '// Built by scripts/bundle-esm.mjs. Do not edit.', ...header, ...output, ...footer, ''].join('\n');
+  // `@bun`: nothing is left to translate, so Bun keeps no translated copy in a cache of its own under the home directory,
+  // root's among them. Node takes it for the comment it is.
+  const code = ['#!/usr/bin/env node', '// @bun', '// Built by scripts/bundle-esm.mjs. Do not edit.', ...header, ...output, ...footer, ''].join('\n');
   new SourceTextModule(code);
   return code;
 }

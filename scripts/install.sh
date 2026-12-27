@@ -100,15 +100,16 @@ ready() {
 }
 
 # Everything that needs root, once per release: the archive, checked, where only root can change it, and what the agent
-# runs on. `ready` in the release's directory says that this is complete.
+# runs on. `ready` in the release's directory says that this is complete, and of which archive: another one of the same
+# name, as a trial that was built again, replaces it. What an agent runs on is not in there.
 administer() {
-  [ -z "$codex" ] && [ -e "$opt/ready" ] && [ -x "$helper" ] && return
+  [ -z "$codex" ] && [ "$(cat "$opt/ready" 2>/dev/null)" = "$sum" ] && [ -x "$helper" ] && return
   sudo -n true 2>/dev/null || say "Your administrator password, for the programs in /opt/connectome (sudo asks for it, and nothing here sees it):"
   sudo -v || die "This account cannot use sudo. In an administrator's account, run this command followed by: install --prepare   Then run it here again."
-  [ -d "$opt" ] || unpack
+  [ "$(cat "$opt/archive" 2>/dev/null)" = "$sum" ] || unpack
   echo
   sudo sh "$media/install-prerequisites.sh" --yes ${codex:+"$codex"} || die 'A program that the agent runs on could not be installed (the reason is above). Run the same command again: it goes on from here.'
-  sudo touch "$opt/ready"
+  echo "$sum" | sudo tee "$opt/ready" >/dev/null
 }
 
 unpack() {
@@ -127,6 +128,8 @@ unpack() {
     if [ "$(uname -s)" = Darwin ]; then got=$(shasum -a 256 "$t/archive"); else got=$(sha256sum "$t/archive"); fi
     [ "${got%% *}" = "$1" ] || { echo "Not installed. The archive does not match its SHA-256, so it was thrown away." >&2; exit 1; }
     mkdir "$t/release"; tar -xzf "$t/archive" -C "$t/release" --no-same-owner --no-same-permissions
+    echo "$1" >"$t/release/archive"
+    [ ! -d "$2" ] || mv "$2" "$t/before"
     mv "$t/release" "$2"' connectome-install "$sum" "$opt" "$(dirname "$opt")" <"$work/archive" || exit 1
   rm -rf "$work"
   echo 'It is the released one: its SHA-256 matches.'

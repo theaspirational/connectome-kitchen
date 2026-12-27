@@ -23,6 +23,9 @@ export const HELP = [
   '  kitchen adopt AGENT --data FOLDER --memory FOLDER',
   '                           go on with the conversation of an older agent, over the memory it filled',
   '',
+  '  kitchen delete AGENT     delete it with its memory and conversation; shows what goes, and asks',
+  '  kitchen uninstall        delete every agent of this account, connectome-kitchen and Connectome',
+  '',
   '  kitchen install --from github.com/OWNER/TEMPLATE    set up a new agent from a template',
   '',
   'Also: new, fetch, plan, prepare, prerequisites, version. Everything, with the JSON receipts for scripts:',
@@ -31,7 +34,7 @@ export const HELP = [
 
 const DOING: Record<string, string> = { new: 'write the declaration', install: 'install the agent', login: 'sign in', remote: 'set up the backup', chat: 'open the chat',
   prerequisites: 'install what is missing', fetch: 'fetch the parts', plan: 'make the plan', prepare: 'build the agent', verify: 'finish the checks', start: 'start the agent',
-  readback: 'read everything back', remove: 'stop the agent', update: 'update the agent', adopt: 'take over the old agent' };
+  readback: 'read everything back', remove: 'stop the agent', update: 'update the agent', adopt: 'take over the old agent', delete: 'delete the agent', uninstall: 'uninstall' };
 
 const PARTS: Record<string, string> = { host: 'Connectome itself (its Host and framework)', host_packages: 'the packages it runs on', runtime: 'the Bun and Node it runs on',
   connectors: 'its connectors', plugin: "the template's checks of its memory", agent_clis: 'the Codex CLI it signs in with', profile: 'the settings of its memory extension', route: 'how it gets to its model' };
@@ -89,7 +92,7 @@ export function humanOutcome(op: string | undefined, outcome: Outcome, decl: str
     const all = [memory, kept['data_dir'], kept['secrets_file'], kept['builds']], folder = file && path.dirname(file);
     const whole = folder && all.every(each => typeof each === 'string' && each.startsWith(folder + '/'));
     if (whole) lines.push('The agent is stopped. Its memory, conversation, settings and credentials stay in its folder:', '  ' + homely(folder),
-      'To delete the agent for good, delete that folder.');
+      'To delete the agent for good:', '  ' + typed(agentCommand('delete', file)));
     else lines.push('The agent is stopped. These stay on this computer:');
     if (!whole) for (const [what, key] of [['its memory', memory], ['its conversation', kept['data_dir']], ['its credentials', kept['secrets_file']], ['its program', kept['builds']]] as const)
       if (text(key)) lines.push('  ' + what + ': ' + String(key));
@@ -100,6 +103,18 @@ export function humanOutcome(op: string | undefined, outcome: Outcome, decl: str
     if (core['plan_only'] === true) lines.push(parts.length ? 'The update would change:' : 'The update would change nothing that the agent runs on.', ...parts, 'Nothing has been changed yet. Its settings, memory and conversation stay as they are.');
     else if (core['changed'] === true) lines.push('The agent is updated' + (parts.length ? ':' : '.'), ...parts);
     else lines.push('There was nothing to change.');
+  }
+  else if (op === 'delete' || op === 'uninstall') {
+    const agents = (Array.isArray(core['agents']) ? core['agents'] : []) as { name: string; deletes: { path: string }[]; not_ours: { path: string }[]; stays: { path: string; why: string }[]; memory: string[] }[];
+    for (const each of agents) {
+      lines.push('It would delete the agent ' + each.name + ':', ...each.deletes.map(({ path: at }) => '  ' + homely(at)), ...each.memory);
+      if (each.not_ours.length) lines.push('It would ask about these, which connectome-kitchen did not put there:', ...each.not_ours.map(({ path: at }) => '  ' + homely(at)));
+    }
+    const rest = [...(Array.isArray(core['deletes']) ? core['deletes'] as { path: string }[] : []).map(({ path: at }) => at), ...(Array.isArray(core['machine']) ? core['machine'] as string[] : [])];
+    if (rest.length) lines.push('It would delete connectome-kitchen and Connectome:', ...rest.map(at => '  ' + homely(at)));
+    const stays = [...agents.flatMap(each => each.stays), ...(op === 'uninstall' && Array.isArray(core['stays']) ? core['stays'] as { path: string; why: string }[] : [])];
+    if (stays.length) lines.push('This would stay:', ...stays.map(({ path: at, why }) => '  ' + homely(at) + '  (' + why + ')'));
+    lines.push('Nothing has been deleted.');
   }
   else if (op === 'login') lines.push('Signed in.');
   else if (op === 'plan' || op === 'fetch' || op === 'prepare' || op === 'readback') {

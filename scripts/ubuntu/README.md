@@ -73,6 +73,6 @@ name in these commands is `bundle-memory`. The files of those releases are in `/
 
 ## Remove
 
-`~/.local/bin/kitchen stop NAME` stops the agent and removes its service. Its folder `~/connectome/NAME` stays; delete it to
-delete the agent with its memory, conversation and credentials. When no agent is left, `rm -r ~/.local/share/connectome
-~/.local/bin/kitchen` removes connectome-kitchen, and `sudo rm -r /opt/connectome` the shared programs.
+`~/.local/bin/kitchen stop NAME` stops the agent and removes its service; everything else of it stays. `~/.local/bin/kitchen
+delete NAME` deletes it with its memory, conversation and credentials, and `~/.local/bin/kitchen uninstall` every agent of
+the account, connectome-kitchen and the shared programs. Both show first what goes, and ask.

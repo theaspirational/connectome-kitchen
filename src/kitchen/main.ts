@@ -17,6 +17,7 @@ import { locatorPath } from './release.js';
 import { fetchInputs } from './fetch.js';
 import type { FetchFacts, FetchSeams } from './fetch.js';
 import { remove } from './retire.js';
+import { deleteAgent, uninstall, type DeleteSeams } from './delete.js';
 import { newDeclaration, type NewArgs } from './new.js';
 import type { TemplateGitSeams } from './template-git.js';
 import type { Host } from '../io/host.js';
@@ -36,7 +37,7 @@ import { agentCommand, agents, typed } from './typed.js';
 
 export { CLI_CONTRACT };
 
-interface Args { need?: Need; yes?: boolean; bundle?: string; adopt?: AdoptArgs; op: Op | 'new' | 'install' | 'adopt' | 'login' | 'remote' | 'chat' | 'version' | 'help' | 'launch-check' | 'prerequisites'; build?: string; decl: string | null; locator: string | null; receipt: string | null; human: boolean; secretsFd: number | null; localOnly: boolean; newArgs?: NewArgs; installArgs?: InstallArgs; to?: string; model?: string; binding?: string; planOnly?: boolean; interactive?: boolean; answers?: string; }
+interface Args { need?: Need; yes?: boolean; bundle?: string; adopt?: AdoptArgs; op: Op | 'new' | 'install' | 'adopt' | 'login' | 'remote' | 'chat' | 'version' | 'help' | 'launch-check' | 'prerequisites' | 'delete' | 'uninstall'; build?: string; decl: string | null; locator: string | null; receipt: string | null; human: boolean; secretsFd: number | null; localOnly: boolean; newArgs?: NewArgs; installArgs?: InstallArgs; to?: string; model?: string; binding?: string; planOnly?: boolean; interactive?: boolean; answers?: string; }
 
 function parseSecretFd(word: string | undefined): number {
   if (word === undefined || !/^\d+$/u.test(word)) throw new KitchenError('E_SECRETS', 'descriptor');
@@ -54,6 +55,10 @@ function parse(argv: readonly string[]): Args {
     if (rest.length !== 3 || flag !== '--locator' || !path.isAbsolute(locator!) || !path.isAbsolute(build!))
       throw new KitchenError('E_CONTRACT', 'launch-check takes --locator <absolute file> <absolute build directory>');
     return { op, build: build!, decl: null, locator: locator!, receipt: null, human: false, secretsFd: null, localOnly: false };
+  }
+  if (op === 'uninstall') {
+    if (rest.length > 1 || (rest.length === 1 && rest[0] !== '--plan-only')) throw new KitchenError('E_CONTRACT', 'uninstall is about every agent of this account, and takes only --plan-only');
+    return { op, planOnly: rest.length === 1, decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
   }
   // The machine's tools for the administrator (install-prerequisites.sh, as root): check, and at a terminal offer to install.
   if (op === 'prerequisites') {
@@ -74,8 +79,8 @@ function parse(argv: readonly string[]): Args {
     if (!need.node && !need.bun && !need.python && !need.codex) throw new KitchenError('E_CONTRACT', 'prerequisites needs at least one tool');
     return { op, need, ...(yes && { yes }), decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
   }
-  if (op !== 'new' && op !== 'install' && op !== 'login' && op !== 'remote' && op !== 'chat' && op !== 'adopt' && !OPS.includes(op as Op)) throw new KitchenError('E_CONTRACT', 'the first word must be one of new, install, login, remote, chat, adopt, prerequisites, ' + OPS.join(', ') + ', version, or help');
-  const args: Args = { op: op as Op | 'new' | 'install' | 'login' | 'remote' | 'chat' | 'adopt', decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
+  if (op !== 'new' && op !== 'install' && op !== 'login' && op !== 'remote' && op !== 'chat' && op !== 'adopt' && op !== 'delete' && !OPS.includes(op as Op)) throw new KitchenError('E_CONTRACT', 'the first word must be one of new, install, login, remote, chat, adopt, delete, uninstall, prerequisites, ' + OPS.join(', ') + ', version, or help');
+  const args: Args = { op: op as Op | 'new' | 'install' | 'login' | 'remote' | 'chat' | 'adopt' | 'delete', decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
   if (op === 'install') {
     const settings: InstallArgs = { source: null, commit: null, dir: null, decl: null, answers: null, secretsFd: null, yes: false };
     for (let index = 0; index < rest.length; index++) {
@@ -170,7 +175,7 @@ function parse(argv: readonly string[]): Args {
       if (!file || !path.isAbsolute(file)) throw new KitchenError('E_CONTRACT', '--answers takes one absolute path');
       args.answers = file;
     }
-    else if (word === '--plan-only' && op === 'update' && !args.planOnly) args.planOnly = true;
+    else if (word === '--plan-only' && (op === 'update' || op === 'delete') && !args.planOnly) args.planOnly = true;
     else if (word === '--interactive' && op === 'update' && !args.interactive) args.interactive = true;
     else if (word === '--local' && !args.localOnly) args.localOnly = true;
     else throw new KitchenError('E_CONTRACT', 'unknown or repeated argument');
@@ -181,14 +186,15 @@ function parse(argv: readonly string[]): Args {
   }
   if (args.locator !== null && (!args.localOnly || args.op !== 'verify' || args.decl !== null))
     throw new KitchenError('E_CONTRACT', '--locator belongs to verify --local and cannot be combined with --decl');
-  // Without a name: the settings file of the current directory for chat and remote, or else the only agent there is.
+  // Without a name: the settings file of the current directory for chat and remote, or else the only agent there is. An
+  // agent is deleted by its name only.
   if ((op === 'remote' || op === 'chat') && args.decl === null && fs.existsSync('agent.yaml')) args.decl = path.resolve('agent.yaml');
   if (args.decl === null && args.locator === null) {
     const found = agents();
-    if (found.size === 1) args.decl = [...found.values()][0]!;
+    if (found.size === 1 && op !== 'delete') args.decl = [...found.values()][0]!;
   }
   if (args.decl === null && args.locator === null) throw new KitchenError('E_CONTRACT', '--decl is required');
-  if ((args.op === 'login' || args.op === 'remote' || args.op === 'chat') && args.receipt) throw new KitchenError('E_CONTRACT', args.op + ' writes only its stdout receipt');
+  if ((args.op === 'login' || args.op === 'remote' || args.op === 'chat' || args.op === 'delete') && args.receipt) throw new KitchenError('E_CONTRACT', args.op + ' writes only its stdout receipt');
   if (args.op !== 'verify' && args.localOnly) throw new KitchenError('E_CONTRACT', '--local belongs to verify');
   return args;
 }
@@ -204,6 +210,7 @@ export interface MainOptions {
   retireCheckpoint?: NonNullable<Context['retireCheckpoint']>;
   updateCheckpoint?: NonNullable<UpdateOptions['checkpoint']>;
   hostGitSeams?: NonNullable<Context['hostGitSeams']>;
+  deleteSeams?: DeleteSeams;
 }
 
 export async function main(argv: readonly string[], options: MainOptions = {}): Promise<number> {
@@ -222,6 +229,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
   let openChat: string | undefined;
   let args: Args | null = null, ctx: Context | null = null, outcome: Outcome;
   let caller: Caller | null = null;
+  const deleted: string[] = [];
   let ui: KitchenUI | undefined;
   // The renderer is the sole consumer. Keep the environment scrub unchanged
   // and do not forward this setting (or other inherited state) to children.
@@ -253,7 +261,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
         }
       } finally { resetEnvironment(); }
       if (args.secretsFd !== null) descriptor = readSecretDescriptor(args.secretsFd, scrubber);
-      if (args.op === 'install' || args.op === 'login' || args.op === 'new' || args.op === 'remote' || args.op === 'prerequisites' || args.interactive) ui = openKitchenUI(scrubber, plain);
+      if (args.op === 'install' || args.op === 'login' || args.op === 'new' || args.op === 'remote' || args.op === 'prerequisites' || args.op === 'delete' || args.op === 'uninstall' || args.interactive) ui = openKitchenUI(scrubber, plain);
     } finally { nullStdin(); }
     const withScrubber = { ...options, scrubber };
     if (args.op === 'help') outcome = { core: { usage: HELP }, status: 0 };
@@ -270,6 +278,10 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
         if (error instanceof KitchenError) showInstallCommands(ui!, error.extra['install_commands']);
         throw error;
       }
+    }
+    else if (args.op === 'delete' || args.op === 'uninstall') {
+      const how = { planOnly: args.planOnly === true, changes: deleted, ...(options.deleteSeams && { seams: options.deleteSeams }) };
+      outcome = args.op === 'delete' ? await deleteAgent(args.decl!, withScrubber, ui!, how) : await uninstall(withScrubber, ui!, how);
     }
     else if (args.op === 'launch-check') outcome = launchCheck(args.locator!, args.build!, options.host, scrubber, { env: launcherEnv ?? {} });
     else if (args.locator !== null) outcome = verifyLocal(args.locator, options.host, scrubber);
@@ -309,7 +321,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
     }
   } catch (error) {
     // What the op had changed before it failed is reported, never hidden behind changed: false.
-    const changes = ctx?.changes ?? (args?.op === 'fetch' || args?.op === 'remove' || args?.op === 'update' || args?.op === 'login' || args?.op === 'adopt' ? caller?.changes : undefined) ?? [];
+    const changes = deleted.length ? deleted : ctx?.changes ?? (args?.op === 'fetch' || args?.op === 'remove' || args?.op === 'update' || args?.op === 'login' || args?.op === 'adopt' ? caller?.changes : undefined) ?? [];
     outcome = operationFailure(error, args?.op, ctx ?? undefined, changes);
   } finally { ui?.interview?.close(); }
   if (ctx !== null) annotateContext(ctx, outcome);
@@ -373,7 +385,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
   if (!person) process.stdout.write(line);
   else if (args?.op === 'help' || argv.length === 0) for (const text of HELP) process.stdout.write(text + '\n');
   // install, remote and prerequisites have said it all while they ran, once their screens were open.
-  else if (!(ui && (args?.op === 'install' || (outcome.status === 0 && (args?.op === 'remote' || args?.op === 'prerequisites')))) && !args?.human)
+  else if (!(ui && (args?.op === 'install' || (outcome.status === 0 && (args?.op === 'remote' || args?.op === 'prerequisites' || ((args?.op === 'delete' || args?.op === 'uninstall') && !args.planOnly))))) && !args?.human)
     for (const raw of humanOutcome(args?.op ?? argv[0], outcome, args?.decl ?? null)) {
       const printable = raw.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '?');
       if (!scrubber.unsafe(raw) && !scrubber.unsafe(printable)) process.stdout.write(printable + '\n');

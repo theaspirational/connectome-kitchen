@@ -91,7 +91,7 @@ name in the `kitchen` commands is `bundle-memory`. The files of those releases a
 
 ## Remove
 
-`~/.local/bin/kitchen stop NAME` stops the agent and removes its background item. Its folder `~/connectome/NAME` stays;
-delete it to delete the agent with its memory, conversation and credentials. When no agent is left on this Mac, `rm -r
-~/.local/share/connectome ~/.local/bin/kitchen` removes connectome-kitchen, and `sudo rm -r /opt/connectome` the shared
-programs.
+`~/.local/bin/kitchen stop NAME` stops the agent and removes its background item; everything else of it stays.
+`~/.local/bin/kitchen delete NAME` deletes it with its memory, conversation, credentials and log. `~/.local/bin/kitchen
+uninstall` deletes every agent of the account, connectome-kitchen, `/opt/connectome` and your answers to macOS about what
+Connectome may use. Both show first what goes, and ask.

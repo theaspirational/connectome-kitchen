@@ -131,7 +131,7 @@ export interface Context {
 }
 
 export type Caller = Omit<Context, 'decl' | 'release' | 'template'> & { layer: ReturnType<typeof readCallerDeclaration> };
-type OpOptions = Pick<Context, 'adapter' | 'host' | 'stateSeams' | 'secretSeams' | 'retireCheckpoint' | 'hostGitSeams'> & { scrubber?: SecretScrubber };
+export type OpOptions = Pick<Context, 'adapter' | 'host' | 'stateSeams' | 'secretSeams' | 'retireCheckpoint' | 'hostGitSeams'> & { scrubber?: SecretScrubber };
 
 export function declarationFailure(error: unknown, utf8: string, extra: Record<string, unknown> = {}): never {
   if (error instanceof DeclError) {

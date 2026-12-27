@@ -93,7 +93,7 @@ the empty lock directory with `rmdir`. Keep the digest-named installations.
 `kitchen` is the command of connectome-kitchen. A person names an agent by its folder's name in `~/connectome`:
 `kitchen chat my-agent`. With only one agent there the name can be left out. `stop` is another word for `remove`. The
 name stands for `--decl ~/connectome/<name>/agent.yaml`, the form below, which scripts and receipts use; it works for
-`chat`, `start`, `stop`, `remove`, `readback`, `verify`, `update`, `remote` and `login`, and a link in that folder is
+`chat`, `start`, `stop`, `remove`, `readback`, `verify`, `update`, `remote`, `login` and `delete` (which always wants the name), and a link in that folder is
 followed. `kitchen help` lists the commands in words.
 
 ```
@@ -111,6 +111,8 @@ kitchen start --decl <absolute agent.yaml> [--secrets-fd <n>] [--receipt <absolu
 kitchen login --decl <absolute agent.yaml> [--human]
 kitchen adopt --decl <absolute agent.yaml> --data <absolute folder> --memory <absolute folder> [--receipt <absolute path>] [--human]
 kitchen update --decl <absolute agent.yaml> [--to <commit-or-build-id>] [--bundle <absolute file>] [--model <id>] [--binding <id>] [--plan-only] [--interactive] [--answers <absolute file>] [--secrets-fd <n>] [--receipt <absolute path>] [--human]
+kitchen delete <name>|--decl <absolute agent.yaml> [--plan-only]
+kitchen uninstall [--plan-only]
 kitchen version
 ```
 
@@ -270,8 +272,8 @@ kitchen update my-agent
 | `system/program/`, `system/downloads/` | its own copy of the program; the read-only input store | `paths.base`, `inputs.dir` |
 
 Outside it are only what the account's agents share (the store and the runtimes under `/opt/connectome` or
-`/usr/local`, the `kitchen` command) and the service's entry (`paths.unit_dir`). Deleting the folder of a stopped agent
-deletes the agent. An agent installed before this layout keeps its own places, and `update` moves nothing: the ownership
+`/usr/local`, the `kitchen` command) and the service's entry (`paths.unit_dir`). `kitchen delete` deletes the agent
+with all of it ([below](#deleting-an-agent-and-uninstalling)). An agent installed before this layout keeps its own places, and `update` moves nothing: the ownership
 records name each directory by its path, and connectome-kitchen never adopts a moved one. The one-line installer
 makes a link to its folder in `~/connectome`, so that its name works.
 
@@ -1631,6 +1633,37 @@ the older `DATA_DIR`. Other sessions of the older agent stay with it.
 
 **The way back:** `kitchen stop <new>`, then start the older agent. It goes on from where it was stopped, and knows
 nothing of what was said after the move.
+
+## Deleting an agent, and uninstalling
+
+`kitchen delete <name>` deletes one agent without a trace on this computer. `kitchen uninstall` does that for every agent
+of the account, and then removes connectome-kitchen and Connectome. Both print every path that goes, what stays and why,
+and what of a memory is in no backup. Then they ask for the agent's name (or the word `uninstall`) to be typed. They need a
+terminal for that; `--plan-only` prints the same as a receipt and changes nothing. There is no option that says yes.
+
+`delete` stops the agent as `remove` does, with the same proofs, and refuses with nothing deleted where `remove` refuses.
+Then go: the backup schedules of its memories (`kitchen remote`), its logs on macOS, its memories (those of `/session new`
+too), conversation, credentials and sign-ins, inputs, program and Kitchen's records, and last its `agent.yaml`, its folder
+and its link in `~/connectome`. What goes is what the declaration names and Kitchen's marks prove (`.kitchen-origin` in the
+state directories, `kitchen/` in the root):
+
+- Anything else in the agent's folder is printed by name, and goes only on a yes of its own. Without it the folder stays
+  with just that.
+- What another agent of the account uses too stays (the inputs of agents from before the one-folder layout).
+- A link is deleted as a link; what it leads to stays, and is printed. Nothing is deleted through a link.
+- The Git copy of a memory on a server is never touched.
+
+A deletion that was cut off is finished by the same command: the declaration goes last, and a directory is renamed to
+`.<name>.deleting` before it is emptied.
+
+`uninstall` reads the settings of every agent first and refuses if it cannot read one, or if a service of Kitchen's leads to
+an agent whose settings it cannot find. It also ends the services and backup schedules of agents whose folder was deleted by
+hand. Of the account go the `kitchen` command, `~/.local/share/connectome/.kitchen`, OKFy's working files in the temporary
+directory, Bun's cache of translated programs (`@t@`), on macOS the privacy answers for Connectome, and the directories
+that are empty then. With `sudo`, once every agent is gone, it deletes `/opt/connectome` and on Linux `kitchen-store`, unless
+another account of the computer has an agent or connectome-kitchen. Without `sudo` it does the rest, exits 1 (`E_SUDO`) and
+prints the command for an administrator. On Linux it leaves Bun, Node, Codex and Python, which other programs may use, the
+setting that lets the account's services run after logout, and the system journal; it says so.
 
 ## Retiring a deployed unit
 

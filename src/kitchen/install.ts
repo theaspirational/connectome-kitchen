@@ -375,8 +375,8 @@ function untouchedStarter({ file, bytes }: DeclarationSnapshot, ref: TemplateRef
   return [starterInstance(ref, state, name, user, home, directory), scatteredStarter(ref, name, user, home)]
     .some(each => bytes.equals(Buffer.from(encode(each))));
 }
-/** Where the agent lives, when that is one folder: what is what in it, and that deleting it deletes the agent. */
-function showFolder(ui: KitchenUI, called: string, { paths, inputs: { dir: inputs }, launch }: Context['decl'], file: string): void {
+/** Where the agent lives, when that is one folder: what is what in it, and how to delete the agent. */
+function showFolder(ui: KitchenUI, called: string, { paths, inputs: { dir: inputs } }: Context['decl'], file: string): void {
   const folder = path.dirname(file), memory = Object.values(paths.resources ?? {});
   const parts: [string, string][] = [...memory.map((at): [string, string] => [at, 'what it remembers: notes with a Git history, for you to read too']),
     [file, 'its settings'], [paths.data_dir, 'what you and it have said'], [path.dirname(path.dirname(paths.secrets_file)), 'the keys and sign-ins for its model'],
@@ -385,7 +385,8 @@ function showFolder(ui: KitchenUI, called: string, { paths, inputs: { dir: input
   ui.plain('');
   ui.plain(called + ' lives in one folder, ' + homely(folder) + ':');
   for (const [at, what] of parts) ui.plain('  ' + path.basename(at).padEnd(14) + what);
-  ui.plain('To delete ' + called + ' for good, ' + (launch === 'tui' ? '' : 'stop it and then ') + 'delete that folder.');
+  ui.plain('To delete ' + called + ' for good:');
+  ui.plain('  ' + typed(agentCommand('delete', file)));
   ui.plain('');
 }
 function resumeCommand(file: string, args: InstallArgs): string {
