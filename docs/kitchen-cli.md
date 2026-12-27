@@ -1661,8 +1661,8 @@ A deletion that was cut off is finished by the same command: the declaration goe
 
 `uninstall` reads the settings of every agent first and refuses if it cannot read one, or if a service of Kitchen's leads to
 an agent whose settings it cannot find. It also ends the services and backup schedules of agents whose folder was deleted by
-hand. An agent in a folder of its own choice (`--dir`) is found by its link in `~/connectome`, which `kitchen install`
-makes; the list says that one without a link and without a service is not in it. Of the account go the `kitchen` command, `~/.local/share/connectome/.kitchen`, OKFy's working files in the temporary
+hand. An agent in a folder of its own choice (`--dir`) is found by its service, by its link in `~/connectome`, which
+`kitchen install` makes, or if its folder is directly in `~`; the list says that one with none of these is not in it. Of the account go the `kitchen` command, `~/.local/share/connectome/.kitchen`, OKFy's working files in the temporary
 directory, Bun's cache of translated programs (`@t@`), on macOS the privacy answers for Connectome, and the directories
 that are empty then. With `sudo`, once every agent of the account is gone, it deletes `/opt/connectome` and on Linux `kitchen-store`, unless
 another account of the computer has an agent or connectome-kitchen. Without `sudo` it does the rest, exits 1 (`E_SUDO`) and

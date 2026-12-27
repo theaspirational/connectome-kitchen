@@ -15,7 +15,7 @@ import { loginDomain, MARKER, readJob, readStableUnit } from '../io/launchd.js';
 import { ADMIN_BIN, ADMIN_LIB, MAC } from '../io/platform.js';
 import { CODEX_STATE } from './agent-cli.js';
 import { backupMarker, backupUnits } from './backup.js';
-import { TOOL_DEFAULTS } from './decl.js';
+import { DECL_SCHEMA, TOOL_DEFAULTS } from './decl.js';
 import { KitchenError } from './errors.js';
 import { loadCaller, lockKitchen, type Caller, type OpOptions, type Outcome } from './ops.js';
 import { MAC_TMPDIR } from './process.js';
@@ -128,13 +128,6 @@ function prune(dirs: readonly string[], changes: string[]): void {
 }
 
 const SSH = 'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10';
-/** The empty directories in `dir`, and `dir` if that leaves it empty. */
-function hollowOut(dir: string, changes: string[]): void {
-  if (!isDir(dir)) return;
-  for (const name of list(dir)) hollowOut(path.join(dir, name), changes);
-  prune([dir], changes);
-}
-
 const gitIn = (repo: string, home: string, git: string) => (...args: string[]): string | null => {
     const done = spawnSync(git, ['-C', repo, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], { encoding: 'utf8', timeout: 25_000, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 << 20,
       env: { PATH: '/usr/bin:/bin', HOME: home, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_ALLOW_PROTOCOL: 'https:ssh:file', GIT_SSH_COMMAND: SSH } });
@@ -152,8 +145,8 @@ function memoryLines(repo: string, home: string, git: string): string[] {
   // Every branch, not only the one that is checked out. What is stashed is said by itself.
   const REFS = ['--exclude=refs/stash', '--all'], all = count(...REFS), url = run('config', '--local', '--get', 'remote.origin.url'), status = run('status', '--porcelain', '--untracked-files=all', '--ignored'), stashes = run('stash', 'list');
   if (all === null || status === null || stashes === null) return ['The history of ' + at + ' cannot be read, so it is not known what of it is in no other place.'];
-  // OKFy's own cache is left out of Git, and is made again.
-  const rows = status.split('\n').filter(row => row && !row.startsWith('!! .okfy-cache')), hidden = rows.filter(row => row.startsWith('!! ')).length, open = rows.length - hidden;
+  // A cache is left out of Git, and is made again.
+  const rows = status.split('\n').filter(row => row && !/^!! \.[^/]*cache\/?/u.test(row)), hidden = rows.filter(row => row.startsWith('!! ')).length, open = rows.length - hidden;
   const stashed = stashes.split('\n').filter(Boolean).length;
   const loose = [...(open ? [at + ' has ' + many(open, 'change') + ' that ' + (open === 1 ? 'is' : 'are') + ' in no commit.'] : []),
     ...(stashed ? [at + ' has ' + many(stashed, 'stash', 'stashes') + ', which no backup has.'] : []),
@@ -183,8 +176,11 @@ const ownMemories = (memory: string) => list(path.dirname(memory)).filter(name =
 
 const backupFiles = (home: string, unitDir: string, name: string, mac: boolean) => mac ? [path.join(home, 'Library/LaunchAgents', name + '.plist')]
   : [path.join(unitDir, name + '.timer'), path.join(unitDir, name + '.service')];
-const okfyScratch = (memory: string, tmp: string) => {
-  try { return path.join(tmp, 'okfy-publication-' + process.getuid!() + '-' + createHash('sha256').update(path.join(fs.realpathSync(path.dirname(memory)), path.basename(memory))).digest('hex').slice(0, 32)); } catch { return null; }
+/** What the server of a memory keeps in the temporary directory, each named after the account and the memory's path. */
+const scratchOf = (memory: string, tmp: string): string[] => {
+  let named: string;
+  try { named = '-' + process.getuid!() + '-' + createHash('sha256').update(path.join(fs.realpathSync(path.dirname(memory)), path.basename(memory))).digest('hex').slice(0, 32); } catch { return []; }
+  return [...new Set(list(tmp).map(name => DELETING.test(name) ? name.slice(1, -'.deleting'.length) : name))].filter(name => name.endsWith(named)).map(name => path.join(tmp, name));
 };
 const mine = (file: string) => fs.lstatSync(file, { throwIfNoEntry: false })?.uid === process.getuid!();
 
@@ -213,8 +209,7 @@ function surveyAgent(caller: Caller, decl: string, others: readonly Other[], whe
   };
   const memory = (dir: string, what: string, own = false) => {
     // First: while the memory is there, or half of it, its name is known, and theirs with it.
-    const scratch = okfyScratch(dir, tmp);
-    if (scratch && there(scratch) && mine(occupied(scratch) ? scratch : aside(scratch))) parts.push(part(scratch, 'working files of its memory'));
+    for (const scratch of scratchOf(dir, tmp)) if (mine(occupied(scratch) ? scratch : aside(scratch)) && !parts.some(each => each.path === scratch)) parts.push(part(scratch, 'working files of its memory'));
     add(dir, what, own || marked(dir));
   };
   for (const each of Object.values(paths.resources ?? {})) {
@@ -381,11 +376,12 @@ function rootOfUnit(file: string): string | null {
 function endOrphan(unit: string, unitDir: string, home: string, systemctl: string, mac: boolean, changes: string[]): void {
   const label = unit.replace(/\.service$/u, ''), plist = path.join(home, 'Library/LaunchAgents', label + '.plist');
   if (mac) endJob(label, systemctl);
-  else if (call(systemctl, ['--user', 'stop', unit]).status !== 0) throw new KitchenError('E_UNIT', 'the service ' + unit + ' could not be stopped');
-  const files = [path.join(unitDir, 'default.target.wants', unit), path.join(unitDir, unit)];
-  if (mac && occupied(plist) && fs.readFileSync(plist, 'utf8').includes(MARKER)) files.unshift(plist);
+  // A unit that leads nowhere is not loaded: systemd refuses to stop it, and says that it does not run.
+  else if (call(systemctl, ['--user', 'stop', unit]).status !== 0 && !/^ActiveState=(?:inactive|failed)$/mu.test(call(systemctl, ['--user', 'show', '-p', 'ActiveState', unit]).stdout ?? '')) throw new KitchenError('E_UNIT', 'the service ' + unit + ' could not be stopped');
   const dropins = path.join(unitDir, unit + '.d'); // a build-bound unit's
-  files.push(...['90-connectome-env.conf', '50-kitchen-local-check.conf'].map(name => path.join(dropins, name)));
+  // The unit last: by it a cut-off deletion is found again.
+  const files = [...['90-connectome-env.conf', '50-kitchen-local-check.conf'].map(name => path.join(dropins, name)), path.join(unitDir, 'default.target.wants', unit),
+    ...(mac && occupied(plist) && fs.readFileSync(plist, 'utf8').includes(MARKER) ? [plist] : []), path.join(unitDir, unit)];
   for (const file of files) if (occupied(file)) { fs.unlinkSync(file); changes.push('deleted ' + file); }
   prune([dropins], changes);
   if (!mac) { call(systemctl, ['--user', 'daemon-reload']); call(systemctl, ['--user', 'reset-failed', unit]); }
@@ -402,12 +398,17 @@ async function agree(ui: KitchenUI, op: string, word: string, strangers: number)
 }
 const agentView = ({ name, decl, parts, settings, strangers, stays, memory, backups }: AgentPlan) => ({ name, decl, deletes: [...parts, ...settings], not_ours: strangers, stays, memory, backup_schedules: backups });
 
-/** The agents of this account that anything leads to: ~/connectome, the one place of releases up to v0.1.0-rc.5, and the services. */
-function findAgents(options: OpOptions, unitDir: string, home: string, given?: Map<string, string>): { found: [string, string][]; orphans: string[]; hidden: string[] } {
-  const found: [string, string][] = [...(given ?? agents())], orphans: string[] = [], hidden: string[] = [], old = path.join(home, 'bundle-memory/agent.yaml');
+/** The agents of this account that anything leads to: ~/connectome, a folder directly in the home, and the services. */
+function findAgents(options: OpOptions, unitDir: string, home: string, given?: Map<string, string>): { found: [string, string][]; orphans: string[]; hidden: { root: string; unit: string }[] } {
+  const found: [string, string][] = [...(given ?? agents())], orphans: string[] = [], hidden: { root: string; unit: string }[] = [];
   const known = (file: string) => found.some(([, each]) => each === file);
   for (let i = found.length - 1; i > 0; i--) if (found.findIndex(([, file]) => file === found[i]![1]) < i) found.splice(i, 1);
-  if (occupied(old) && !known(fs.realpathSync(old))) found.push(['bundle-memory', fs.realpathSync(old)]);
+  // One in a folder directly in the home, as releases up to v0.1.0-rc.5 made it, and as --dir may. macOS asks the person before a
+  // program looks into the folders left out here.
+  for (const name of list(home).filter(each => !/^(?:Desktop|Documents|Downloads|Library|Movies|Music|Pictures|Public)$/u.test(each))) {
+    const file = path.join(home, name, 'agent.yaml');
+    try { if (fs.statSync(file).size <= 1 << 20 && fs.readFileSync(file, 'utf8').includes(DECL_SCHEMA) && !known(fs.realpathSync(file))) found.push([name, fs.realpathSync(file)]); } catch { /* none */ }
+  }
   const ours = (file: string) => { try { return fs.lstatSync(file).isFile() && fs.readFileSync(file, 'utf8').includes(MARKER); } catch { return false; } };
   const roots = found.flatMap(([, file]) => { try { return [loadCaller(file, options, true).layer.paths.root]; } catch { return []; } });
   for (const name of list(unitDir).filter(each => /^connectome-.+\.service$/u.test(each))) {
@@ -416,7 +417,7 @@ function findAgents(options: OpOptions, unitDir: string, home: string, given?: M
     const file = path.join(root, '../../../agent.yaml');
     let theirs: string | undefined;
     try { theirs = loadCaller(file, options, true).layer.paths.root; } catch { /* below */ }
-    if (theirs === root) found.push([path.basename(root), file]); else (occupied(root) ? hidden : orphans).push(occupied(root) ? root : name);
+    if (theirs === root) found.push([path.basename(root), file]); else if (occupied(root)) hidden.push({ root, unit: name }); else orphans.push(name);
   }
   // A login item whose unit is gone (macOS).
   for (const name of list(path.join(home, 'Library/LaunchAgents'))) {
@@ -432,7 +433,7 @@ export async function deleteAgent(decl: string, options: OpOptions, ui: KitchenU
   const others = [...found.filter(([, file]) => file !== decl).map(([name, file]) => {
     try { return { name, places: placesOf(loadCaller(file, options, true), file) }; } catch { return { name, places: [path.dirname(file), path.join(home, 'kitchen-inputs')] }; }
   // Of these and of the next the settings are not known, and they can use what the agents of before one folder share.
-  }), ...hidden.filter(root => root !== caller.layer.paths.root).map(root => ({ name: path.basename(root), places: [root, path.join(home, 'kitchen-inputs')] }))];
+  }), ...hidden.filter(({ root }) => root !== caller.layer.paths.root).map(({ root }) => ({ name: path.basename(root), places: [root, path.join(home, 'kitchen-inputs')] }))];
   const survey = (brief = false) => surveyAgent(caller, decl, others, where, brief), plan = survey();
   if (planOnly) return { status: 0, core: { changed: false, plan_only: true, agents: [agentView(plan)] } };
   if (!ui.interview) throw new KitchenError('E_CONTRACT', 'kitchen delete' + TERMINAL);
@@ -456,7 +457,7 @@ const ROOT = [
   'set -eu', 'PATH=/usr/bin:/bin:/usr/sbin:/sbin', 'export PATH', 'mine=$1 mac=$2 kept=$(mktemp)', 'shift 2',
   'if [ "$mac" = yes ]; then dscl . -list /Users NFSHomeDirectory; else getent passwd | awk -F: \'{print $1, $6}\'; fi | while read -r who home; do',
   '  [ "$home" != "$mine" ] && [ -d "$home" ] || continue',
-  '  for each in "$home"/connectome/*/agent.yaml "$home/bundle-memory/agent.yaml" "$home/.local/share/connectome/.kitchen"; do',
+  '  for each in "$home"/connectome/*/agent.yaml "$home/.local/share/connectome/.kitchen"; do',
   '    [ ! -e "$each" ] || { echo "$who"; break; }',
   '  done',
   'done >"$kept"',
@@ -482,7 +483,11 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
   const at = (...words: string[]) => path.join(home, ...words), unitDir = at('.config/systemd/user');
   const { found, orphans, hidden } = findAgents(options, unitDir, home, seams.agents), callers: { name: string; file: string; caller: Caller }[] = [];
   const cannot = (what: string) => { throw new KitchenError('E_DECL', what + '. Nothing was deleted'); };
-  if (hidden.length) cannot('there is another agent, whose program is in ' + hidden[0] + '. Delete it first: kitchen delete --decl /full/path/to/its/agent.yaml');
+  if (hidden.length) {
+    const { root, unit } = hidden[0]!;
+    cannot('there is another agent, whose program is in ' + root + '. Delete it first: kitchen delete --decl /full/path/to/its/agent.yaml. If that file is gone, end its service instead (' +
+      (mac ? 'launchctl bootout gui/$(id -u)/' + unit.replace(/\.service$/u, '') : 'systemctl --user disable --now ' + unit) + '), delete ' + path.join(unitDir, unit) + ' and run this again');
+  }
   for (const [name, file] of found) {
     try { callers.push({ name, file, caller: loadCaller(file, options, true) }); }
     catch (error) { cannot('the settings of the agent ' + name + ' cannot be used (' + (error instanceof KitchenError ? error.detail : 'unknown') + '). Correct ' + file + ', or delete that folder yourself, and run this again'); }
@@ -505,18 +510,22 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
       if (name === '.kitchen' || covered(file) || plans.some(plan => plan.parts.some(each => inside(each.path, file)))) continue;
       if (occupied(aside(file)) || ours(file)) { add(file, GONE); lost.add(name); } else stays.push({ path: file, why: UNKNOWN });
     }
+  // The keys go first: the names of their agents are read from the rest.
+  const rest = parts.splice(0);
   for (const name of list(at('.config/connectome-secrets'))) {
     const file = at('.config/connectome-secrets', name);
     if (covered(file)) continue;
     if (name.startsWith('.kitchen-secrets-') || lost.has(name.replace(/\.json(?:\.binding-[a-z0-9-]+)?$/u, ''))) add(file, 'the keys ' + GONE); else stays.push({ path: file, why: UNKNOWN });
   }
+  parts.push(...rest);
   const inputs = at('kitchen-inputs'), stored = list(inputs);
+  if (!occupied(inputs)) add(inputs, 'what agents were built from'); // renamed aside by a deletion that was cut off
   if (stored.length && !covered(inputs) && !stored.every(name => covered(path.join(inputs, name)))) {
     if (stored.includes('objects') && stored.every(name => STORE.includes(name))) add(inputs, 'what agents were built from'); else stays.push({ path: inputs, why: UNKNOWN });
   }
   const backups = [...new Set(list(mac ? at('Library/LaunchAgents') : unitDir).flatMap(name => /^(kitchen-backup-[0-9a-f]{20})\.(?:timer|service|plist)$/u.exec(name)?.[1] ?? []))].filter(name => !plans.some(plan => plan.backups.includes(name)));
   if (mac) for (const name of list(at('Library/Logs')).filter(each => each === 'connectome' || /^kitchen-backup-[0-9a-f]{20}\.log$/u.test(each))) add(at('Library/Logs', name), 'logs');
-  for (const dir of temps) for (const name of list(dir).filter(each => each.startsWith('okfy-publication-' + uid + '-') || /^(?:connectome-install\.|kitchen-(?:prerequisites|template)-)[A-Za-z0-9]{6}$/u.test(each)))
+  for (const dir of temps) for (const name of list(dir).filter(each => new RegExp('^[a-z]+-publication-' + uid + '-[0-9a-f]{32}$', 'u').test(each) || /^(?:connectome-install\.|kitchen-(?:prerequisites|template)-)[A-Za-z0-9]{6}$/u.test(each)))
     if (mine(path.join(dir, name)) && !covered(path.join(dir, name))) parts.push(part(path.join(dir, name), 'working files'));
   for (const name of list(home).filter(each => /^\.kitchen-update-[A-Za-z0-9]{6}$/u.test(each))) add(at(name), 'working files');
   const rootCaches = mac && occupied(at(MAC_BUN_CACHE)) && !(plainWay(at(MAC_BUN_CACHE), home) && mine(at(MAC_BUN_CACHE))) ? [at(MAC_BUN_CACHE)] : []; // sudo keeps HOME there
@@ -537,7 +546,7 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
   if (there(path.join(share, '.kitchen'))) own.push(part(path.join(share, '.kitchen'), 'connectome-kitchen'));
 
   const machine = (seams.machine ?? (mac ? ['/opt/connectome'] : ['/opt/connectome', '/usr/local/sbin/kitchen-store', '/usr/local/libexec/kitchen-store.mjs']))
-    .concat(seams.machine ? [] : list('/opt').filter(name => /^connectome-bundle-memory-v0\.1\.0-rc\.[1-5]$/u.test(name)).map(name => '/opt/' + name))
+    .concat(seams.machine ? [] : list('/opt').filter(name => /^connectome-[a-z-]+-v0\.1\.0-rc\.[1-5]$/u.test(name)).map(name => '/opt/' + name))
     .concat(rootCaches).filter(occupied);
   const using = (seams.processes?.() ?? call('/bin/ps', ['-axo', 'pid=,uid=,args=']).stdout ?? '').split('\n').map(line => /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(line)).filter(row => row !== null)
     .some(row => Number(row[2]) !== uid && Number(row[2]) !== 0 && row[3]!.includes('/opt/connectome/'));
@@ -549,12 +558,12 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
     notes.push('What the services wrote to the system journal goes when the journal is rotated.');
   }
   // One of these is found by its link in ~/connectome only, and one installed with --dir before rc.7 may have none.
-  notes.push('An agent in a folder of its own choice (--dir) that is stopped, or runs only in its terminal, is in this list only if ~/connectome has a link to it. Delete such a one first: kitchen delete --decl /full/path/to/its/agent.yaml');
+  notes.push('An agent in a folder of its own choice (--dir) that is stopped, or runs only in its terminal, is in this list only if it is in ~, or ~/connectome has a link to it. Delete such a one first: kitchen delete --decl /full/path/to/its/agent.yaml');
   const memory = parts.filter(each => inside(each.path, share) || each.path.includes('/connectome')).flatMap(each => reposIn(each.path)).flatMap(repo => memoryLines(repo, home, TOOL_DEFAULTS.git));
   for (const name of backups) ownBackup(name, home, unitDir, mac);
   refuseMounts([...parts, ...own]);
   const empty = [...['default.target.wants', 'timers.target.wants'].map(name => path.join(unitDir, name)), unitDir, at('.config/systemd'),
-    share, at('.local/share/connectome-state'), at('.local/state/connectome'), at('.config/connectome-secrets'), at('kitchen-inputs'), at('connectome'), at('bundle-memory'),
+    share, at('.local/share/connectome-state'), at('.local/state/connectome'), at('.config/connectome-secrets'), at('kitchen-inputs'), at('connectome'),
     ...[BUN_CACHE, ...(mac ? [MAC_BUN_CACHE] : [])].flatMap(name => [path.dirname(at(name)), path.dirname(path.dirname(at(name)))]).filter(dir => /bun/u.test(dir)), at('.bun'),
     at('.local/bin'), at('.local/share'), at('.local/state'), at('.local'), at('.config')];
   const plan: UninstallPlan = { agents: plans, orphans, parts: [...parts, ...own], memory, stays, empty, machine: using ? [] : machine, notes };
@@ -600,7 +609,9 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
   // /opt/connectome/bin too, which ROOT deletes a moment before.)
   for (const each of own) wipe(each, where, changes);
   // What was between the parts of agents that were in one another's folder.
-  for (const each of plans) if (inside(each.folder, home)) hollowOut(each.folder, changes);
+  const folders = plans.map(each => each.folder).filter(dir => inside(dir, home));
+  const above = (file: string): string[] => { const dir = path.dirname(file); return folders.some(each => dir === each || inside(dir, each)) ? [dir, ...above(dir)] : []; };
+  prune([...new Set([...plans.flatMap(each => [...each.empty, ...[...each.parts, ...each.settings].flatMap(({ path: file }) => above(file)), ...above(each.folder)]), ...folders])].sort((a, b) => b.length - a.length), changes);
   prune(empty, changes);
   if (byHand) { ui.failure('Not deleted, because that needs an administrator'); ui.plain('In an administrator\'s account, and only if no other account of this computer has an agent, run:'); ui.plain('  ' + byHand); }
   showStays(ui, left);

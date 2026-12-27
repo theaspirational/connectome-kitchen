@@ -241,7 +241,7 @@ test('an agent of the layout before one folder: its own parts go, and what anoth
   const spread = name => ({ inputs: unlinked.at('kitchen-inputs'), paths: { base: unlinked.at('.local/share/connectome'), root: unlinked.at('.local/share/connectome', name), secrets_file: unlinked.at('.config/connectome-secrets', name + '.json'), data_dir: unlinked.at('.local/state/connectome', name), state: unlinked.at('.local/share/connectome-state', name), resources: undefined } });
   agent(unlinked.at('bundle-memory'), 'one', unlinked.at(), unlinked.systemctl, spread('one'));
   unlinked.agents.set('two', agent(unlinked.at('second'), 'two', unlinked.at(), unlinked.systemctl, spread('two')));
-  const settings = fs.readFileSync(unlinked.at('bundle-memory/agent.yaml')); fs.writeFileSync(unlinked.at('bundle-memory/agent.yaml'), 'name: [');
+  const settings = fs.readFileSync(unlinked.at('bundle-memory/agent.yaml')); fs.writeFileSync(unlinked.at('bundle-memory/agent.yaml'), 'schema: connectome.kitchen-agent/v1\nname: [');
   await go(unlinked, 'two', screen({ type: 'two' }));
   assert.ok(has(unlinked.at('kitchen-inputs/objects'))); fs.writeFileSync(unlinked.at('bundle-memory/agent.yaml'), settings);
   assert.ok(has(unlinked.at('kitchen-inputs/objects')));
@@ -336,7 +336,7 @@ test('uninstall: a file of somebody else keeps its place, and the settings that 
   const named = screen({ type: 'no' });
   await all(alone, named);
   assert.match(named.text(), /There is no backup of .*connectome-state\/lost\/memory \(1 commit\)/u);
-  assert.match(named.text(), /is in this list only if ~\/connectome has a link to it/u);
+  assert.match(named.text(), /is in this list only if it is in ~, or ~\/connectome has a link to it/u);
 
   // Of it, and of one whose deletion was cut off in this, every place goes, its keys too.
   put(alone.at('.config/connectome-secrets/lost.json.binding-gate')); put(alone.at('.config/connectome-secrets/other.json')); put(alone.at('.local/state/connectome/lost/.kitchen-origin'));
@@ -425,4 +425,35 @@ test('the command line: a name is needed, and only a terminal can say yes', () =
   assert.deepEqual([done.status, done.core.error_code], [2, 'E_CONTRACT'], JSON.stringify(done.core));
   assert.match(done.core.msg, /needs a terminal/u);
   assert.ok(has(w.agents.get('test')));
+});
+
+/** A repository of the person, as `git gc` leaves it: its refs are directories with nothing in them. */
+const clone = dir => { memory(dir); fs.rmSync(dir + '/.git/kitchen-origin'); git(['-C', dir, 'gc', '--quiet']); };
+
+test('uninstall: a repository that stays is whole', async () => {
+  const w = home('clone'), repo = w.at('connectome/test/project'), spread = home('clone-beside', []), beside = spread.at('bundle-memory');
+  bootstrap(w); clone(repo);
+  assert.equal((await all(w, screen({ type: 'uninstall' }))).outcome?.status, 0);
+  assert.ok(git(['-C', repo, 'rev-parse', 'HEAD']));
+  bootstrap(spread); clone(beside);
+  spread.agents.set('one', agent(beside, 'one', spread.at(), spread.systemctl, { inputs: spread.at('kitchen-inputs'), paths: { base: spread.at('.local/share/connectome'), root: spread.at('.local/share/connectome/one'),
+    secrets_file: spread.at('.config/connectome-secrets/one.json'), data_dir: spread.at('.local/state/connectome/one'), state: spread.at('.local/share/connectome-state/one'), resources: undefined } }));
+  assert.equal((await all(spread, screen({ type: 'uninstall' }))).outcome?.status, 0);
+  assert.ok(git(['-C', beside, 'rev-parse', 'HEAD']));
+  assert.equal(has(spread.at('.local')), false);
+});
+
+test('uninstall: what a cut left of an agent without settings, and a unit that the manager does not know', async () => {
+  const w = home('lost', []); bootstrap(w);
+  put(w.at('.local/share/connectome/lost/kitchen/.state-lock')); put(w.at('.config/connectome-secrets/lost.json')); put(w.at('.kitchen-inputs.deleting/objects/x'));
+  const changes = []; changes.push = function (...x) { Array.prototype.push.apply(this, x); if (x.some(each => each.endsWith('connectome/lost'))) throw new Error('cut'); return this.length; };
+  assert.match((await run(uninstall, {}, screen({ type: 'uninstall' }), { planOnly: false, changes, seams: w.seams })).error?.message ?? '', /cut/u);
+  // Its folder was deleted by hand; the unit is a link into the build that was there, and systemd exits 5 for it.
+  fs.writeFileSync(w.systemctl, fs.readFileSync(w.systemctl, 'utf8').replace('case "$*" in ', 'case "$*" in "--user stop connectome-test.service") exit 5 ;; '));
+  const unit = w.at('.config/systemd/user/connectome-test.service'); fs.mkdirSync(path.dirname(unit), { recursive: true });
+  fs.symlinkSync(w.at('connectome/test/system/program/test/builds', 'd'.repeat(64), 'managed-units/connectome-test.service'), unit);
+  const { outcome, error } = await all(w, screen({ type: 'uninstall' }));
+  assert.equal(error, undefined, error?.stack);
+  assert.equal(outcome.status, 0);
+  assert.deepEqual(tree(w.at()), []);
 });
