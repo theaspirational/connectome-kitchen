@@ -57,10 +57,14 @@ test('an update to a Host that signs in itself keeps the sign-in, whatever becam
   assert.equal(fs.readFileSync(auth, 'utf8'), SIGN_IN);
 });
 
-test('an agent of a template without a model table goes on with its sign-in too', t => {
+test('an agent of a template without a model table goes on with its sign-in too, and there is a way back', t => {
   const s = world(t, 'chatgpt-adopt'), { a } = s, { recipe, bindings } = a.template.agent, { profile, plugin, ...rest } = a.template;
   s.version('0.180.0');
-  s.install(s.commitTemplate({ ...a.template, agent: { provider: 'openai-codex', secrets: [], model: 'gpt-5.4', recipe, bindings }, agent_clis: POLICY }), 'codex-home', { model: 'gpt-5.4' });
+  const old = s.commitTemplate({ ...a.template, agent: { provider: 'openai-codex', secrets: [], model: 'gpt-5.4', recipe, bindings }, agent_clis: POLICY }), auth = s.install(old, 'codex-home', { model: 'gpt-5.4' }), before = s.current();
   const next = s.commitTemplate({ ...rest, agent: { recipe, bindings, model: 'gpt-5.4', model_bindings: { codex: { provider: 'openai-codex', secrets: [], models: ['gpt-*'], profile, plugin } } } });
-  s.ok('update', '--to', next.commit, '--plan-only');
+  s.ok('update', '--to', next.commit);
+  assert.notEqual(s.current(), before);
+  s.ok('update', '--to', old.commit);
+  assert.equal(s.current(), before);
+  assert.equal(fs.readFileSync(auth, 'utf8'), SIGN_IN);
 });
