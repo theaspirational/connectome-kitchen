@@ -9,6 +9,7 @@ import { KitchenError } from '../../dist/kitchen/errors.js';
 import { operationFailure } from '../../dist/kitchen/receipt.js';
 import { SecretScrubber } from '../../dist/kitchen/secrets.js';
 import { collectSecrets } from '../../dist/kitchen/install.js';
+import { forgetSupersededSecrets } from '../../dist/kitchen/owned-build.js';
 
 const hash = 'a'.repeat(64), commit = 'b'.repeat(40);
 const pin = { input: 'example', sha256: hash };
@@ -148,4 +149,29 @@ test('a connector turned on or off later: the keys that stay are kept, the new o
     fs.writeFileSync(file, '{'); assert.equal((await collect(['TELEGRAM_BOT_TOKEN'], [BOT])).error.detail, 'not_json');
     write({ TELEGRAM_BOT_TOKEN: BOT }); fs.chmodSync(file, 0o644); assert.equal((await collect([], [])).error.detail, 'mode');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the keys in superseded builds go: only the files that the record proves, and none of the build that runs', () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(process.env.HOME, '.kitchen-test-old-keys-'))), ids = ['a', 'b', 'c'].map(each => each.repeat(64));
+  try {
+    const at = (id, ...rest) => path.join(root, 'builds', id, ...rest), files = {};
+    const put = (file, known = true) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); fs.writeFileSync(file, 'value', { mode: 0o600 });
+      const info = fs.lstatSync(file, { bigint: true });
+      if (known) files[file] = [info.dev, info.ino, info.ctimeNs, info.size].join(':');
+    };
+    for (const id of ids.slice(0, 2)) { put(at(id, 'secrets.env')); put(at(id, 'secret-files/TOKEN_FILE')); }
+    put(at(ids[2], 'secrets.env')); put(at(ids[2], 'secret-files/MINE'), false); put(at(ids[2], 'secret-files/TOKEN_FILE'));
+    put(path.join(root, 'elsewhere/secrets.env')); put(at(ids[2], 'app/index.js'));
+    fs.appendFileSync(at(ids[2], 'secrets.env'), 'edited');
+    fs.mkdirSync(path.join(root, 'state'), { mode: 0o700 });
+    fs.writeFileSync(path.join(root, 'state/secrets-model.json'), JSON.stringify({ schema: 'connectome.secrets-model/v1', files }), { mode: 0o600 });
+    assert.deepEqual(forgetSupersededSecrets(root, ids[0], process.getuid()), []);
+    assert.deepEqual(fs.readdirSync(at(ids[0])).sort(), ['secret-files', 'secrets.env']);
+    assert.deepEqual(fs.readdirSync(at(ids[1])), []);
+    assert.deepEqual(fs.readdirSync(at(ids[2])).sort(), ['app', 'secret-files', 'secrets.env']);
+    assert.deepEqual(fs.readdirSync(at(ids[2], 'secret-files')), ['MINE']);
+    assert.ok(fs.existsSync(path.join(root, 'elsewhere/secrets.env')));
+    fs.rmSync(path.join(root, 'state/secrets-model.json')); assert.deepEqual(forgetSupersededSecrets(root, ids[0], process.getuid()), []);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

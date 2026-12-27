@@ -117,7 +117,7 @@ export const SECRETS_MODEL_RECORD = 'secrets-model.json';
 const SECRETS_MODEL_SCHEMA = 'connectome.secrets-model/v1';
 const SECRETS_MODEL_LIMIT = 1 << 20;
 /** The origin of a file the engine created: its inode right after the create (`<dev>:<ino>:<ctime ns>:<size>`). */
-const createdIdentity = (info: fs.BigIntStats): string => [info.dev, info.ino, info.ctimeNs, info.size].map(String).join(':');
+export const createdIdentity = (info: fs.BigIntStats): string => [info.dev, info.ino, info.ctimeNs, info.size].map(String).join(':');
 
 /**
  * The secrets model's record: each secret file the engine created (absolute path) with its origin identity. Null when

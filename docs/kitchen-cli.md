@@ -339,7 +339,8 @@ connectome-kitchen reports the prompt key and still checks the declaration itsel
 A valid existing secrets file is reused without asking for
 or replacing its contents. Where the answers changed which names are declared (a connector turned on or off, another
 way to the model), the values that are still declared stay, only the missing ones are asked for, and one that is no
-longer declared is deleted from the file and named on the screen. An empty file is a descriptor placeholder: supply the descriptor again, or
+longer declared is deleted from the file and named on the screen. Once the new build runs, `install` also deletes the secret files of earlier builds, those that
+the engine's record proves to be its own; a way back to one of them (`update --to`) makes them again from the secrets file. An empty file is a descriptor placeholder: supply the descriptor again, or
 answer the questions, and the values are kept in the file from then on. If a process was killed during publication,
 a private `.kitchen-secrets-*` or `.kitchen-declaration-*` staging directory may remain **inside** the
 secrets directory. Once you know no install is still using it, remove the

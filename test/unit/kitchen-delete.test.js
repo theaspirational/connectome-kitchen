@@ -479,7 +479,7 @@ test('a copy of an agent is not another agent', async () => {
 });
 
 test('uninstall: folders of another computer, and settings of nothing, stay and are named', async () => {
-  const w = home('other-computer'); bootstrap(w);
+  const w = home('from-elsewhere'); bootstrap(w);
   for (const name of ['old-mac', 'never']) fs.cpSync(w.at('connectome/test'), w.at(name), { recursive: true });
   const change = (name, edit) => { const file = w.at(name, 'agent.yaml'), doc = JSON.parse(fs.readFileSync(file, 'utf8')); edit(doc); fs.writeFileSync(file, JSON.stringify(doc)); };
   change('old-mac', doc => { doc.user = 'somebody-else'; });

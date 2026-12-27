@@ -23,7 +23,8 @@ import { readBoundedFd, templateView } from './inputs.js';
 import { remote } from './remote.js';
 import { resolveTemplate, scatteredStarter, starterInstance, TOFU } from './new.js';
 import { callerFromBytes, DECL_LIMIT, declarationFailure, keepReceipt, resolveCaller, runOp,
-  type Context, type Outcome } from './ops.js';
+  lockKitchen, type Context, type Outcome } from './ops.js';
+import { forgetSupersededSecrets } from './owned-build.js';
 import { terminalInputUnavailable, type Interview, type KitchenUI } from './prompt.js';
 import { agentCommand, agentFolder, homely, typed } from './typed.js';
 import { sha256 } from './recipe.js';
@@ -716,6 +717,13 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       }
     }
     assertDeclaration(snapshot);
+    if (steps.start) {
+      const lock = lockKitchen(current);
+      try {
+        const left = forgetSupersededSecrets(declaration.paths.root, path.basename(fs.realpathSync(path.join(declaration.paths.root, 'current'))), uid);
+        if (left.length) ui.note('The keys of earlier builds could not be deleted: ' + left.map(homely).join(', '));
+      } finally { fs.closeSync(lock); }
+    }
     const title = Object.entries(resolved.template.parameters ?? {}).find(([, each]) => each.kind === 'title')?.[0];
     const called = (title && declaration.settings?.[title]) ?? declaration.name;
     ui.success(called + (declaration.launch === 'tui' ? ' is ready' : ' is running'));

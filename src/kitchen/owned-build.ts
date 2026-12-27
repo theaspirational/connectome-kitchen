@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { releaseSecretFiles } from '../deploy.js';
+import { createdIdentity, readSecretsModel, releaseSecretFiles, SECRETS_MODEL_RECORD } from '../deploy.js';
 import { openParent } from '../io/fs-safe.js';
 import { fdPath } from '../io/platform.js';
 import type { Host } from '../io/host.js';
@@ -119,4 +119,25 @@ export function releaseSecretsLeft(root: string, current: string, uid: number) {
   for (const id of ids) if (id !== current && /^[0-9a-f]{64}$/u.test(id)) result.left.push(...releaseSecretFiles(path.join(builds, id)));
   result.left.sort();
   return result;
+}
+
+/**
+ * After a person went through the settings again and `current` runs: the keys in the earlier builds go, so that one they
+ * took out is gone, and one they put in anew does not meet its old value there. Only files that the engine's own record
+ * proves to be its own, still as it made them. A way back to an earlier build makes them again from the keys of then.
+ * The caller holds the kitchen lock. Returns the files that could not be deleted.
+ */
+export function forgetSupersededSecrets(root: string, current: string, uid: number): string[] {
+  const record = readSecretsModel(path.join(root, 'state', SECRETS_MODEL_RECORD), uid), left: string[] = [];
+  for (const [file, identity] of record ?? []) {
+    const [id, ...rest] = path.relative(path.join(root, 'builds'), file).split('/');
+    if (!/^[0-9a-f]{64}$/u.test(id!) || id === current || !(rest.length === 1 ? rest[0] === 'secrets.env' : rest.length === 2 && rest[0] === 'secret-files')) continue;
+    try {
+      const info = fs.lstatSync(file, { bigint: true });
+      if (!ownedLeaf(info, uid) || createdIdentity(info) !== identity) continue;
+      fs.unlinkSync(file);
+      if (rest.length === 2) try { fs.rmdirSync(path.dirname(file)); } catch { /* it holds another */ }
+    } catch (error) { if (!missing(error)) left.push(file); }
+  }
+  return left;
 }
