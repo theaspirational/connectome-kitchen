@@ -8,7 +8,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { accountInfo } from '../io/account.js';
 import { loginDomain, MARKER, readJob, readStableUnit } from '../io/launchd.js';
@@ -36,7 +36,7 @@ export interface AgentPlan {
   parts: Part[]; settings: Part[];
   /** In the agent's folder, and not put there by Kitchen or the agent. */
   strangers: Part[];
-  stays: Kept[]; memory: string[]; backups: string[]; empty: string[];
+  stays: Kept[]; memory: string[]; /** What each memory holds. */ holds: Record<string, string>; backups: string[]; empty: string[];
 }
 export interface UninstallPlan { agents: AgentPlan[]; orphans: string[]; parts: Part[]; memory: string[]; stays: Kept[]; empty: string[]; machine: string[]; notes: string[] }
 export interface DeleteSeams {
@@ -70,6 +70,8 @@ function plainWay(file: string, home: string): boolean {
   return true;
 }
 const NOT_PLAIN = 'it is not in directories of this account alone, so connectome-kitchen does not delete there';
+/** What Kitchen's store of inputs consists of (fetch.ts). */
+const STORE = ['objects', 'staged', '.tmp', '.lock', 'SHA256SUMS'];
 const DELETING = /^\..+\.deleting$/u;
 const aside = (file: string) => path.join(path.dirname(file), '.' + path.basename(file) + '.deleting');
 const there = (file: string) => occupied(file) || occupied(aside(file));
@@ -126,26 +128,43 @@ function prune(dirs: readonly string[], changes: string[]): void {
 }
 
 const SSH = 'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10';
-/** What of this memory is in no other place. Asks its backup, and says so where that gives no answer. */
-function memoryLines(repo: string, home: string, git: string): string[] {
-  const run = (...args: string[]) => {
+/** The empty directories in `dir`, and `dir` if that leaves it empty. */
+function hollowOut(dir: string, changes: string[]): void {
+  if (!isDir(dir)) return;
+  for (const name of list(dir)) hollowOut(path.join(dir, name), changes);
+  prune([dir], changes);
+}
+
+const gitIn = (repo: string, home: string, git: string) => (...args: string[]): string | null => {
     const done = spawnSync(git, ['-C', repo, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], { encoding: 'utf8', timeout: 25_000, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 << 20,
       env: { PATH: '/usr/bin:/bin', HOME: home, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_ALLOW_PROTOCOL: 'https:ssh:file', GIT_SSH_COMMAND: SSH } });
-    return done.status === 0 ? done.stdout.trim() : null;
-  };
+    return done.status === 0 ? done.stdout.trimEnd() : null;
+};
+/** What a memory holds, to see whether that changed. */
+function memoryState(repo: string, home: string, git: string): string {
+  const run = gitIn(repo, home, git);
+  return JSON.stringify([run('for-each-ref'), run('rev-parse', 'HEAD'), run('stash', 'list'), run('status', '--porcelain', '--untracked-files=all')]);
+}
+/** What of this memory is in no other place. Asks its backup, and says so where that gives no answer. */
+function memoryLines(repo: string, home: string, git: string): string[] {
+  const run = gitIn(repo, home, git);
   const at = homely(repo), count = (...what: string[]) => { const said = run('rev-list', '--count', ...what); return said === null ? null : Number(said); };
-  // Every branch and what is stashed, not only what is checked out.
-  const all = count('--all'), url = run('config', '--local', '--get', 'remote.origin.url'), status = run('status', '--porcelain', '--untracked-files=all');
-  if (all === null || status === null) return ['The history of ' + at + ' cannot be read, so it is not known what of it is in no other place.'];
-  const open = status.split('\n').filter(Boolean).length;
-  const loose = open ? [at + ' has ' + many(open, 'change') + ' that ' + (open === 1 ? 'is' : 'are') + ' in no commit.'] : [];
+  // Every branch, not only the one that is checked out. What is stashed is said by itself.
+  const REFS = ['--exclude=refs/stash', '--all'], all = count(...REFS), url = run('config', '--local', '--get', 'remote.origin.url'), status = run('status', '--porcelain', '--untracked-files=all', '--ignored'), stashes = run('stash', 'list');
+  if (all === null || status === null || stashes === null) return ['The history of ' + at + ' cannot be read, so it is not known what of it is in no other place.'];
+  // OKFy's own cache is left out of Git, and is made again.
+  const rows = status.split('\n').filter(row => row && !row.startsWith('!! .okfy-cache')), hidden = rows.filter(row => row.startsWith('!! ')).length, open = rows.length - hidden;
+  const stashed = stashes.split('\n').filter(Boolean).length;
+  const loose = [...(open ? [at + ' has ' + many(open, 'change') + ' that ' + (open === 1 ? 'is' : 'are') + ' in no commit.'] : []),
+    ...(stashed ? [at + ' has ' + many(stashed, 'stash', 'stashes') + ', which no backup has.'] : []),
+    ...(hidden ? [at + ' has ' + many(hidden, 'entry', 'entries') + ' that its .gitignore keeps out of the backup.'] : [])];
   if (!url) return ['There is no backup of ' + at + ' (' + many(all, 'commit') + '). Once it is deleted, nothing brings it back.', ...loose];
   const said = run('ls-remote', '--quiet', '--', url, 'refs/heads/main'), stays = ' The copy there is not deleted: that repository is yours to keep or to delete.';
   if (said === null) return ['The backup of ' + at + ' at ' + url + ' did not answer, so it may lack the newest commits.' + stays, ...loose];
   const sha = /^[0-9a-f]{40,64}(?=\t)/u.exec(said)?.[0], without = sha === undefined ? [] : ['^' + sha];
-  const missing = count('--all', ...without), main = count('HEAD', ...without);
+  const missing = count(...REFS, ...without), main = count('HEAD', ...without);
   if (missing === null || main === null) return ['The backup of ' + at + ' at ' + url + ' holds another history than this one, so this one may be in no other place.' + stays, ...loose];
-  if (missing) return [many(missing, 'commit') + ' of ' + at + ' ' + (missing === 1 ? 'is' : 'are') + ' not in its backup at ' + url + '.' + (main < missing ? ' ' + many(missing - main, 'of these is', 'of these are') + ' on another branch or stashed.' : '')
+  if (missing) return [many(missing, 'commit') + ' of ' + at + ' ' + (missing === 1 ? 'is' : 'are') + ' not in its backup at ' + url + '.' + (main < missing ? ' ' + many(missing - main, 'of these is', 'of these are') + ' on another branch.' : '')
     + (main ? ' To send what is on its main branch there first, leave this and run:' : ''), ...(main ? ['  git -C ' + at + ' push origin main'] : []), stays.trim(), ...loose];
   return ['The backup of ' + at + ' at ' + url + ' has every commit of it.' + stays, ...loose];
 }
@@ -215,11 +234,11 @@ function surveyAgent(caller: Caller, decl: string, others: readonly Other[], whe
     }
   }
   for (const name of list(paths.state)) if (!DELETING.test(name)) add(path.join(paths.state, name), 'state of its connectors', marked(path.join(paths.state, name)));
-  const STORE = ['objects', 'staged', '.tmp', '.lock', 'SHA256SUMS'], stored = list(inputs.dir);
+  const stored = list(inputs.dir);
   if (stored.includes('objects') && stored.every(name => STORE.includes(name))) add(inputs.dir, 'what it was built from');
   else for (const name of STORE) add(path.join(inputs.dir, name), 'what it was built from');
   if (occupied(aside(inputs.dir))) add(inputs.dir, 'what it was built from');
-  const service = path.join(paths.unit_dir, unit), launcher = ownUnit(service), foreign = launcher !== null && !inside(launcher, paths.root);
+  const service = path.join(paths.unit_dir, unit), starts = rootOfUnit(service), foreign = starts !== null && starts !== paths.root;
   if (mac && !foreign) for (const name of [label + '.log', label + '.log.1']) add(path.join(home, 'Library/Logs/connectome', name), 'the log of its service');
   // Kitchen's own records and lock are in the root, so it goes after the rest.
   if (whole && inside(paths.base, folder)) add(path.join(paths.base, '.kitchen'), 'its own copy of its program');
@@ -259,6 +278,7 @@ function surveyAgent(caller: Caller, decl: string, others: readonly Other[], whe
   for (const name of backups) ownBackup(name, home, paths.unit_dir, mac);
   refuseMounts([...parts, ...settings, ...strangers]);
   return { name: layer.name, decl, folder, unit: foreign || !occupied(service) ? null : service, parts, settings, strangers, stays, backups,
+    holds: Object.fromEntries(repos.map(repo => [repo, memoryState(repo, home, tools.git)])),
     memory: brief ? [] : [...repos.flatMap(repo => memoryLines(repo, home, tools.git)), ...(files ? [many(files, 'file') + ' that you gave the agent or that it made for you ' + (files === 1 ? 'is' : 'are') + ' in ' + homely(shared) + '. Copy what you want to keep.'] : [])],
     empty: [...hollow.reverse(), paths.state, inputs.dir, paths.base, ...SCATTERED.map(dir => path.join(home, dir))].filter(dir => inside(dir, home)) };
 }
@@ -322,9 +342,9 @@ function eraseAgent(plan: AgentPlan, caller: Caller, again: () => AgentPlan, whe
   const { layer, unit, keep } = caller, unitFile = path.join(layer.paths.unit_dir, unit);
   caller.changes = changes;
   // A service of this name that starts another agent's program is that agent's.
-  const foreign = plan.unit === null && occupied(unitFile);
+  const starts = rootOfUnit(unitFile), foreign = starts !== null && starts !== layer.paths.root;
   if (foreign) { /* nothing of this one runs */ }
-  else if (!occupied(layer.paths.root) && ownUnit(unitFile)?.startsWith(layer.paths.root + '/')) endOrphan(unit, layer.paths.unit_dir, home, layer.tools.systemctl, mac, changes);
+  else if (!occupied(layer.paths.root) && starts !== null) endOrphan(unit, layer.paths.unit_dir, home, layer.tools.systemctl, mac, changes);
   else {
     const stopped = remove(caller);
     if (stopped.status !== 0) throw new KitchenError(String(stopped.core['error_code'] ?? 'E_UNIT'), 'the agent could not be stopped, so none of its files was deleted: ' + String(stopped.core['msg'] ?? 'the service manager did not confirm it') + (typeof stopped.core['recovery'] === 'string' ? '. ' + stopped.core['recovery'] : ''));
@@ -337,6 +357,8 @@ function eraseAgent(plan: AgentPlan, caller: Caller, again: () => AgentPlan, whe
     const shown = new Set([...plan.parts, ...plan.settings, ...plan.strangers].map(each => each.path)), now = again();
     const late = [...now.parts, ...now.strangers].find(each => !shown.has(each.path) && !inside(each.path, where.tmp) && !inside(each.path, path.join(home, 'Library/Logs')));
     if (late) throw new KitchenError('E_ABORTED', late.path + ' came while the question was open, so none of its files was deleted. The agent is stopped. Run this again to see the whole list');
+    const changed = Object.keys(now.holds).find(repo => now.holds[repo] !== plan.holds[repo]);
+    if (changed) throw new KitchenError('E_ABORTED', changed + ' was written to while the question was open, so none of its files was deleted. The agent is stopped. Run this again to see what of it is in no backup');
     for (const name of plan.backups) endBackup(name, home, layer.paths.unit_dir, layer.tools.systemctl, mac, changes);
     for (const each of [...(alsoStrangers ? plan.strangers : []), ...plan.parts]) wipe(each, where, changes);
   } finally { if (fd !== null) fs.closeSync(fd); }
@@ -346,18 +368,26 @@ function eraseAgent(plan: AgentPlan, caller: Caller, again: () => AgentPlan, whe
   return [...plan.stays, ...(alsoStrangers || !plan.strangers.length ? [] : [{ path: plan.folder, why: 'it holds what connectome-kitchen did not put there' }])];
 }
 
-/** The launcher that a stable unit exactly as Kitchen writes it names, or null. */
-function ownUnit(file: string): string | null {
-  try { return fs.lstatSync(file).isFile() ? readStableUnit(fs.readFileSync(file, 'utf8'))?.launcher ?? null : null; } catch { return null; }
+/** The root of the agent that a unit of Kitchen's starts: a stable one by its text, a build-bound one by the build it is a link into. Null for any other. */
+function rootOfUnit(file: string): string | null {
+  try {
+    const info = fs.lstatSync(file);
+    if (info.isSymbolicLink()) return /^(\/.+)\/builds\/[0-9a-f]{64}\/(?:managed-units\/)?connectome-[^/]+\.service$/u.exec(fs.readlinkSync(file))?.[1] ?? null;
+    const launcher = info.isFile() ? readStableUnit(fs.readFileSync(file, 'utf8'))?.launcher : undefined;
+    return launcher === undefined ? null : path.dirname(launcher);
+  } catch { return null; }
 }
-/** The service of an agent whose folder was deleted by hand. Its text proves that it is Kitchen's; there is nothing else to check. */
+/** The service of an agent whose folder was deleted by hand. Its text, or where it leads, proves that it is Kitchen's; there is nothing else to check. */
 function endOrphan(unit: string, unitDir: string, home: string, systemctl: string, mac: boolean, changes: string[]): void {
   const label = unit.replace(/\.service$/u, ''), plist = path.join(home, 'Library/LaunchAgents', label + '.plist');
   if (mac) endJob(label, systemctl);
   else if (call(systemctl, ['--user', 'stop', unit]).status !== 0) throw new KitchenError('E_UNIT', 'the service ' + unit + ' could not be stopped');
   const files = [path.join(unitDir, 'default.target.wants', unit), path.join(unitDir, unit)];
   if (mac && occupied(plist) && fs.readFileSync(plist, 'utf8').includes(MARKER)) files.unshift(plist);
+  const dropins = path.join(unitDir, unit + '.d'); // a build-bound unit's
+  files.push(...['90-connectome-env.conf', '50-kitchen-local-check.conf'].map(name => path.join(dropins, name)));
   for (const file of files) if (occupied(file)) { fs.unlinkSync(file); changes.push('deleted ' + file); }
+  prune([dropins], changes);
   if (!mac) { call(systemctl, ['--user', 'daemon-reload']); call(systemctl, ['--user', 'reset-failed', unit]); }
 }
 
@@ -376,11 +406,12 @@ const agentView = ({ name, decl, parts, settings, strangers, stays, memory, back
 function findAgents(options: OpOptions, unitDir: string, home: string, given?: Map<string, string>): { found: [string, string][]; orphans: string[]; hidden: string[] } {
   const found: [string, string][] = [...(given ?? agents())], orphans: string[] = [], hidden: string[] = [], old = path.join(home, 'bundle-memory/agent.yaml');
   const known = (file: string) => found.some(([, each]) => each === file);
+  for (let i = found.length - 1; i > 0; i--) if (found.findIndex(([, file]) => file === found[i]![1]) < i) found.splice(i, 1);
   if (occupied(old) && !known(fs.realpathSync(old))) found.push(['bundle-memory', fs.realpathSync(old)]);
   const ours = (file: string) => { try { return fs.lstatSync(file).isFile() && fs.readFileSync(file, 'utf8').includes(MARKER); } catch { return false; } };
   const roots = found.flatMap(([, file]) => { try { return [loadCaller(file, options, true).layer.paths.root]; } catch { return []; } });
   for (const name of list(unitDir).filter(each => /^connectome-.+\.service$/u.test(each))) {
-    const launcher = ownUnit(path.join(unitDir, name)), root = launcher && path.dirname(launcher);
+    const root = rootOfUnit(path.join(unitDir, name));
     if (!root || roots.includes(root)) continue;
     const file = path.join(root, '../../../agent.yaml');
     let theirs: string | undefined;
@@ -399,8 +430,8 @@ export async function deleteAgent(decl: string, options: OpOptions, ui: KitchenU
   try { decl = fs.realpathSync(decl); } catch { /* loadCaller says it */ }
   const where = whereOf(seams), { home } = where, caller = loadCaller(decl, options, true), { found, hidden } = findAgents(options, caller.layer.paths.unit_dir, home, seams.agents);
   const others = [...found.filter(([, file]) => file !== decl).map(([name, file]) => {
-    try { return { name, places: placesOf(loadCaller(file, options, true), file) }; } catch { return { name, places: [path.dirname(file)] }; }
-  // Its settings are not known, and it can use what the agents of before one folder share.
+    try { return { name, places: placesOf(loadCaller(file, options, true), file) }; } catch { return { name, places: [path.dirname(file), path.join(home, 'kitchen-inputs')] }; }
+  // Of these and of the next the settings are not known, and they can use what the agents of before one folder share.
   }), ...hidden.filter(root => root !== caller.layer.paths.root).map(root => ({ name: path.basename(root), places: [root, path.join(home, 'kitchen-inputs')] }))];
   const survey = (brief = false) => surveyAgent(caller, decl, others, where, brief), plan = survey();
   if (planOnly) return { status: 0, core: { changed: false, plan_only: true, agents: [agentView(plan)] } };
@@ -465,13 +496,24 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
   const add = (file: string, what: string) => { if (there(file) && !covered(file)) { if (plainWay(file, home)) parts.push(part(file, what)); else stays.push({ path: file, why: NOT_PLAIN }); } };
   // What an agent whose settings are gone has left, where Kitchen's marks prove it.
   const share = at('.local/share/connectome');
+  const lost = new Set<string>(), GONE = 'left by an agent whose settings are not found', UNKNOWN = 'connectome-kitchen cannot tell whose it is';
   for (const [dir, ours] of [[share, (file: string) => occupied(path.join(file, 'kitchen'))], [at('.local/state/connectome'), marked],
-    [at('.local/share/connectome-state'), (file: string) => list(file).every(name => marked(path.join(file, name)) || name.startsWith(CODEX_STATE))]] as const)
-    for (const name of list(dir)) {
+    [at('.local/share/connectome-state'), (file: string) => list(file).every(name => marked(path.join(file, name)) || name.startsWith(CODEX_STATE) || DELETING.test(name))]] as const)
+    // One that a deletion renamed aside is Kitchen's, whatever is left of it.
+    for (const name of new Set(list(dir).map(each => DELETING.test(each) ? each.slice(1, -'.deleting'.length) : each))) {
       const file = path.join(dir, name);
       if (name === '.kitchen' || covered(file) || plans.some(plan => plan.parts.some(each => inside(each.path, file)))) continue;
-      if (ours(file)) add(file, 'left by an agent whose settings are not found'); else stays.push({ path: file, why: 'connectome-kitchen cannot tell whose it is' });
+      if (occupied(aside(file)) || ours(file)) { add(file, GONE); lost.add(name); } else stays.push({ path: file, why: UNKNOWN });
     }
+  for (const name of list(at('.config/connectome-secrets'))) {
+    const file = at('.config/connectome-secrets', name);
+    if (covered(file)) continue;
+    if (name.startsWith('.kitchen-secrets-') || lost.has(name.replace(/\.json(?:\.binding-[a-z0-9-]+)?$/u, ''))) add(file, 'the keys ' + GONE); else stays.push({ path: file, why: UNKNOWN });
+  }
+  const inputs = at('kitchen-inputs'), stored = list(inputs);
+  if (stored.length && !covered(inputs) && !stored.every(name => covered(path.join(inputs, name)))) {
+    if (stored.includes('objects') && stored.every(name => STORE.includes(name))) add(inputs, 'what agents were built from'); else stays.push({ path: inputs, why: UNKNOWN });
+  }
   const backups = [...new Set(list(mac ? at('Library/LaunchAgents') : unitDir).flatMap(name => /^(kitchen-backup-[0-9a-f]{20})\.(?:timer|service|plist)$/u.exec(name)?.[1] ?? []))].filter(name => !plans.some(plan => plan.backups.includes(name)));
   if (mac) for (const name of list(at('Library/Logs')).filter(each => each === 'connectome' || /^kitchen-backup-[0-9a-f]{20}\.log$/u.test(each))) add(at('Library/Logs', name), 'logs');
   for (const dir of temps) for (const name of list(dir).filter(each => each.startsWith('okfy-publication-' + uid + '-') || /^(?:connectome-install\.|kitchen-(?:prerequisites|template)-)[A-Za-z0-9]{6}$/u.test(each)))
@@ -482,7 +524,9 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
   // Of a deletion that was cut off after its settings.
   for (const name of list(at('connectome'))) {
     const file = at('connectome', name);
-    if (!fs.existsSync(file) || (isDir(file) && !list(file).length)) add(file, 'left over');
+    if (covered(file)) continue;
+    const to = fs.existsSync(file) ? fs.realpathSync(file) : null;
+    if (to === null || (isDir(to) && !list(to).length)) { add(file, 'left over'); if (to !== null && to !== file) add(to, 'left over'); }
   }
   const own: Part[] = [], launcher = at('.local/bin/kitchen'), record = path.join(share, '.kitchen/launcher.json');
   if (occupied(launcher)) {
@@ -510,7 +554,7 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
   for (const name of backups) ownBackup(name, home, unitDir, mac);
   refuseMounts([...parts, ...own]);
   const empty = [...['default.target.wants', 'timers.target.wants'].map(name => path.join(unitDir, name)), unitDir, at('.config/systemd'),
-    share, at('.local/share/connectome-state'), at('.local/state/connectome'), at('.config/connectome-secrets'), at('kitchen-inputs'), at('connectome'),
+    share, at('.local/share/connectome-state'), at('.local/state/connectome'), at('.config/connectome-secrets'), at('kitchen-inputs'), at('connectome'), at('bundle-memory'),
     ...[BUN_CACHE, ...(mac ? [MAC_BUN_CACHE] : [])].flatMap(name => [path.dirname(at(name)), path.dirname(path.dirname(at(name)))]).filter(dir => /bun/u.test(dir)), at('.bun'),
     at('.local/bin'), at('.local/share'), at('.local/state'), at('.local'), at('.config')];
   const plan: UninstallPlan = { agents: plans, orphans, parts: [...parts, ...own], memory, stays, empty, machine: using ? [] : machine, notes };
@@ -555,6 +599,8 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
   // The command and its program last: until then the same command goes on with what was cut off. (On a Mac it needs
   // /opt/connectome/bin too, which ROOT deletes a moment before.)
   for (const each of own) wipe(each, where, changes);
+  // What was between the parts of agents that were in one another's folder.
+  for (const each of plans) if (inside(each.folder, home)) hollowOut(each.folder, changes);
   prune(empty, changes);
   if (byHand) { ui.failure('Not deleted, because that needs an administrator'); ui.plain('In an administrator\'s account, and only if no other account of this computer has an agent, run:'); ui.plain('  ' + byHand); }
   showStays(ui, left);
@@ -568,8 +614,9 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
  */
 function forgetPrivacy(): boolean {
   const register = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
-  const dir = fs.mkdtempSync(path.join(MAC_TMPDIR, 'kitchen-prerequisites-')), app = path.join(dir, 'Connectome.app');
+  const dir = path.join(MAC_TMPDIR, 'kitchen-prerequisites-' + randomBytes(3).toString('hex')), app = path.join(dir, 'Connectome.app');
   try {
+    fs.mkdirSync(dir, { mode: 0o700 });
     fs.mkdirSync(path.join(app, 'Contents/MacOS'), { recursive: true });
     fs.writeFileSync(path.join(app, 'Contents/Info.plist'), appInfo());
     fs.copyFileSync('/usr/bin/true', path.join(app, 'Contents/MacOS/Connectome'));

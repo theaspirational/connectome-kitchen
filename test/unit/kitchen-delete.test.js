@@ -141,6 +141,16 @@ test('what came while the question was open is not deleted unseen', async () => 
   assert.equal(error?.code, 'E_ABORTED');
   assert.match(error.detail, /memory-1a2b3c4d came while the question was open/u);
   assert.ok(has(folder + '/memory/.git') && has(folder + '/conversation/sessions.json'));
+  // A commit of that moment is in no list either.
+  const busy = screen({ type: 'test' }), answer = busy.interview.text;
+  busy.interview.text = label => { commit(folder + '/memory', 'newest'); return answer(label); };
+  assert.match((await go(w, 'test', busy)).error?.detail ?? '', /connectome\/test\/memory was written to while the question was open/u);
+  // Nor is its own service, started then, somebody else's: it is not as this Kitchen installed it, so nothing goes.
+  const started = screen({ type: 'test' }), yes = started.interview.text, unit = w.at('.config/systemd/user/connectome-test.service');
+  started.interview.text = label => { put(unit, unitText(folder + '/system/program/test/launch', ['--headless']), 0o644); return yes(label); };
+  assert.ok((await go(w, 'test', started)).error);
+  assert.ok(has(folder + '/memory/.git'));
+  fs.rmSync(unit);
   assert.equal((await go(w, 'test', screen({ type: 'test' }))).outcome?.status, 0);
   assert.equal(has(folder), false);
 });
@@ -226,15 +236,18 @@ test('an agent of the layout before one folder: its own parts go, and what anoth
   for (const gone of ['.local/share/connectome/one', '.config/connectome-secrets/one.json.binding-gate', '.local/state/connectome/one', '.local/share/connectome-state/one', 'bundle-memory/agent.yaml', 'connectome/bundle-memory']) assert.equal(has(w.at(gone)), false, gone);
   for (const kept of ['.local/share/connectome/two/kitchen', '.config/connectome-secrets/two.json.binding-gate', '.local/state/connectome/two', '.local/share/connectome-state/two/memory', 'kitchen-inputs/objects', 'bundle-memory/notes.txt', '.local/share/connectome/.kitchen/launcher.json']) assert.ok(has(w.at(kept)), kept);
   assert.match(ui.text(), /kitchen-inputs {2}\(the agent two uses it too\)/u);
-  // Nothing in ~/connectome leads to it, and it uses the inputs too.
+  // Nothing in ~/connectome leads to it, its settings cannot be read, and it uses the inputs too.
   const unlinked = home('unlinked', []);
   const spread = name => ({ inputs: unlinked.at('kitchen-inputs'), paths: { base: unlinked.at('.local/share/connectome'), root: unlinked.at('.local/share/connectome', name), secrets_file: unlinked.at('.config/connectome-secrets', name + '.json'), data_dir: unlinked.at('.local/state/connectome', name), state: unlinked.at('.local/share/connectome-state', name), resources: undefined } });
   agent(unlinked.at('bundle-memory'), 'one', unlinked.at(), unlinked.systemctl, spread('one'));
   unlinked.agents.set('two', agent(unlinked.at('second'), 'two', unlinked.at(), unlinked.systemctl, spread('two')));
+  const settings = fs.readFileSync(unlinked.at('bundle-memory/agent.yaml')); fs.writeFileSync(unlinked.at('bundle-memory/agent.yaml'), 'name: [');
   await go(unlinked, 'two', screen({ type: 'two' }));
+  assert.ok(has(unlinked.at('kitchen-inputs/objects'))); fs.writeFileSync(unlinked.at('bundle-memory/agent.yaml'), settings);
   assert.ok(has(unlinked.at('kitchen-inputs/objects')));
 
   // Cut in the middle of its memory, whose mark is gone already.
+  w.agents.delete('one');
   const half = w.at('.local/share/connectome-state/two'); fs.renameSync(half + '/memory', half + '/.memory.deleting'); fs.rmSync(half + '/.memory.deleting/.git/kitchen-origin');
   await go(w, 'two', screen({ type: 'two' }));
   assert.equal(has(half), false);
@@ -253,7 +266,12 @@ test('it says what is in no backup, and that the backup stays', async () => {
   assert.match(await said(), /^2 commits of .*are not in its backup[^\n]*\n {2}git -C \S+ push origin main\n[^\n]*\n.* has 1 change that is in no commit/u);
   git(['-C', repo, 'add', '--all']); git(['-C', repo, 'commit', '--quiet', '-m', 'four']); git(['-C', repo, 'push', '--quiet', 'origin', 'main']);
   git(['-C', repo, 'checkout', '--quiet', '-b', 'aside']); commit(repo, 'five'); git(['-C', repo, 'checkout', '--quiet', 'main']);
-  assert.match(await said(), /^1 commit of .* is not in its backup at \S+ 1 of these is on another branch or stashed\.$/mu);
+  assert.match(await said(), /^1 commit of .* is not in its backup at \S+ 1 of these is on another branch\.$/mu);
+  for (const each of ['six', 'seven']) { fs.appendFileSync(repo + '/notes/one.md', each); git(['-C', repo, 'stash', '--quiet']); }
+  put(repo + '/.git/info/exclude', '*.private\n.okfy-cache\n'); put(repo + '/a.private'); put(repo + '/.okfy-cache/x');
+  const loose = await said();
+  assert.match(loose, / has 2 stashes, which no backup has\./u); assert.match(loose, / has 1 entry that its \.gitignore keeps out/u);
+  git(['-C', repo, 'stash', 'clear']); fs.rmSync(repo + '/a.private');
   fs.renameSync(remote, remote + '.gone');
   assert.match(await said(), /did not answer/u);
 
@@ -319,6 +337,28 @@ test('uninstall: a file of somebody else keeps its place, and the settings that 
   await all(alone, named);
   assert.match(named.text(), /There is no backup of .*connectome-state\/lost\/memory \(1 commit\)/u);
   assert.match(named.text(), /is in this list only if ~\/connectome has a link to it/u);
+
+  // Of it, and of one whose deletion was cut off in this, every place goes, its keys too.
+  put(alone.at('.config/connectome-secrets/lost.json.binding-gate')); put(alone.at('.config/connectome-secrets/other.json')); put(alone.at('.local/state/connectome/lost/.kitchen-origin'));
+  put(alone.at('kitchen-inputs/objects/x')); put(alone.at('.local/share/connectome/.half.deleting/builds/x')); put(alone.at('.local/share/connectome-state/half/.memory.deleting/x'));
+  const last = await all(alone, screen({ type: 'uninstall' }));
+  assert.equal(last.error, undefined, last.error?.stack);
+  assert.deepEqual(tree(alone.at()), ['.config', '.config/connectome-secrets', '.config/connectome-secrets/other.json']);
+  assert.ok(last.outcome.core.stays.some(each => each.path.endsWith('other.json')));
+
+  // One with a build-bound unit, which is a link into its build, is found like any other.
+  const bound = home('uninstall-bound'), into = bound.at('elsewhere/program/x/builds', 'd'.repeat(64), 'managed-units/connectome-x.service');
+  put(into); fs.mkdirSync(bound.at('.config/systemd/user'), { recursive: true }); fs.symlinkSync(into, bound.at('.config/systemd/user/connectome-x.service'));
+  assert.match((await all(bound, screen({ type: 'uninstall' }))).error?.detail ?? '', /there is another agent, whose program is in .*elsewhere\/program\/x/u);
+  fs.rmSync(bound.at('elsewhere'), { recursive: true }); put(bound.at('.config/systemd/user/connectome-x.service.d/90-connectome-env.conf'));
+  assert.equal((await all(bound, screen({ type: 'uninstall' }))).outcome?.status, 0);
+  assert.deepEqual(tree(bound.at()), []);
+
+  // Two in one another's folder, and one of them by two names.
+  const nested = home('uninstall-nested', ['aa']);
+  nested.agents.set('zz', agent(nested.at('connectome/aa/sub/zz'), 'zz', nested.at(), nested.systemctl)); nested.agents.set('alias', nested.agents.get('aa'));
+  assert.equal((await all(nested, screen({ type: 'uninstall' }))).outcome?.status, 0);
+  assert.deepEqual(tree(nested.at()), []);
 
   const broken = home('uninstall-broken', ['test', 'other']);
   fs.writeFileSync(broken.agents.get('other'), 'name: [');

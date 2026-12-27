@@ -1651,9 +1651,10 @@ state directories, `kitchen/` in the root):
   with just that.
 - What another agent of the account uses too stays (the inputs of agents from before the one-folder layout).
 - A link is deleted as a link; what it leads to stays, and is printed. Nothing is deleted through a link.
-- The Git copy of a memory on a server is never touched. Every branch and stash of a memory is compared with it.
+- The Git copy of a memory on a server is never touched. Every branch of a memory is compared with it, and stashes, uncommitted changes and what
+  `.gitignore` leaves out are named.
 - While another file system is mounted in what goes, nothing is deleted. Nor is it when the agent, going on while the
-  question is open, has made something that was not in the list.
+  question is open, has made something that was not in the list or written to its memory.
 
 A deletion that was cut off is finished by the same command: the declaration goes last, and a directory is renamed to
 `.<name>.deleting` before it is emptied.

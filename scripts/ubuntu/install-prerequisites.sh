@@ -23,10 +23,10 @@ sha256sum --check --quiet SHA256SUMS
 for dir in /usr /usr/local /usr/local/bin /usr/local/sbin /usr/local/libexec; do
   if [ -e "$dir" ] || [ -L "$dir" ]; then protected "$dir"; [ -d "$dir" ] || die "Expected a directory at $dir."; fi
 done
-# Only replace a helper of an earlier release: rc.2, rc.3 and rc.4, then rc.5, then rc.6, then the trial of rc.7.
+# Only replace a helper of an earlier release: rc.2, rc.3 and rc.4, then rc.5, then rc.6.
 known='aafea7ef3bd766e4d520e1b45573c3892627fc17be81562ca87c43d2a81ae784 383629537d49535fe83605ee82601d9cd343645d30ad56d398901c686e43f2ab
 8ff40ffebc270ec5ce8df389a465f1d4f25ce17f5c5a8cd0458bcea413f3a1da 05c6daa0ddff358a91eb8196709faa77a42d0c615b6695e281771a1eab6b7126
-a622a7520064775cea9f1dedf9df12a868591e12b8ee5048978fbec696924115 f374549b498503103f2da2852b07d82304bdd3fb21b4f7421ee1644df2a2763e'
+a622a7520064775cea9f1dedf9df12a868591e12b8ee5048978fbec696924115'
 for dest in /usr/local/sbin/kitchen-store /usr/local/libexec/kitchen-store.mjs; do
   if [ -e "$dest" ] || [ -L "$dest" ]; then
     protected "$dest"

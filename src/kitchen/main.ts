@@ -270,7 +270,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
     else if (args.op === 'install') try { outcome = await install(args.installArgs!, { callerOptions: options, scrubber, ui: ui!,
       ...(terminal === undefined ? {} : { offerChat: (file: string) => { openChat = file; } }),
       ...(options.fetchSeams && { fetchSeams: options.fetchSeams }), ...(descriptor && { descriptor }) }); }
-      finally { const { dir, decl } = args.installArgs!; if (decl ?? dir) linkAgent(decl ?? path.resolve(dir!, 'agent.yaml')); }
+      finally { const { dir, decl } = args.installArgs!; if (decl ?? dir) try { const file = decl ?? path.resolve(dir!, 'agent.yaml'); loadCaller(file, withScrubber, true); linkAgent(file); } catch { /* no agent's settings */ } }
     else if (args.op === 'prerequisites') {
       try {
         const found = await ensurePrerequisites(args.need!, ui!, {}, args.yes ? { yes: true } : {});
