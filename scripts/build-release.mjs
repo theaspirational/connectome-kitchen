@@ -33,9 +33,13 @@ import { pack, treeDigest, unpack } from '../dist/kitchen/store.js';
 import { zipMember } from '../dist/kitchen/prerequisites.js';
 import { parseVenvSpec } from '../dist/kitchen/python-venv.js';
 
-const { values: options, positionals: [platform, ...given] } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['template', 'host', 'agent-framework', 'context-manager', 'okfy', 'telegram', 'release'].map(name => [name, { type: 'string' }])) });
+const { values: options, positionals: [platform, ...given] } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['template', 'host', 'agent-framework', 'context-manager', 'okfy', 'telegram', 'release', 'profile-step'].map(name => [name, { type: 'string' }])) });
 const [source, out] = given.map(word => path.resolve(word)), mac = platform === 'macos-arm64';
-if (!out || !options.template || given.length !== 2 || (!mac && platform !== 'ubuntu-24.04-x86_64')) throw new Error('usage: build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> --template <checkout> [--host <checkout> --agent-framework <checkout> [--context-manager <checkout>]] [--okfy <checkout>] [--telegram <checkout>] [--release <name>]');
+if (!out || !options.template || given.length !== 2 || (!mac && platform !== 'ubuntu-24.04-x86_64')) throw new Error('usage: build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> --template <checkout> [--host <checkout> --agent-framework <checkout> [--context-manager <checkout>]] [--okfy <checkout>] [--telegram <checkout>] [--release <name>] [--profile-step <n>]');
+// Kitchen takes no other stack under the same profile version, so an agent goes from a trial build to the next one only if that has a higher one:
+// how many builds have been given to people since the unpacked release, this one included.
+const step = Number(options['profile-step'] ?? 1);
+if (!Number.isSafeInteger(step) || step < 1) throw new Error('--profile-step: a whole number from 1');
 const here = path.dirname(fileURLToPath(import.meta.url)), repo = path.resolve(here, '..');
 const release = path.join(out, 'connectome-agent'), work = path.join(out, 'work');
 fs.mkdirSync(out); fs.mkdirSync(release); fs.mkdirSync(work);
@@ -264,7 +268,7 @@ const routes = next.agent.model_bindings;
 if (routes.claude && !Object.values(routes).some(r => r.secrets?.includes('ANTHROPIC_API_KEY')))
   next.agent.model_bindings = Object.fromEntries(Object.entries(routes).flatMap(([id, route]) =>
     id === 'claude' ? [[id, route], ['claude-api', { ...route, secrets: ['ANTHROPIC_API_KEY'] }]] : [[id, route]]));
-for (const route of Object.values(next.agent.model_bindings)) if (route.profile) route.profile.version++;
+for (const route of Object.values(next.agent.model_bindings)) if (route.profile) route.profile.version += step;
 // The plugin that knows this release's Host.
 const plugin = fs.readFileSync(path.join(repo, 'dist/plugins/bundle-memory.mjs'));
 for (const route of Object.values(next.agent.model_bindings)) {

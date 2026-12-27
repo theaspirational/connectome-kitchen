@@ -102,8 +102,10 @@ The tracked `scripts/` tools, by purpose:
 - Lifecycle fixtures: `scripts/kitchen-e2e.mjs`,
   `scripts/kitchen-fetch-e2e.mjs`, `scripts/kitchen-new-e2e.mjs`,
   `scripts/kitchen-upgrade-e2e.mjs`, `scripts/kitchen-install-e2e.mjs`,
-  `scripts/kitchen-agent-cli-e2e.mjs` (Codex provisioning and CLI-free API providers),
+  `scripts/kitchen-agent-cli-e2e.mjs` (a template whose Host runs the Codex CLI, and CLI-free API providers),
   `scripts/kitchen-real-codex-e2e.mjs` (opt-in real Codex binary witness),
+  (both wait for the words of the interview before rc.6 and for the sign-in of the Codex CLI, so they need a change before they run again;
+  `test/unit/kitchen-chatgpt-login.test.js` and `test/unit/kitchen-chatgpt-update.test.js` hold what is there now),
   `scripts/kitchen-host-git-e2e.mjs` (the Git-form Host on a disposable stand).
 - `scripts/build-release.mjs` makes a release of this checkout for macOS (Apple silicon) or Ubuntu from an unpacked
   Linux one: the Host, its stack and OKFy from checkouts of their commits, the recipe and the questions from the template's
@@ -111,6 +113,7 @@ The tracked `scripts/` tools, by purpose:
   and Telegram packages, which are the same bytes on both systems. What ships beside them:
   `scripts/macos/install-prerequisites.sh`, `scripts/macos/kitchen-store` and `scripts/macos/README.md`, and
   `scripts/ubuntu/install-prerequisites.sh` and `scripts/ubuntu/README.md`.
+  `--profile-step <n>`: the builds given to people since that Linux one, this one included. An agent updates from a trial build only to a higher profile version.
 - `scripts/install.sh` is the one command for both systems. `scripts/build-installer.sh` writes the release's name and the
   digests of its two archives into it, so it is made last and published with them.
 - `.github/workflows/install.yml` (`.github/`) runs `test/install/service.sh` on GitHub's Macs and on Ubuntu: an agent's
