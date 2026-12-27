@@ -490,3 +490,24 @@ test('uninstall: folders of another computer, and settings of nothing, stay and 
   assert.deepEqual(['old-mac', 'never'].map(name => tree(w.at(name))), before);
   assert.equal(has(w.at('connectome')), false);
 });
+
+test('the agent that is named is no copy, wherever it is, and its settings are not lost for a mistake in them', async () => {
+  const w = home('far', []), file = agent(w.at('work/My_Agent'), 'mac', w.at(), w.systemctl); bootstrap(w); fs.cpSync(w.at('work/My_Agent'), w.at('My_Agent-backup'), { recursive: true });
+  const before = tree(w.at('My_Agent-backup')), done = await run(deleteAgent, file, {}, screen({ type: 'mac' }), { planOnly: false, changes: [], seams: w.seams });
+  assert.equal(done.error, undefined, done.error?.stack);
+  assert.equal(has(w.at('work/My_Agent')), false); assert.deepEqual(tree(w.at('My_Agent-backup')), before);
+  const u = home('far-uninstall', []); agent(u.at('work/My_Agent'), 'mac', u.at(), u.systemctl); bootstrap(u); fs.cpSync(u.at('work/My_Agent'), u.at('My_Agent-backup'), { recursive: true });
+  assert.equal((await all(u, screen({ type: 'uninstall' }))).outcome?.status, 0);
+  assert.equal(has(u.at('work/My_Agent')), false); assert.deepEqual(tree(u.at('My_Agent-backup')), before);
+  // Before one folder: nothing tells the two apart but the person.
+  const s = home('far-spread', []), one = agent(s.at('settings'), 'one', s.at(), s.systemctl, { inputs: s.at('kitchen-inputs'), paths: { base: s.at('.local/share/connectome'), root: s.at('.local/share/connectome/one'),
+    secrets_file: s.at('.config/connectome-secrets/one.json'), data_dir: s.at('.local/state/connectome/one'), state: s.at('.local/share/connectome-state/one'), resources: undefined } });
+  fs.cpSync(s.at('settings'), s.at('a-backup'), { recursive: true }); bootstrap(s);
+  const text = fs.readFileSync(one, 'utf8'); fs.writeFileSync(one, text.replace('"tools"', '"toolz"')); fs.rmSync(s.at('a-backup'), { recursive: true });
+  assert.match((await all(s, screen({ type: 'uninstall' }))).error?.detail ?? '', /whose settings are not found \(one\), and they may be in .*settings: .*Nothing was deleted/su);
+  assert.ok(has(s.at('.local/state/connectome/one/sessions.json')));
+  fs.writeFileSync(one, text); fs.cpSync(s.at('settings'), s.at('a-backup'), { recursive: true });
+  const named = await run(deleteAgent, one, {}, screen({ type: 'one' }), { planOnly: false, changes: [], seams: s.seams });
+  assert.equal(named.error, undefined, named.error?.stack);
+  assert.deepEqual([has(one), has(s.at('.local/state/connectome/one')), has(s.at('a-backup/agent.yaml'))], [false, false, true]);
+});

@@ -4,7 +4,7 @@ import { accountInfo } from '../io/account.js';
 import path from 'node:path';
 import { realHost } from '../io/host.js';
 import { SECRET_LIMIT, type ValueRules } from '../io/secret-environment.js';
-import { chosenBinding, fileSecretNames, implicitBinding, secretValueRules, modelBindings, offersCodexLogin, resolveDeclarations, secretNames, TOOL_DEFAULTS, validateAgentName, validateInstanceDeclaration, validateTemplateReference,
+import { chosenBinding, directSecretNames, fileSecretNames, secretFiles, implicitBinding, secretValueRules, modelBindings, offersCodexLogin, resolveDeclarations, secretNames, TOOL_DEFAULTS, validateAgentName, validateInstanceDeclaration, validateTemplateReference,
   type CliPins, type InstallPrompt, type TemplateDeclaration, type TemplateReference } from './decl.js';
 import { resolveLatest, trackingNames } from './cli-pins.js';
 import { authFile, systemCli, systemCliRefusal, type CliFacts, type CliSystemSkips } from './agent-cli.js';
@@ -30,7 +30,7 @@ import { agentCommand, agentFolder, homely, typed } from './typed.js';
 import { sha256 } from './recipe.js';
 import { annotateContext, fetchCheckpoint, operationFailure, receiptLine, writeAtomic } from './receipt.js';
 import { locatorPath, readCurrentRelease } from './release.js';
-import { activationSecrets, readKitchenSecrets, storedSecrets, type SecretScrubber } from './secrets.js';
+import { activationSecrets, readKitchenSecrets, deployedSecrets, storedSecrets, type SecretScrubber } from './secrets.js';
 import { occupied, renameNoReplace, requireAncestors } from './state.js';
 
 export interface InstallArgs {
@@ -275,7 +275,7 @@ export function safeDirectory(directory: string, uid: number, privateMode: boole
 
 type SecretPublication = { content: string; replaces?: true } | { existing: true };
 export async function collectSecrets(file: string, uid: number, names: readonly string[],
-  options: Pick<InstallOptions, 'descriptor' | 'scrubber'> & { ui?: KitchenUI; multiline?: readonly string[]; rules?: ValueRules }, fresh = false): Promise<SecretPublication> {
+  options: Pick<InstallOptions, 'descriptor' | 'scrubber'> & { ui?: KitchenUI; multiline?: readonly string[]; rules?: ValueRules; running?: () => ReadonlyMap<string, unknown> }, fresh = false): Promise<SecretPublication> {
   const { ui, descriptor, scrubber, multiline = [], rules = new Map() } = options;
   const whyNotSecret = (name: string, value: string) => !value.trim() ? 'Nothing arrived.'
     : name.endsWith('_URL') ? 'That is not a plain web address, like https://gate.example.com/v1.'
@@ -301,6 +301,11 @@ export async function collectSecrets(file: string, uid: number, names: readonly 
     }
     const stored = storedSecrets(file, uid, scrubber), gone = [...stored.keys()].filter(name => !names.includes(name));
     for (const name of names) { const value = stored.get(name); if (fits(name, value)) values.set(name, value); }
+    // A change that was cut off before its build: the build that runs still has what left the file, and takes nothing else.
+    const running = names.every(name => values.has(name)) ? new Map<string, unknown>() : options.running?.() ?? new Map<string, unknown>(), back: string[] = [];
+    for (const name of names) { const value = running.get(name); if (!values.has(name) && fits(name, value)) { values.set(name, value); back.push(name); } }
+    if (back.length) ui?.note('The agent still runs with this one, so it stays: ' + back.map(secretLabel).join(', ') +
+      '. To give it another one, turn that connector off, let the installation finish, and turn it on again.');
     if (gone.length) ui?.note('No longer needed, so it is deleted: ' + gone.map(secretLabel).join(', '));
   }
   if (descriptor) {
@@ -633,7 +638,8 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     const secretPath = declaration.paths.secrets_file;
     requireAncestors(secretPath, uid, realHost);
     if (secretPath === snapshot.file) throw new KitchenError('E_DECL', 'the secrets file cannot name the declaration');
-    const secrets = await collectSecrets(secretPath, uid, secretNames(declaration), { ...options, multiline: fileSecretNames(declaration), rules: secretValueRules(declaration) });
+    const secrets = await collectSecrets(secretPath, uid, secretNames(declaration), { ...options, multiline: fileSecretNames(declaration), rules: secretValueRules(declaration),
+      running: () => deployedSecrets(declaration.paths.root, uid, directSecretNames(declaration), secretFiles(declaration)) });
     const interactive = questions && !args.yes && args.answers === null;
     if (!interactive || (!resolved.template.install?.remote && declaration.launch !== 'tui' && !resolved.template.install?.chat)) questions?.close();
     if (scrubber.unsafe(bytes.toString('utf8'))) throw new KitchenError('E_DECL', 'the candidate declaration cannot be written safely');
@@ -720,7 +726,8 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     if (steps.start) {
       const lock = lockKitchen(current);
       try {
-        const left = forgetSupersededSecrets(declaration.paths.root, path.basename(fs.realpathSync(path.join(declaration.paths.root, 'current'))), uid);
+        const { removed, left } = forgetSupersededSecrets(declaration.paths.root, path.basename(fs.realpathSync(path.join(declaration.paths.root, 'current'))), uid);
+        changes.push(...removed.map(file => 'deleted ' + file));
         if (left.length) ui.note('The keys of earlier builds could not be deleted: ' + left.map(homely).join(', '));
       } finally { fs.closeSync(lock); }
     }

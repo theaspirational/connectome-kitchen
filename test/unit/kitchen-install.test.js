@@ -7,7 +7,7 @@ import { DECL_SCHEMA, readTemplateDeclaration, resolveDeclarations, validateInst
   validateInstanceDeclaration, validateResolvedDeclaration, validateTemplateDeclaration } from '../../dist/kitchen/decl.js';
 import { KitchenError } from '../../dist/kitchen/errors.js';
 import { operationFailure } from '../../dist/kitchen/receipt.js';
-import { SecretScrubber } from '../../dist/kitchen/secrets.js';
+import { deployedSecrets, SecretScrubber } from '../../dist/kitchen/secrets.js';
 import { collectSecrets } from '../../dist/kitchen/install.js';
 import { forgetSupersededSecrets } from '../../dist/kitchen/owned-build.js';
 
@@ -145,6 +145,16 @@ test('a connector turned on or off later: the keys that stay are kept, the new o
     assert.deepEqual((await collect(['TELEGRAM_BOT_TOKEN'], [BOT])).outcome, { content: JSON.stringify({ TELEGRAM_BOT_TOKEN: BOT }) + '\n', replaces: true });
     assert.match((await collect(['TELEGRAM_BOT_TOKEN'], undefined)).error.detail, /names/u);
     assert.deepEqual((await collect(['TELEGRAM_BOT_TOKEN'], undefined, { descriptor: new Map([['TELEGRAM_BOT_TOKEN', BOT]]) })).outcome, { existing: true });
+    // A change that was cut off before its build: the build that runs still has the key.
+    write({ CODEX_GATE_TOKEN: GATE });
+    const root = path.join(dir, 'agent'), build = path.join(root, 'builds/one'); fs.mkdirSync(path.join(build, 'secret-files'), { recursive: true }); fs.symlinkSync('builds/one', path.join(root, 'current'));
+    fs.writeFileSync(path.join(build, 'secret-files/TELEGRAM_BOT_TOKEN_FILE'), BOT, { mode: 0o600 });
+    fs.writeFileSync(path.join(build, 'secrets.env'), 'CODEX_GATE_TOKEN="a\\"value\\\\of-it"\nTELEGRAM_BOT_TOKEN_FILE="/x"\n', { mode: 0o600 });
+    const running = () => deployedSecrets(root, uid, ['CODEX_GATE_TOKEN'], [{ secret: 'TELEGRAM_BOT_TOKEN', env: 'TELEGRAM_BOT_TOKEN_FILE' }]);
+    assert.deepEqual(Object.fromEntries(running()), { TELEGRAM_BOT_TOKEN: BOT, CODEX_GATE_TOKEN: 'a"value\\of-it' });
+    const cut = await collect(['CODEX_GATE_TOKEN', 'TELEGRAM_BOT_TOKEN'], [], { running });
+    assert.deepEqual([cut.outcome, cut.asked], [{ content: JSON.stringify({ CODEX_GATE_TOKEN: GATE, TELEGRAM_BOT_TOKEN: BOT }) + '\n', replaces: true }, []]);
+    assert.match(cut.notes[0], /The agent still runs with this one, so it stays: The bot token/u);
     // What cannot be read is not replaced.
     fs.writeFileSync(file, '{'); assert.equal((await collect(['TELEGRAM_BOT_TOKEN'], [BOT])).error.detail, 'not_json');
     write({ TELEGRAM_BOT_TOKEN: BOT }); fs.chmodSync(file, 0o644); assert.equal((await collect([], [])).error.detail, 'mode');
@@ -166,12 +176,13 @@ test('the keys in superseded builds go: only the files that the record proves, a
     fs.appendFileSync(at(ids[2], 'secrets.env'), 'edited');
     fs.mkdirSync(path.join(root, 'state'), { mode: 0o700 });
     fs.writeFileSync(path.join(root, 'state/secrets-model.json'), JSON.stringify({ schema: 'connectome.secrets-model/v1', files }), { mode: 0o600 });
-    assert.deepEqual(forgetSupersededSecrets(root, ids[0], process.getuid()), []);
+    const said = forgetSupersededSecrets(root, ids[0], process.getuid());
+    assert.deepEqual([said.removed.length, said.left], [3, []]);
     assert.deepEqual(fs.readdirSync(at(ids[0])).sort(), ['secret-files', 'secrets.env']);
     assert.deepEqual(fs.readdirSync(at(ids[1])), []);
     assert.deepEqual(fs.readdirSync(at(ids[2])).sort(), ['app', 'secret-files', 'secrets.env']);
     assert.deepEqual(fs.readdirSync(at(ids[2], 'secret-files')), ['MINE']);
     assert.ok(fs.existsSync(path.join(root, 'elsewhere/secrets.env')));
-    fs.rmSync(path.join(root, 'state/secrets-model.json')); assert.deepEqual(forgetSupersededSecrets(root, ids[0], process.getuid()), []);
+    fs.rmSync(path.join(root, 'state/secrets-model.json')); assert.deepEqual(forgetSupersededSecrets(root, ids[0], process.getuid()), { removed: [], left: [] });
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

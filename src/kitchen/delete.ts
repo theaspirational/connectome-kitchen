@@ -404,7 +404,7 @@ interface Copy extends Kept { of?: string; unread?: true }
  * The agents of this account that anything leads to: ~/connectome, a folder directly in the home, and the services.
  * `copies`: folders that only look like one. The paths in agent.yaml are whole, so a copied folder names the places of the first.
  */
-function findAgents(options: OpOptions, unitDir: string, home: string, given?: Map<string, string>): { found: [string, string][]; orphans: string[]; hidden: { root: string; unit: string }[]; copies: Copy[] } {
+function findAgents(options: OpOptions, unitDir: string, home: string, given?: Map<string, string>, asked?: string): { found: [string, string][]; orphans: string[]; hidden: { root: string; unit: string }[]; copies: Copy[] } {
   const found: [string, string][] = [...(given ?? agents())], orphans: string[] = [], hidden: { root: string; unit: string }[] = [], copies: Copy[] = [];
   const known = (file: string) => found.some(([, each]) => each === file);
   for (let i = found.length - 1; i > 0; i--) if (found.findIndex(([, file]) => file === found[i]![1]) < i) found.splice(i, 1);
@@ -421,12 +421,17 @@ function findAgents(options: OpOptions, unitDir: string, home: string, given?: M
     } catch (error) { copies.push({ path: path.dirname(file), why: 'its agent.yaml cannot be used here (' + (error instanceof KitchenError ? error.detail : 'unknown') + ')', unread: true }); }
   }
   const load = (file: string) => { try { return loadCaller(file, options, true).layer.paths.root; } catch { return undefined; } };
+  // The first of a copy may be where nothing else leads to: the person named it, or the paths of the copy do.
+  for (const file of [asked, ...found.map(([, each]) => { const root = load(each); return root && path.join(root, '../../../agent.yaml'); })])
+    if (file && !known(file) && load(file) !== undefined && (file === asked || inside(load(file)!, path.dirname(file)))) found.push([path.basename(path.dirname(file)), file]);
   for (const [name, file] of [...found]) {
     const root = load(file), same = root === undefined ? [] : found.filter(([, each]) => load(each) === root);
-    const first = same.find(([, each]) => inside(root!, path.dirname(each))) ?? same[0];
+    const first = same.find(([, each]) => inside(root!, path.dirname(each))) ?? same.find(([, each]) => each === asked) ?? same[0];
     if (!first || first[1] === file) continue;
     found.splice(found.findIndex(([, each]) => each === file), 1);
-    copies.push({ path: path.dirname(file), why: 'it is a copy of ' + homely(path.dirname(first[1])) + ' (the agent ' + first[0] + ') or of its settings, and no agent runs from it', of: first[1] });
+    copies.push({ path: path.dirname(file), of: first[1],
+      why: inside(root!, path.dirname(first[1])) ? 'it is a copy of ' + homely(path.dirname(first[1])) + ' (the agent ' + first[0] + ') or of its settings, and no agent runs from it'
+        : 'its agent.yaml names the same agent as the one in ' + homely(path.dirname(first[1])) });
   }
   const ours = (file: string) => { try { return fs.lstatSync(file).isFile() && fs.readFileSync(file, 'utf8').includes(MARKER); } catch { return false; } };
   const roots = found.flatMap(([, file]) => { try { return [loadCaller(file, options, true).layer.paths.root]; } catch { return []; } });
@@ -448,7 +453,7 @@ function findAgents(options: OpOptions, unitDir: string, home: string, given?: M
 
 export async function deleteAgent(decl: string, options: OpOptions, ui: KitchenUI, { planOnly, changes, seams = {} }: DeleteOptions): Promise<Outcome> {
   try { decl = fs.realpathSync(decl); } catch { /* loadCaller says it */ }
-  const where = whereOf(seams), { home } = where, caller = loadCaller(decl, options, true), { found, hidden, copies } = findAgents(options, caller.layer.paths.unit_dir, home, seams.agents);
+  const where = whereOf(seams), { home } = where, caller = loadCaller(decl, options, true), { found, hidden, copies } = findAgents(options, caller.layer.paths.unit_dir, home, seams.agents, decl);
   const copy = copies.find(({ path: folder, of }) => of !== undefined && folder === path.dirname(decl));
   if (copy) throw new KitchenError('E_DECL', homely(copy.path) + ' is not an agent: ' + copy.why + '. Nothing was deleted. That folder is yours to delete; for the agent: ' + agentCommand('delete', copy.of!));
   const others = [...found.filter(([, file]) => file !== decl).map(([name, file]) => {
@@ -532,6 +537,9 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
       if (name === '.kitchen' || covered(file) || plans.some(plan => plan.parts.some(each => inside(each.path, file)))) continue;
       if (occupied(aside(file)) || ours(file)) { add(file, GONE); lost.add(name); } else stays.push({ path: file, why: UNKNOWN });
     }
+  // Settings that cannot be read may be of just that agent: nobody deletes its memory by a mistake in its agent.yaml.
+  const mistaken = lost.size ? copies.find(each => each.unread) : undefined;
+  if (mistaken) cannot('there is what an agent has left whose settings are not found (' + [...lost].join(', ') + '), and they may be in ' + homely(mistaken.path) + ': ' + mistaken.why + '. Correct that file, or, if it is of another agent, move that folder out of your home for now, and run this again');
   // The keys go first: the names of their agents are read from the rest.
   const rest = parts.splice(0);
   for (const name of list(at('.config/connectome-secrets'))) {

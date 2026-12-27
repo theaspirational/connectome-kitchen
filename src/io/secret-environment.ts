@@ -61,6 +61,10 @@ export function checkSecretEnvironment(bytes: Buffer, names: readonly string[], 
   usableValues(values, names, policy, [], rules);
 }
 
+/** The direct values in the engine's own environment file, for a caller that checks each of them. */
+export const environmentValues = (bytes: Buffer): Map<string, string> => new Map([...utf8.decode(bytes).matchAll(/^([A-Z_][A-Z0-9_]*)="((?:[^"\\\u0000\r\n]|\\["\\])*)"$/gmu)]
+  .map(([, name, value]) => [name!, value!.replace(/\\(["\\])/gu, '$1')]));
+
 /** The strict installed environment reader for both activation and local checking. */
 export function readSecretEnvironment(file: string, uid: number, names: readonly string[], policy: KitchenSecretsPolicy,
   paths: ReadonlyMap<string, string> = new Map(), rules: ValueRules = new Map()) {

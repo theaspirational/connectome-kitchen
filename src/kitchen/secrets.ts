@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isatty } from 'node:tty';
 import { boundedSecretBytes, openSecretFile, SecretReadError } from '../io/secret-files.js';
-import { SECRET_LIMIT, SecretValueError, usableValues } from '../io/secret-environment.js';
+import { environmentValues, SECRET_LIMIT, SecretValueError, usableValues } from '../io/secret-environment.js';
 import type { KitchenSecretsPolicy, ValueRules } from '../io/secret-environment.js';
 import { MAC } from '../io/platform.js';
 import { credential_shaped } from '../lock.js';
@@ -105,6 +105,17 @@ export function readKitchenSecrets(file: string, uid: number, names: readonly st
 export function storedSecrets(file: string, uid: number, policy: KitchenSecretsPolicy): Map<string, unknown> {
   try { return openKitchenSecrets(file, uid, policy); }
   catch (error) { throw new KitchenError('E_SECRETS', reasonOf(error, 'mode')); }
+}
+
+/** What the build that runs was given under the names of `files` (each secret with its file) and `direct`; empty where it cannot be read. */
+export function deployedSecrets(root: string, uid: number, direct: readonly string[], files: readonly { secret: string; env: string }[]): Map<string, unknown> {
+  const found = new Map<string, unknown>();
+  const read = (...rest: string[]) => {
+    try { return openSecretFile(path.join(fs.realpathSync(path.join(root, 'current')), ...rest), uid, 0o600, SECRET_LIMIT)?.bytes ?? null; } catch { return null; }
+  };
+  for (const { secret, env } of files) { const bytes = read('secret-files', env); if (bytes) found.set(secret, bytes.toString('utf8')); }
+  try { for (const [name, value] of environmentValues(read('secrets.env') ?? Buffer.alloc(0))) if (direct.includes(name)) found.set(name, value); } catch { /* not UTF-8 */ }
+  return found;
 }
 
 export function activationSecrets(file: SecretFile, descriptor: ReadonlyMap<string, unknown> | undefined,

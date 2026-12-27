@@ -104,7 +104,7 @@ export function sweepBuildEnvironments(root: string, current: string, uid: numbe
  * The secrets model, after a confirmed activation of `current` on the stable
  * launcher, or in a root that has held a stable release (after a stable → opt-off switch): Kitchen deletes no secret file
  * of a superseded release. An earlier operation wrote them, and nothing deletes a file it did not create in the same
- * operation; they are listed (`left`, paths only, never read) for the operator to inspect and delete. `removed` stays
+ * operation (`install` does, after a person's own change of the settings: forgetSupersededSecrets); they are listed (`left`, paths only, never read) for the operator to inspect and delete. `removed` stays
  * empty. The oracle's sweep (sweepBuildEnvironments) runs only for a root that never held a stable release.
  */
 export function releaseSecretsLeft(root: string, current: string, uid: number) {
@@ -125,19 +125,19 @@ export function releaseSecretsLeft(root: string, current: string, uid: number) {
  * After a person went through the settings again and `current` runs: the keys in the earlier builds go, so that one they
  * took out is gone, and one they put in anew does not meet its old value there. Only files that the engine's own record
  * proves to be its own, still as it made them. A way back to an earlier build makes them again from the keys of then.
- * The caller holds the kitchen lock. Returns the files that could not be deleted.
+ * The caller holds the kitchen lock. Paths only.
  */
-export function forgetSupersededSecrets(root: string, current: string, uid: number): string[] {
-  const record = readSecretsModel(path.join(root, 'state', SECRETS_MODEL_RECORD), uid), left: string[] = [];
+export function forgetSupersededSecrets(root: string, current: string, uid: number): { removed: string[]; left: string[] } {
+  const record = readSecretsModel(path.join(root, 'state', SECRETS_MODEL_RECORD), uid), removed: string[] = [], left: string[] = [];
   for (const [file, identity] of record ?? []) {
     const [id, ...rest] = path.relative(path.join(root, 'builds'), file).split('/');
     if (!/^[0-9a-f]{64}$/u.test(id!) || id === current || !(rest.length === 1 ? rest[0] === 'secrets.env' : rest.length === 2 && rest[0] === 'secret-files')) continue;
     try {
       const info = fs.lstatSync(file, { bigint: true });
       if (!ownedLeaf(info, uid) || createdIdentity(info) !== identity) continue;
-      fs.unlinkSync(file);
+      fs.unlinkSync(file); removed.push(file);
       if (rest.length === 2) try { fs.rmdirSync(path.dirname(file)); } catch { /* it holds another */ }
     } catch (error) { if (!missing(error)) left.push(file); }
   }
-  return left;
+  return { removed, left };
 }
