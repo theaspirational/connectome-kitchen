@@ -177,6 +177,14 @@ kitchen_command() { # <operation>: as this person types it, for this agent
   printf '%s %s %s' "$(short "$k")" "$1" "$each"
 }
 
+# Starts the agent, and leaves in `done` what was said. One that runs, but was prepared by another build of connectome-kitchen
+# (a trial of the same release), is prepared by this one first: that writes what starts it, and builds nothing.
+begin() {
+  if done=$("$k" start --decl "$decl" --human 2>&1); then return; fi
+  case $done in *'"built":true'*) ;; *) return 1 ;; esac
+  done=$("$k" prepare --decl "$decl" 2>&1 && "$k" start --decl "$decl" --human 2>&1)
+}
+
 # Which agent: the one there is, one of several, or a new one (`decl` is empty).
 choose() {
   decl=''
@@ -315,7 +323,7 @@ $(short "$decl").terminal"
     done=$("$k" update --decl "$decl" --bundle "$bundle" --to "$commit" 2>&1) || { printf '%s\n' "$done"; say "$again"; exit 1; }
     # For the agent that such an update left stopped, or running but held back from its next start. Where it can't start, its
     # questions are the way on: a setting may be what it is refused for, and going through them builds what is missing.
-    if done=$("$k" start --decl "$decl" --human 2>&1); then
+    if begin; then
       say "This agent runs $release."
       ask 'Go through its questions again, to change its settings or turn Shell or Telegram on or off? [y/N]' n || { say "Its settings stay as they are. Talk to it:
   $(kitchen_command chat)"; return; }

@@ -2851,7 +2851,9 @@ async function startOrSayWhy(ctx: Context, descriptor?: ReadonlyMap<string, unkn
     try { outcome = await start(ctx, descriptor); } catch (error) {
       // A stopped agent whose build is complete, but for the launch files that another connectome-kitchen wrote for it (a
       // newer one came with another agent of this account): prepare writes this one's, and builds nothing.
-      if (!(error instanceof KitchenError) || error.extra['built'] !== true || (ran !== false && !isStopped(unitState(ctx)))) throw error;
+      if (!(error instanceof KitchenError) || error.extra['built'] !== true) throw error;
+      if (ran !== false && !isStopped(unitState(ctx)))
+        throw new KitchenError(error.code, 'the agent runs as another connectome-kitchen prepared it, and goes on running. For this one to take it over, run kitchen stop and then kitchen start', error.extra);
       const prepared = await prepare(ctx);
       if (prepared.status !== 0) return prepared;
       outcome = await start(ctx, descriptor);

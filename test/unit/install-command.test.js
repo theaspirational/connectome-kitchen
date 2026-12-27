@@ -64,6 +64,15 @@ test('install.sh: the update it names for later can ask for a setting too, as th
 test('install.sh: a cut update that is finished there is followed by a start, as a whole update is', () => {
   assert.match(sealed, /update --decl "\$decl" --bundle "\$bundle" --to "\$commit" 2>&1\) \|\|/u);
   // A start that is refused leads to the questions: only they can correct a setting, or finish a build that was cut.
-  const branch = sealed.slice(sealed.indexOf('if done=$("$k" start --decl "$decl" --human 2>&1); then'));
-  assert.match(branch, /^if done=[^]*?\n    else\n[^]*?did not start[^]*?\n    fi\n    echo\n    "\$k" install --decl "\$decl" --accept-pin/u);
+  const branch = sealed.slice(sealed.indexOf('    if begin; then')).trimStart();
+  assert.match(branch, /^if begin; then[^]*?\n    else\n[^]*?did not start[^]*?\n    fi\n    echo\n    "\$k" install --decl "\$decl" --accept-pin/u);
+});
+
+test('install.sh: another build of the same release replaces the one that is there, and prepares a running agent that it did not prepare', () => {
+  assert.match(sealed, /\[ "\$\(cat "\$opt\/archive" 2>\/dev\/null\)" = "\$sum" \] \|\| unpack/u);
+  const begin = /^begin\(\) \{\n[^]*?^\}$/mu.exec(sealed)[0];
+  // `kitchen` that says what it was asked, and refuses the first starts.
+  const said = (refused, built) => spawnSync('/bin/sh', ['-c', `k() { :; }\nn=0\nkitchen=$(mktemp)\ncat >"$kitchen" <<'END'\n#!/bin/sh\necho "$1" >>"$0.calls"\n[ "$1" != start ] || [ "$(grep -c start "$0.calls")" -gt ${refused} ] || { echo '{"core":{"built":${built}}}'; exit 1; }\nEND\nchmod +x "$kitchen"; k=$kitchen decl=/x\n${begin}\nbegin; s=$?; cat "$kitchen.calls"; rm -f "$kitchen" "$kitchen.calls"; exit $s`], { encoding: 'utf8' });
+  const got = (...how) => { const done = said(...how); return [done.status, done.stdout.trim().split('\n').join()]; };
+  assert.deepEqual([got(0, false), got(1, true), got(1, false), got(2, true)], [[0, 'start'], [0, 'start,prepare,start'], [1, 'start'], [1, 'start,prepare,start']]);
 });
