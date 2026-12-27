@@ -130,7 +130,7 @@ test('Codex: a system policy finds codex on PATH, refuses a missing or older one
   assert.deepEqual(await resolveAgentClis({ ...decl('openai-codex', ['CODEX_GATE_TOKEN', 'CODEX_BASE_URL']), agent_clis: undefined }, uid, keep, {}), {});
   const old = script(path.join(dir, 'old'), 'codex', 'echo "codex-cli 0.120.0"');
   await assert.rejects(resolveAgentClis(decl('openai-codex', [], { codex: old }), uid, keep, {}),
-    error => /0\.177\.4 or newer is required .*: it is older than that \(tools\.codex: /u.test(error.message) && remedy.test(error.message));
+    error => /0\.177\.4 or newer is required .*: .*\/codex is 0\.120\.0 \(tools\.codex: /u.test(error.message) && remedy.test(error.message));
   const codex = script(bin, 'codex', 'echo "codex-cli 0.180.1"');
   const facts = await resolveAgentClis(decl('openai-codex', [], { codex }), uid, keep, {});
   assert.deepEqual({ ...facts.codex, sha256: undefined }, { path: codex, version: '0.180.1', sha256: undefined, source: 'system', reproducible: false });

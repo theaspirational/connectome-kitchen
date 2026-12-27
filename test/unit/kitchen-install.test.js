@@ -10,7 +10,7 @@ import { operationFailure } from '../../dist/kitchen/receipt.js';
 import { deployedSecrets, SecretScrubber } from '../../dist/kitchen/secrets.js';
 import { collectSecrets } from '../../dist/kitchen/install.js';
 import { forgetSupersededSecrets } from '../../dist/kitchen/owned-build.js';
-import { defaultFor } from '../../dist/kitchen/install-answers.js';
+import { defaultFor, offeredFor } from '../../dist/kitchen/install-answers.js';
 
 const hash = 'a'.repeat(64), commit = 'b'.repeat(40);
 const pin = { input: 'example', sha256: hash };
@@ -193,6 +193,14 @@ test('the keys in superseded builds go: only the files that the record proves, a
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('an agent without a setting is offered what it runs with, not what a new one is offered', () => {
+  const template = validateTemplateDeclaration({ ...manifest(), parameters: { ...manifest().parameters, effort: { kind: 'word', default: 'high' } },
+    install: { prompts: { 'settings.effort': { label: 'Effort', default: 'medium', required: true } } } }), [one] = template.install.prompts;
+  assert.equal(offeredFor(one, { settings: {} }, {}, template, false, true), 'high');
+  assert.equal(offeredFor(one, { settings: { effort: 'medium' } }, {}, template, false, true), 'medium');
+  assert.equal(offeredFor(one, { settings: { effort: 'high' } }, {}, template, true, false), 'medium');
+});
+
 test('the author of the memory is offered under the name of the agent', () => {
   const prompt = (key, value) => ({ ...manifest(), parameters: { ...manifest().parameters, called: { kind: 'title', default: 'Agent' } }, install: { prompts: { [key]: { label: 'Author', default: value, required: true } } } });
   const read = (key, value) => { const template = validateTemplateDeclaration(prompt(key, value)); return [template, template.install.prompts[0]]; };
@@ -200,8 +208,15 @@ test('the author of the memory is offered under the name of the agent', () => {
   assert.equal(offered('git.name', '{title} agent', 'Mac', 'mac'), 'Mac agent');
   assert.equal(offered('git.name', '{title} agent', 'My second Mac', 'my-second-mac'), 'My second Mac agent');
   assert.equal(offered('git.name', '{title} agent', 'Мій Mac', 'mii-mac'), 'mii-mac agent');
+  assert.equal(offered('git.name', '{title} agent', 'My agent', 'my-agent'), 'My agent');
+  assert.equal(offered('git.name', '{title} agent', '日本', 'agent'), 'agent');
   assert.equal(offered('git.email', '{name}@agent.noreply', 'My second Mac', 'my-second-mac'), 'my-second-mac@agent.noreply');
   assert.equal(offered('git.email', 'agent@example.invalid', 'Mac', 'mac'), 'agent@example.invalid');
+  const [template, one] = read('git.name', '{title} agent'), was = { name: 'mac', settings: { called: 'Mac' }, git: { name: 'Mac agent' } }, now = { ...was, settings: { called: 'Nova' } };
+  assert.equal(offeredFor(one, was, now, template, false, false), 'Nova agent'); // cut off before anything ran, and called something else now
+  assert.equal(offeredFor(one, was, now, template, false, true), 'Mac agent');
+  assert.equal(offeredFor(one, { ...was, git: { name: 'Vasyl' } }, now, template, false, false), 'Vasyl');
+  assert.equal(offeredFor(one, was, now, template, true, false), 'Nova agent');
   assert.throws(() => read('git.email', '{title} at home'), /does not meet/u);
   assert.throws(() => read('git.name', '{other} agent'), /does not meet/u);
 });

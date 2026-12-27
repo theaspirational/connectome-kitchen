@@ -564,7 +564,7 @@ export async function ensurePrerequisites(need: Need, ui: KitchenUI, seams: Offe
     const sudo = root ? [] : [seams.sudo ?? '/usr/bin/sudo'];
     const kept = (p: Plan) => {
       const own = failing.find(f => f.tool === p.tool);
-      return own?.state === 'old' && own.path && !p.commands.flat().includes(own.path) ? ' The agent uses this one. Your own ' + own.version + ' at ' + own.path + ' stays as it is.' : '';
+      return own?.state === 'old' && own.path && !p.commands.flat().includes(own.path) ? (p.tool === 'codex' ? ' The agent uses this one.' : '') + ' Your own ' + own.version + ' at ' + own.path + ' stays as it is.' : '';
     };
     let accepted: Plan[] = [...offers];
     if (!how.yes) {

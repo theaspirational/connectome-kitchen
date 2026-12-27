@@ -18,7 +18,7 @@ import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclara
   type DeclarationSnapshot } from './decl-edit.js';
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
-import { accepts, askAnswer, askConnectors, askModel, chooseBinding, defaultFor, field, noteJsonRewrite, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, whyNot, type Document } from './install-answers.js';
+import { accepts, askAnswer, askConnectors, askModel, chooseBinding, field, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, whyNot, type Document } from './install-answers.js';
 import { readBoundedFd, templateView } from './inputs.js';
 import { remote } from './remote.js';
 import { resolveTemplate, scatteredStarter, starterInstance, TOFU } from './new.js';
@@ -156,11 +156,8 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
   // A number with bounds is worth a thought of its own.
   const parameter = (prompt: InstallPrompt) => prompt.key.startsWith('settings.') ? template.parameters?.[prompt.key.slice(9)] : undefined;
   const connectors = prompts.filter(prompt => parameter(prompt)?.connector && ['toggle', 'optional_id'].includes(parameter(prompt)!.kind));
-  const usual = (prompt: InstallPrompt) => {
-    const current = field(doc, prompt.key), accepted = accepts(prompt, current, template) ? current : undefined;
-    const usual = defaultFor(prompt, result, template);
-    return starter ? usual ?? accepted : accepted ?? usual;
-  };
+  const root = field(doc, 'paths.root'), deployed = typeof root !== 'string' || occupied(path.join(root, 'current'));
+  const usual = (prompt: InstallPrompt) => offeredFor(prompt, doc, result, template, starter, deployed);
   const settings = prompts.filter(prompt => /^(?:settings|git)\./u.test(prompt.key) && !connectors.includes(prompt) &&
     parameter(prompt)?.kind !== 'title' && prompt.validation?.min === undefined && accepts(prompt, usual(prompt), template));
   let on: Map<string, boolean> | undefined, keep: boolean | undefined;
@@ -618,17 +615,17 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     // into the declaration. Claude and the Gate need no Codex CLI.
     const codexPolicy = declaration.agent_clis?.codex;
     if (localCodex(declaration) && codexPolicy?.source === 'system' && !declaration.tools.codex) {
-      let reason: Parameters<typeof systemCliRefusal>[3];
-      let found = systemCli('codex', declaration, uid, codexPolicy.min_version, skip => { reason = skip; });
+      let reason: Parameters<typeof systemCliRefusal>[3], old: Parameters<typeof systemCliRefusal>[4];
+      let found = systemCli('codex', declaration, uid, codexPolicy.min_version, (skip, at) => { reason = skip; old = at; });
       const codexNeed = { scope: 'agent' as const, codex: { min: codexPolicy.min_version ?? '0.0.0', required: true } };
       // At a terminal the local Codex route's CLI is offered for installation like the other prerequisites.
       if (!found && questions && !ui.inputUnavailable) {
         step = 'prerequisites';
         await ensurePrerequisites(codexNeed, ui, options.prerequisiteSeams);
         step = 'secrets';
-        found = systemCli('codex', declaration, uid, codexPolicy.min_version, skip => { reason = skip; });
+        found = systemCli('codex', declaration, uid, codexPolicy.min_version, (skip, at) => { reason = skip; old = at; });
       }
-      if (!found) throw withInstallCommands(new KitchenError('E_HOST_PREREQ', systemCliRefusal('codex', codexPolicy.min_version, undefined, reason)),
+      if (!found) throw withInstallCommands(new KitchenError('E_HOST_PREREQ', systemCliRefusal('codex', codexPolicy.min_version, undefined, reason, old)),
         codexNeed, options.prerequisiteSeams);
       candidate.tools = { ...(candidate.tools as Document | undefined), codex: found.path };
       try { declaration = resolveDeclarations(candidateInstance(), resolved.template); }

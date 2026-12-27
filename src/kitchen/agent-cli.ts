@@ -111,9 +111,9 @@ const SKIP_WORDS: Record<SystemSkip, string> = {
   changed: 'it changed while connectome-kitchen read it', unusable: 'it could not be run',
 };
 /** Names the tool, its minimum, why the system copy was refused, and where to get it. */
-export function systemCliRefusal(name: CliName, minimum: string | undefined, declared: string | undefined, reason: SystemSkip | undefined): string {
+export function systemCliRefusal(name: CliName, minimum: string | undefined, declared: string | undefined, reason: SystemSkip | undefined, old?: { path: string; version: string }): string {
   return 'the Codex CLI' + (minimum ? ' ' + minimum + ' or newer' : '') + ' is required for the local Codex subscription route (' + name + '): '
-    + SKIP_WORDS[reason ?? 'not-found'] + (declared ? ' (tools.' + name + ': ' + declared + ')' : '')
+    + (old ? old.path + ' is ' + old.version : SKIP_WORDS[reason ?? 'not-found']) + (declared ? ' (tools.' + name + ': ' + declared + ')' : '')
     + '. Install it from ' + CODEX_INSTALL + ' so that `' + name + '` is on PATH, or set tools.' + name + ' in the declaration to its absolute path';
 }
 
@@ -129,10 +129,11 @@ export async function resolveAgentClis(decl: Declaration, uid: number, keep: str
     const policy = decl.agent_clis?.[name];
     if (!policy) continue;
     if (policy.source !== 'pinned') {
-      const system = systemCli(name, decl, uid, policy.min_version, reason => { skips[name] = reason; });
+      let old: { path: string; version: string } | undefined;
+      const system = systemCli(name, decl, uid, policy.min_version, (reason, at) => { skips[name] = reason; old = at; });
       if (system && policy.source === 'system') delete skips[name];
       if (system) { facts[name] = system; continue; }
-      if (policy.source === 'system') throw new KitchenError('E_HOST_PREREQ', systemCliRefusal(name, policy.min_version, decl.tools[name], skips[name]));
+      if (policy.source === 'system') throw new KitchenError('E_HOST_PREREQ', systemCliRefusal(name, policy.min_version, decl.tools[name], skips[name], old));
     }
     const pin = policy.pin;
     if (!pin || 'track' in pin) throw new KitchenError('E_DECL', name + ': CLI pin has not been frozen');

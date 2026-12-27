@@ -44,8 +44,19 @@ export function defaultFor(prompt: InstallPrompt, doc: Document, template: Templ
   if (prompt.default === undefined || !prompt.key.startsWith('git.')) return prompt.default;
   const titled = Object.entries(template.parameters ?? {}).find(([, each]) => each.kind === 'title')?.[0];
   const name = field(doc, 'name'), title = titled && field(doc, 'settings.' + titled);
-  const words = [title, name].filter(each => typeof each === 'string').map(each => filled(prompt.default!, each, typeof name === 'string' ? name : 'agent'));
+  const words = [title, name].filter(each => typeof each === 'string').map(each => filled(prompt.default!, each, typeof name === 'string' ? name : 'agent').replace(/\b(agent) agent$/iu, '$1'));
   return words.find(each => accepts(prompt, each, template)) ?? (/[{}]/u.test(prompt.default) ? undefined : prompt.default);
+}
+
+/** What a question starts from: the agent's own answer in `doc`, or what a new agent is offered. `now` holds the answers given so far. */
+export function offeredFor(prompt: InstallPrompt, doc: Document, now: Document, template: TemplateDeclaration, starter: boolean, deployed: boolean): string | undefined {
+  const current = field(doc, prompt.key), own = accepts(prompt, current, template) ? current : undefined, usual = defaultFor(prompt, now, template);
+  if (starter) return usual ?? own;
+  // Answered before under another name, and nothing runs with it yet.
+  if (own !== undefined && !deployed && prompt.key.startsWith('git.') && own === defaultFor(prompt, doc, template)) return usual;
+  // Without a setting an agent has that of the template, which need not be what a new one is offered.
+  const without = prompt.key.startsWith('settings.') ? template.parameters?.[prompt.key.slice(9)]?.default : undefined;
+  return own ?? (without !== undefined && accepts(prompt, without, template) ? without : usual);
 }
 
 export async function askAnswer(interview: Interview, prompt: InstallPrompt, template: TemplateDeclaration,
