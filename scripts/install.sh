@@ -308,12 +308,20 @@ $(short "$decl").terminal"
     grep -q "$commit" "$decl" || follow_release "$commit" || die "$decl was not changed: connectome-kitchen did not write it."
     "$k" install --decl "$decl" --accept-pin --bundle "$bundle" || { say "$again"; exit 1; }
   elif grep -q "$commit" "$decl"; then
-    # An update to this release that was cut off is finished here; after one that was not, this changes nothing. The start
-    # is for the agent that such an update left stopped, or running but held back from its next start.
-    done=$("$k" update --decl "$decl" --bundle "$bundle" --to "$commit" 2>&1 && "$k" start --decl "$decl" 2>&1) || { printf '%s\n' "$done"; say "$again"; exit 1; }
-    say "This agent runs $release already."
-    ask 'Go through its questions again, to change its settings or turn Shell or Telegram on or off? [y/N]' n || { say "Nothing was changed. Talk to it:
+    # An update to this release that was cut off is finished here; after one that was not, this changes nothing.
+    done=$("$k" update --decl "$decl" --bundle "$bundle" --to "$commit" 2>&1) || { printf '%s\n' "$done"; say "$again"; exit 1; }
+    # For the agent that such an update left stopped, or running but held back from its next start. Where it can't start, its
+    # questions are the way on: a setting may be what it is refused for, and going through them builds what is missing.
+    if done=$("$k" start --decl "$decl" 2>&1); then
+      say "This agent runs $release."
+      ask 'Go through its questions again, to change its settings or turn Shell or Telegram on or off? [y/N]' n || { say "Its settings stay as they are. Talk to it:
   $(kitchen_command chat)"; return; }
+    else
+      printf '%s\n' "$done"
+      say "This agent is on $release, but it did not start. The reason is above."
+      ask 'Go through its questions again, to correct a setting and finish its installation? [Y/n]' y || { say "Not started. To start it later:
+  $(kitchen_command start)"; exit 1; }
+    fi
     echo
     "$k" install --decl "$decl" --accept-pin --bundle "$bundle" || { say "$again"; exit 1; }
   else
