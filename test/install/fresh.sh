@@ -116,17 +116,6 @@ strip delete.log 25
 [ -z "$(ls "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/connectome" "$HOME/.config/systemd/user" 2>/dev/null | grep '^connectome-mii-mac\|^kitchen-backup')" ] || fail 'its service is left'
 if [ "$(uname)" = Darwin ] && launchctl print "gui/$(id -u)/connectome-mii-mac" >/dev/null 2>&1; then fail 'its job is left'; fi
 
-if [ "$(uname)" = Darwin ]; then
-  step 'what tccutil takes'
-  lsr=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister id=connectome-kitchen.connectome-agent
-  mkapp() { mkdir -p "$1/Contents/MacOS"; printf '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>%s</string><key>CFBundleName</key><string>Connectome</string><key>CFBundleExecutable</key><string>Connectome</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>' $id >"$1/Contents/Info.plist"; cp /usr/bin/true "$1/Contents/MacOS/Connectome"; }
-  tccutil reset All $id 2>&1 || echo "bare: $?"
-  for at in /private/tmp/diag "$HOME/Applications" "$HOME/diag"; do
-    mkapp "$at/Connectome.app"; $lsr -f -v "$at/Connectome.app" 2>&1 | tail -4; echo "lsregister: $?"; tccutil reset All $id 2>&1 || echo "$at: $?"; sleep 3; tccutil reset All $id 2>&1 || echo "$at, later: $?"
-    tccutil reset MediaLibrary $id 2>&1 || echo "$at, one service: $?"; $lsr -u "$at/Connectome.app" || true; rm -rf "$at/Connectome.app"
-  done
-fi
-
 step 'uninstalled, and nothing left'
 drive uninstall.log 120 'type uninstall' uninstall -- "$k" uninstall || fail "uninstall ended with $?"
 strip uninstall.log 60

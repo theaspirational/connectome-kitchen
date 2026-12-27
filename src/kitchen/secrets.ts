@@ -83,18 +83,28 @@ export function readSecretDescriptor(fd: number, policy: KitchenSecretsPolicy): 
 export type ValidSecretFile = { values: 'file' | 'descriptor_required' | 'none'; map: Map<string, string> };
 export type SecretFile = ValidSecretFile | { values: 'invalid'; reason: Reason };
 
+function openKitchenSecrets(file: string, uid: number, policy: KitchenSecretsPolicy): Map<string, unknown> {
+  const parent = fs.lstatSync(path.dirname(file));
+  if (!parent.isDirectory() || parent.uid !== uid || (parent.mode & 0o7777) !== 0o700 ||
+      fs.realpathSync(path.dirname(file)) !== path.dirname(file)) throw new SecretError('mode');
+  const opened = openSecretFile(file, uid, 0o600, SECRET_LIMIT);
+  if (!opened) throw new SecretError('mode');
+  return jsonMap(opened.bytes, policy);
+}
+
 export function readKitchenSecrets(file: string, uid: number, names: readonly string[], policy: KitchenSecretsPolicy,
   multiline: readonly string[] = [], rules: ValueRules = new Map()): SecretFile {
   try {
-    const parent = fs.lstatSync(path.dirname(file));
-    if (!parent.isDirectory() || parent.uid !== uid || (parent.mode & 0o7777) !== 0o700 ||
-        fs.realpathSync(path.dirname(file)) !== path.dirname(file)) throw new SecretError('mode');
-    const opened = openSecretFile(file, uid, 0o600, SECRET_LIMIT);
-    if (!opened) throw new SecretError('mode');
-    const values = jsonMap(opened.bytes, policy);
+    const values = openKitchenSecrets(file, uid, policy);
     if (values.size === 0) return { values: names.length ? 'descriptor_required' : 'none', map: new Map() };
     return { values: 'file', map: usableValues(values, names, policy, multiline, rules) };
   } catch (error) { return { values: 'invalid', reason: reasonOf(error, 'mode') }; }
+}
+
+/** What a private file holds under any names: what a change of the settings can keep of it, and what it leaves out. */
+export function storedSecrets(file: string, uid: number, policy: KitchenSecretsPolicy): Map<string, unknown> {
+  try { return openKitchenSecrets(file, uid, policy); }
+  catch (error) { throw new KitchenError('E_SECRETS', reasonOf(error, 'mode')); }
 }
 
 export function activationSecrets(file: SecretFile, descriptor: ReadonlyMap<string, unknown> | undefined,

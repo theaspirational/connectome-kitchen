@@ -8,6 +8,7 @@ import { DECL_SCHEMA, readTemplateDeclaration, resolveDeclarations, validateInst
 import { KitchenError } from '../../dist/kitchen/errors.js';
 import { operationFailure } from '../../dist/kitchen/receipt.js';
 import { SecretScrubber } from '../../dist/kitchen/secrets.js';
+import { collectSecrets } from '../../dist/kitchen/install.js';
 
 const hash = 'a'.repeat(64), commit = 'b'.repeat(40);
 const pin = { input: 'example', sha256: hash };
@@ -115,4 +116,36 @@ test('install block is closed; target ownership, constraints, defaults and termi
   const raw = instance();
   assert.throws(() => resolveDeclarations(validateInstanceDeclaration({ ...raw, home: template.install.prompts[0].default }), template),
     /must lie strictly inside home/u);
+});
+
+test('a connector turned on or off later: the keys that stay are kept, the new one is asked for, the other goes', async () => {
+  const dir = fs.mkdtempSync(path.join(process.env.HOME, '.kitchen-test-keys-')), file = path.join(dir, 'keys.json'), uid = process.getuid();
+  try {
+    const write = value => fs.writeFileSync(file, JSON.stringify(value), { mode: 0o600 });
+    const collect = (names, answers, more = {}) => {
+      const asked = [], notes = [];
+      return collectSecrets(file, uid, names, { scrubber: new SecretScrubber(), ui: { note: line => notes.push(line), interview: answers && { password: async label => { asked.push(label); return answers.shift(); } } }, ...more })
+        .then(outcome => ({ outcome, asked, notes }), error => ({ error, asked, notes }));
+    };
+    const GATE = 'gate-value-of-the-test', BOT = 'bot-value-of-the-test';
+    write({ CODEX_GATE_TOKEN: GATE });
+    const on = await collect(['CODEX_GATE_TOKEN', 'TELEGRAM_BOT_TOKEN'], ['short', BOT]);
+    assert.deepEqual(on.outcome, { content: JSON.stringify({ CODEX_GATE_TOKEN: GATE, TELEGRAM_BOT_TOKEN: BOT }) + '\n', replaces: true });
+    assert.deepEqual(on.asked, ['The bot token from @BotFather (TELEGRAM_BOT_TOKEN)', 'The bot token from @BotFather (TELEGRAM_BOT_TOKEN)']);
+    write({ CODEX_GATE_TOKEN: GATE, TELEGRAM_BOT_TOKEN: BOT });
+    assert.deepEqual((await collect(['CODEX_GATE_TOKEN', 'TELEGRAM_BOT_TOKEN'], [])).outcome, { existing: true });
+    // Without a terminal too: nothing is asked.
+    const off = await collect(['CODEX_GATE_TOKEN'], undefined);
+    assert.deepEqual(off.outcome, { content: JSON.stringify({ CODEX_GATE_TOKEN: GATE }) + '\n', replaces: true });
+    assert.deepEqual(off.notes, ['No longer needed, so it is deleted: The bot token from @BotFather (TELEGRAM_BOT_TOKEN)']);
+    assert.deepEqual((await collect([], undefined)).outcome, { content: '{}\n', replaces: true });
+    // An agent whose model needs no key has an empty file.
+    write({});
+    assert.deepEqual((await collect(['TELEGRAM_BOT_TOKEN'], [BOT])).outcome, { content: JSON.stringify({ TELEGRAM_BOT_TOKEN: BOT }) + '\n', replaces: true });
+    assert.match((await collect(['TELEGRAM_BOT_TOKEN'], undefined)).error.detail, /names/u);
+    assert.deepEqual((await collect(['TELEGRAM_BOT_TOKEN'], undefined, { descriptor: new Map([['TELEGRAM_BOT_TOKEN', BOT]]) })).outcome, { existing: true });
+    // What cannot be read is not replaced.
+    fs.writeFileSync(file, '{'); assert.equal((await collect(['TELEGRAM_BOT_TOKEN'], [BOT])).error.detail, 'not_json');
+    write({ TELEGRAM_BOT_TOKEN: BOT }); fs.chmodSync(file, 0o644); assert.equal((await collect([], [])).error.detail, 'mode');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

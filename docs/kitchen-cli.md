@@ -337,9 +337,11 @@ before rewriting it as JSON; comments are not kept. Skipping an optional
 question keeps an existing value even if it fails that prompt's validation;
 connectome-kitchen reports the prompt key and still checks the declaration itself.
 A valid existing secrets file is reused without asking for
-or replacing its contents; if it is an empty descriptor placeholder,
-supply the descriptor again. If a process was killed during publication,
-a private `.kitchen-secrets-*` staging directory may remain **inside** the
+or replacing its contents. Where the answers changed which names are declared (a connector turned on or off, another
+way to the model), the values that are still declared stay, only the missing ones are asked for, and one that is no
+longer declared is deleted from the file and named on the screen. An empty file is a descriptor placeholder: supply the descriptor again, or
+answer the questions, and the values are kept in the file from then on. If a process was killed during publication,
+a private `.kitchen-secrets-*` or `.kitchen-declaration-*` staging directory may remain **inside** the
 secrets directory. Once you know no install is still using it, remove the
 exact stale directory privately; it may contain values.
 
@@ -2307,7 +2309,7 @@ Receipts report `secrets_file.values` (never the values themselves):
 | File | Status | At start |
 | --- | --- | --- |
 | Exact declared names and usable values | `file` | Use the file; a descriptor is refused |
-| `{}`, names declared | `descriptor_required` | Supply `--secrets-fd <n>` |
+| `{}`, names declared | `descriptor_required` | Supply `--secrets-fd <n>` (or let `install` ask for the values) |
 | `{}`, no names declared | `none` | Do not supply a descriptor |
 | Unusable file | `invalid` | Refuse with `E_SECRETS` |
 

@@ -214,7 +214,7 @@ test('links are deleted and never followed', async () => {
 });
 
 test('an agent elsewhere goes with its link, and its neighbours stay', async () => {
-  const w = home('elsewhere'), folder = w.at('work/mac');
+  const w = home('other-computer'), folder = w.at('work/mac');
   w.agents.set('mac', agent(folder, 'mac', w.at(), w.systemctl));
   put(w.at('work/report.txt')); fs.symlinkSync(folder, w.at('connectome/mac'));
   const { outcome } = await go(w, 'mac', screen({ type: 'mac' }));
@@ -336,7 +336,7 @@ test('uninstall: a file of somebody else keeps its place, and the settings that 
   const named = screen({ type: 'no' });
   await all(alone, named);
   assert.match(named.text(), /There is no backup of .*connectome-state\/lost\/memory \(1 commit\)/u);
-  assert.match(named.text(), /is in this list only if it is in ~, or ~\/connectome has a link to it/u);
+  assert.match(named.text(), /is in this list only if its folder is directly in ~, or ~\/connectome has a link to it/u);
 
   // Of it, and of one whose deletion was cut off in this, every place goes, its keys too.
   put(alone.at('.config/connectome-secrets/lost.json.binding-gate')); put(alone.at('.config/connectome-secrets/other.json')); put(alone.at('.local/state/connectome/lost/.kitchen-origin'));
@@ -456,4 +456,37 @@ test('uninstall: what a cut left of an agent without settings, and a unit that t
   assert.equal(error, undefined, error?.stack);
   assert.equal(outcome.status, 0);
   assert.deepEqual(tree(w.at()), []);
+});
+
+test('a copy of an agent is not another agent', async () => {
+  for (const [label, place] of [['copy-home', 'test-backup'], ['copy-beside', 'connectome/a-backup']]) {
+    const w = home(label), copy = w.at(place); bootstrap(w); fs.cpSync(w.at('connectome/test'), copy, { recursive: true });
+    if (place.startsWith('connectome/')) w.agents.set('a-backup', copy + '/agent.yaml');
+    const before = tree(copy), mistaken = await run(deleteAgent, copy + '/agent.yaml', {}, screen({ type: 'test' }), { planOnly: false, changes: [], seams: w.seams });
+    assert.match(mistaken.error?.detail ?? '', /is not an agent: it is a copy of .*test \(the agent test\)/u);
+    const ui = screen({ type: 'test' }), { error } = await go(w, 'test', ui);
+    assert.equal(error, undefined, error?.stack);
+    assert.equal(has(w.at('connectome/test')), false);
+    assert.deepEqual(tree(copy), before);
+  }
+  const w = home('copy-uninstall'); bootstrap(w); fs.cpSync(w.at('connectome/test'), w.at('test-backup'), { recursive: true });
+  const before = tree(w.at('test-backup')), ui = screen({ type: 'uninstall' }), { outcome, error } = await all(w, ui);
+  assert.equal(error, undefined, error?.stack);
+  assert.match(ui.text(), /test-backup {2}\(it is a copy of /u);
+  assert.deepEqual([has(w.at('connectome')), has(w.at('.local'))], [false, false]);
+  assert.deepEqual(tree(w.at('test-backup')), before);
+  assert.equal(outcome.status, 0);
+});
+
+test('uninstall: folders of another computer, and settings of nothing, stay and are named', async () => {
+  const w = home('other-computer'); bootstrap(w);
+  for (const name of ['old-mac', 'never']) fs.cpSync(w.at('connectome/test'), w.at(name), { recursive: true });
+  const change = (name, edit) => { const file = w.at(name, 'agent.yaml'), doc = JSON.parse(fs.readFileSync(file, 'utf8')); edit(doc); fs.writeFileSync(file, JSON.stringify(doc)); };
+  change('old-mac', doc => { doc.user = 'somebody-else'; });
+  change('never', doc => { for (const key of ['base', 'root', 'secrets_file', 'data_dir', 'state']) doc.paths[key] = doc.paths[key].replace('/connectome/test/', '/connectome/never/'); });
+  const before = ['old-mac', 'never'].map(name => tree(w.at(name))), ui = screen({ type: 'uninstall' }), { error } = await all(w, ui);
+  assert.equal(error, undefined, error?.stack);
+  assert.match(ui.text(), /old-mac {2}\(its agent\.yaml cannot be used here/u); assert.match(ui.text(), /never {2}\(nothing is installed where/u);
+  assert.deepEqual(['old-mac', 'never'].map(name => tree(w.at(name))), before);
+  assert.equal(has(w.at('connectome')), false);
 });

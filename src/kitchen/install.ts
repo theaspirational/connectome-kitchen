@@ -29,7 +29,7 @@ import { agentCommand, agentFolder, homely, typed } from './typed.js';
 import { sha256 } from './recipe.js';
 import { annotateContext, fetchCheckpoint, operationFailure, receiptLine, writeAtomic } from './receipt.js';
 import { locatorPath, readCurrentRelease } from './release.js';
-import { activationSecrets, readKitchenSecrets, type SecretScrubber } from './secrets.js';
+import { activationSecrets, readKitchenSecrets, storedSecrets, type SecretScrubber } from './secrets.js';
 import { occupied, renameNoReplace, requireAncestors } from './state.js';
 
 export interface InstallArgs {
@@ -272,7 +272,7 @@ export function safeDirectory(directory: string, uid: number, privateMode: boole
     throw new KitchenError(privateMode ? 'E_SECRETS' : 'E_DECL', privateMode ? 'mode' : 'the install directory must belong to this account');
 }
 
-type SecretPublication = { content: string } | { existing: true };
+type SecretPublication = { content: string; replaces?: true } | { existing: true };
 export async function collectSecrets(file: string, uid: number, names: readonly string[],
   options: Pick<InstallOptions, 'descriptor' | 'scrubber'> & { ui?: KitchenUI; multiline?: readonly string[]; rules?: ValueRules }, fresh = false): Promise<SecretPublication> {
   const { ui, descriptor, scrubber, multiline = [], rules = new Map() } = options;
@@ -281,40 +281,48 @@ export async function collectSecrets(file: string, uid: number, names: readonly 
     : Buffer.byteLength(value) < 8 ? 'That is too short to be the real one.'
     : /[^\x21-\x7e]/u.test(value) ? 'There is a space, a line break or another character in it that does not belong there.'
     : 'That cannot be used.';
-  const questions = ui?.interview;
-  if (!fresh && occupied(file)) {
+  const questions = ui?.interview, values = new Map<string, string>();
+  const fits = (name: string, value: unknown): value is string => {
+    try { activationSecrets({ values: 'descriptor_required', map: new Map() }, new Map([[name, value]]), [name], scrubber, multiline, rules); return true; }
+    catch (error) { if (error instanceof KitchenError) return false; throw error; }
+  };
+  const replaces = !fresh && occupied(file);
+  if (replaces) {
     const existing = readKitchenSecrets(file, uid, names, scrubber, multiline, rules);
     if (!descriptor && existing.values === 'descriptor_required' && ui?.inputUnavailable)
       throw terminalInputUnavailable('--secrets-fd');
-    if (!descriptor && existing.values === 'descriptor_required' && questions)
-      throw new KitchenError('E_SECRETS', 'the existing file is a descriptor placeholder; supply --secrets-fd, or remove the empty file to use hidden entry');
-    activationSecrets(existing, descriptor, names, scrubber, multiline, rules);
-    return { existing: true };
+    // A connector turned on or off, or another way to the model, changes which keys there are. What is there and still
+    // needed stays as it is; what is missing is asked for below; the rest goes. An empty file has only missing ones.
+    const changed = !descriptor && (existing.values === 'invalid' ? existing.reason === 'names' : existing.values === 'descriptor_required' && questions);
+    if (!changed) {
+      activationSecrets(existing, descriptor, names, scrubber, multiline, rules);
+      return { existing: true };
+    }
+    const stored = storedSecrets(file, uid, scrubber), gone = [...stored.keys()].filter(name => !names.includes(name));
+    for (const name of names) { const value = stored.get(name); if (fits(name, value)) values.set(name, value); }
+    if (gone.length) ui?.note('No longer needed, so it is deleted: ' + gone.map(secretLabel).join(', '));
   }
   if (descriptor) {
     activationSecrets({ values: names.length ? 'descriptor_required' : 'none', map: new Map() }, descriptor, names, scrubber, multiline, rules);
     return { content: '{}\n' };
   }
-  if (!names.length) return { content: '{}\n' };
+  const publication = () => {
+    const content = JSON.stringify(Object.fromEntries(names.map(name => [name, values.get(name)]))) + '\n';
+    if (Buffer.byteLength(content) > SECRET_LIMIT) throw new KitchenError('E_SECRETS', 'size');
+    return { content, ...(replaces && { replaces }) };
+  };
+  const missing = names.filter(name => !values.has(name));
+  if (!missing.length) return publication();
   if (ui?.inputUnavailable) throw terminalInputUnavailable('--secrets-fd');
   if (!questions) throw new KitchenError('E_SECRETS', 'declared secrets need a TTY or --secrets-fd');
-  const values = new Map<string, string>();
-  for (const name of names) {
+  for (const name of missing) {
     for (;;) {
       const value = await questions.password(secretLabel(name));
-      try {
-        activationSecrets({ values: 'descriptor_required', map: new Map() }, new Map([[name, value]]), [name], scrubber, [], rules);
-        values.set(name, value);
-        break;
-      } catch (error) {
-        if (!(error instanceof KitchenError)) throw error;
-        ui?.note(whyNotSecret(name, value) + ' Paste it again.');
-      }
+      if (fits(name, value)) { values.set(name, value); break; }
+      ui?.note(whyNotSecret(name, value) + ' Paste it again.');
     }
   }
-  const content = JSON.stringify(Object.fromEntries(values)) + '\n';
-  if (Buffer.byteLength(content) > SECRET_LIMIT) throw new KitchenError('E_SECRETS', 'size');
-  return { content };
+  return publication();
 }
 
 // The scratch stays in the destination's directory. When this holds secrets,
@@ -640,9 +648,10 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     if ('content' in secrets) {
       try {
         safeDirectory(path.dirname(secretPath), uid, true);
-        if (!publishNewFile(secretPath, secrets.content, '.kitchen-secrets-', declaration.tools.bun)) throw new Error();
-      } catch { throw new KitchenError('E_SECRETS', 'the private secrets file could not be published without replacing an entry'); }
-      changes.push('private secrets file created');
+        if (secrets.replaces) replaceDeclaration(snapshotDeclaration(secretPath), Buffer.from(secrets.content), declaration.tools.bun);
+        else if (!publishNewFile(secretPath, secrets.content, '.kitchen-secrets-', declaration.tools.bun)) throw new Error();
+      } catch { throw new KitchenError('E_SECRETS', secrets.replaces ? 'the private secrets file could not be replaced' : 'the private secrets file could not be published without replacing an entry'); }
+      changes.push(secrets.replaces ? 'private secrets file changed' : 'private secrets file created');
       syncDeclarationDirectory(secretPath);
     }
     ui.success(secretNames(declaration).length ? 'Kept in ' + homely(secretPath) + ', which only your account can read' : 'Ready');
