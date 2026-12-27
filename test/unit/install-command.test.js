@@ -60,3 +60,7 @@ test('install.sh: without a release sealed into it, it installs nothing', () => 
 test('install.sh: the update it names for later can ask for a setting too, as the one it runs does', () => {
   assert.match(sealed, /To update it later:\n +\$\(kitchen_command update\) --bundle \$bundle --to \$commit --interactive"/u);
 });
+
+test('install.sh: a cut update that is finished there is followed by a start, as a whole update is', () => {
+  assert.match(sealed, /update --decl "\$decl" --bundle "\$bundle" --to "\$commit" 2>&1 && "\$k" start --decl "\$decl" 2>&1\) \|\|/u);
+});

@@ -894,6 +894,40 @@ test('FRESH_CHECK_FAILED: the fresh restart ran A, then timed out; reconciled as
   assert.equal(fs.existsSync(path.join(w.root, 'launch.hold')), false);
 });
 
+test('a first start that the check refused is no lost conversation: the reason comes first, and the loss is only a possibility', () => {
+  const w = stableWorld('first-refused');
+  expect(launch(w, ['prepare']));
+  secretsIn(w);
+  fs.writeFileSync(path.join(w.tools, 'admission'), 'refuse\n');
+  for (const time of ['first', 'second']) {
+    const { core } = launch(w, ['start']).receipt;
+    assert.match(core.msg, /^release [0-9a-f]{64}: CHECK_REFUSED: /u, time);
+    assert.doesNotMatch(core.msg, /the agent's conversation is gone/u, time);
+  }
+  assert.match(launch(w, ['start']).receipt.core.msg, /\. If this agent has talked with somebody before, its conversation is gone: /u);
+  fs.rmSync(path.join(w.tools, 'admission'));
+  expect(launch(w, ['start']));
+  assert.deepEqual(hostRuns(w).length, 1);
+});
+
+test('start of a running agent lifts the hold that a cut update left, and no hold that was set since', () => {
+  const w = stableWorld('cut-update');
+  expect(launch(w, ['prepare']));
+  secretsIn(w);
+  expect(launch(w, ['start']));
+  const hold = path.join(w.root, 'launch.hold'), at = fs.statSync(path.join(w.root, 'admitted')).mtime;
+  fs.writeFileSync(hold, '', { mode: 0o600 });
+  expect(launch(w, ['start']));
+  assert.equal(fs.existsSync(hold), true, 'set by somebody after the start');
+  // As the check of that start leaves it: written after the nonce was read, before the admission.
+  fs.utimesSync(path.join(w.root, 'launch.nonce'), at, new Date(at.getTime() - 2000));
+  fs.utimesSync(hold, at, new Date(at.getTime() - 1000));
+  const before = calls(w).length;
+  expect(launch(w, ['start']));
+  assert.equal(fs.existsSync(hold), false);
+  assert.deepEqual(unitVerbs(calls(w).slice(before)), [], 'the running agent is not restarted');
+});
+
 // End to end: the opt-in (launch: stable added to an agent running the build-bound
 // unit) is refused by the engine at prepare (E_ENGINE, engine E_DEPLOY_FAILED), not by start (E_UNIT) as the docs said.
 // Remove first is the way (docs/kitchen-cli.md, The stable launcher): the unit goes, the build-bound release stays.

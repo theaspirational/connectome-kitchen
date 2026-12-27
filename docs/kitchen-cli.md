@@ -966,6 +966,9 @@ at a time. Use separate agents for separate trust boundaries.
 When the agent's conversation is gone from its data directory, the Host does not
 start and does not begin another one in its place. `kitchen chat`, a `start` that
 fails, and `readback` then say so first, with what is missing and what to put back.
+Where nothing shows that the agent ever ran (its first start was refused, or a
+start was tried again after the loss), the reason of the failure comes first and
+the lost conversation is named as a possibility.
 
 #### Standalone terminal
 
@@ -1427,7 +1430,10 @@ Opt-in per agent: the instance declaration says `launch: stable` (written by `in
   the start is proven or decided. A failed recovery leaves a plain hold: when the restore of A fails (its restart
   never sent, say, or failed before A's check took the hold armed for it), the engine writes the plain hold again (or,
   the root not writable, sets aside the check pointers of B and A) and reads it back; if neither holds, the message
-  says the hold is NOT set. `verify`'s `launch.hold` is true while any hold is there.
+  says the hold is NOT set. `verify`'s `launch.hold` is true while any hold is there. An engine cut after the check took
+  its armed hold and before the start is proven (a closed terminal during an update) leaves that hold: the agent runs, and
+  its next start would be refused. The next `kitchen start` lifts it once the running release is proven; the installer,
+  run again, does that `start` too. A hold written after that start's admission was set by somebody else and stays.
 - **Reconciliation before any decision.** Once an activation has issued its restart, a failure (a timeout of the
   restart included) is decided only after the engine has held every start, read the unit's state and main process,
   stopped it, confirmed that process gone, and read back the nonce, `admitted` (and whether it changed since the

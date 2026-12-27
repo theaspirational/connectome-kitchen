@@ -15,8 +15,12 @@ import type { Json } from './yaml.js';
 
 const entry = (file: string) => fs.lstatSync(file, { throwIfNoEntry: false });
 
-/** What is missing, or null. `ran`: the agent has run before and does not start now, so there has to be a conversation. */
-function missing(data: string, ran: boolean): string | null {
+/** Whether the agent has run before and does not start now, so that there has to be a conversation. `perhaps`: a first start
+ * that was refused looks the same on disk as a lost conversation whose start was tried again. */
+export type Ran = boolean | 'perhaps';
+
+/** What is missing, or null. */
+function missing(data: string, ran: Ran): string | null {
   if (!entry(data)) return ran ? data : null;
   const index = path.join(data, 'sessions.json'), sessions = path.join(data, 'sessions');
   if (!entry(index)) {
@@ -43,15 +47,24 @@ function memoryGone(decl: Declaration): string | null {
 }
 
 /** In a person's words: that the conversation, or its memory, is gone, and what to do; or null. */
-export function lostConversation(decl: Declaration, ran: boolean): string | null {
+export function lostConversation(decl: Declaration, ran: Ran): string | null {
   const data = decl.paths.data_dir;
   let gone: string | null;
   try { gone = missing(data, ran); } catch { return null; }
   const memory = gone === null ? memoryGone(decl) : null;
   if (memory !== null) return 'the memory of the agent\'s conversation is gone: ' + memory + ' is not there. The agent does not start, and does not go on over another memory. '
     + 'If this folder is on another disk, connect that disk. Otherwise put it back from the latest backup and start the agent again';
-  return gone === null ? null : 'the agent\'s conversation is gone: ' + gone + (entry(gone) ? ' is not complete' : ' is not there')
+  // Only a conversation that nothing on this computer names is in doubt: one that sessions.json names was there.
+  const doubt = ran === 'perhaps' && gone !== null && (gone === data || gone === path.join(data, 'sessions.json'));
+  return gone === null ? null : (doubt ? 'If this agent has talked with somebody before, its conversation is gone: ' : 'the agent\'s conversation is gone: ')
+    + gone + (entry(gone) ? ' is not complete' : ' is not there')
     + '. The agent does not start, and does not begin a new conversation in its place. If this folder is on another disk, connect that disk. '
     + 'Otherwise stop the agent, put back all of ' + data + ' (sessions.json and sessions/) from the latest backup that goes with its memory, and start it again. '
     + 'Its memory is kept apart from the conversation';
+}
+
+/** Why an operation failed, with a lost conversation: said first where the agent has run, after the reason where that is not known. */
+export function withLost(reason: string, lost: string | null, ran: Ran): string {
+  if (lost === null) return reason;
+  return ran === 'perhaps' ? reason.replace(/\.$/u, '') + '. ' + lost : lost + '. ' + reason;
 }

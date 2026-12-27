@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { lostConversation } from '../../dist/kitchen/conversation.js';
+import { lostConversation, withLost } from '../../dist/kitchen/conversation.js';
 import { humanOutcome } from '../../dist/kitchen/human.js';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'conversation-'));
@@ -59,6 +59,22 @@ test('what the Host settles by itself, or cannot be told from here, is not calle
   const torn = agent('torn');
   fs.writeFileSync(torn.index, '{"version":1,');
   assert.equal(torn.said(), null);
+});
+
+test('where nothing shows that the agent ever ran, a first start that was refused is not called a loss', () => {
+  const { data, store, index, said } = agent('refused-first');
+  fs.rmSync(path.join(data, 'sessions'), { recursive: true });
+  fs.rmSync(index);
+  assert.match(said(true), /^the agent's conversation is gone: /u);
+  assert.equal(said(false), null);
+  const lost = said('perhaps');
+  assert.match(lost, /^If this agent has talked with somebody before, its conversation is gone: /u);
+  assert.equal(withLost('the check refused the release', lost, 'perhaps'), 'the check refused the release. ' + lost);
+  assert.equal(withLost('the check refused the release', said(true), true), said(true) + '. the check refused the release');
+  // One that sessions.json names was there.
+  const named = agent('refused-named');
+  fs.rmSync(named.store, { recursive: true });
+  assert.match(named.said('perhaps'), /^the agent's conversation is gone: /u);
 });
 
 test('a person reads it in place of the unit state, in chat and in start', () => {

@@ -52,14 +52,14 @@ import { credential_shaped } from '../lock.js';
 import { lockFd, lockTool, MAC } from '../io/platform.js';
 import { inspectCommand, loggedIn, unitDirectory } from '../io/launchd.js';
 import { backupChecks } from './backup.js';
-import { lostConversation } from './conversation.js';
+import { lostConversation, withLost, type Ran } from './conversation.js';
 import { adoptionPending } from './adopt-record.js';
 import { MAC_TMPDIR } from './process.js';
 import { refusalWords, runHostAdmission, runtimeRecipePath } from './host-admission.js';
 import { checkHostRepository, ensureHostRepository, hostRepoPath, hostRepositoryCheck, plannedHostGit } from './host-git.js';
 import type { HostGitSeams } from './host-git.js';
 import type { HostAdmissionRequest, HostAdmissionSchema, HostAdmissionVerdict } from './host-admission.js';
-import { ADMITTED, COOK_RUN_ARGS, formerUnitText, HOLD, launcherText, unitText, type StableLaunch } from '../stable-launch.js';
+import { ADMITTED, COOK_RUN_ARGS, formerUnitText, HOLD, LAUNCHED, launcherText, unitText, type StableLaunch } from '../stable-launch.js';
 import { parseJson, UNSAFE_INTEGER } from './yaml.js';
 import type { Json } from './yaml.js';
 import { canonicalJson, isObj, pruneConnectors, renderRecipe, sha256, type Obj } from './recipe.js';
@@ -2833,25 +2833,35 @@ export function runOp(op: Exclude<Op, 'fetch' | 'readback' | 'remove' | 'update'
     case 'start': return startOrSayWhy(ctx, options.descriptor);
   }
 }
-/** `start`, whose failure says first that the conversation is gone, where it is: the Host says it in the service log only. */
+/** Whether a Host of this agent ever ran. The stable launcher keeps `current` after a first start that its check refused, so
+ * there only an admission tells: `admitted`, which the next check takes away, or a build's mark, which the next `start` does. */
+function everRan(ctx: Context, stable: boolean): Ran {
+  if (pointer(ctx) === null) return false;
+  if (!stable) return true;
+  const { root } = ctx.decl.paths, builds = path.join(root, 'builds');
+  try {
+    return readAdmitted(root, ctx.uid) !== null || fs.readdirSync(builds).some(id => occupied(path.join(builds, id, LAUNCHED))) || 'perhaps';
+  } catch { return 'perhaps'; }
+}
+/** `start`, whose failure says that the conversation is gone, where it is: the Host says it in the service log only. */
 async function startOrSayWhy(ctx: Context, descriptor?: ReadonlyMap<string, unknown>): Promise<Outcome> {
-  const ran = pointer(ctx) !== null;
+  const ran = everRan(ctx, ctx.decl.launch === 'stable');
   try {
     let outcome: Outcome;
     try { outcome = await start(ctx, descriptor); } catch (error) {
       // A stopped agent whose build is complete, but for the launch files that another connectome-kitchen wrote for it (a
       // newer one came with another agent of this account): prepare writes this one's, and builds nothing.
-      if (!(error instanceof KitchenError) || error.extra['built'] !== true || (ran && !isStopped(unitState(ctx)))) throw error;
+      if (!(error instanceof KitchenError) || error.extra['built'] !== true || (ran !== false && !isStopped(unitState(ctx)))) throw error;
       const prepared = await prepare(ctx);
       if (prepared.status !== 0) return prepared;
       outcome = await start(ctx, descriptor);
     }
     const lost = outcome.status === 0 ? null : lostConversation(ctx.decl, ran);
-    if (lost !== null) (outcome.core as Record<string, unknown>)['msg'] = lost + '. ' + String(outcome.core['msg']);
+    if (lost !== null) (outcome.core as Record<string, unknown>)['msg'] = withLost(String(outcome.core['msg']), lost, ran);
     return outcome;
   } catch (error) {
     const lost = error instanceof KitchenError ? lostConversation(ctx.decl, ran) : null;
-    throw lost === null ? error : new KitchenError((error as KitchenError).code, lost + '. ' + (error as KitchenError).detail, (error as KitchenError).extra);
+    throw lost === null ? error : new KitchenError((error as KitchenError).code, withLost((error as KitchenError).detail, lost, ran), (error as KitchenError).extra);
   }
 }
 /** Use the active release's native terminal client or a standalone foreground profile. */
@@ -2866,15 +2876,18 @@ export async function chat(ctx: Context, terminal: number, term: string, descrip
     } catch { throw new KitchenError('E_NOT_PREPARED', 'No active Host release. Start the agent before opening chat.'); }
     if (!deployed.decl.pins.cook && !deployedImportCheck(ctx, deployed).ok)
       throw new KitchenError('E_CHECK', 'the prebuilt Host differs from the release');
+    const ran = everRan(ctx, deployed.decl.launch === 'stable'), lostNow = () => lostConversation(deployed.decl, ran);
     const pid = showUnit(guardArgv(ctx.unit, deployed.decl.tools.systemctl, 'readonly', '/dev/null'), ctx.unit, 'MainPID');
-    if (!pid || !/^[1-9][0-9]*$/u.test(pid) || pointer(ctx) !== deployed.build)
-      throw new KitchenError('E_UNIT', lostConversation(deployed.decl, true) ?? 'No running Host. Check ' + inspectCommand(ctx.unit));
+    if (!pid || !/^[1-9][0-9]*$/u.test(pid) || pointer(ctx) !== deployed.build) {
+      const lost = lostNow(), why = 'No running Host. Check ' + inspectCommand(ctx.unit);
+      throw new KitchenError('E_UNIT', lost !== null && ran === true ? lost : withLost(why, lost, ran));
+    }
     const runtime = lock['runtimeBun'];
     try { return serviceChat(deployed.decl, app, pid, terminal, term, ctx.uid, isObj(runtime) ? runtime : undefined); }
     catch (error) {
       // The unit tries again every few seconds, so its process can be one that is about to refuse.
-      const lost = lostConversation(deployed.decl, true);
-      throw lost === null ? error : new KitchenError('E_UNIT', lost);
+      const lost = lostNow();
+      throw lost === null || ran !== true ? error : new KitchenError('E_UNIT', lost);
     }
   }
   requireForeground(ctx);

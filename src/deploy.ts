@@ -2650,6 +2650,20 @@ export class Deployment {
   _release_hold(): void { if (this.stable) pathio.unlinkMissingOk(this.hold); }
 
   /**
+   * stable_launch: whether the plain hold there now is the one that the running start's own check made of its armed hold,
+   * left because the engine that issued the start was cut before it could prove it. The check makes it after it read the
+   * nonce and before it admits; a hold that a person or a failed recovery set is written later and stays. The caller has
+   * proven this build running and holds the lock, so no other activation is under way.
+   */
+  _left_by_start(): boolean {
+    try {
+      const [nonce, hold, admitted] = [pathlib.joinPath(this.root, NONCE), this.hold, this.admitted].map(file => fs.lstatSync(file, { bigint: true }));
+      if (!hold!.isFile() || hold!.uid !== BigInt(process.geteuid!()) || hold!.size !== 0n || hold!.mtimeNs < nonce!.mtimeNs || hold!.mtimeNs > admitted!.mtimeNs) return false;
+      return this._admitted(this.build, fs.readFileSync(pathlib.joinPath(this.root, NONCE), 'utf8').split('\n')[0]!);
+    } catch { return false; }
+  }
+
+  /**
    * stable_launch: a fresh activation nonce, written after this activation's changes and just before the restart it
    * issues. First the hold, armed for that nonce only (before the nonce file, so no start that read an older nonce passes
    * it): the one check that reads this nonce makes it a plain hold before it reads current, so from then on the hold is
@@ -2924,6 +2938,7 @@ export class Deployment {
         return this._status(dict({ changed: true }));
       }
       this._health(units, lock, this.build);
+      if (this.stable && this._left_by_start()) this._release_hold();
       return this._status(dict({ changed: false }));
     }
     // stable_launch: from here, the markers mean a check admitted (or refused) the candidate during this activation, and

@@ -227,3 +227,23 @@ test('7b. reapplying the active build with a refusing check fails on the fresh v
   assert.equal(f.state(), 'active');
   assert.equal(runs(f.logged(), a).length, 2);
 });
+
+test('an engine cut while it waited for the new release\'s health leaves that start\'s hold: the same start again lifts it, and only it', () => {
+  const f = fixture(scratch, 'cut-in-health'), hold = path.join(f.root, 'launch.hold');
+  f.prepare(f.deployment({version: 1})).activate(secrets('alpha'));
+  const b = f.prepare(f.deployment({version: 2})), health = b._health;
+  // Kept beside, with its times, as the hold of the check is at that moment; back in place it is what a kill leaves.
+  b._health = (...args) => { fs.linkSync(hold, hold + '.kept'); return health.apply(b, args); };
+  b.activate(secrets('alpha'));
+  fs.renameSync(hold + '.kept', hold);
+  assert.equal(fs.readFileSync(hold, 'utf8'), '');
+  assert.equal(f.state(), 'active');
+  assert.equal(f.deployment({version: 2}).activate(secrets('alpha')).get('changed'), false);
+  assert.equal(fs.existsSync(hold), false);
+  f.restart();                              // a reboot, or the manager's restart after a crash
+  assert.equal(f.state(), 'active');
+  // One that somebody set since stays: it was not made by the check of the start that runs.
+  fs.writeFileSync(hold, '', {mode: 0o600});
+  assert.equal(f.deployment({version: 2}).activate(secrets('alpha')).get('changed'), false);
+  assert.equal(fs.existsSync(hold), true);
+});
