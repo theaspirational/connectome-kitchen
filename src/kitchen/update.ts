@@ -17,7 +17,7 @@ import { BindingRecordMismatch, locatorPath, profileOf, readCurrentRelease, read
 import { readKitchenSecrets } from './secrets.js';
 import { openTemplateGit } from './template-git.js';
 import { rewriteTemplatePin } from './decl-spans.js';
-import { accepts, askAnswer, chooseBinding, chooseBindingId, field, noteJsonRewrite, readDocument, requiredAnswers, setField } from './install-answers.js';
+import { accepts, askAnswer, chooseBinding, chooseBindingId, defaultFor, field, noteJsonRewrite, readDocument, requiredAnswers, setField } from './install-answers.js';
 import { answersFile, collectSecrets, publishNewFile, safeDirectory } from './install.js';
 import { bindCodexLocked, chooseCodexAuth, type LoginChoice } from './login.js';
 import type { BindingSwitch } from './plugin.js';
@@ -201,7 +201,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
           ui.note('template.yaml SHA-256: ' + target.sha256);
         }
         for (const prompt of missing) {
-          const answer = open.includes(prompt) ? await askAnswer(ui!.interview!, prompt, targetTemplate, ui!, prompt.default) : kept[prompt.key] as string;
+          const answer = open.includes(prompt) ? await askAnswer(ui!.interview!, prompt, targetTemplate, ui!, defaultFor(prompt, raw, targetTemplate)) : kept[prompt.key] as string;
           if (answer === undefined || caller.scrubber.unsafe(answer)) throw requiredAnswers([prompt.key]);
           answered.set(prompt.key, answer);
           setField(raw, prompt.key, answer);

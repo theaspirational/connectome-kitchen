@@ -10,6 +10,7 @@ import { operationFailure } from '../../dist/kitchen/receipt.js';
 import { deployedSecrets, SecretScrubber } from '../../dist/kitchen/secrets.js';
 import { collectSecrets } from '../../dist/kitchen/install.js';
 import { forgetSupersededSecrets } from '../../dist/kitchen/owned-build.js';
+import { defaultFor } from '../../dist/kitchen/install-answers.js';
 
 const hash = 'a'.repeat(64), commit = 'b'.repeat(40);
 const pin = { input: 'example', sha256: hash };
@@ -190,4 +191,17 @@ test('the keys in superseded builds go: only the files that the record proves, a
     assert.ok(fs.existsSync(path.join(root, 'elsewhere/secrets.env')));
     fs.rmSync(path.join(root, 'state/secrets-model.json')); assert.deepEqual(forgetSupersededSecrets(root, ids[0], process.getuid()), { removed: [], left: [] });
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('the author of the memory is offered under the name of the agent', () => {
+  const prompt = (key, value) => ({ ...manifest(), parameters: { ...manifest().parameters, called: { kind: 'title', default: 'Agent' } }, install: { prompts: { [key]: { label: 'Author', default: value, required: true } } } });
+  const read = (key, value) => { const template = validateTemplateDeclaration(prompt(key, value)); return [template, template.install.prompts[0]]; };
+  const offered = (key, value, title, name) => { const [template, one] = read(key, value); return defaultFor(one, { name, settings: { called: title } }, template); };
+  assert.equal(offered('git.name', '{title} agent', 'Mac', 'mac'), 'Mac agent');
+  assert.equal(offered('git.name', '{title} agent', 'My second Mac', 'my-second-mac'), 'My second Mac agent');
+  assert.equal(offered('git.name', '{title} agent', 'Мій Mac', 'mii-mac'), 'mii-mac agent');
+  assert.equal(offered('git.email', '{name}@agent.noreply', 'My second Mac', 'my-second-mac'), 'my-second-mac@agent.noreply');
+  assert.equal(offered('git.email', 'agent@example.invalid', 'Mac', 'mac'), 'agent@example.invalid');
+  assert.throws(() => read('git.email', '{title} at home'), /does not meet/u);
+  assert.throws(() => read('git.name', '{other} agent'), /does not meet/u);
 });

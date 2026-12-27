@@ -969,6 +969,9 @@ function promptPattern(value: Json, at: string): RegExp {
   catch { throw new DeclError(at, 'must use the bounded install pattern syntax'); }
 }
 
+/** A default that names the agent. */
+export const filled = (text: string, title: string, name: string): string => text.replaceAll('{title}', title).replaceAll('{name}', name);
+
 export function validateInstallAnswer(prompt: InstallPrompt, value: Json | undefined,
   template: PromptParameters): string {
   const key = prompt.key;
@@ -1039,7 +1042,10 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
       check(value, join(pointer, 'validation.enum.' + i), rule);
     });
     choices?.forEach((value, i) => check(value, join(pointer, 'choices.' + i), prompt));
-    if (p.default !== undefined) prompt.default = check(p.default, join(pointer, 'default'), prompt);
+    // Who writes the memory's history may be called after the agent: {title} is what the person calls it, {name} its folder.
+    const named = key.startsWith('git.') && typeof p.default === 'string' && /\{(?:title|name)\}/u.test(p.default) ? p.default : undefined;
+    if (p.default !== undefined) prompt.default = check(named === undefined ? p.default : filled(named, 'My agent', 'my-agent'), join(pointer, 'default'), prompt);
+    if (named !== undefined) prompt.default = named;
     return prompt;
   }) };
 }

@@ -412,7 +412,9 @@ install:
   arbitrary declaration keys are not prompt targets.
 - `label` is required; `help` is optional. Both are single-line terminal
   text. `required` defaults to false. `default` and `choices` values are
-  literal strings, not substitutions, commands or templates. If there is
+  literal strings, not substitutions, commands or templates. Only a `git.name` or `git.email` default may hold `{title}`
+  (what the person calls the agent) and `{name}` (its folder and service), as in `{title} agent` and
+  `{name}@agent.noreply`; a title that does not fit there, as one in another alphabet, gives way to the name. If there is
   no declared question, install still asks for a missing model (if there
   is no template model) and missing Git identity for Git-backed state.
 - `validation` can add `enum` (an allowed list of strings), `minLength`

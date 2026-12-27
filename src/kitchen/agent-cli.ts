@@ -68,12 +68,12 @@ const meets = (version: string, minimum: string | undefined) => {
 };
 
 export function systemCli(name: CliName, decl: Declaration, uid: number, minimum?: string,
-  skipped?: (reason: SystemSkip) => void): CliFact | undefined {
+  skipped?: (reason: SystemSkip, old?: { path: string; version: string }) => void): CliFact | undefined {
   const tool = decl.tools[name];
   // tools.<name> overrides the search; otherwise the account's PATH (absolute entries), then the fixed system path.
   const dirs = [...accountPath().split(':').filter(dir => path.isAbsolute(dir)), ...SYSTEM_PATH.split(':')];
   const candidates = tool ? [tool] : [...new Set(dirs.map(dir => path.join(dir, name)))];
-  let first: SystemSkip | undefined;
+  let first: SystemSkip | undefined, old: { path: string; version: string } | undefined;
   for (const file of candidates) {
     try {
       let real = fs.realpathSync(file);
@@ -88,7 +88,7 @@ export function systemCli(name: CliName, decl: Declaration, uid: number, minimum
       const sha256 = digest(real, uid, false);
       const version = versionOf(decl, real);
       if (!version) throw new CandidateError('unparseable-version');
-      if (!meets(version, minimum)) throw new CandidateError('below-minimum');
+      if (!meets(version, minimum)) { if (!first) old = { path: file, version }; throw new CandidateError('below-minimum'); }
       if (digest(real, uid, false) !== sha256) throw new CandidateError('changed');
       if (first) skipped?.(first);
       return { path: real, version, sha256, source: 'system', reproducible: false };
@@ -99,7 +99,7 @@ export function systemCli(name: CliName, decl: Declaration, uid: number, minimum
         : code === 'EACCES' || code === 'EPERM' ? 'permissions' : 'unusable';
     }
   }
-  skipped?.(first ?? 'not-found');
+  skipped?.(first ?? 'not-found', old);
   return undefined;
 }
 

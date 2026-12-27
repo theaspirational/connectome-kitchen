@@ -11,6 +11,7 @@ import { pack } from '../../dist/kitchen/store.js';
 import { readTemplateDeclaration } from '../../dist/kitchen/decl.js';
 import { bunCheck, runtimeCheck, runtimeCheckName, versionAtLeast, versionCore } from '../../dist/kitchen/system-tools.js';
 import { resolveAgentClis, systemCli } from '../../dist/kitchen/agent-cli.js';
+import { checkPrerequisites, showFound } from '../../dist/kitchen/prerequisites.js';
 import { privateScratch, world, splitTemplate, kitchen, sha256, git } from '../kitchen/world.mjs';
 import { repo } from '../kitchen/fetch-world.mjs';
 
@@ -251,4 +252,15 @@ test('offline install refuses a too-old Bun first on PATH before it writes the d
   assert.notEqual(result.status, 0, result.stdout);
   assert.match(JSON.stringify(result.receipt), new RegExp('E_HOST_PREREQ.*Bun 1\\.4\\.4 or newer is required to run the Host; ' + old + ' is Bun 1\\.1\\.0'));
   assert.equal(fs.existsSync(path.join(directory, 'agent.yaml')), false);
+});
+
+test('Codex: one that is too old is shown with its version, its place and what is needed', () => {
+  const dir = fs.mkdtempSync(path.join(scratch, 'codex-old-')), old = script(dir, 'codex', 'echo "codex-cli 0.120.0"'), notes = [];
+  const need = min => ({ scope: 'agent', codex: { min, required: true }, tools: { codex: old } });
+  const found = checkPrerequisites(need('0.177.4'));
+  assert.deepEqual([found[0].state, found[0].version, found[0].path, found[0].installable], ['old', '0.120.0', old, true]);
+  showFound({ note: line => notes.push(line) }, [...found, ...checkPrerequisites(need('0.120.0')),
+    // Kitchen's own Bun is the old one here, not the one of this row.
+    { tool: 'bun', title: 'Bun', minimum: '1.4.4', required: true, state: 'old', installable: true, version: '1.5.0', path: '/usr/local/bin/bun', detail: 'connectome-kitchen runs on Bun 1.3.0' }]);
+  assert.deepEqual(notes, ['✖ Codex CLI: the one here is 0.120.0 (' + old + '), and the agent needs 0.177.4 or newer', '✔ Codex CLI 0.120.0 at ' + old, '✖ Bun: connectome-kitchen runs on Bun 1.3.0']);
 });

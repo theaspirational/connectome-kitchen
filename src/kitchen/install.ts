@@ -18,7 +18,7 @@ import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclara
   type DeclarationSnapshot } from './decl-edit.js';
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
-import { accepts, askAnswer, askConnectors, askModel, chooseBinding, field, noteJsonRewrite, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, whyNot, type Document } from './install-answers.js';
+import { accepts, askAnswer, askConnectors, askModel, chooseBinding, defaultFor, field, noteJsonRewrite, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, whyNot, type Document } from './install-answers.js';
 import { readBoundedFd, templateView } from './inputs.js';
 import { remote } from './remote.js';
 import { resolveTemplate, scatteredStarter, starterInstance, TOFU } from './new.js';
@@ -158,7 +158,8 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
   const connectors = prompts.filter(prompt => parameter(prompt)?.connector && ['toggle', 'optional_id'].includes(parameter(prompt)!.kind));
   const usual = (prompt: InstallPrompt) => {
     const current = field(doc, prompt.key), accepted = accepts(prompt, current, template) ? current : undefined;
-    return starter ? prompt.default ?? accepted : accepted ?? prompt.default;
+    const usual = defaultFor(prompt, result, template);
+    return starter ? usual ?? accepted : accepted ?? usual;
   };
   const settings = prompts.filter(prompt => /^(?:settings|git)\./u.test(prompt.key) && !connectors.includes(prompt) &&
     parameter(prompt)?.kind !== 'title' && prompt.validation?.min === undefined && accepts(prompt, usual(prompt), template));
@@ -183,7 +184,7 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
     // On resume a blank optional answer must not replace a hand-set value
     // with the author's default merely because it violates the prompt.
     const keepOnSkip = !starter && !prompt.required && current !== undefined && accepted === undefined;
-    const fallback = keepOnSkip ? undefined : starter ? prompt.default ?? accepted : accepted ?? prompt.default;
+    const fallback = keepOnSkip ? undefined : usual(prompt);
     let value: string | undefined;
     if (Object.hasOwn(answers, key)) {
       const answer = answers[key];

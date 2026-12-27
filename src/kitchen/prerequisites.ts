@@ -222,15 +222,15 @@ function checkCodex(codex: NonNullable<Need['codex']>, need: Need, seams: CheckS
   const { username, homedir } = accountInfo();
   const decl = { tools: need.tools?.codex ? { codex: need.tools.codex } : {}, home: homedir, user: username,
     paths: { state: '/nonexistent' }, agent: { binding: 'prerequisites' } } as unknown as Declaration;
-  let reason: string | undefined;
-  const fact = systemCli('codex', decl, seams.uid ?? process.getuid!(), codex.min, skip => { reason = skip; });
+  let reason: string | undefined, old: { path: string; version: string } | undefined;
+  const fact = systemCli('codex', decl, seams.uid ?? process.getuid!(), codex.min, (skip, at) => { reason = skip; old = at; });
   const why = 'needed only for the local Codex subscription route (Claude and Gate do not use it)';
   if (fact) return { tool: 'codex', title, minimum: codex.min, state: 'ok', required: codex.required, installable: false,
     version: fact.version, path: fact.path, detail: 'Codex CLI ' + fact.version + ' at ' + fact.path };
   const state: State = !codex.required ? 'optional' : reason === 'below-minimum' ? 'old' : reason === 'not-found' || reason === undefined ? 'missing' : 'unusable';
-  const found = reason === 'below-minimum' ? 'the codex on PATH is older than ' + codex.min : reason === 'not-found' || reason === undefined ? 'none is on PATH' : 'the codex found is not usable (' + reason + ')';
+  const found = reason === 'below-minimum' ? (old ? old.path + ' is ' + old.version : 'the codex on PATH is older than ' + codex.min) : reason === 'not-found' || reason === undefined ? 'none is on PATH' : 'the codex found is not usable (' + reason + ')';
   return { tool: 'codex', title, minimum: codex.min, state, required: codex.required,
-    installable: reason === 'not-found' || reason === 'below-minimum' || reason === undefined,
+    installable: reason === 'not-found' || reason === 'below-minimum' || reason === undefined, ...old,
     detail: codex.required ? 'Codex CLI ' + codex.min + ' or newer is required for the local Codex subscription route; ' + found
       : 'optional: ' + why + '; ' + found + '. connectome-kitchen checks it again once the route is chosen' };
 }
@@ -485,7 +485,7 @@ export interface OfferSeams extends CheckSeams {
 export function showFound(ui: KitchenUI, found: readonly Found[]): void {
   for (const f of found) {
     if (f.state === 'ok') ui.note('✔ ' + f.title.replace(/ [0-9./]+$/u, '') + ' ' + f.version + ' at ' + f.path);
-    else if (f.state !== 'optional') ui.note('✖ ' + (f.installable && f.state === 'missing' ? f.title + ' is not here yet' : f.installable && f.state === 'old' ? f.title + ': the one here is ' + f.version : f.title + ': ' + f.detail));
+    else if (f.state !== 'optional') ui.note('✖ ' + (f.installable && f.state === 'missing' ? f.title + ' is not here yet' : f.installable && f.state === 'old' && f.version && !versionAtLeast(f.version, f.minimum) ? f.title + ': the one here is ' + f.version + (f.path ? ' (' + f.path + ')' : '') + ', and the agent needs ' + f.minimum + ' or newer' : f.title + ': ' + f.detail));
     for (const note of f.notes ?? []) ui.note(note);
   }
 }
@@ -564,7 +564,7 @@ export async function ensurePrerequisites(need: Need, ui: KitchenUI, seams: Offe
     const sudo = root ? [] : [seams.sudo ?? '/usr/bin/sudo'];
     const kept = (p: Plan) => {
       const own = failing.find(f => f.tool === p.tool);
-      return own?.state === 'old' && own.path && !p.commands.flat().includes(own.path) ? ' Your own ' + own.version + ' at ' + own.path + ' stays as it is.' : '';
+      return own?.state === 'old' && own.path && !p.commands.flat().includes(own.path) ? ' The agent uses this one. Your own ' + own.version + ' at ' + own.path + ' stays as it is.' : '';
     };
     let accepted: Plan[] = [...offers];
     if (!how.yes) {

@@ -1,5 +1,5 @@
 /** Shared collection/validation for install and update. Only closed prompt keys reach the editor. */
-import { AmbiguousBinding, modelBindings, selectAgent, validateInstallAnswer, type AgentRoute, type InstanceDeclaration, type InstallPrompt, type TemplateDeclaration } from './decl.js';
+import { AmbiguousBinding, filled, modelBindings, selectAgent, validateInstallAnswer, type AgentRoute, type InstanceDeclaration, type InstallPrompt, type TemplateDeclaration } from './decl.js';
 import { accountInfo } from '../io/account.js';
 import { KitchenError } from './errors.js';
 import type { Interview, KitchenUI } from './prompt.js';
@@ -37,6 +37,15 @@ export function setField(doc: Document, key: string, answer: string): void {
 export function accepts(prompt: InstallPrompt, value: Json | undefined, template: TemplateDeclaration): value is string {
   try { validateInstallAnswer(prompt, value, template); return true; }
   catch { return false; }
+}
+
+/** The default of a question for this agent. A title that does not fit there, as one in another alphabet, gives way to the name of its folder. */
+export function defaultFor(prompt: InstallPrompt, doc: Document, template: TemplateDeclaration): string | undefined {
+  if (prompt.default === undefined || !prompt.key.startsWith('git.')) return prompt.default;
+  const titled = Object.entries(template.parameters ?? {}).find(([, each]) => each.kind === 'title')?.[0];
+  const name = field(doc, 'name'), title = titled && field(doc, 'settings.' + titled);
+  const words = [title, name].filter(each => typeof each === 'string').map(each => filled(prompt.default!, each, typeof name === 'string' ? name : 'agent'));
+  return words.find(each => accepts(prompt, each, template)) ?? (/[{}]/u.test(prompt.default) ? undefined : prompt.default);
 }
 
 export async function askAnswer(interview: Interview, prompt: InstallPrompt, template: TemplateDeclaration,
