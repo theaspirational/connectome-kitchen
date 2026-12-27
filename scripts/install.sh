@@ -312,7 +312,7 @@ $(short "$decl").terminal"
     done=$("$k" update --decl "$decl" --bundle "$bundle" --to "$commit" 2>&1) || { printf '%s\n' "$done"; say "$again"; exit 1; }
     # For the agent that such an update left stopped, or running but held back from its next start. Where it can't start, its
     # questions are the way on: a setting may be what it is refused for, and going through them builds what is missing.
-    if done=$("$k" start --decl "$decl" 2>&1); then
+    if done=$("$k" start --decl "$decl" --human 2>&1); then
       say "This agent runs $release."
       ask 'Go through its questions again, to change its settings or turn Shell or Telegram on or off? [y/N]' n || { say "Its settings stay as they are. Talk to it:
   $(kitchen_command chat)"; return; }

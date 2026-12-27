@@ -64,6 +64,6 @@ test('install.sh: the update it names for later can ask for a setting too, as th
 test('install.sh: a cut update that is finished there is followed by a start, as a whole update is', () => {
   assert.match(sealed, /update --decl "\$decl" --bundle "\$bundle" --to "\$commit" 2>&1\) \|\|/u);
   // A start that is refused leads to the questions: only they can correct a setting, or finish a build that was cut.
-  const branch = sealed.slice(sealed.indexOf('if done=$("$k" start --decl "$decl" 2>&1); then'));
+  const branch = sealed.slice(sealed.indexOf('if done=$("$k" start --decl "$decl" --human 2>&1); then'));
   assert.match(branch, /^if done=[^]*?\n    else\n[^]*?did not start[^]*?\n    fi\n    echo\n    "\$k" install --decl "\$decl" --accept-pin/u);
 });
