@@ -9,7 +9,7 @@ import { chosenBinding, directSecretNames, fileSecretNames, secretFiles, implici
 import { resolveLatest, trackingNames } from './cli-pins.js';
 import { authFile, systemCli, systemCliRefusal, type CliFacts, type CliSystemSkips } from './agent-cli.js';
 import { defaultBun } from './atomic.js';
-import { isSystemEngine, localCodex, unitName } from './decl.js';
+import { isSystemEngine, unitName } from './decl.js';
 import { MAC } from '../io/platform.js';
 import { onBun, requireSystemBun, requireSystemPython, runtimeCheck } from './system-tools.js';
 import { checkPrerequisites, connectorNodeNeed, ensurePrerequisites, showInstallCommands, templateNeed, withInstallCommands, type OfferSeams } from './prerequisites.js';
@@ -611,10 +611,10 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       }
       if (problem) throw withInstallCommands(new KitchenError('E_HOST_PREREQ', problem.detail), nodeNeed, options.prerequisiteSeams);
     }
-    // The local Codex route with a system CLI policy: the CLI found (PATH, or tools.codex) is checked now and written
-    // into the declaration. Claude and the Gate need no Codex CLI.
+    // A template whose Host runs the Codex CLI: the CLI found (PATH, or tools.codex) is checked now and written into the
+    // declaration. A Host that signs in itself has no policy for one.
     const codexPolicy = declaration.agent_clis?.codex;
-    if (localCodex(declaration) && codexPolicy?.source === 'system' && !declaration.tools.codex) {
+    if (codexPolicy?.source === 'system' && !declaration.tools.codex) {
       let reason: Parameters<typeof systemCliRefusal>[3], old: Parameters<typeof systemCliRefusal>[4];
       let found = systemCli('codex', declaration, uid, codexPolicy.min_version, (skip, at) => { reason = skip; old = at; });
       const codexNeed = { scope: 'agent' as const, codex: { min: codexPolicy.min_version ?? '0.0.0', required: true } };
@@ -674,10 +674,8 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
         step = 'login';
         assertDeclaration(snapshot);
         const loginContext = resolveCaller({ ...current, changes: [] });
-        const codex = clis?.codex;
-        if (!codex) throw new KitchenError('E_NOT_PREPARED', 'the prepared Codex CLI is missing from the install');
         try {
-          steps.login = await bindCodex(loginContext, codex, ui, choice);
+          steps.login = await bindCodex(loginContext, clis ?? {}, ui, choice);
         } finally { changes.push(...loginContext.changes); }
       }
       if (name === 'start' && declaration.launch === 'tui') break;

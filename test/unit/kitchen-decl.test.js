@@ -166,7 +166,7 @@ test('paths are canonical, inside home and separate from each other', () => {
 });
 
 test('agent CLI policies and frozen tracking pins are distinct closed declaration fields', async () => {
-  const { validateTemplateDeclaration, validateInstanceDeclaration, resolveDeclarations } = await import('../../dist/kitchen/decl.js');
+  const { offersCodexLogin, validateTemplateDeclaration, validateInstanceDeclaration, resolveDeclarations } = await import('../../dist/kitchen/decl.js');
   const { schema, name, user, home, git, paths, inputs, ...fixed } = clone(DECL);
   const pin = { version: '0.172.0', sha256: hex('a', 64) };
   const template = { schema, ...fixed, agent: { ...fixed.agent, provider: 'openai-codex', secrets: ['GITHUB_TOKEN'] },
@@ -202,6 +202,10 @@ test('agent CLI policies and frozen tracking pins are distinct closed declaratio
     ['GITHUB_TOKEN', 'OPENAI_API_KEY']);
   assert.equal(api.agent_clis, undefined);
   assert.equal(api.tools.codex, undefined);
+  // The Host signs in itself: no policy, and a path that an earlier release wrote down for its CLI is left out.
+  const { agent_clis: _policy, ...plain } = template, own = resolveDeclarations(validateInstanceDeclaration(instance), validateTemplateDeclaration(plain));
+  assert.equal(offersCodexLogin(own), true);
+  assert.deepEqual([own.agent_clis, own.tools.codex], [undefined, undefined]);
   assert.throws(() => validateInstanceDeclaration({ ...instance, agent_clis: template.agent_clis }), /template layer/u);
   assert.throws(() => validateTemplateDeclaration({ ...template, agent_clis: { codex: { source: 'auto', pin } } }), /required for auto/u);
   assert.throws(() => validateTemplateDeclaration({ ...template, agent_clis: { codex: { source: 'system', pin } } }), /not allowed for system/u);

@@ -23,8 +23,7 @@ The release's `install.sh` does all of this section with one command, and asks b
    ```
 
    The first command checks the release's own checksums, offers to install Bun 1.5 and Python 3.12 with `venv` where they
-   are missing, and installs the memory tools and the connectors under `/opt/connectome`. Add `--codex` for the Codex CLI
-   if the agent will use a ChatGPT (Codex) subscription. On a machine without network access, provide Bun at
+   are missing, and installs the memory tools and the connectors under `/opt/connectome`. On a machine without network access, provide Bun at
    `/usr/local/bin` or `/usr/bin` and `python3.12` with `venv` first. The second keeps the agent running after you log out.
 
 2. Install connectome-kitchen, without `sudo`:
@@ -75,4 +74,4 @@ name in these commands is `bundle-memory`. The files of those releases are in `/
 
 `~/.local/bin/kitchen stop NAME` stops the agent and removes its service; everything else of it stays. `~/.local/bin/kitchen
 delete NAME` deletes it with its memory, conversation and credentials, and `~/.local/bin/kitchen uninstall` every agent of
-the account, connectome-kitchen and `/opt/connectome` with its helper `kitchen-store`. Bun, Python and Codex stay. Both show first what goes, and ask.
+the account, connectome-kitchen and `/opt/connectome` with its helper `kitchen-store`. Bun and Python stay. Both show first what goes, and ask.

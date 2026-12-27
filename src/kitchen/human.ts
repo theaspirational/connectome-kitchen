@@ -37,7 +37,7 @@ const DOING: Record<string, string> = { new: 'write the declaration', install: '
   readback: 'read everything back', remove: 'stop the agent', update: 'update the agent', adopt: 'take over the old agent', delete: 'delete the agent', uninstall: 'uninstall' };
 
 const PARTS: Record<string, string> = { host: 'Connectome itself (its Host and framework)', host_packages: 'the packages it runs on', runtime: 'the Bun and Node it runs on',
-  connectors: 'its connectors', plugin: "the template's checks of its memory", agent_clis: 'the Codex CLI it signs in with', profile: 'the settings of its memory extension', route: 'how it gets to its model' };
+  connectors: 'its connectors', plugin: "the template's checks of its memory", agent_clis: 'how it signs in to ChatGPT', profile: 'the settings of its memory extension', route: 'how it gets to its model' };
 
 /** What an update changes, or changed, by the names of the parts; the digests are in the receipt. */
 function updated(core: Record<string, unknown>): string[] {

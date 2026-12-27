@@ -1847,10 +1847,9 @@ function localChecks(ctx: Context, recipe: RecipeFacts | null, secret: SecretFil
   return checks;
 }
 
-export function matchingCliRelease(ctx: Context, deployed: Deployed | null): Deployed | undefined {
+export function matchingRelease(ctx: Context, deployed: Deployed | null): Deployed | undefined {
   const declaration = canonicalJson(ctx.decl);
-  const matches = (release: Deployed) => release.policy.agent_clis !== undefined &&
-    canonicalJson(release.decl) === declaration &&
+  const matches = (release: Deployed) => canonicalJson(release.decl) === declaration &&
     canonicalJson(release.policy.template) === canonicalJson(ctx.template?.pin ?? null);
   if (deployed && matches(deployed)) return deployed;
   let latest: Deployed | undefined, latestTime = -Infinity;
@@ -1893,7 +1892,7 @@ async function verification(ctx: Context, source?: ValidSecretFile, log?: Return
       catch (error) { if (error instanceof BindingRecordMismatch) bindingError = error.message; }
     }
     if (decl.agent_clis && Object.keys(decl.agent_clis).length && !ctx.agentClis) {
-      const retained = matchingCliRelease(ctx, deployed);
+      const retained = matchingRelease(ctx, deployed);
       if (retained?.policy.agent_clis) ctx.agentClis = retained.policy.agent_clis;
     }
     try {
@@ -2912,10 +2911,10 @@ export async function chat(ctx: Context, terminal: number, term: string, descrip
     const env: Record<string, string> = { HOME: decl.home, USER: decl.user, LOGNAME: decl.user, PATH: UNIT_PATH,
       DATA_DIR: decl.paths.data_dir, TERM: term, LANG: 'C.UTF-8', ...(MAC && { TMPDIR: MAC_TMPDIR }) };
     if (offersCodexLogin(decl)) {
-      if (!ctx.agentClis?.codex || !occupied(path.join(codexHome(decl), 'auth.json')))
-        throw new KitchenError('E_SECRETS', 'use kitchen login for this Codex agent before chat');
+      if (!occupied(path.join(codexHome(decl), 'auth.json')))
+        throw new KitchenError('E_SECRETS', 'sign the agent in to ChatGPT with kitchen login before chat');
       env.CODEX_HOME = codexHome(decl);
-      env.CODEX_BINARY = ctx.agentClis.codex.path;
+      if (ctx.agentClis?.codex) env.CODEX_BINARY = ctx.agentClis.codex.path;
     }
     for (const name of directSecretNames(decl)) env[name] = delivery.map.get(name)!;
     for (const { env: name, secret } of secretFiles(decl)) {

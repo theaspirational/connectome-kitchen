@@ -314,8 +314,7 @@ git(media, 'bundle', 'create', '-q', path.join(release, 'agent.bundle'), 'main')
 const cli = fs.readFileSync(path.join(repo, 'dist/kitchen-0.1.0.mjs'));
 const put = (name, bytes, mode = 0o644) => fs.writeFileSync(path.join(release, name), bytes, { mode });
 put('kitchen-0.1.0.mjs', cli);
-const codexMin = Object.values(spec.agent.model_bindings).map(b => b.agent_clis?.codex?.min_version).find(Boolean);
-const minimums = { bun: spec.pins.bun.min_version, python: spec.pins.python.min_version, codex: codexMin };
+const minimums = { bun: spec.pins.bun.min_version, python: spec.pins.python.min_version };
 const withMinimums = text => Object.entries(minimums).reduce((all, [tool, version]) => all.replace(new RegExp('^min_' + tool + '=.*$', 'mu'), 'min_' + tool + '=' + version), text);
 put('kitchen-bootstrap.sh', withMinimums(fs.readFileSync(path.join(repo, 'kitchen-bootstrap.sh'), 'utf8')).replace('bundle_sha=UNSET', 'bundle_sha=' + sha256(cli)), 0o755);
 put('kitchen-store.mjs', fs.readFileSync(path.join(repo, 'dist/kitchen-store.mjs')));

@@ -39,11 +39,11 @@ identity and network/isolation rules remain separate.
    own Bun (the one the kitchen launcher names), and copies the machine's Bun
    (`tools.bun`, by default the first `bun` on PATH) into each build, recording its
    version and digest in the build's lock as `runtimeBun`. Both are checked before
-   anything is written. A Codex route takes the system CLI policy
-   `agent_clis: {codex: {source: system, min_version: <x.y.z>}}`. `kitchen install`
-   writes the Bun and the Codex CLI it found on the PATH it was started with into
-   the declaration as `tools.bun` and `tools.codex`, so a later PATH does not move
-   the agent to other executables. A template whose shared packages ship Python
+   anything is written. `kitchen install` writes the Bun it found on the PATH it was
+   started with into the declaration as `tools.bun`, so a later PATH does not move
+   the agent to another one. A Host that runs the Codex CLI itself takes the policy
+   `agent_clis: {codex: {source: system, min_version: <x.y.z>}}`, and that CLI is
+   written down as `tools.codex` in the same way. A template whose shared packages ship Python
    wheels instead of an interpreter adds `python: {min_version, tags}`: `install`
    checks the machine's root-controlled CPython (`tools.python`, by default the
    first `python3.M` or `python3` on PATH) and records it, the packages' admin

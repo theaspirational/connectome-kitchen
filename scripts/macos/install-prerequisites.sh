@@ -5,21 +5,20 @@
 #
 # Bun comes from its official GitHub release, checked against that release's SHASUMS256.txt. Python is checked for and
 # offered by Kitchen itself (kitchen prerequisites), which shows the commands and asks before it runs them.
-#   sudo sh install-prerequisites.sh [--yes] [--codex]
-#     --yes: install what is missing without asking (install.sh has asked); --codex: also the Codex CLI, for the local Codex subscription route
+#   sudo sh install-prerequisites.sh [--yes]
+#     --yes: install what is missing without asking (install.sh has asked)
 set -eu
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
 umask 022
 min_bun=1.4.4 # the build writes the template's minimums here
 min_python=3.12.0
-min_codex=0.177.4
 die() { echo "install-prerequisites: $*" >&2; exit 1; }
 [ "$(uname -s) $(uname -m)" = 'Darwin arm64' ] || die 'this release is for macOS on Apple silicon'
 [ "$(id -u)" -eq 0 ] || die 'run it with sudo'
 unset NODE_OPTIONS NODE_USE_SYSTEM_CA BUN_OPTIONS
-yes= codex=
-for each; do case $each in --yes) yes=yes ;; --codex) codex=yes ;; *) die 'usage: sudo sh install-prerequisites.sh [--yes] [--codex]' ;; esac; done
+yes=
+for each; do case $each in --yes) yes=yes ;; *) die 'usage: sudo sh install-prerequisites.sh [--yes]' ;; esac; done
 cd "$(dirname "$0")"
 release=$(pwd -P)
 shasum -a 256 --check --status SHA256SUMS || die 'a file of this release does not match SHA256SUMS'
@@ -47,7 +46,7 @@ if ! { [ -x "$home/bin/bun" ] && at_least "$(run_bun --version)" "$min_bun"; }; 
   unzip -q "$work/$zip" -d "$work"
   install -o root -g wheel -m 0755 "$work/bun-darwin-aarch64/bun" "$home/bin/bun"
 fi
-run_bun "$release/kitchen-0.1.0.mjs" prerequisites ${yes:+--yes} --bun "$min_bun" --python "$min_python:cp312" ${codex:+--codex "$min_codex"} >/dev/null ||
+run_bun "$release/kitchen-0.1.0.mjs" prerequisites ${yes:+--yes} --bun "$min_bun" --python "$min_python:cp312" >/dev/null ||
   die 'prerequisites are missing (see above)'
 install -o root -g wheel -m 0644 kitchen-store.mjs "$home/libexec/kitchen-store.mjs"
 install -o root -g wheel -m 0755 kitchen-store "$home/sbin/kitchen-store"

@@ -2153,8 +2153,12 @@ to failure before activation or confirmed rollback, as described above.
 
 ## Agent CLIs and Codex login
 
-Only the local `openai-codex` subscription route needs a CLI. Its template
-must declare a Codex policy. For example:
+An `openai-codex` subscription route without a policy needs no CLI:
+connectome-kitchen [signs in](#friend-flow-one-subscription-login-per-agent), and the
+Host renews the login itself (`src/chatgpt-auth.ts` there). A Host of before
+December 2026 runs `codex app-server` for that. The template of such a Host
+must declare a Codex policy; without one its agent installs, but cannot reach its
+model. For example:
 
 ```yaml
 agent_clis:
@@ -2223,8 +2227,8 @@ a legacy Anthropic template).
 
 ### Friend flow: one subscription login per agent
 
-For a local Codex subscription, select an `openai-codex` binding that sets
-`agent_clis.codex` (or use a legacy Codex template). Install as the agent account
+For a ChatGPT subscription, select an `openai-codex` binding without the gateway's
+secrets (or use a legacy Codex template). Install as the agent account
 in a terminal:
 
 ```sh
@@ -2234,10 +2238,11 @@ kitchen install --from <template-source> --dir "$HOME/my-agent"
 After reviewing the pins and answering the setup questions, choose a method in
 **Bind credentials**:
 
-1. **Device-code (default).** connectome-kitchen runs `codex login --device-auth` once the
-   selected executable is prepared. Open the verification URL and enter the
-   short code shown in the terminal. Continue only if you initiated the login;
-   do not share the code. connectome-kitchen checks `codex login status` before starting.
+1. **Device-code (default).** Once the build is prepared, connectome-kitchen asks
+   `auth.openai.com` for a code and shows it with the page to type it on. It waits
+   up to 15 minutes, then writes the login to the agent's `auth.json`. An earlier
+   login of the agent serves until the code has been typed, and is then ended at
+   OpenAI too. Continue only if you initiated the login; do not share the code.
 2. **Import `auth.json`.** Only for transfer of a dedicated ChatGPT login.
    Codex refresh tokens are single-use and rotate: two clients using copies
    can revoke the entire token family. connectome-kitchen asks you to acknowledge this
@@ -2253,12 +2258,13 @@ After reviewing the pins and answering the setup questions, choose a method in
    Use a model supported by the OpenAI Responses API. Rotate this key via the
    ordinary private secrets source and restart, not via the Codex login command.
 
-connectome-kitchen sets `CODEX_BINARY` and `CODEX_HOME` in the managed service
-environment. Host 760d382d passes the binary to its subscription adapter; the
-adapter obtains the home from the environment, spawns `codex app-server`,
-and reads that home's `auth.json`. The install login uses the CLI's device
-flow so an operator can authorize before the Host starts. An inference-gate
-configuration using `CODEX_GATE_TOKEN` does not use this local login.
+connectome-kitchen sets `CODEX_HOME` in the managed service environment, and
+`CODEX_BINARY` where the template has a Codex policy. The Host reads and renews
+`auth.json` in that home; the file keeps the Codex CLI's own format, so an agent
+stays signed in over an update from a Host that ran the CLI, and over the way
+back. The install signs in so that an operator can authorize before the Host
+starts. An inference-gate configuration using `CODEX_GATE_TOKEN` does not use this
+login.
 
 The home is `<paths.state>/codex-home`, a distinct, deployment-owned 0700
 directory. connectome-kitchen does not read or reuse `~/.codex` by default. The login
@@ -2266,10 +2272,8 @@ file is secret state, not a build artifact: no contents in receipts, unit env
 files, logs or readback copies. The one-time device code is only displayed
 in the terminal. `remove` keeps the home, including `auth.json`. A rollback
 changes the executable and release configuration, not the current login.
-A reinstall with the same deployment root and `paths.state` reuses that login
-if Codex still confirms it. To discard it after a confirmed removal, run
-`CODEX_HOME="/absolute/agent/state/codex-home" /absolute/path/to/codex logout -c 'cli_auth_credentials_store="file"'`,
-using the Codex executable from the prepare receipt. Or delete just that
+A reinstall with the same deployment root and `paths.state` reuses that login.
+To discard it after a confirmed removal, delete just that
 agent's `codex-home` directory (and any private copies you no longer need).
 These are local cleanup steps; for server-side revocation use the account's
 session controls. Do not log out of or delete your personal Codex home by mistake.

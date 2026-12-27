@@ -25,8 +25,6 @@ The release's `install.sh` does all of this section with one command, and asks b
    sudo sh install-prerequisites.sh
    ```
 
-   Add `--codex` if the agent will use your ChatGPT (Codex) subscription.
-
 2. Install connectome-kitchen, without `sudo`:
 
    ```sh

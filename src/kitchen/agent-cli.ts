@@ -6,7 +6,7 @@ import { realHost } from '../io/host.js';
 import { ADMIN_BIN, MAC } from '../io/platform.js';
 import { nativeDigest } from './cli-archive.js';
 import { CLI_EXECUTABLE_LIMIT, CODEX_MEMBER, CODEX_PLATFORM } from './cli-pins.js';
-import { CLI_NAMES, chosenBinding, usesLegacyStorage, localCodex, offersCodexLogin, type CliName, type CliPin, type Declaration } from './decl.js';
+import { CLI_NAMES, chosenBinding, usesLegacyStorage, offersCodexLogin, type CliName, type CliPin, type Declaration } from './decl.js';
 import { KitchenError } from './errors.js';
 import { CODEX_INSTALL } from './system-tools.js';
 import { accountPath } from './account-path.js';
@@ -110,7 +110,7 @@ const SKIP_WORDS: Record<SystemSkip, string> = {
   'unparseable-version': 'it does not report a version connectome-kitchen can read', 'below-minimum': 'it is older than that',
   changed: 'it changed while connectome-kitchen read it', unusable: 'it could not be run',
 };
-/** Names the tool, its minimum, why the system copy was refused, and where to get it. */
+/** For a template whose Host runs the Codex CLI. Names the tool, its minimum, why the system copy was refused, and where to get it. */
 export function systemCliRefusal(name: CliName, minimum: string | undefined, declared: string | undefined, reason: SystemSkip | undefined, old?: { path: string; version: string }): string {
   return 'the Codex CLI' + (minimum ? ' ' + minimum + ' or newer' : '') + ' is required for the local Codex subscription route (' + name + '): '
     + (old ? old.path + ' is ' + old.version : SKIP_WORDS[reason ?? 'not-found']) + (declared ? ' (tools.' + name + ': ' + declared + ')' : '')
@@ -121,9 +121,7 @@ const pinnedPath = (keep: string, name: CliName, pin: CliPin) => path.join(keep,
 
 /** A read-only selection. Pinned bytes are inspected, never executed by plan. */
 export async function resolveAgentClis(decl: Declaration, uid: number, keep: string, skips: CliSystemSkips): Promise<CliFacts> {
-  if (!localCodex(decl)) return {};
-  if (!decl.agent_clis?.codex)
-    throw new KitchenError('E_DECL', 'local openai-codex needs an explicit agent_clis.codex policy; connectome-kitchen does not use the personal Codex login');
+  if (!offersCodexLogin(decl)) return {};
   const facts: CliFacts = {};
   for (const name of CLI_NAMES) {
     const policy = decl.agent_clis?.[name];
@@ -191,8 +189,8 @@ export function cliChecks(decl: Declaration, facts: CliFacts, uid: number): Chec
         : 'system CLI changed or disappeared since the build; connectome-kitchen cannot restore it')
       : (ok ? 'the pinned CLI matches the build' : 'the pinned CLI does not match the build') });
   }
-  if (localCodex(decl)) {
-    if (!facts.codex) return [...checks, { name: 'agent_cli.codex', ok: false, detail: 'no recorded Codex CLI; use an explicit codex CLI policy' }];
+  if (offersCodexLogin(decl)) {
+    if (decl.agent_clis?.codex && !facts.codex) return [...checks, { name: 'agent_cli.codex', ok: false, detail: 'no recorded Codex CLI; use an explicit codex CLI policy' }];
     let ok = false;
     try { checkCodexHome(decl, uid); ok = true; } catch { /* no usable home */ }
     checks.push({ name: 'agent_cli.codex_home', ok, detail: ok ? 'private per-agent CODEX_HOME' : 'CODEX_HOME or auth.json is not private and owned' });

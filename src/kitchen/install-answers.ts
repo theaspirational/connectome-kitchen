@@ -121,7 +121,7 @@ export const connectorName = (id: string) => id[0]!.toUpperCase() + id.slice(1);
 /** How a person gets at a model through a route, by what the route needs. Another route is named by its id. */
 export function routeLabel(id: string, route: AgentRoute): string {
   const secrets = route.secrets ?? [];
-  if (route.provider === 'openai-codex' && !secrets.length) return 'ChatGPT subscription (sign in with the Codex CLI)';
+  if (route.provider === 'openai-codex' && !secrets.length) return 'ChatGPT subscription (sign in with a code in your browser)';
   if (secrets.includes('CODEX_GATE_TOKEN')) return 'Codex gateway (its address and your token)';
   if (secrets.includes('ANTHROPIC_API_KEY')) return 'Claude API key';
   if (secrets.includes('ANTHROPIC_AUTH_TOKEN')) return 'Claude auth token';

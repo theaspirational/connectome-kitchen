@@ -712,6 +712,12 @@ export function make_directory(path: string, mode = 0o700): void {
 }
 
 /** deploy.py:313-324 */
+/** The Codex CLI recorded for a build whose Host runs one. */
+function codexCli(config: PyDict): string | undefined {
+  const row = config.has('agent_clis') ? (dictGet(config, 'agent_clis') as PyDict).get('codex') : undefined;
+  return row === undefined ? undefined : dictGet(row, 'path') as string;
+}
+
 export function atomic_write(path: string, content: string | Uint8Array, mode = 0o600, durable = false): void {
   path = pathlib.pathStr(path);
   make_directory(pathlib.parent(path));
@@ -779,8 +785,8 @@ export function validate_config(config: PyValue): void {
     throw new DeployError('invalid agent CLI records');
   if (strIn('codex_home', config)) {
     Deployment._systemd_path(dictGet(config, 'codex_home') as string);
-    if (!strIn('codex', dictGet(config, 'agent_clis', EMPTY)) ||
-        environment_names(config).some(name => name === 'CODEX_BINARY' || name === 'CODEX_HOME'))
+    // CODEX_BINARY goes with a Codex CLI record; a Host that signs in itself has neither.
+    if (environment_names(config).some(name => name === 'CODEX_BINARY' || name === 'CODEX_HOME'))
       throw new DeployError('invalid Codex runtime configuration');
   }
   // NOT PORTED: catalog mode. The oracle goes on into connectome_catalog here; this engine has no such module yet.
@@ -2187,7 +2193,7 @@ export class Deployment {
       if (!this.stable) additions.set(this._unit_path(name), [Deployment._link_record(source), null]);
       const config = this._config(build), codexHome = config.get('codex_home');
       const provider = codexHome === undefined ? '' : '\nEnvironment=CODEX_HOME=' + Deployment._systemd_path(codexHome as string)
-        + '\nEnvironment=CODEX_BINARY=' + Deployment._systemd_path(dictGet(dictGet(dictGet(config, 'agent_clis'), 'codex'), 'path') as string);
+        + (codexCli(config) === undefined ? '' : '\nEnvironment=CODEX_BINARY=' + Deployment._systemd_path(codexCli(config)!));
       const body = '[Service]\nEnvironment=DATA_DIR=' + Deployment._systemd_path(item(config, 'state_dir') as string)
         + provider + '\nEnvironmentFile=' + Deployment._systemd_path(this._environment_path(build)) + '\n';
       // stable_launch: no drop-in. Its values are the release's; the launcher takes them from the release it resolved.
@@ -2335,8 +2341,8 @@ export class Deployment {
   _launch_files(build: string): { check: string; digest: string; env: string } {
     const config = this._config(build), values = new Map<typeof LAUNCH_NAMES[number], string>([['DATA_DIR', Deployment._systemd_path(item(config, 'state_dir') as string)]]);
     const codexHome = config.get('codex_home');
-    if (codexHome !== undefined) values.set('CODEX_HOME', Deployment._systemd_path(codexHome as string)).set('CODEX_BINARY',
-      Deployment._systemd_path(dictGet(dictGet(dictGet(config, 'agent_clis'), 'codex'), 'path') as string));
+    if (codexHome !== undefined) values.set('CODEX_HOME', Deployment._systemd_path(codexHome as string));
+    if (codexHome !== undefined && codexCli(config) !== undefined) values.set('CODEX_BINARY', Deployment._systemd_path(codexCli(config)!));
     const check = asDeployError(() => checkText(this.stable!, build));
     return { check, digest: sha256(check), env: asDeployError(() => launchEnvText(values)) };
   }

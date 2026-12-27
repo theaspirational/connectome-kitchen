@@ -1,17 +1,16 @@
-/** Codex-owned OAuth; Kitchen only presents a device challenge or publishes an explicitly imported file. */
+/** The agent's own ChatGPT sign-in: made here with a device code or from a file that is given; the Host renews it. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
-import { stripVTControlCharacters } from 'node:util';
 import { atomic_write } from '../deploy.js';
 import { realHost } from '../io/host.js';
 import { openSecretFile } from '../io/secret-files.js';
 import { isStopped, pidGone, showUnitProperties } from '../io/unit-state.js';
-import { authFile, checkCodexHome, cliChecks, codexEnv, type CliFact } from './agent-cli.js';
+import { authFile, checkCodexHome, cliChecks, type CliFacts } from './agent-cli.js';
+import { ChatGptLoginError, finishDeviceLogin, requestDeviceCode, revokeSignIn, signInDocument } from './chatgpt-login.js';
 import { offersCodexLogin, unitName } from './decl.js';
 import { KitchenError } from './errors.js';
 import { guardArgv } from './guard.js';
-import { requireForeground, lockKitchen, matchingCliRelease, resolveCaller, type Caller, type Context, type Outcome } from './ops.js';
+import { requireForeground, lockKitchen, matchingRelease, resolveCaller, type Caller, type Context, type Outcome } from './ops.js';
 import { locatorPath, readCurrentRelease } from './release.js';
 import { terminalInputUnavailable, type KitchenUI } from './prompt.js';
 import { isObj } from './recipe.js';
@@ -19,16 +18,13 @@ import { occupied, requireAncestors } from './state.js';
 import { parseJson } from './yaml.js';
 
 const AUTH_LIMIT = 1 << 20;
-const DEVICE_URL = 'https://auth.openai.com/codex/device';
-const FILE_CONFIG = ['-c', 'cli_auth_credentials_store="file"'];
 const authError = (msg: string) => new KitchenError('E_SECRETS', msg);
-const loginEnv = (ctx: Context) => ({ ...codexEnv(ctx.decl), NO_COLOR: '1', RUST_LOG: 'off' });
 
 export type LoginChoice = { method: 'device-code' } | { method: 'import'; file: string };
 export async function chooseCodexAuth(ui: KitchenUI, apiKey = false): Promise<LoginChoice | { method: 'api-key' }> {
   if (ui.inputUnavailable) throw terminalInputUnavailable();
   const { interview } = ui;
-  if (!interview) throw new KitchenError('E_CONTRACT', 'Codex login requires an interactive terminal');
+  if (!interview) throw new KitchenError('E_CONTRACT', 'signing in to ChatGPT needs an interactive terminal');
   const [code, file, key] = ['In a browser, with a code that you type there', 'From a Codex login file (auth.json) that only this agent will use', 'With an OpenAI API key instead'];
   const choices = [code!, file!, ...(apiKey ? [key!] : [])];
   for (;;) {
@@ -59,7 +55,7 @@ function chatGptAuth(file: string, uid: number, importSource = false): Buffer | 
         (data.auth_mode !== undefined && data.auth_mode !== 'chatgpt'))
       throw new Error();
     return opened.bytes;
-  } catch { throw authError('auth.json must be a private Codex ChatGPT login file'); }
+  } catch { throw authError('auth.json must be a private ChatGPT sign-in file as the Codex CLI writes it'); }
 }
 
 function confirmStopped(ctx: Context): void {
@@ -68,85 +64,66 @@ function confirmStopped(ctx: Context): void {
   const state = showUnitProperties(guardArgv(unit, decl.tools.systemctl, 'readonly', '/dev/null'),
     unit, ['ActiveState', 'SubState', 'MainPID']);
   if (!state || !isStopped(state) || !pidGone(state.MainPID))
-    throw new KitchenError('E_UNIT', 'stop the agent unit and confirm it is stopped before changing Codex login');
+    throw new KitchenError('E_UNIT', 'stop the agent unit and confirm it is stopped before changing its ChatGPT sign-in');
 }
 
-/** Accept only the fixed verification URL and a short code in the device prompt. Never forward CLI output. */
-async function deviceCode(ctx: Context, cli: CliFact, ui: KitchenUI): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    const mask = process.umask(0o077);
-    let child;
-    try {
-      child = spawn(cli.path, ['login', '--device-auth', ...FILE_CONFIG], {
-        env: loginEnv(ctx), cwd: ctx.decl.home, stdio: ['ignore', 'pipe', 'pipe'],
-      });
-    } finally { process.umask(mask); }
-    let size = 0, url = false, code: string | undefined, shown = false, cancelled = false;
-    const cancel = () => { cancelled = true; child.kill('SIGKILL'); };
-    const timer = setTimeout(cancel, 16 * 60_000);
-    const signals = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGTSTP'] as const;
-    for (const signal of signals) process.on(signal, cancel);
-    const clean = () => {
-      clearTimeout(timer);
-      for (const signal of signals) process.removeListener(signal, cancel);
-    };
-    const consume = (stream: NodeJS.ReadableStream) => {
-      let text = '';
-      stream.setEncoding('utf8').on('data', (chunk: string) => {
-        size += Buffer.byteLength(chunk);
-        if (size > (32 << 10)) { cancel(); return; }
-        text += chunk;
-        const clean = stripVTControlCharacters(text);
-        url ||= clean.split(/\r?\n/u).some(line => line.trim() === DEVICE_URL);
-        code ??= /(?:Enter (?:this|the) one-time code(?:[^\r\n]*\r?\n[ \t]*|[ \t]*:[ \t]*)|(?:^|\n)[ \t]*Device code:[ \t]*)([A-Z0-9]{3,6}-[A-Z0-9]{3,6})(?=[ \t]*\r?\n)/u.exec(clean)?.[1];
-        if (url && code && !shown) {
-          shown = true;
-          // This short-lived one-time code is displayed only on the interactive UI.
-          ui.note('Open this page, sign in to ChatGPT there, and type this code:');
-          ui.plain('  ' + DEVICE_URL);
-          ui.plain('  ' + code);
-          ui.note('Do it only if you started this yourself, and give the code to nobody. Waiting for you there, for up to 15 minutes.');
-        }
-      });
-    };
-    consume(child.stdout);
-    consume(child.stderr);
-    child.once('error', () => { clean(); reject(authError('the Codex device login could not be launched')); });
-    child.once('close', exit => {
-      clean();
-      if (cancelled || exit !== 0 || !shown) reject(authError('the sign-in did not finish; if ChatGPT refused the code, allow device codes for Codex in its security settings and try again'));
-      else resolve();
-    });
-  });
+/** Shows the page and the code, waits for the person, and keeps the tokens where the Host reads them. */
+export async function deviceCode(ctx: Context, ui: KitchenUI): Promise<void> {
+  const file = authFile(ctx.decl), stop = new AbortController(), cancel = () => stop.abort();
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGTSTP'] as const;
+  for (const signal of signals) process.on(signal, cancel);
+  try {
+    const device = await requestDeviceCode(stop.signal);
+    ui.note('Open this page, sign in to ChatGPT there, and type this code:');
+    ui.plain('  ' + device.page);
+    ui.plain('  ' + device.userCode);
+    ui.note('Do it only if you started this yourself, and give the code to nobody. Waiting for you there, for up to 15 minutes.');
+    const tokens = await finishDeviceLogin(device, { signal: stop.signal, approved: async () => {
+      // An earlier sign-in ends at OpenAI too, as far as that works.
+      const before = savedSignIn(file, ctx.uid);
+      if (before) await revokeSignIn(before).catch(() => {});
+    } });
+    // What OpenAI gave out is written whatever is pressed now.
+    try { atomic_write(file, JSON.stringify(signInDocument(tokens), null, 2) + '\n', 0o600, true); }
+    catch { throw authError('the sign-in could not be written to ' + file); }
+  } catch (error) {
+    if (!(error instanceof ChatGptLoginError)) throw error;
+    throw authError(error.problem === 'cancelled' ? 'the sign-in was cancelled'
+      : 'the sign-in did not finish: ' + error.message + '. If ChatGPT refused the code, allow device codes for Codex in its security settings, and try again');
+  } finally { for (const signal of signals) process.removeListener(signal, cancel); }
 }
 
-function confirmStatus(ctx: Context, cli: CliFact): void {
+function savedSignIn(file: string, uid: number): string | undefined {
+  try {
+    const bytes = chatGptAuth(file, uid);
+    if (!bytes) return undefined;
+    try { return ((parseJson(bytes.toString('utf8')) as { tokens: { refresh_token: string } }).tokens).refresh_token; } finally { bytes.fill(0); }
+  } catch { return undefined; }
+}
+
+function confirmStatus(ctx: Context): void {
   checkCodexHome(ctx.decl, ctx.uid);
   const bytes = chatGptAuth(authFile(ctx.decl), ctx.uid);
-  if (!bytes) throw authError('no private Codex login; run kitchen login --decl before starting');
+  if (!bytes) throw authError('the agent is not signed in to ChatGPT; run kitchen login before starting it');
   bytes.fill(0);
-  const status = spawnSync(cli.path, ['login', 'status', ...FILE_CONFIG], {
-    env: loginEnv(ctx), cwd: ctx.decl.home, stdio: 'ignore', timeout: 10_000, killSignal: 'SIGKILL',
-  });
-  if (status.status !== 0) throw authError('codex login status did not confirm the private login');
 }
 
-/** Called with a prepared CLI; holds the kitchen lock across interactive mutation. */
-export async function bindCodex(ctx: Context, cli: CliFact, ui: KitchenUI, choice?: LoginChoice, ensureRelease?: () => void): Promise<Outcome> {
+/** Holds the kitchen lock across interactive mutation. `clis` is what the release records, where its Host runs the Codex CLI. */
+export async function bindCodex(ctx: Context, clis: CliFacts, ui: KitchenUI, choice?: LoginChoice, ensureRelease?: () => void): Promise<Outcome> {
   const fd = lockKitchen(ctx, true);
   try {
     ensureRelease?.();
-    return await bindCodexLocked(ctx, cli, ui, choice);
+    return await bindCodexLocked(ctx, clis, ui, choice);
   } finally { fs.closeSync(fd); }
 }
 
 /** Update already owns the lock, including the stopped-unit and release checks. */
-export async function bindCodexLocked(ctx: Context, cli: CliFact, ui: KitchenUI, choice?: LoginChoice): Promise<Outcome> {
+export async function bindCodexLocked(ctx: Context, clis: CliFacts, ui: KitchenUI, choice?: LoginChoice): Promise<Outcome> {
   const { decl } = ctx;
   if (occupied(path.join(ctx.keep, 'retire.json')) || occupied(path.join(ctx.keep, 'retire-step')))
     throw new KitchenError('E_UNIT_CONFLICT', 'retirement is pending; finish kitchen remove before login');
-  if (cliChecks(decl, { codex: cli }, ctx.uid).some(check => !check.ok))
-    throw authError('the prepared Codex executable or private home is no longer usable; run verify');
+  if (cliChecks(decl, clis, ctx.uid).some(check => !check.ok))
+    throw authError('the place of the sign-in, or the Codex CLI that this release runs, is no longer usable; run verify');
   if (choice) {
     confirmStopped(ctx);
     const file = authFile(decl);
@@ -157,18 +134,18 @@ export async function bindCodexLocked(ctx: Context, cli: CliFact, ui: KitchenUI,
       try { atomic_write(file, bytes, 0o600, true); }
       catch { throw authError('the private import could not be confirmed'); }
       finally { bytes.fill(0); }
-      ctx.changes.push('Codex login imported');
+      ctx.changes.push('ChatGPT sign-in imported');
     } else {
       const before = fs.statSync(file, { throwIfNoEntry: false });
-      try { await deviceCode(ctx, cli, ui); }
+      try { await deviceCode(ctx, ui); }
       finally {
         const after = fs.statSync(file, { throwIfNoEntry: false });
-        if (after && (!before || after.ino !== before.ino || after.ctimeMs !== before.ctimeMs)) ctx.changes.push('Codex login file changed');
+        if (after && (!before || after.ino !== before.ino || after.ctimeMs !== before.ctimeMs)) ctx.changes.push('ChatGPT sign-in changed');
       }
     }
     confirmStopped(ctx);
   }
-  confirmStatus(ctx, cli);
+  confirmStatus(ctx);
   ui.success('Signed in to ChatGPT');
   return { status: 0, core: { changed: ctx.changes.length > 0, authenticated: true, changes: ctx.changes } };
 }
@@ -178,24 +155,23 @@ export async function login(caller: Caller, ui: KitchenUI): Promise<Outcome> {
   const { keep, uid } = caller, host = caller.host ?? realHost;
   const deployed = occupied(path.join(caller.layer.paths.root, 'current'));
   const noLogin = () => new KitchenError('E_CONTRACT',
-    'nothing to log into: this deployment does not use a local Codex subscription; use the declared credentials source');
+    'nothing to sign in to: this agent does not use a ChatGPT subscription of its own; use the declared credentials source');
   const ctxBeforePrepare = deployed ? undefined : resolveCaller(caller);
   if (ctxBeforePrepare && !offersCodexLogin(ctxBeforePrepare.decl)) throw noLogin();
   const release = (() => {
     try {
-      return ctxBeforePrepare ? matchingCliRelease(ctxBeforePrepare, null) : readCurrentRelease(locatorPath(keep), uid, host);
+      return ctxBeforePrepare ? matchingRelease(ctxBeforePrepare, null) : readCurrentRelease(locatorPath(keep), uid, host);
     } catch { return undefined; }
   })();
   if (!release) throw new KitchenError('E_NOT_PREPARED', 'login requires a valid prepared release');
-  const { decl, policy } = release, codex = policy.agent_clis?.codex;
+  const { decl, policy } = release, clis = policy.agent_clis ?? {};
   if (!offersCodexLogin(decl)) throw noLogin();
-  if (!codex) throw new KitchenError('E_NOT_PREPARED', 'the prepared Codex CLI is missing');
   ui.section('Sign in');
   const choice = await chooseCodexAuth(ui);
   if (choice.method === 'api-key') throw new Error('unavailable login choice');
   ui.interview?.close();
   const ctx = { ...caller, decl, unit: unitName(decl) };
-  return bindCodex(ctx, codex, ui, choice, () => {
+  return bindCodex(ctx, clis, ui, choice, () => {
     if (occupied(path.join(decl.paths.root, 'current')) !== deployed ||
         (deployed && readCurrentRelease(locatorPath(keep), uid, host).id !== release.id))
       throw new KitchenError('E_NOT_PREPARED', 'the deployed release changed during the login interview; retry');

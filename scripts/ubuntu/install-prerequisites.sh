@@ -8,9 +8,9 @@ umask 022
 die() { printf '%s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die 'Run this step as administrator.'
 unset NODE_OPTIONS NODE_USE_SYSTEM_CA BUN_OPTIONS
-# --yes: install what is missing without asking (install.sh has asked); --codex: also the Codex CLI.
-yes= codex=no
-for each; do case $each in --yes) yes=--yes;; --codex) codex=yes;; *) die 'Usage: install-prerequisites.sh [--yes] [--codex]';; esac; done
+# --yes: install what is missing without asking (install.sh has asked).
+yes=
+for each; do case $each in --yes) yes=--yes;; *) die 'Usage: install-prerequisites.sh [--yes]';; esac; done
 cd "$(dirname "$0")"
 protected() {
   [ ! -L "$1" ] && [ "$(stat -c %u "$1")" = 0 ] && [ "$((0$(stat -c %a "$1") & 022))" = 0 ] ||
@@ -48,7 +48,6 @@ find_bun() {
 }
 if ! find_bun; then sh ./install-bun.sh $yes 1.5.0; find_bun || die 'Need system Bun 1.5.0 or newer.'; fi
 set -- $yes --bun 1.5.0 --python 3.12.0:cp312
-if [ "$codex" = yes ]; then set -- "$@" --codex 0.177.4; fi
 /usr/bin/env -i HOME=/root PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C TERM="${TERM:-dumb}" "$n" --no-install --no-env-file --config=/dev/null ./kitchen-0.1.0.mjs prerequisites "$@" >/dev/null || die 'prerequisites are missing (see above)'
 for dir in /usr/local/sbin /usr/local/libexec; do
   [ -d "$dir" ] || install -d -o root -g root -m 755 "$dir"

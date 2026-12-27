@@ -1126,8 +1126,6 @@ function parseResolvedFields(data: Json, stored: boolean) {
         GATE_INPUTS.some(name => agent.secrets?.includes(name)) && !GATE_INPUTS.every(name => agent.secrets?.includes(name)))
       throw new DeclError('agent.secrets', 'with connector secrets declared, the Codex Gate takes CODEX_GATE_TOKEN and CODEX_BASE_URL together');
     checkCliRoute(agent, template.agent_clis);
-    if (localCodex({ agent }) && !template.agent_clis?.codex)
-      throw new DeclError('agent_clis.codex', 'local openai-codex needs an explicit policy; connectome-kitchen does not use the personal Codex login');
 
     for (const name of CLI_NAMES) {
       const pin = template.agent_clis?.[name]?.pin;
@@ -1159,7 +1157,8 @@ export function resolveDeclarations(instance: InstanceDeclaration, template: Tem
     else if (frozen && !override?.auth) throw new DeclError('cli_pins.' + name, 'only a tracking pin of the selected binding can be frozen here');
   }
   const tools = { ...instanceFields.tools };
-  if (!localCodex({ agent })) delete tools.codex;
+  // Only a template whose Host still runs the Codex CLI has a policy for it.
+  if (!policies.codex) delete tools.codex;
   const paths = { ...instanceFields.paths };
   for (const key of Object.keys(paths.resources ?? {}))
     if (!Object.hasOwn(template.state ?? {}, key)) throw new DeclError('paths.resources.' + key, 'is not a state resource of the template');
@@ -1182,7 +1181,7 @@ export function resolveDeclarations(instance: InstanceDeclaration, template: Tem
 
 export type AgentRoute = { provider: string; secrets?: readonly string[] };
 function checkCliRoute(agent: AgentRoute, policies: CliPolicies | undefined, at = 'agent_clis'): void {
-  if (policies?.codex && !localCodex({ agent }))
+  if (policies?.codex && !offersCodexLogin({ agent }))
     throw new DeclError(join(at, 'codex'), 'only valid for a local openai-codex subscription');
 }
 
@@ -1228,7 +1227,7 @@ export function selectAgent(override: InstanceDeclaration['agent'], template: Te
       agent_clis, profile, plugin, switch_from };
   }
   if (legacy_storage) throw new DeclError('agent.legacy_storage', 'requires an explicit model binding');
-  if (auth && !offersCodexLogin({ agent: base, agent_clis: template.agent_clis }))
+  if (auth && !offersCodexLogin({ agent: base }))
     throw new DeclError('agent.auth', 'api-key is available only as an alternative to a legacy local Codex subscription');
   const id = chosenBinding(auth ? { auth } : {});
   if (selected && selected !== id) throw new DeclError('agent.binding', 'unknown binding ' + selected + '; expected ' + id);
@@ -1237,11 +1236,9 @@ export function selectAgent(override: InstanceDeclaration['agent'], template: Te
     agent_clis: auth ? undefined : template.agent_clis, profile: template.profile, plugin: template.plugin, switch_from: undefined };
 }
 
-export function localCodex({ agent }: { agent: AgentRoute }): boolean {
+/** The agent signs in to a ChatGPT subscription itself: the Codex route without a gateway. */
+export function offersCodexLogin({ agent }: { agent: AgentRoute }): boolean {
   return agent.provider === 'openai-codex' && !agent.secrets?.includes('CODEX_GATE_TOKEN');
-}
-export function offersCodexLogin(decl: { agent: AgentRoute; agent_clis?: CliPolicies | undefined }): boolean {
-  return localCodex(decl) && decl.agent_clis?.codex !== undefined;
 }
 
 function readLayer<T>(text: string, layer: Layer, validate: (data: Json) => T): T {

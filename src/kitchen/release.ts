@@ -264,7 +264,7 @@ export function readPreparedRelease(root: string, id: string, uid: number, host:
       throw new Error('invalid CLI records');
     agentClis = data.agent_clis as CliFacts;
   } else if (parsed.config.agent_clis !== undefined) throw new Error('invalid CLI records');
-  if (offersCodexLogin(decl) !== (agentClis?.codex !== undefined)) throw new Error('invalid CLI records for the provider');
+  if ((offersCodexLogin(decl) && decl.agent_clis?.codex !== undefined) !== (agentClis?.codex !== undefined)) throw new Error('invalid CLI records for the provider');
   if ((parsed.config.codex_home ?? null) !== (offersCodexLogin(decl) ? codexHome(decl) : null)) throw new Error('invalid Codex home');
   const expected = releasePolicy(decl, data.recipe_sha256, { ...(template && { template }), ...(agentClis && { agentClis }) });
   if (!policyBytes.equals(Buffer.from(expected.bytes)) || decl.paths.root !== root)

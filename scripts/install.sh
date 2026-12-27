@@ -7,7 +7,6 @@
 # an installation that stopped, or offers to update the agent to this release. Any other system, and anything on this one
 # that would stop it later, is refused before anything is downloaded or written.
 #   options, after `sh -c "..." install`:  --dir DIR   the agent's folder (default: ~/connectome/<name>)
-#                                          --codex     also the Codex CLI, for a ChatGPT subscription
 #                                          --tui       an agent that runs only in its terminal, with no service
 #                                          --prepare   only what needs sudo, for an agent in an account without it: run
 #                                                      this in an administrator's account, then the command in the agent's
@@ -103,12 +102,12 @@ ready() {
 # runs on. `ready` in the release's directory says that this is complete, and of which archive: another one of the same
 # name, as a trial that was built again, replaces it. What an agent runs on is not in there.
 administer() {
-  [ -z "$codex" ] && [ "$(cat "$opt/ready" 2>/dev/null)" = "$sum" ] && [ -x "$helper" ] && return
+  [ "$(cat "$opt/ready" 2>/dev/null)" = "$sum" ] && [ -x "$helper" ] && return
   sudo -n true 2>/dev/null || say "Your administrator password, for the programs in /opt/connectome (sudo asks for it, and nothing here sees it):"
   sudo -v || die "This account cannot use sudo. In an administrator's account, run this command followed by: install --prepare   Then run it here again."
   [ "$(cat "$opt/archive" 2>/dev/null)" = "$sum" ] || unpack
   echo
-  sudo sh "$media/install-prerequisites.sh" --yes ${codex:+"$codex"} || die 'A program that the agent runs on could not be installed (the reason is above). Run the same command again: it goes on from here.'
+  sudo sh "$media/install-prerequisites.sh" --yes || die 'A program that the agent runs on could not be installed (the reason is above). Run the same command again: it goes on from here.'
   echo "$sum" | sudo tee "$opt/ready" >/dev/null
 }
 
@@ -252,14 +251,13 @@ TEXT
 }
 
 main() {
-  first='' dir='' codex='' tui='' prepare=''
+  first='' dir='' tui='' prepare=''
   while [ $# -gt 0 ]; do
     case $1 in
       --dir) [ $# -gt 1 ] || die '--dir needs a directory.'; dir=$2; shift ;;
-      --codex) codex=--codex ;;
       --tui) tui=--tui ;;
       --prepare) prepare=yes ;;
-      *) die "There is no option $1. There are --dir DIR, --codex, --tui and --prepare." ;;
+      *) die "There is no option $1. There are --dir DIR, --tui and --prepare." ;;
     esac
     shift
   done

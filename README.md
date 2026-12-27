@@ -54,8 +54,8 @@ With one agent on the account the name can be left out. An agent whose files are
 The CLI runs on Bun 1.4.4 or newer (with `bun:ffi`) on Linux with glibc; the launcher `kitchen-bootstrap.sh` writes
 names that Bun, and Node is not needed (the Git form runs connectome-kitchen on Node 24.14.0, whose archive reader is verified on Node
 only: bootstrap it with `KITCHEN_NODE`; connectors that declare it run on Node too).
-See [atomic publication](docs/kitchen-cli.md#atomic-publication). For templates that take the machine's own Bun, Python
-and Codex CLI, `kitchen install` at a terminal checks them first and offers to install missing or older ones
+See [atomic publication](docs/kitchen-cli.md#atomic-publication). For templates that take the machine's own Bun
+and Python, `kitchen install` at a terminal checks them first and offers to install missing or older ones
 (official, checksum-verified sources, only after you confirm); see
 [machine prerequisites](docs/kitchen-cli.md#machine-prerequisites-checked-first-offered-for-installation).
 
@@ -74,9 +74,9 @@ This writes a small declaration file (`~/connectome/my-agent/agent.yaml`, or whe
 ### 2. Bind your provider credentials
 
 Anthropic and OpenAI Responses templates need only their declared provider
-credentials, not a CLI. A local `openai-codex` subscription instead needs
-the template's Codex CLI policy and a private per-agent login (device-code by
-default). See [Codex provisioning and login](docs/kitchen-cli.md#agent-clis-and-codex-login).
+credentials. A ChatGPT subscription (`openai-codex`) instead takes a private
+per-agent login, which `kitchen install` makes with a code that you type in your
+browser. See [Agent CLIs and Codex login](docs/kitchen-cli.md#agent-clis-and-codex-login).
 
 Create your private secrets file (`0600`, inside a `0700` directory) with the secret names the template declares:
 

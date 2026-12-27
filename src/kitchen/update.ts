@@ -262,8 +262,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
         // A retained release identifies the implicit auth choice. Otherwise a legacy
         // subscription template can supply the API-key alternative for a responses route.
         const auth = historical ? historical.auth : oldAgent.provider === 'openai-responses' &&
-          'provider' in targetTemplate.agent && offersCodexLogin({ agent: targetTemplate.agent,
-            agent_clis: targetTemplate.agent_clis }) ? 'api-key' : undefined;
+          'provider' in targetTemplate.agent && offersCodexLogin({ agent: targetTemplate.agent }) ? 'api-key' : undefined;
         expected.agent = { model, ...(auth && { auth }), ...(options.binding && { binding: options.binding }) };
       } else if (options.binding !== undefined || (table && wasExplicit && sameModel)) {
         setField(expected, 'agent.binding', options.binding ?? previousBinding);
@@ -564,10 +563,8 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
         enter('login');
         ctx.bindingSwitch!.recheck();
         assertDeclaration(published);
-        const codex = selected?.codex;
-        if (!codex) throw new KitchenError('E_NOT_PREPARED', 'the prepared Codex CLI is missing');
         const loginContext = { ...ctx, changes: [] };
-        try { done(await bindCodexLocked(loginContext, codex, options.ui!, choice)); }
+        try { done(await bindCodexLocked(loginContext, selected ?? {}, options.ui!, choice)); }
         finally { changes.push(...loginContext.changes); }
       }
       enter(name);
