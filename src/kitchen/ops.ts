@@ -2411,7 +2411,7 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
     const systemChanged = cliChecks(v.deployed.decl, facts, ctx.uid).some(check =>
       !check.ok && Object.entries(facts).some(([name, fact]) => check.name === 'agent_cli.' + name && fact.source === 'system'));
     if (systemChanged) rollback = { ...rollback, confirmed: false,
-      detail: rollback.detail + '; connectome-kitchen cannot restore the previous system CLI: it has changed' };
+      detail: rollback.detail + '; connectome-kitchen cannot restore the previous system CLI: it has changed. Set right what stopped the new release, and run the update again' };
   }
   if (update && rollback?.confirmed) update.state = 'rolled_back';
   // The secrets model (stable_launch, or a root that has held a stable release): Kitchen deletes no secret file. The engine's

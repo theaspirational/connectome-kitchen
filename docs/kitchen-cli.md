@@ -2241,8 +2241,7 @@ After reviewing the pins and answering the setup questions, choose a method in
 1. **Device-code (default).** Once the build is prepared, connectome-kitchen asks
    `auth.openai.com` for a code and shows it with the page to type it on. It waits
    up to 15 minutes, then writes the login to the agent's `auth.json`. An earlier
-   login of the agent serves until the code has been typed, and is then ended at
-   OpenAI too. Continue only if you initiated the login; do not share the code.
+   login of the agent stays until the new one is written. Continue only if you initiated the login; do not share the code.
 2. **Import `auth.json`.** Only for transfer of a dedicated ChatGPT login.
    Codex refresh tokens are single-use and rotate: two clients using copies
    can revoke the entire token family. connectome-kitchen asks you to acknowledge this

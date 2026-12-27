@@ -279,6 +279,8 @@ for (const [id, route] of Object.entries(next.agent.model_bindings)) {
   const from = kept.agent.model_bindings[id === 'claude-api' ? 'claude' : id];
   must(from, 'the template repository has no route ' + id);
   route.bindings = from.bindings;
+  // An earlier release's Host ran the Codex CLI; whether this one does, the template says.
+  if (from.agent_clis) route.agent_clis = from.agent_clis; else delete route.agent_clis;
 }
 // The questions, in the words of the template's own repository, and what the person's answer to the first one is put into.
 const setup = JSON.parse(fs.readFileSync(path.join(options.template, 'setup.json'), 'utf8')), { state: noted, ...firstNote } = setup.first_note;

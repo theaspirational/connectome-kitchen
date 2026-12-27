@@ -70,9 +70,10 @@ if (expected && recipe.agent.provider === 'openai-codex') {
   console.log('stand-in Host: provider environment verified');
 } else if (recipe.agent.provider === 'openai-codex') {
   const { CODEX_HOME, CODEX_BINARY } = process.env;
-  if (!CODEX_HOME || !CODEX_BINARY || !path.isAbsolute(CODEX_HOME) || !path.isAbsolute(CODEX_BINARY))
-    throw new Error('stand-in Host: expected absolute CODEX_HOME and CODEX_BINARY');
-  const cli = spawnSync(CODEX_BINARY, ['app-server'], { stdio: 'ignore', timeout: 5000 });
+  if (!CODEX_HOME || !path.isAbsolute(CODEX_HOME) || (CODEX_BINARY !== undefined && !path.isAbsolute(CODEX_BINARY)))
+    throw new Error('stand-in Host: expected an absolute CODEX_HOME, and CODEX_BINARY absolute or absent');
+  // Without one the template says that its Host signs in itself.
+  const cli = CODEX_BINARY === undefined ? { status: 0 } : spawnSync(CODEX_BINARY, ['app-server'], { stdio: 'ignore', timeout: 5000 });
   if (cli.status !== 0) throw new Error('stand-in Host: app-server failed');
   console.log('stand-in Host: Codex environment and private auth file verified');
 } else if (recipe.agent.provider !== 'mock') { console.error('mock host: provider is not mock'); process.exit(1); }

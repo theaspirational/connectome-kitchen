@@ -20,7 +20,7 @@ function world(t, answers = {}) {
     assert.equal(host, 'auth.openai.com');
     const nth = asked.filter(each => each.name === name).length;
     asked.push({ name, body: init.body });
-    const answer = answers[name]?.(nth) ?? { usercode: { device_auth_id: 'device', user_code: 'TEST-CODE1', interval: 1 }, revoke: {},
+    const answer = answers[name]?.(nth) ?? { usercode: { device_auth_id: 'device', user_code: 'TEST-CODE1', interval: 1 },
       token: pathname.startsWith('/oauth') ? { access_token: token('access'), refresh_token: 'refresh-new', id_token: token('id', 'account-one') } : { authorization_code: 'grant', code_verifier: 'verifier' } }[name];
     return answer instanceof Response ? answer : Response.json(answer);
   };
@@ -50,13 +50,12 @@ test('the page and the code are shown, and the tokens are kept as the Codex CLI 
   assert.doesNotMatch(w.shown.join('\n'), /refresh-new|access/u);
 });
 
-test('an earlier sign-in is ended at OpenAI once the new code is typed, and a failure of that changes nothing', async t => {
-  const w = world(t, { revoke: () => new Response('no', { status: 500 }) });
+test('an earlier sign-in stays good when the new one fails after the code was typed', async t => {
+  const w = world(t, { token: nth => nth ? new Response('no', { status: 503 }) : undefined });
   signedIn(w);
-  await deviceCode(w.ctx, w.ui);
-  assert.deepEqual(w.asked.map(each => each.name), ['usercode', 'token', 'revoke', 'token']);
-  assert.equal(JSON.parse(w.asked[2].body).token, 'refresh-old');
-  assert.equal(JSON.parse(fs.readFileSync(w.file, 'utf8')).tokens.refresh_token, 'refresh-new');
+  await assert.rejects(deviceCode(w.ctx, w.ui), error => error.code === 'E_SECRETS' && /HTTP 503/u.test(error.detail));
+  assert.deepEqual(w.asked.map(each => each.name), ['usercode', 'token', 'token', 'token', 'token']);
+  assert.equal(JSON.parse(fs.readFileSync(w.file, 'utf8')).tokens.refresh_token, 'refresh-old');
 });
 
 test('Ctrl-C and a refusal leave the earlier sign-in, and nothing of the answer is told', async t => {

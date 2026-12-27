@@ -6,7 +6,7 @@ import { realHost } from '../io/host.js';
 import { openSecretFile } from '../io/secret-files.js';
 import { isStopped, pidGone, showUnitProperties } from '../io/unit-state.js';
 import { authFile, checkCodexHome, cliChecks, type CliFacts } from './agent-cli.js';
-import { ChatGptLoginError, finishDeviceLogin, requestDeviceCode, revokeSignIn, signInDocument } from './chatgpt-login.js';
+import { ChatGptLoginError, finishDeviceLogin, requestDeviceCode, signInDocument } from './chatgpt-login.js';
 import { offersCodexLogin, unitName } from './decl.js';
 import { KitchenError } from './errors.js';
 import { guardArgv } from './guard.js';
@@ -78,11 +78,8 @@ export async function deviceCode(ctx: Context, ui: KitchenUI): Promise<void> {
     ui.plain('  ' + device.page);
     ui.plain('  ' + device.userCode);
     ui.note('Do it only if you started this yourself, and give the code to nobody. Waiting for you there, for up to 15 minutes.');
-    const tokens = await finishDeviceLogin(device, { signal: stop.signal, approved: async () => {
-      // An earlier sign-in ends at OpenAI too, as far as that works.
-      const before = savedSignIn(file, ctx.uid);
-      if (before) await revokeSignIn(before).catch(() => {});
-    } });
+    // An earlier sign-in of the agent stays good until the new one is written.
+    const tokens = await finishDeviceLogin(device, { signal: stop.signal });
     // What OpenAI gave out is written whatever is pressed now.
     try { atomic_write(file, JSON.stringify(signInDocument(tokens), null, 2) + '\n', 0o600, true); }
     catch { throw authError('the sign-in could not be written to ' + file); }
@@ -91,14 +88,6 @@ export async function deviceCode(ctx: Context, ui: KitchenUI): Promise<void> {
     throw authError(error.problem === 'cancelled' ? 'the sign-in was cancelled'
       : 'the sign-in did not finish: ' + error.message + '. If ChatGPT refused the code, allow device codes for Codex in its security settings, and try again');
   } finally { for (const signal of signals) process.removeListener(signal, cancel); }
-}
-
-function savedSignIn(file: string, uid: number): string | undefined {
-  try {
-    const bytes = chatGptAuth(file, uid);
-    if (!bytes) return undefined;
-    try { return ((parseJson(bytes.toString('utf8')) as { tokens: { refresh_token: string } }).tokens).refresh_token; } finally { bytes.fill(0); }
-  } catch { return undefined; }
 }
 
 function confirmStatus(ctx: Context): void {

@@ -85,8 +85,8 @@ export async function requestDeviceCode(signal?: AbortSignal): Promise<DeviceCod
   return { page: DEVICE_PAGE, userCode, deviceId, intervalMs: Math.min(60, Math.max(1, Number.isFinite(seconds) && seconds > 0 ? seconds : 5)) * 1000 };
 }
 
-/** Waits until the person has typed the code. `approved` runs then, before the new tokens are asked for. */
-export async function finishDeviceLogin(device: DeviceCode, options: { signal?: AbortSignal; timeoutMs?: number; approved?: () => Promise<void> } = {}): Promise<ChatGptTokens> {
+/** Waits until the person has typed the code. `approved` is called then, before the new tokens are asked for. */
+export async function finishDeviceLogin(device: DeviceCode, options: { signal?: AbortSignal; timeoutMs?: number; approved?: () => void } = {}): Promise<ChatGptTokens> {
   const { signal } = options, until = Date.now() + Math.min(options.timeoutMs ?? CODE_LIFETIME_MS, CODE_LIFETIME_MS);
   let every = device.intervalMs, grant: { code: string; verifier: string } | undefined;
   while (!grant) {
@@ -111,7 +111,7 @@ export async function finishDeviceLogin(device: DeviceCode, options: { signal?: 
     else if (status !== 403 && status !== 404 && status < 500 && code !== 'deviceauth_authorization_pending')
       throw new ChatGptLoginError('refused', answered(status, body), code);
   }
-  await options.approved?.();
+  options.approved?.();
   const form = new URLSearchParams({ grant_type: 'authorization_code', client_id: CHATGPT_CLIENT_ID, code: grant.code,
     code_verifier: grant.verifier, redirect_uri: ISSUER + '/deviceauth/callback' });
   for (let tries = 1; ; tries++) {
@@ -123,11 +123,16 @@ export async function finishDeviceLogin(device: DeviceCode, options: { signal?: 
   }
 }
 
+const FINAL = new Set(['refresh_token_expired', 'refresh_token_reused', 'refresh_token_invalidated']);
+
 async function tokensFrom(form: URLSearchParams, signal?: AbortSignal, before?: string): Promise<ChatGptTokens> {
   const { status, body } = await post(TOKEN_URL, form, signal);
-  const code = errorCode(body);
-  // A 400 or 403 without OpenAI's own code is a page on the way, not a word about the sign-in.
-  if (status !== 200) throw new ChatGptLoginError(status === 401 || (code && (status === 400 || status === 403)) ? 'refused' : 'unavailable', answered(status, body), code);
+  const code = errorCode(body), renewal = before !== undefined;
+  // A renewal that is refused costs the sign-in, so only what the Codex CLI takes for final counts: a country that is
+  // blocked while the person travels, or the page of a proxy, is no word about the token.
+  const final = status === 401 || (renewal ? FINAL.has(code ?? '') || (status === 400 && code === 'invalid_grant')
+    : code !== undefined && (status === 400 || status === 403));
+  if (status !== 200) throw new ChatGptLoginError(final ? 'refused' : 'unavailable', answered(status, body), code);
   const answer = isJson(body) ? body : {};
   const access_token = text(answer.access_token), refresh_token = text(answer.refresh_token) ?? before, id_token = text(answer.id_token);
   if (!access_token || !refresh_token) throw new ChatGptLoginError('unavailable', 'auth.openai.com answered without the tokens');

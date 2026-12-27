@@ -86,7 +86,8 @@ function adoptionMismatches(previous: Declaration, previousRoute: Route, next: {
     ...(!modelMatches ? ['model'] : []),
     ...(next.agent.provider !== previous.agent.provider ? ['provider'] : []),
     ...(!same(slots(next.agent), slots(previous.agent)) ? ['credential slots'] : []),
-    ...(!same(next.agent_clis ?? {}, previousRoute.agent_clis ?? {}) ? ['CLI policy'] : []),
+    // A Host that signs in to ChatGPT itself goes on with the sign-in of one that ran the Codex CLI.
+    ...(!same(next.agent_clis ?? {}, previousRoute.agent_clis ?? {}) && !(offersCodexLogin(next) && !next.agent_clis?.codex) ? ['CLI policy'] : []),
     ...(!same(next.profile, previous.profile) || !same(next.plugin, previous.plugin) ? ['plugin profile'] : []),
   ];
 }
