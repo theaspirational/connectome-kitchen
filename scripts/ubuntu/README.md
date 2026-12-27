@@ -75,4 +75,4 @@ name in these commands is `bundle-memory`. The files of those releases are in `/
 
 `~/.local/bin/kitchen stop NAME` stops the agent and removes its service; everything else of it stays. `~/.local/bin/kitchen
 delete NAME` deletes it with its memory, conversation and credentials, and `~/.local/bin/kitchen uninstall` every agent of
-the account, connectome-kitchen and the shared programs. Both show first what goes, and ask.
+the account, connectome-kitchen and `/opt/connectome` with its helper `kitchen-store`. Bun, Python and Codex stay. Both show first what goes, and ask.

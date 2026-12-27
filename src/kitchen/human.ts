@@ -110,11 +110,14 @@ export function humanOutcome(op: string | undefined, outcome: Outcome, decl: str
       lines.push('It would delete the agent ' + each.name + ':', ...each.deletes.map(({ path: at }) => '  ' + homely(at)), ...each.memory);
       if (each.not_ours.length) lines.push('It would ask about these, which connectome-kitchen did not put there:', ...each.not_ours.map(({ path: at }) => '  ' + homely(at)));
     }
-    const rest = [...(Array.isArray(core['deletes']) ? core['deletes'] as { path: string }[] : []).map(({ path: at }) => at), ...(Array.isArray(core['machine']) ? core['machine'] as string[] : [])];
-    if (rest.length) lines.push('It would delete connectome-kitchen and Connectome:', ...rest.map(at => '  ' + homely(at)));
+    const rest = [...(Array.isArray(core['deletes']) ? core['deletes'] as { path: string }[] : []).map(({ path: at }) => at), ...(Array.isArray(core['machine']) ? core['machine'] as string[] : [])], words = (value: unknown) => Array.isArray(value) ? value as string[] : [];
+    for (const each of words(core['services'])) rest.push('the service ' + each + ' of an agent whose folder is gone');
+    for (const each of [...agents.flatMap(agent => words((agent as Record<string, unknown>)['backup_schedules'])), ...words(core['backup_schedules'])]) rest.push('the backup schedule ' + each);
+    if (core['privacy']) rest.push('the answers you gave macOS about what Connectome may use');
+    if (rest.length) lines.push(op === 'uninstall' ? 'It would delete connectome-kitchen and Connectome:' : 'And:', ...rest.map(at => '  ' + homely(at)), ...words(core['memory']));
     const stays = [...agents.flatMap(each => each.stays), ...(op === 'uninstall' && Array.isArray(core['stays']) ? core['stays'] as { path: string; why: string }[] : [])];
     if (stays.length) lines.push('This would stay:', ...stays.map(({ path: at, why }) => '  ' + homely(at) + '  (' + why + ')'));
-    lines.push('Nothing has been deleted.');
+    lines.push(...words(core['notes']), 'Nothing has been deleted.');
   }
   else if (op === 'login') lines.push('Signed in.');
   else if (op === 'plan' || op === 'fetch' || op === 'prepare' || op === 'readback') {

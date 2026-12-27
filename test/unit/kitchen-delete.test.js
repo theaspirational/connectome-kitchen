@@ -30,6 +30,9 @@ const run = (go, ...args) => go(...args).then(outcome => ({ outcome }), error =>
 
 /** A home with agents as `kitchen install` lays them out; no service was ever there. */
 function home(label, names = ['test']) {
+  const made = homeOf(label, names); fs.mkdirSync(made.at('connectome'), { recursive: true, mode: 0o700 }); return made;
+}
+function homeOf(label, names) {
   const base = path.join(SCRATCH, label), at = (...words) => path.join(base, 'home', ...words), calls = path.join(base, 'calls');
   fs.mkdirSync(at(), { recursive: true, mode: 0o700 }); fs.mkdirSync(path.join(base, 'tmp'));
   const systemctl = path.join(base, 'systemctl');
@@ -67,7 +70,7 @@ const all = (w, ui, seams = {}, more = {}) => { const changes = []; return run(u
 test('an agent that runs is stopped and deleted, after its name is typed and not before', async () => {
   const w = world({ scratch: path.join(SCRATCH, 'real'), node: NODE, account: user });
   for (const op of ['prepare', 'start']) assert.equal(kitchen(w, NODE, [op, '--decl', w.decl], { driver: DRIVER }).status, 0, op);
-  const seams = { home: w.home, tmp: SCRATCH, mac: false, agents: new Map() }, unit = path.join(w.paths.unit_dir, w.unit);
+  const seams = { home: path.dirname(w.decl), tmp: SCRATCH, mac: false, agents: new Map() }, unit = path.join(w.paths.unit_dir, w.unit);
   const calls = () => fs.readFileSync(path.join(w.tools, 'fake-systemd/calls.log'), 'utf8').split('\n').filter(line => line.startsWith('--user stop')).length;
   const plan = await deleteAgent(w.decl, {}, screen(), { planOnly: true, changes: [], seams });
   assert.equal(plan.core.changed, false);
@@ -102,7 +105,7 @@ test('the folder goes whole, with what /session new made, and the other agent is
   assert.deepEqual(tree(w.at('connectome/other')), kept);
   assert.ok(changes.includes('deleted ' + folder));
   assert.match(ui.text(), /There is no backup of .*memory \(1 commit\)/u);
-  assert.match(ui.text(), /1 file that the agent made for you/u);
+  assert.match(ui.text(), /1 file that you gave the agent or that it made for you is in/u);
 });
 
 test('what is not Kitchen\'s in the folder is named, and goes only on a second yes', async () => {
@@ -118,6 +121,53 @@ test('what is not Kitchen\'s in the folder is named, and goes only on a second y
   put(yes.at('connectome/test/taxes.pdf'));
   await go(yes, 'test', screen({ type: 'test', 'did not put there': true }));
   assert.equal(has(yes.at('connectome')), false);
+});
+
+test('its settings file by any other path is the same agent', async () => {
+  const w = home('spelling'), folder = w.at('connectome/test');
+  fs.renameSync(folder, w.at('moved')); fs.symlinkSync(w.at('moved'), folder);
+  fs.writeFileSync(w.at('moved/agent.yaml'), fs.readFileSync(w.at('moved/agent.yaml'), 'utf8').replaceAll(folder, w.at('moved')));
+  w.agents.set('test', w.at('moved/agent.yaml'));
+  const changes = [], { outcome, error } = await run(deleteAgent, folder + '/../test/agent.yaml', {}, screen({ type: 'test' }), { planOnly: false, changes, seams: w.seams });
+  assert.equal(error, undefined, error?.stack);
+  assert.deepEqual(outcome.core.stays, []);
+  assert.deepEqual([has(w.at('moved')), has(w.at('connectome'))], [false, false]);
+});
+
+test('what came while the question was open is not deleted unseen', async () => {
+  const w = home('late'), folder = w.at('connectome/test'), ui = screen({ type: 'test' }), text = ui.interview.text;
+  ui.interview.text = label => { memory(folder + '/memory-1a2b3c4d'); return text(label); };
+  const { error } = await go(w, 'test', ui);
+  assert.equal(error?.code, 'E_ABORTED');
+  assert.match(error.detail, /memory-1a2b3c4d came while the question was open/u);
+  assert.ok(has(folder + '/memory/.git') && has(folder + '/conversation/sessions.json'));
+  assert.equal((await go(w, 'test', screen({ type: 'test' }))).outcome?.status, 0);
+  assert.equal(has(folder), false);
+});
+
+test('settings directly in the home, or outside it, take nothing with them', async () => {
+  const w = home('loose', ['other']);
+  bootstrap(w); put(w.at('letter.txt'));
+  const spread = { inputs: w.at('kitchen-inputs'), paths: { base: w.at('.local/share/connectome'), root: w.at('.local/share/connectome/loose'), secrets_file: w.at('.config/connectome-secrets/loose.json'), data_dir: w.at('.local/state/connectome/loose'), state: w.at('.local/share/connectome-state/loose'), resources: undefined } };
+  agent(w.at(), 'loose', w.at(), w.systemctl, spread);
+  const { outcome, error } = await run(deleteAgent, w.at('agent.yaml'), {}, screen({ type: 'loose' }), { planOnly: false, changes: [], seams: w.seams });
+  assert.equal(error, undefined, error?.stack);
+  assert.equal(outcome.status, 0);
+  assert.deepEqual([has(w.at('agent.yaml')), has(w.at('.local/share/connectome/loose')), has(w.at('letter.txt')), has(w.at('.local/share/connectome/.kitchen/launcher.json'))], [false, false, true, true]);
+  const out = path.join(w.base, 'outside');
+  agent(out, 'loose', w.at(), w.systemctl, spread);
+  const done = await run(deleteAgent, out + '/agent.yaml', {}, screen({ type: 'loose' }), { planOnly: false, changes: [], seams: w.seams });
+  assert.equal(done.error, undefined, done.error?.stack);
+  assert.ok(done.outcome.core.stays.some(each => each.path === out + '/agent.yaml'));
+  assert.equal(has(w.at('.local/share/connectome/loose')), false);
+});
+
+test('a service of the same name that starts another agent is left alone', async () => {
+  const w = home('namesake'), unit = w.at('.config/systemd/user/connectome-test.service');
+  put(unit, unitText(w.at('elsewhere/program/test/launch'), ['--headless']), 0o644); put(w.at('elsewhere/program/test/launch'));
+  assert.equal((await go(w, 'test', screen({ type: 'test' }))).outcome?.status, 0);
+  assert.ok(has(unit) && !/--user stop/u.test(w.calls()));
+  assert.equal(has(w.at('connectome/test')), false);
 });
 
 test('a deletion that was cut off anywhere is finished by the same command', async () => {
@@ -167,14 +217,27 @@ test('an agent of the layout before one folder: its own parts go, and what anoth
     secrets_file: w.at('.config/connectome-secrets', name + '.json'), data_dir: w.at('.local/state/connectome', name), state: w.at('.local/share/connectome-state', name), resources: undefined } });
   w.agents.set('one', agent(w.at('bundle-memory'), 'one', w.at(), w.systemctl, old('one')));
   w.agents.set('two', agent(w.at('second'), 'two', w.at(), w.systemctl, old('two')));
+  const own = w.at('.local/share/connectome-state/one/memory-1a2b3c4d');
+  memory(own); fs.rmSync(own + '/.git/kitchen-origin'); fs.symlinkSync(w.at('bundle-memory'), w.at('connectome/bundle-memory'));
   put(w.at('bundle-memory/notes.txt')); put(w.at('.local/share/connectome/.kitchen/launcher.json'));
   const ui = screen({ type: 'one' }), { outcome, error } = await go(w, 'one', ui);
   assert.equal(error, undefined, error?.stack);
   assert.equal(outcome.status, 0);
-  for (const gone of ['.local/share/connectome/one', '.config/connectome-secrets/one.json.binding-gate', '.local/state/connectome/one', '.local/share/connectome-state/one', 'bundle-memory/agent.yaml']) assert.equal(has(w.at(gone)), false, gone);
+  for (const gone of ['.local/share/connectome/one', '.config/connectome-secrets/one.json.binding-gate', '.local/state/connectome/one', '.local/share/connectome-state/one', 'bundle-memory/agent.yaml', 'connectome/bundle-memory']) assert.equal(has(w.at(gone)), false, gone);
   for (const kept of ['.local/share/connectome/two/kitchen', '.config/connectome-secrets/two.json.binding-gate', '.local/state/connectome/two', '.local/share/connectome-state/two/memory', 'kitchen-inputs/objects', 'bundle-memory/notes.txt', '.local/share/connectome/.kitchen/launcher.json']) assert.ok(has(w.at(kept)), kept);
   assert.match(ui.text(), /kitchen-inputs {2}\(the agent two uses it too\)/u);
+  // Nothing in ~/connectome leads to it, and it uses the inputs too.
+  const unlinked = home('unlinked', []);
+  const spread = name => ({ inputs: unlinked.at('kitchen-inputs'), paths: { base: unlinked.at('.local/share/connectome'), root: unlinked.at('.local/share/connectome', name), secrets_file: unlinked.at('.config/connectome-secrets', name + '.json'), data_dir: unlinked.at('.local/state/connectome', name), state: unlinked.at('.local/share/connectome-state', name), resources: undefined } });
+  agent(unlinked.at('bundle-memory'), 'one', unlinked.at(), unlinked.systemctl, spread('one'));
+  unlinked.agents.set('two', agent(unlinked.at('second'), 'two', unlinked.at(), unlinked.systemctl, spread('two')));
+  await go(unlinked, 'two', screen({ type: 'two' }));
+  assert.ok(has(unlinked.at('kitchen-inputs/objects')));
+
+  // Cut in the middle of its memory, whose mark is gone already.
+  const half = w.at('.local/share/connectome-state/two'); fs.renameSync(half + '/memory', half + '/.memory.deleting'); fs.rmSync(half + '/.memory.deleting/.git/kitchen-origin');
   await go(w, 'two', screen({ type: 'two' }));
+  assert.equal(has(half), false);
   assert.deepEqual([has(w.at('kitchen-inputs')), has(w.at('second')), has(w.at('.local/state/connectome'))], [false, false, false]);
 });
 
@@ -188,6 +251,9 @@ test('it says what is in no backup, and that the backup stays', async () => {
   assert.match(await said(), /has every commit of it\. The copy there is not deleted/u);
   commit(repo, 'two'); commit(repo, 'three'); put(repo + '/notes/four.md');
   assert.match(await said(), /^2 commits of .*are not in its backup[^\n]*\n {2}git -C \S+ push origin main\n[^\n]*\n.* has 1 change that is in no commit/u);
+  git(['-C', repo, 'add', '--all']); git(['-C', repo, 'commit', '--quiet', '-m', 'four']); git(['-C', repo, 'push', '--quiet', 'origin', 'main']);
+  git(['-C', repo, 'checkout', '--quiet', '-b', 'aside']); commit(repo, 'five'); git(['-C', repo, 'checkout', '--quiet', 'main']);
+  assert.match(await said(), /^1 commit of .* is not in its backup at \S+ 1 of these is on another branch or stashed\.$/mu);
   fs.renameSync(remote, remote + '.gone');
   assert.match(await said(), /did not answer/u);
 
@@ -215,6 +281,7 @@ const orphan = (w, name) => put(w.at('.config/systemd/user/connectome-' + name +
 test('uninstall leaves the home as it was before', async () => {
   const w = home('uninstall', []);
   put(w.at('Documents/one.txt')); put(w.at('.bun/install/cache/lodash/index.js')); put(w.at('.config/app/x'));
+  fs.rmdirSync(w.at('connectome'));
   const before = tree(w.at());
   for (const name of ['test', 'other']) w.agents.set(name, agent(w.at('connectome', name), name, w.at(), w.systemctl));
   fs.symlinkSync(w.at('nowhere'), w.at('connectome/old')); fs.mkdirSync(w.at('connectome/half'));
@@ -245,6 +312,14 @@ test('uninstall: a file of somebody else keeps its place, and the settings that 
   for (const kept of ['.local/bin/kitchen', 'connectome/shopping.txt', '.config/systemd/user/connectome-mine.service', '.local/share/connectome-state/unknown/file']) assert.ok(has(w.at(kept)), kept);
   for (const gone of ['connectome/test', '.local/share/connectome']) assert.equal(has(w.at(gone)), false, gone);
 
+  // A memory that no settings lead to is said to be one, and that it is in no backup.
+  const alone = home('uninstall-alone', []), kept = alone.at('.local/share/connectome-state/lost/memory');
+  bootstrap(alone); memory(kept);
+  const named = screen({ type: 'no' });
+  await all(alone, named);
+  assert.match(named.text(), /There is no backup of .*connectome-state\/lost\/memory \(1 commit\)/u);
+  assert.match(named.text(), /is in this list only if ~\/connectome has a link to it/u);
+
   const broken = home('uninstall-broken', ['test', 'other']);
   fs.writeFileSync(broken.agents.get('other'), 'name: [');
   const refused = await all(broken, screen({ type: 'uninstall' }));
@@ -267,7 +342,7 @@ test('uninstall: what the accounts of the computer share', async () => {
   assert.deepEqual(ok.calls[1].slice(4), [one.at(), 'no', shared]);
   const two = ready('shared-other'), said = screen({ type: 'uninstall' });
   assert.equal((await all(two, said, { machine: [shared], sudo: sudo(0, 'ada\n') })).outcome.status, 0);
-  assert.match(said.text(), /opt {2}\(the account ada of this computer has an agent that runs on it\)/u);
+  assert.match(said.text(), /opt {2}\(the account ada of this computer has an agent or connectome-kitchen, which run on it\)/u);
   const three = ready('shared-refused'), none = screen({ type: 'uninstall' }), { outcome } = await all(three, none, { machine: [shared], sudo: sudo(1) });
   assert.deepEqual([outcome.status, outcome.core.error_code, outcome.core.admin_command], [1, 'E_SUDO', 'sudo rm -rf ' + shared]);
   assert.equal(has(three.at('.local')), false);
@@ -291,7 +366,7 @@ test('on a Mac: the login items, the logs and the privacy answers go too', async
   let asked = 0;
   const plan = (await go(w, 'test', screen(), { planOnly: true, seams: { ...w.seams, mac: true } })).outcome.core.agents[0];
   assert.ok(plan.deletes.some(each => each.path.endsWith('connectome-test.log.1')));
-  const { outcome, error } = await all(w, screen({ type: 'uninstall' }), { mac: true, privacy: () => { asked++; } });
+  const { outcome, error } = await all(w, screen({ type: 'uninstall' }), { mac: true, privacy: () => { asked++; return true; } });
   assert.equal(error, undefined, error?.stack);
   assert.equal(outcome.status, 0);
   assert.deepEqual(tree(w.at()), ['Library', 'Library/Caches', 'Library/LaunchAgents', 'Library/LaunchAgents/com.example.plist', 'Library/Logs', 'Library/Logs/Other.log']);

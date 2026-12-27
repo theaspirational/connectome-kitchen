@@ -1651,16 +1651,19 @@ state directories, `kitchen/` in the root):
   with just that.
 - What another agent of the account uses too stays (the inputs of agents from before the one-folder layout).
 - A link is deleted as a link; what it leads to stays, and is printed. Nothing is deleted through a link.
-- The Git copy of a memory on a server is never touched.
+- The Git copy of a memory on a server is never touched. Every branch and stash of a memory is compared with it.
+- While another file system is mounted in what goes, nothing is deleted. Nor is it when the agent, going on while the
+  question is open, has made something that was not in the list.
 
 A deletion that was cut off is finished by the same command: the declaration goes last, and a directory is renamed to
 `.<name>.deleting` before it is emptied.
 
 `uninstall` reads the settings of every agent first and refuses if it cannot read one, or if a service of Kitchen's leads to
 an agent whose settings it cannot find. It also ends the services and backup schedules of agents whose folder was deleted by
-hand. Of the account go the `kitchen` command, `~/.local/share/connectome/.kitchen`, OKFy's working files in the temporary
+hand. An agent in a folder of its own choice (`--dir`) is found by its link in `~/connectome`, which `kitchen install`
+makes; the list says that one without a link and without a service is not in it. Of the account go the `kitchen` command, `~/.local/share/connectome/.kitchen`, OKFy's working files in the temporary
 directory, Bun's cache of translated programs (`@t@`), on macOS the privacy answers for Connectome, and the directories
-that are empty then. With `sudo`, once every agent is gone, it deletes `/opt/connectome` and on Linux `kitchen-store`, unless
+that are empty then. With `sudo`, once every agent of the account is gone, it deletes `/opt/connectome` and on Linux `kitchen-store`, unless
 another account of the computer has an agent or connectome-kitchen. Without `sudo` it does the rest, exits 1 (`E_SUDO`) and
 prints the command for an administrator. On Linux it leaves Bun, Node, Codex and Python, which other programs may use, the
 setting that lets the account's services run after logout, and the system journal; it says so.

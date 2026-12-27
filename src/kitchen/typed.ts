@@ -16,6 +16,19 @@ export function agents(): Map<string, string> {
 }
 const NAME = /^[a-z0-9][a-z0-9-]*$/u;
 
+/**
+ * A link in ~/connectome to an agent that is elsewhere: by it the agent has its name, and `kitchen uninstall` finds it when it
+ * has no service. Only by the installed command, and never over anything.
+ */
+export function linkAgent(file: string): void {
+  const { homedir } = accountInfo(), folder = path.dirname(file), at = agentFolder(homedir, path.basename(folder));
+  if (!(process.argv[1] ?? '').startsWith(homedir + '/.local/share/connectome/.kitchen/') || path.dirname(folder) === path.dirname(at) || !NAME.test(path.basename(folder)) || !fs.existsSync(file)) return;
+  try {
+    fs.mkdirSync(path.dirname(at), { recursive: true, mode: 0o700 });
+    fs.symlinkSync(folder, at);
+  } catch { /* there is one of that name; --decl finds this one */ }
+}
+
 const quote = (word: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(word) ? word : "'" + word.replaceAll("'", "'\\''") + "'";
 
 /** `kitchen <op> <name>` for an agent that is found by its name, and `kitchen <op> --decl <file>` for one elsewhere. */

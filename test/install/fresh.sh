@@ -1,7 +1,7 @@
 #!/bin/bash
 # What a new person meets on a clean machine with passwordless sudo (a CI runner), from the one installation command to
 # removal: Node's variables in their shell, a name in their own language, the chat that the installation offers, one
-# folder, short commands without --decl, Shell turned on later, and a deleted folder. The first step that does not hold
+# folder, short commands without --decl, Shell turned on later, and an agent and a kitchen that leave nothing behind. The first step that does not hold
 # ends the run.
 #   test/install/fresh.sh <release>: a directory of test/install/releases.sh
 set -eEu -o pipefail
@@ -106,9 +106,21 @@ end repeat' 2>&1) || true
   sudo sfltool dumpbtm 2>/dev/null | grep -B6 'Identifier: .*connectome-mii-mac' >item.log || true; cat item.log; said item.log 'Name: Connectome'
 fi
 
-step 'stopped, and deleted with its folder'
-person stop.log "$k" stop
-[ -z "$(ls "$HOME/Library/LaunchAgents" "$HOME/.config/systemd/user" 2>/dev/null | grep '^connectome-mii-mac')" ] || fail 'its service is left'
-rm -rf "$folder"
-person gone.log sh -c "\"$k\" chat || true"
+step 'deleted, with its service, backup and logs, once its name is typed'
+echo 'mine' >"$folder/letter.txt"
+if drive wrong.log 60 'there too' '' 'type mii-mac' somebody -- "$k" delete mii-mac; then fail 'it said yes to another name'; fi
+strip wrong.log 60; [ -d "$folder/memory/.git" ] || fail 'a wrong name deleted something'
+drive delete.log 120 'there too' y 'type mii-mac' mii-mac -- "$k" delete mii-mac || fail "delete ended with $?"
+strip delete.log 25
+[ ! -e "$HOME/connectome" ] || fail 'its folder is left'
+[ -z "$(ls "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/connectome" "$HOME/.config/systemd/user" 2>/dev/null | grep '^connectome-mii-mac\|^kitchen-backup')" ] || fail 'its service is left'
+if [ "$(uname)" = Darwin ] && launchctl print "gui/$(id -u)/connectome-mii-mac" >/dev/null 2>&1; then fail 'its job is left'; fi
+
+step 'uninstalled, and nothing left'
+drive uninstall.log 120 'type uninstall' uninstall -- "$k" uninstall || fail "uninstall ended with $?"
+strip uninstall.log 60
+! grep -q 'did not let go' uninstall.log || fail 'macOS keeps its answers'
+for each in "$HOME/connectome" "$HOME/.local/share/connectome" "$k" "$HOME/Library/Logs/connectome" /opt/connectome /usr/local/sbin/kitchen-store /usr/local/libexec/kitchen-store.mjs; do
+  [ ! -e "$each" ] || fail "$each is left"; done
+if ps -axo args= | grep '[/]opt/connectome/\|[/]connectome/mii-mac/'; then fail 'a process is left'; fi
 step done

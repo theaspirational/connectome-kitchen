@@ -33,7 +33,7 @@ import { openKitchenUI, type KitchenUI } from './prompt.js';
 import { launchCheck, launcherEnvironment } from './launch-check.js';
 import { ensurePrerequisites, showInstallCommands, type Need } from './prerequisites.js';
 import { HELP, humanOutcome } from './human.js';
-import { agentCommand, agents, typed } from './typed.js';
+import { agentCommand, agents, linkAgent, typed } from './typed.js';
 
 export { CLI_CONTRACT };
 
@@ -267,9 +267,10 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
     if (args.op === 'help') outcome = { core: { usage: HELP }, status: 0 };
     else if (args.op === 'version') outcome = { core: { version: VERSION, contract: CLI_CONTRACT }, status: 0 };
     else if (args.op === 'new') outcome = await newDeclaration(args.newArgs!, options.newSeams, options.fetchSeams?.transport, ui);
-    else if (args.op === 'install') outcome = await install(args.installArgs!, { callerOptions: options, scrubber, ui: ui!,
+    else if (args.op === 'install') try { outcome = await install(args.installArgs!, { callerOptions: options, scrubber, ui: ui!,
       ...(terminal === undefined ? {} : { offerChat: (file: string) => { openChat = file; } }),
-      ...(options.fetchSeams && { fetchSeams: options.fetchSeams }), ...(descriptor && { descriptor }) });
+      ...(options.fetchSeams && { fetchSeams: options.fetchSeams }), ...(descriptor && { descriptor }) }); }
+      finally { const { dir, decl } = args.installArgs!; if (decl ?? dir) linkAgent(decl ?? path.resolve(dir!, 'agent.yaml')); }
     else if (args.op === 'prerequisites') {
       try {
         const found = await ensurePrerequisites(args.need!, ui!, {}, args.yes ? { yes: true } : {});
@@ -385,7 +386,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
   if (!person) process.stdout.write(line);
   else if (args?.op === 'help' || argv.length === 0) for (const text of HELP) process.stdout.write(text + '\n');
   // install, remote and prerequisites have said it all while they ran, once their screens were open.
-  else if (!(ui && (args?.op === 'install' || (outcome.status === 0 && (args?.op === 'remote' || args?.op === 'prerequisites' || ((args?.op === 'delete' || args?.op === 'uninstall') && !args.planOnly))))) && !args?.human)
+  else if (!(ui && (args?.op === 'install' || (args?.op === 'uninstall' && outcome.core['admin_command']) || (outcome.status === 0 && (args?.op === 'remote' || args?.op === 'prerequisites' || ((args?.op === 'delete' || args?.op === 'uninstall') && !args.planOnly))))) && !args?.human)
     for (const raw of humanOutcome(args?.op ?? argv[0], outcome, args?.decl ?? null)) {
       const printable = raw.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '?');
       if (!scrubber.unsafe(raw) && !scrubber.unsafe(printable)) process.stdout.write(printable + '\n');

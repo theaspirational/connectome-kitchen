@@ -278,9 +278,13 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
       make_directory(keep);
       const bytes = JSON.stringify(journal) + '\n';
       if (Buffer.byteLength(bytes) > PRIVATE_LIMIT) return conflict('retire journal exceeds the record limit');
-      const fd = fs.openSync(journalFile, 'wx', 0o400);
-      note('retire journal ' + journalFile);
+      // Whole or not at all: a journal cut in its writing (a full disk) could be neither followed nor replaced.
+      const written = journalFile + '.new';
+      fs.rmSync(written, { force: true });
+      const fd = fs.openSync(written, 'wx', 0o400);
       try { fs.fchmodSync(fd, 0o400); fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      fs.renameSync(written, journalFile);
+      note('retire journal ' + journalFile);
       syncDirectory(keep);
       checkpoint?.('journaled');
     }

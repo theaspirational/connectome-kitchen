@@ -27,7 +27,8 @@ export const hostBun = (decl: Declaration, build: string) => {
  * bytes and their signature stay Bun's own, and macOS keeps the person's answers for the application by that signature
  * and APP_ID: a new build with another Bun asks nothing again. A build made before this has a plain `bun`.
  */
-const APP = 'Connectome.app/Contents', APP_ID = 'connectome-kitchen.connectome-agent';
+const APP = 'Connectome.app/Contents';
+export const APP_ID = 'connectome-kitchen.connectome-agent';
 export function ownBun(build: string, mac = MAC): string {
   const plain = path.join(build, 'bun');
   return mac && !occupied(plain) ? path.join(build, APP, 'MacOS/Connectome') : plain;
