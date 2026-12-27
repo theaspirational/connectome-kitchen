@@ -21,7 +21,8 @@ drive() { python3 -I "$repo/test/kitchen/pty-drive.py" "$@"; }
 person() { file=$1; shift; drive "$file" 60 -- "$@" || fail "$* ended with $?"; strip "$file"; } # at a terminal, as a person sees it
 installer() { # <log> <cues>...
   to=$1; shift
-  CONNECTOME_RELEASE_URL=file://$b drive "$to" 200 "$@" -- sh -c "stty rows 40 cols 100; $(cat "$b/install.sh")" install
+  [ -e 'a folder' ] || ln -s "$b" 'a folder' # as a person's own may be called
+  CONNECTOME_RELEASE_URL="file://$work/a folder" drive "$to" 200 "$@" -- sh -c "stty rows 40 cols 100; $(cat "$b/install.sh")" install
 }
 said() { grep -q "$2" "$1" || fail "$1 does not say: $2"; }
 

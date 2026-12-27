@@ -119,7 +119,20 @@ unpack() {
   work=$(mktemp -d "${TMPDIR:-/tmp}/connectome-install.XXXXXX")
   trap 'rm -rf "$work"' EXIT
   trap 'exit 1' HUP INT TERM
-  curl -fL --proto =https,file --proto-redir =https --retry 3 --progress-bar -o "$work/archive" "$from/$archive" || die "The download failed: $from/$archive"
+  # A folder on this computer is read as it is named: a space in it is no part of an address that curl takes. What saved the
+  # archive there may have changed its name, so it is known by its SHA-256.
+  folder=${from#file://} found=
+  if [ "$folder" != "$from" ] && [ -d "$folder" ]; then
+    for each in "$folder/$archive" "$folder"/connectome*; do
+      [ -f "$each" ] || continue
+      if [ "$(uname -s)" = Darwin ]; then got=$(shasum -a 256 <"$each"); else got=$(sha256sum <"$each"); fi
+      [ "${got%% *}" != "$sum" ] || { found=$each; break; }
+    done
+    [ -n "$found" ] || [ -f "$folder/$archive" ] || die "The archive of this release is not in $folder: no file there has the SHA-256 of $archive."
+    cp "${found:-$folder/$archive}" "$work/archive" # one that is not the released one is refused below
+  else
+    curl -fL --proto =https,file --proto-redir =https --retry 3 --progress-bar -o "$work/archive" "$from/$archive" || die "The download failed: $from/$archive"
+  fi
   # Root takes its own copy, checks that one, and publishes the directory whole.
   sudo /bin/sh -c '
     set -eu; umask 022; PATH=/usr/bin:/bin; export PATH
