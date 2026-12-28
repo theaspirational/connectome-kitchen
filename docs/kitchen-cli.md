@@ -2489,7 +2489,7 @@ connector_secrets:
   directory is the data directory (`paths.data_dir`). So with `connector_secrets` declared, `verify`, `start` and
   `verify --local` (before each Host start) check `host.mcpl_servers`: red when `<data_dir>/mcpl-servers.json`
   defines any recipe server, or is not strict JSON, or is not a plain file of the account; a file that names
-  only other servers is fine (the Host ignores them). The agent overlay (`mcpl-servers.agent.json`) cannot set
+  only other servers is fine (the Host ignores them). The agent's own connectors (`own-connectors.json`, or `mcpl-servers.agent.json` with another extension) cannot set
   `inheritEnv` and is not substituted, and is not checked.
 
 The secrets source holds the names of `agent.secrets` and every `connector_secrets` secret. A value bound to a
