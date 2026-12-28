@@ -123,7 +123,7 @@ third=$(wait_main) || fail 'no running Host'; [ "$(hosts)" = 1 ]
 
 step 'the next release: the one command shows the update and asks'
 history=$(git -C "$pack" log --format=%H | wc -l | tr -d ' ') old=$(release)
-installer "$b" plan.log 'Number [1]' '' 'Continue?' y 'Update the agent' n -- || fail 'the plan of the update'
+installer "$b" plan.log 'Number [1]' '' 'Continue?' y 'Turn it on for this agent?' n 'Update the agent' n -- || fail 'the plan of the update'
 strip plan.log 12
 [ "$(main_pid)" = "$third" ] || fail 'a plan touched the running agent'
 was=$a/release
@@ -152,7 +152,7 @@ back=$(wait_main) || fail 'the earlier release does not run'; now
 [ "$(release)" = "$old" ] && [ "$(hosts)" = 1 ] || fail 'the earlier release is not back'
 chat back.log 'on the earlier release' MOCK-REPLY-OK
 step 'the one command updates'
-installer "$b" whole.log 'Number [1]' '' 'Continue?' y 'Update the agent' y -- || fail update
+installer "$b" whole.log 'Number [1]' '' 'Continue?' y 'Turn it on for this agent?' y 'Update the agent' y -- || fail update
 wait_main >/dev/null || fail 'no running Host after the update'; now; strip whole.log 25
 [ "$(release)" != "$old" ] && [ "$(hosts)" = 1 ] || fail 'the new release does not run alone'
 # The way back is judged from the conversation as it is then: not while a Host that has just started still opens it.
