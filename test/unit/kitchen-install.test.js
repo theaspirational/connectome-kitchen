@@ -9,8 +9,9 @@ import { KitchenError } from '../../dist/kitchen/errors.js';
 import { operationFailure } from '../../dist/kitchen/receipt.js';
 import { deployedSecrets, SecretScrubber } from '../../dist/kitchen/secrets.js';
 import { collectSecrets } from '../../dist/kitchen/install.js';
+import { humanOutcome } from '../../dist/kitchen/human.js';
 import { forgetSupersededSecrets } from '../../dist/kitchen/owned-build.js';
-import { defaultFor, offeredFor } from '../../dist/kitchen/install-answers.js';
+import { askBoxes, defaultFor, isBox, offeredFor, offeredToExisting } from '../../dist/kitchen/install-answers.js';
 
 const hash = 'a'.repeat(64), commit = 'b'.repeat(40);
 const pin = { input: 'example', sha256: hash };
@@ -199,6 +200,25 @@ test('an agent without a setting is offered what it runs with, not what a new on
   assert.equal(offeredFor(one, { settings: {} }, {}, template, false, true), 'high');
   assert.equal(offeredFor(one, { settings: { effort: 'medium' } }, {}, template, false, true), 'medium');
   assert.equal(offeredFor(one, { settings: { effort: 'high' } }, {}, template, true, false), 'medium');
+});
+
+test('a setting that is on or off is a box beside the connectors, and an agent from before it is asked about it once', async () => {
+  const kinds = { shell: { kind: 'toggle', connector: 'shell', default: 'off' }, owner: { kind: 'optional_id', connector: 'telegram', default: 'off' },
+    manage: { kind: 'toggle', default: 'off' }, room: { kind: 'integer', default: '1' } };
+  const external = { commit, command: '/opt/x/bin/python3', script: '/opt/x/x.py', sha256: hash };
+  const template = validateTemplateDeclaration({ ...manifest(), externals: { shell: external, telegram: external }, parameters: kinds,
+    install: { prompts: { 'settings.shell': { label: 'Shell access', default: 'off' }, 'settings.owner': { label: 'Your ID', default: 'off' },
+      'settings.manage': { label: 'Its own settings', help: 'What it means', default: 'on', choices: ['off', 'on'] }, 'settings.room': { label: 'Room', default: '1' } } } });
+  const { prompts } = template.install, boxes = prompts.filter(prompt => isBox(prompt, template));
+  assert.deepEqual(boxes.map(prompt => prompt.key), ['settings.shell', 'settings.owner', 'settings.manage']);
+  const shown = []; const interview = { checklist: async (_, items) => { shown.push(items); return items.map(item => item.checked); } };
+  assert.deepEqual([...await askBoxes(interview, boxes, template, () => undefined)], [['settings.shell', false], ['settings.owner', false], ['settings.manage', true]]);
+  assert.deepEqual(shown[0].map(item => item.label), ['Shell', 'Telegram', 'Its own settings']);
+  assert.equal(shown[0][2].detail, 'What it means');
+  assert.equal((await askBoxes(interview, boxes, template, () => 'off')).get('settings.manage'), false);
+  const offered = settings => prompts.filter(prompt => offeredToExisting(prompt, { settings }, template)).map(prompt => prompt.key);
+  assert.deepEqual([offered({ shell: 'on' }), offered({ manage: 'off' }), offered({ manage: 'on' })], [['settings.manage'], [], []]);
+  assert.match(humanOutcome('update', { status: 0, core: { changed: true, left_off: ['Its own settings'] } }, null).join('\n'), /New, and off for this agent: Its own settings\. .* go through the questions/u);
 });
 
 test('the author of the memory is offered under the name of the agent', () => {

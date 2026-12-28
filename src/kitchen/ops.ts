@@ -1621,6 +1621,10 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
     const staged = prepareState(decl, ctx.uid, preflight, view =>
       [...checkPlugin(ctx, bytes, recipe, 'prepare', view), ...(ctx.stateSeams?.duringCheck?.(view) ?? [])],
     { note: change => ctx.changes.push(change), log, host: ctx.host ?? realHost, ...(ctx.stateSeams ? { seams: ctx.stateSeams } : {}) });
+    for (const { folder } of decl.agent.bindings ?? []) {
+      const at = folder && path.join(decl.paths.data_dir, folder);
+      if (at && !occupied(at)) { fs.mkdirSync(at, { mode: 0o700 }); ctx.changes.push('folder ' + at); }
+    }
     const external = externalChecks(ctx, recipe);
     const badExternal = external.find(check => !check.ok);
     if (badExternal) throw new KitchenError('E_RECIPE', badExternal.detail, { checks: [badExternal] });

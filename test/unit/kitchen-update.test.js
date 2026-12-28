@@ -397,3 +397,36 @@ test('byte editor locates the two pin values in block YAML and JSON with escaped
   assert.equal(rewriteTemplatePin(json, target), json.replace('"comm\\u0069t" : "' + old.commit,
     '"comm\\u0069t" : "' + target.commit).replace('"sha256": "' + old.sha256, '"sha256": "' + target.sha256));
 });
+
+test('what a new agent has on is offered to one from before it, once; without a terminal it stays off; the way back goes without it', t => {
+  const { w, a, t2, commitTemplate } = fixture(t);
+  const A = current(w), before = fs.readFileSync(w.decl), prompt = { label: 'Its own settings', help: 'What it means for you.', default: 'on', choices: ['off', 'on'] };
+  t2.parameters = { ...t2.parameters, manage: { kind: 'toggle', default: 'off' } };
+  t2.install = { prompts: { 'settings.manage': prompt } };
+  t2.agent.bindings = [...t2.agent.bindings ?? [], { at: '/manages', value: 'parameters.manage', map: { off: false, on: true } }, { at: '/uploads', value: 'paths.data_dir', folder: 'sent-files' }];
+  const recipe = JSON.stringify({ ...JSON.parse(read(path.join(a.directory, 'recipe.json'))), manages: null, uploads: null }) + '\n';
+  fs.writeFileSync(path.join(a.directory, 'recipe.json'), recipe);
+  t2.agent.recipe.sha256 = sha256(recipe);
+  const next = commitTemplate(t2), log = path.join(w.scratch, 'terminal.log'), answers = path.join(w.scratch, 'answers.json');
+  const recipeNow = () => JSON.parse(read(path.join(current(w), 'cook-recipe.json')));
+  const terminal = (cues, ...args) => kitchen(w, node, ['update', '--decl', w.decl, '--to', next.commit, '--interactive', ...args], { driver,
+    shell: 'exec /usr/bin/python3 -I "' + path.join(ROOT, 'test/kitchen/pty-drive.py') + '" "' + log + '" 60 ' + cues + ' -- "$@"' });
+  // Asked in the preview, with what it means; the update then takes that answer.
+  assert.equal(terminal('"Turn it on for this agent?" "n"', '--plan-only', '--answers', answers).status, 0, read(log));
+  assert.match(read(log), /What it means for you\./u);
+  assert.deepEqual([JSON.parse(read(answers)), current(w), fs.readFileSync(w.decl)], [{ 'settings.manage': 'off' }, A, before]);
+  assert.equal(terminal('"Turn it on for this agent?" ""', '--plan-only', '--answers', path.join(w.scratch, 'yes.json')).status, 0, read(log));
+  // Without a terminal nothing waits, nothing is turned on, and it is said.
+  assert.deepEqual(result(invoke(w, 'update', ['--to', next.commit]), 'update').left_off, ['Its own settings']);
+  assert.equal(parseDeclaration(read(w.decl)).settings, undefined);
+  assert.deepEqual([recipeNow().manages, recipeNow().uploads], [false, path.join(w.paths.store, 'sent-files')]);
+  assert.equal(fs.statSync(path.join(w.paths.store, 'sent-files')).mode & 0o777, 0o700);
+  result(invoke(w, 'update', ['--to', a.ref.commit]), 'update');
+  assert.equal(result(invoke(w, 'update', ['--to', next.commit, '--answers', path.join(w.scratch, 'yes.json')]), 'update').left_off, undefined);
+  assert.deepEqual([parseDeclaration(read(w.decl)).settings, recipeNow().manages], [{ manage: 'on' }, true]);
+  // The template of before does not know the setting.
+  const back = result(invoke(w, 'update', ['--to', a.ref.commit]), 'update');
+  assert.equal(current(w), A);
+  assert.equal(parseDeclaration(read(w.decl)).settings, undefined);
+  assert.ok(back.changes.includes('declaration settings removed: manage'));
+});

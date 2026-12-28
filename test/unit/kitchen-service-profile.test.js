@@ -24,6 +24,12 @@ test('a disabled connector has no secret or launcher, maps and integer slots are
   assert.deepEqual(recipe.extensions.memory.config,{ordinaryConnectors:{},delay:300000});
 });
 
+test('a binding can name a folder of the data directory, and not a file and a folder at once', () => {
+  const recipe = { agent: {}, uploads: null };
+  renderRecipe(recipe, { paths: { data_dir: '/tmp/data' }, agent: { provider: 'mock', model: 'mock', bindings: [{ at: '/uploads', value: 'paths.data_dir', folder: 'sent' }] } });
+  assert.equal(recipe.uploads, '/tmp/data/sent');
+});
+
 test('an optional owner ID prompts only on opt-in and rejects invalid IDs',async()=>{
   const answers=['-3','0','9007199254740992','12345'];
   const prompt={key:'settings.owner',label:'Owner',required:false};

@@ -1057,13 +1057,25 @@ Use a parameter of kind `integer` to bind a positive decimal setting to a
 numeric recipe slot. Settings in agent.yaml are strings. A binding can
 supply a `map` from setting values to scalar replacements. A model binding
 can narrow prompt choices with this map. Use `value: paths.data_dir` with
-`filename` for one file in the agent's data directory.
+`filename` for one file in the agent's data directory, or with `folder` for a
+folder there, which `prepare` makes (mode 0700) when it is not there yet. An
+update runs `prepare`, so an agent from before the binding gets it too, and
+`kitchen delete` deletes it with the rest of the conversation's directory.
 
 A `toggle` (on or off) or `optional_id` (positive decimal ID or off)
 parameter may name a declared external in `connector`. The latter offers
 enablement before asking for the ID. An off value omits the server, its
 ordinary connector entry, launcher bindings and secrets from the resolved
 profile. Quote setting values such as "off" in YAML.
+
+A `toggle` without a `connector` is a setting that is on or off. The installer
+shows it on the same list of boxes as the connectors, under its own label. Where
+such a prompt has `default: on` and the parameter `default: off`, a new agent
+has it on, and an agent from before it has it off until its person says
+otherwise: `update` asks once at a terminal (`--interactive`), after the
+prompt's help, and keeps the answer in `settings`. Without a terminal it asks
+nothing, leaves it off and says so (`left_off` in the receipt). An update back
+to a template that does not have a setting takes it out of `agent.yaml`.
 
 ## State ownership and prepare
 

@@ -17,7 +17,7 @@ import { BindingRecordMismatch, locatorPath, profileOf, readCurrentRelease, read
 import { readKitchenSecrets } from './secrets.js';
 import { openTemplateGit } from './template-git.js';
 import { rewriteTemplatePin } from './decl-spans.js';
-import { accepts, askAnswer, chooseBinding, chooseBindingId, defaultFor, field, noteJsonRewrite, readDocument, requiredAnswers, setField } from './install-answers.js';
+import { accepts, askAnswer, chooseBinding, chooseBindingId, defaultFor, field, noteJsonRewrite, offeredToExisting, readDocument, requiredAnswers, setField, type Document } from './install-answers.js';
 import { answersFile, collectSecrets, publishNewFile, safeDirectory } from './install.js';
 import { bindCodexLocked, chooseCodexAuth, type LoginChoice } from './login.js';
 import type { BindingSwitch } from './plugin.js';
@@ -107,6 +107,8 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
   let previous: TemplateReference | null = null, target: TemplateReference | null = null;
   let summary: ReturnType<typeof pinChanges> = {};
   let bindingSwitch: BindingSwitch | undefined, previousBinding: string | undefined, targetBinding: string | undefined;
+  /** What a new agent has on and this one, which nobody could be asked about, goes on without. */
+  const leftOff: string[] = [];
   let cliDiff: string[] = [], cliWarnings: string[] = [];
   let selected: CliFacts | undefined;
   let cliSystemSkips: CliSystemSkips | undefined;
@@ -123,6 +125,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
   const receipt = () => ({
     previous_extends: previous, target_extends: target, original_extends: 'extends' in layer ? layer.extends : null,
     declaration: location, plan_only: options.planOnly, summary,
+    ...(leftOff.length && { left_off: leftOff }),
     ...(cliDiff.length && { cli_diff: cliDiff }), ...(cliWarnings.length && { cli_warnings: cliWarnings }),
     previous_binding: previousBinding ?? null, target_binding: targetBinding ?? null, steps, failed_step: failed,
     activation: activation.state, changed: changes.length > 0, changes,
@@ -179,19 +182,36 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     catch (error) { declarationFailure(error, 'template: template.yaml is not UTF-8'); }
     const answered = new Map<string, string>();
     let reencoded: string | undefined;
+    // The way back to a template from before a setting: the agent goes without it, as it did then.
+    const former = sameTemplate ? {} : readStoredTemplate(utf8.decode(deployed.templateBytes)).parameters ?? {};
+    const dropped = Object.keys(sameTemplate ? {} : layer.settings ?? {})
+      .filter(key => Object.hasOwn(former, key) && !Object.hasOwn(targetTemplate.parameters ?? {}, key));
+    const withoutDropped = (doc: Document) => {
+      const settings = doc.settings as Document;
+      for (const key of dropped) delete settings[key];
+      if (!Object.keys(settings).length) delete doc.settings;
+    };
+    if (dropped.length) {
+      const raw = readDocument(original.bytes);
+      withoutDropped(raw);
+      reencoded = JSON.stringify(raw, null, 2) + '\n';
+      options.ui?.note('That template has no such setting, so it leaves agent.yaml: ' + dropped.join(', '));
+    }
     if (!sameTemplate && targetTemplate.install) {
       step = 'declaration';
-      const raw = readDocument(original.bytes);
+      const raw = readDocument(reencoded === undefined ? original.bytes : Buffer.from(reencoded));
       if (options.model !== undefined) setField(raw, 'agent.model', options.model);
+      // Asked once, and never needed: a new agent has this on, and this one, which has no answer to it, would go on without.
+      const offered = targetTemplate.install.prompts.filter(prompt => !prompt.required && offeredToExisting(prompt, raw, targetTemplate));
       const missing = targetTemplate.install.prompts.filter(prompt => prompt.required && !accepts(prompt, field(raw, prompt.key), targetTemplate));
-      if (missing.length) {
+      if (missing.length || offered.length) {
         // A live update must keep the unit, paths, and child executables of
         // the installed instance. An upgrade is not a placement migration.
         const editable = (key: string) => key === 'agent.model' || key.startsWith('git.') || key.startsWith('settings.');
         const { ui } = options;
         if (missing.some(prompt => !editable(prompt.key))) throw requiredAnswers(missing.map(p => p.key));
         const kept = options.answers !== undefined && occupied(options.answers) ? answersFile(options.answers) : {};
-        if (Object.keys(kept).some(key => !missing.some(prompt => prompt.key === key)))
+        if (Object.keys(kept).some(key => ![...missing, ...offered].some(prompt => prompt.key === key)))
           throw new KitchenError('E_DECL', '--answers contains a key that this update does not ask for');
         const open = missing.filter(prompt => !accepts(prompt, kept[prompt.key], targetTemplate));
         if (open.length) {
@@ -207,12 +227,29 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
           answered.set(prompt.key, answer);
           setField(raw, prompt.key, answer);
         }
-        if (open.length && options.answers !== undefined) writeAtomic(options.answers, JSON.stringify(Object.fromEntries(answered)) + '\n');
-        reencoded = JSON.stringify(raw, null, 2) + '\n';
+        let asked = open.length > 0;
+        for (const prompt of offered) {
+          const given = accepts(prompt, kept[prompt.key], targetTemplate) ? kept[prompt.key] as string : undefined;
+          if (given === undefined && !ui?.interview) {
+            leftOff.push(prompt.label);
+            continue;
+          }
+          if (given === undefined) {
+            ui!.section('New: ' + prompt.label);
+            if (prompt.help) ui!.note(prompt.help);
+            asked = true;
+          }
+          const answer = given ?? (await ui!.interview!.confirm('Turn it on for this agent?', true) ? 'on' : 'off');
+          answered.set(prompt.key, answer);
+          setField(raw, prompt.key, answer);
+        }
+        if (asked && options.answers !== undefined) writeAtomic(options.answers, JSON.stringify(Object.fromEntries(answered)) + '\n');
+        if (answered.size) reencoded = JSON.stringify(raw, null, 2) + '\n';
       }
     }
     step = 'declaration';
     const expected = { ...structuredClone(layer), extends: target };
+    if (dropped.length) withoutDropped(expected as unknown as Document);
     for (const [key, value] of answered) setField(expected, key, value);
     const table = modelBindings(targetTemplate);
     const explicit = table !== undefined;
@@ -405,7 +442,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
       throw new KitchenError('E_DECL', 'the candidate declaration cannot be written safely');
     candidateBytes = bytes;
     const candidate = callerFromBytes(bytes, caller);
-    // Only the pins (and, on opt-in, the closed answers) change semantically.
+    // Only the pins (and the closed answers, and a setting that the target does not have) change semantically.
     if (canonicalJson(candidate.layer) !== canonicalJson(expected))
       throw new KitchenError('E_DECL', 'the candidate changes more than the template pin and collected answers');
     const publishDeclaration = () => {
@@ -422,6 +459,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
       location = 'target';
       changes.push(alreadyDeployed ? 'declaration realigned to the deployed release' : 'declaration pinned to target');
       if (answered.size) changes.push('declaration answers applied');
+      if (dropped.length) changes.push('declaration settings removed: ' + dropped.join(', '));
       syncDeclarationDirectory(original.file);
       done({ status: 0, core: { changed: true, ...(alreadyDeployed ? { realigned: true } : {}) } });
       return published;

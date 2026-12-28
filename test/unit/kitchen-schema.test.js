@@ -262,6 +262,11 @@ test('identifiers, absolute paths, record shapes and parameter kinds are checked
     set(data, at, bad);
     refuse(() => validateTemplateDeclaration(data), 'template', at);
   }
+  for (const slot of [{value: 'name', folder: 'x'}, {value: 'paths.data_dir', folder: '../x'}, {value: 'paths.data_dir', folder: 'x', filename: 'x'}]) {
+    const data = template();
+    data.agent.bindings = [{at: '/x', ...slot}];
+    refuse(() => validateTemplateDeclaration(data), 'template', slot.folder === '../x' ? 'agent.bindings.0.folder' : 'agent.bindings.0');
+  }
   refuse(() => validateTemplateDeclaration({...template(), parameters: {'bad-name': {kind: 'word'}}}),
     'template', 'parameters.bad-name');
   refuse(() => validateTemplateDeclaration({...template(), externals: {'a/b': {}}}), 'template', 'externals.?');

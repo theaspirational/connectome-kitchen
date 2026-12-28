@@ -546,7 +546,7 @@ function parameter(value: Json, at: string, key: string) {
 }
 
 function binding(value: Json, at: string) {
-  const record = closed(value, at, ['at', 'value'], ['map', 'filename']);
+  const record = closed(value, at, ['at', 'value'], ['map', 'filename', 'folder']);
   const pointer = string(record.at, join(at, 'at'), /^(?:\/(?:[^~/]|~[01])*)*$/u, 'a JSON pointer');
   const source = string(record.value, join(at, 'value'));
   const external = /^externals\.(.+)\.(?:command|script)$/u.exec(source);
@@ -560,8 +560,11 @@ function binding(value: Json, at: string) {
       Object.values(table).some(v => !['boolean','number','string'].includes(typeof v))))
     throw new DeclError(at, 'a parameter map must list scalar replacements');
   const filename = optional(record.filename, join(at, 'filename'), (v,k) => string(v,k,/^[A-Za-z0-9][A-Za-z0-9_.-]*$/u,'a file name'));
-  if (filename && source !== 'paths.data_dir') throw new DeclError(at, 'filename requires paths.data_dir');
-  return { at: pointer, value: source, ...(table && { map: table }), ...(filename && { filename }) };
+  // A folder that prepare makes there, for files that the agent and a connector hand each other.
+  const folder = optional(record.folder, join(at, 'folder'), (v,k) => string(v,k,/^[A-Za-z0-9][A-Za-z0-9_.-]*$/u,'a folder name'));
+  if ((filename || folder) && source !== 'paths.data_dir') throw new DeclError(at, (filename ? 'filename' : 'folder') + ' requires paths.data_dir');
+  if (filename && folder) throw new DeclError(at, 'takes a filename or a folder, not both');
+  return { at: pointer, value: source, ...(table && { map: table }), ...(filename && { filename }), ...(folder && { folder }) };
 }
 function secretName(value: Json, at: string) {
   const name = string(value, at, SECRET_NAME, 'a logical secret name matching ' + SECRET_NAME.source);

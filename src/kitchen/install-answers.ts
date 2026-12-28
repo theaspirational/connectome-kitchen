@@ -59,6 +59,18 @@ export function offeredFor(prompt: InstallPrompt, doc: Document, now: Document, 
   return own ?? (without !== undefined && accepts(prompt, without, template) ? without : usual);
 }
 
+const settingOf = (prompt: InstallPrompt, template: TemplateDeclaration) => prompt.key.startsWith('settings.') ? template.parameters?.[prompt.key.slice(9)] : undefined;
+/** Asked on the one list of boxes: what the agent may use, a connector or something else that is on or off. */
+export const isBox = (prompt: InstallPrompt, template: TemplateDeclaration): boolean => {
+  const parameter = settingOf(prompt, template);
+  return parameter?.kind === 'toggle' || (parameter?.kind === 'optional_id' && parameter.connector !== undefined);
+};
+/** Something that a new agent has on, and an agent from before it, which has no answer to it, has off. */
+export const offeredToExisting = (prompt: InstallPrompt, doc: Document, template: TemplateDeclaration): boolean => {
+  const parameter = settingOf(prompt, template);
+  return parameter?.kind === 'toggle' && prompt.default === 'on' && parameter.default === 'off' && field(doc, prompt.key) === undefined;
+};
+
 export async function askAnswer(interview: Interview, prompt: InstallPrompt, template: TemplateDeclaration,
   ui: KitchenUI, fallback?: string, turnedOn = false): Promise<string | undefined> {
   if (prompt.help && !turnedOn) ui.note(prompt.help);
@@ -170,12 +182,13 @@ export async function askModel(template: TemplateDeclaration, ui: KitchenUI, cur
   }
 }
 
-/** Which connectors to turn on, asked once with a box for each. Undefined where the terminal asks nothing. */
-export async function askConnectors(interview: Interview, prompts: readonly InstallPrompt[], template: TemplateDeclaration,
+/** What the agent may use, asked once with a box for each: the connectors, and the settings that are on or off. */
+export async function askBoxes(interview: Interview, prompts: readonly InstallPrompt[], template: TemplateDeclaration,
   current: (key: string) => Json | undefined): Promise<Map<string, boolean>> {
   const items = prompts.map(prompt => {
     const value = current(prompt.key) ?? prompt.default;
-    return { label: connectorName(template.parameters![prompt.key.slice(9)]!.connector!), checked: value !== undefined && value !== 'off', ...(prompt.help && { detail: prompt.help }) };
+    const { connector } = settingOf(prompt, template)!;
+    return { label: connector ? connectorName(connector) : prompt.label, checked: value !== undefined && value !== 'off', ...(prompt.help && { detail: prompt.help }) };
   });
   const ticked = await interview.checklist('What may the agent use besides this chat and its memory?', items);
   return new Map(prompts.map((prompt, i) => [prompt.key, ticked[i]!]));

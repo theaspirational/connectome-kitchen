@@ -18,7 +18,7 @@ import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclara
   type DeclarationSnapshot } from './decl-edit.js';
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
-import { accepts, askAnswer, askConnectors, askModel, chooseBinding, field, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, whyNot, type Document } from './install-answers.js';
+import { accepts, askAnswer, askBoxes, askModel, chooseBinding, field, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, isBox, whyNot, type Document } from './install-answers.js';
 import { readBoundedFd, templateView } from './inputs.js';
 import { remote } from './remote.js';
 import { resolveTemplate, scatteredStarter, starterInstance, TOFU } from './new.js';
@@ -152,13 +152,13 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
     }
   }
   const explicit = new Set<string>();
-  // Asked together: the connectors on one list of boxes, and the settings that have a good answer already as one question.
+  // Asked together: what it may use on one list of boxes, and the settings that have a good answer already as one question.
   // A number with bounds is worth a thought of its own.
   const parameter = (prompt: InstallPrompt) => prompt.key.startsWith('settings.') ? template.parameters?.[prompt.key.slice(9)] : undefined;
-  const connectors = prompts.filter(prompt => parameter(prompt)?.connector && ['toggle', 'optional_id'].includes(parameter(prompt)!.kind));
+  const boxes = prompts.filter(prompt => isBox(prompt, template));
   const root = field(doc, 'paths.root'), deployed = typeof root !== 'string' || occupied(path.join(root, 'current'));
   const usual = (prompt: InstallPrompt) => offeredFor(prompt, doc, result, template, starter, deployed);
-  const settings = prompts.filter(prompt => /^(?:settings|git)\./u.test(prompt.key) && !connectors.includes(prompt) &&
+  const settings = prompts.filter(prompt => /^(?:settings|git)\./u.test(prompt.key) && !boxes.includes(prompt) &&
     parameter(prompt)?.kind !== 'title' && prompt.validation?.min === undefined && accepts(prompt, usual(prompt), template));
   let on: Map<string, boolean> | undefined, keep: boolean | undefined;
   // The agent is called what the person types (`title`, where the template has such a setting); the name of its folder
@@ -198,8 +198,9 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
       }
     } else if (prompt === title) {
       value = titled ??= await called(prompt, fallback);
-    } else if (ask && connectors.includes(prompt)) {
-      on ??= await askConnectors(ask, connectors, template, key => starter ? undefined : field(doc, key));
+    } else if (ask && boxes.includes(prompt)) {
+      // An agent that runs without an answer has what the template gives it then, which need not be what a new one is offered.
+      on ??= await askBoxes(ask, boxes, template, key => starter ? undefined : field(doc, key) ?? (deployed ? template.parameters![key.slice(9)]!.default : undefined));
       if (!on.get(key)) value = 'off';
       else if (parameter(prompt)!.kind === 'toggle') value = 'on';
       else value = await askAnswer(ask, { ...prompt, required: true }, template, ui, fallback === 'off' ? undefined : fallback, true);
