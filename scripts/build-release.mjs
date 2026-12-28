@@ -1,13 +1,13 @@
 /**
- * A release of this checkout for one system from an earlier Linux release: the same connectors, plain dependencies and
- * seed, byte for byte, with this checkout's Kitchen, plugin and connector launchers and the template repository's recipe
- * and questions. For macOS, what a machine must run is exchanged for its darwin-arm64 build of the same version;
+ * A release of this checkout for one system from an earlier Linux release: the same connectors and plain dependencies,
+ * byte for byte, with this checkout's Kitchen, plugin and connector launchers and the template repository's recipe,
+ * questions and seed. For macOS, what a machine must run is exchanged for its darwin-arm64 build of the same version;
  * everything else is the same on both systems.
  *
  *   bun scripts/build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> --template <checkout>
  *     [--host <checkout> --agent-framework <checkout> [--context-manager <checkout>]] [--okfy <checkout>] [--telegram <checkout>] [--release <name>]
  *                                                                                                     (after bun run build)
- * - recipe.json and template.yaml's settings, what binds them (for each route its own) and questions, the agent's own name and
+ * - recipe.json, seed.bundle and template.yaml's settings, what binds them (for each route its own) and questions, the agent's own name and
  *   its first note: from --template, the template's repository (recipe.json, template.yaml and setup.json). A recipe names the Git form's copy of the extension; here it is the Host's;
  * - host.gz: with --host, --agent-framework and --context-manager, their committed sources in place of those in the tree.
  *   The Host runs from its TypeScript, so nothing is built. Chronicle is the version of the Host's package-lock.json;
@@ -291,6 +291,14 @@ const setup = JSON.parse(fs.readFileSync(path.join(options.template, 'setup.json
 next.install = setup.install;
 Object.assign(next.parameters, setup.parameters);
 next.state[noted].first_note = firstNote;
+// What a new agent knows on its first day, from the template's repository too. An agent that is there keeps its memory: an update never writes into it.
+for (const [key, { seed }] of Object.entries(kept.state)) {
+  if (!seed) continue;
+  const bytes = fs.readFileSync(path.join(options.template, seed.input));
+  must(sha256(bytes) === seed.sha256, seed.input + ' of the template repository is not the one that its template.yaml names');
+  fs.writeFileSync(path.join(media, seed.input), bytes);
+  next.state[key].seed = seed;
+}
 const recipe = JSON.parse(fs.readFileSync(path.join(options.template, 'recipe.json'), 'utf8'));
 const extension = recipe.extensions['bundle-memory'];
 delete extension.source;
