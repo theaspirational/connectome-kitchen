@@ -62,6 +62,8 @@ test('what a template may declare', () => {
   refused(template({}, { secrets: ['WEBUI_PASSWORD'] }), /needs a name of its own/u);
   refused(template({}, { bindings: [bindings[0]] }), /its host and its port bound to settings/u);
   refused(template({ parameters: { ...parameters, web_port: { kind: 'integer', default: '7340' } } }), /one of kind port/u);
+  for (const web_host of ['127.0.0.1:7340', 'http://localhost']) refused(template(), /settings\.web_host.*without a port/u, { web: 'on', web_host });
+  assert.equal(webUi(resolved({ web: 'on', web_host: '2001:db8::1' })).host, '2001:db8::1');
   for (const web_port of ['80', '65536', '0', 'x']) refused(template(), /web_port|integer/u, { web: 'on', web_port });
 });
 

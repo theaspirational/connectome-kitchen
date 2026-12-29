@@ -30,7 +30,7 @@ export function makePassword(): string {
 /** Where a program on this computer finds a page that listens on `host`. */
 const near = (host: string): string => host === '0.0.0.0' ? '127.0.0.1' : host;
 const written = (host: string): string => host.includes(':') ? '[' + host + ']' : host;
-const LOOPBACK = ['127.0.0.1', 'localhost'];
+const loopback = (host: string): boolean => /^(?:localhost|127\.[0-9.]+|[0:]+:0*1)$/iu.test(host);
 
 const answered = (host: string, port: number): Promise<boolean> => new Promise(resolve => {
   const socket = net.connect({ host, port, timeout: 2000 });
@@ -97,13 +97,14 @@ export interface WebSeams { atTheScreen?: () => boolean; openBrowser?: (url: str
 /** Waits until the running agent answers at its page, and says why where it does not. */
 async function ready(ctx: Context, file: string, decl: Declaration, page: NonNullable<ReturnType<typeof webUi>>, password: string, ui: KitchenUI, seams: WebSeams): Promise<void> {
   const host = near(page.host), end = Date.now() + (seams.patience ?? 60_000);
-  let others = 0, none = 0, stop: ((ok: boolean) => void) | undefined;
+  const show = (property: string) => showUnit(guardArgv(ctx.unit, decl.tools.systemctl, 'readonly', '/dev/null'), ctx.unit, property);
+  let others = 0, stop: ((ok: boolean) => void) | undefined;
   try {
     for (;;) {
-      const pid = seams.pid ? seams.pid() : showUnit(guardArgv(ctx.unit, decl.tools.systemctl, 'readonly', '/dev/null'), ctx.unit, 'MainPID');
+      const pid = seams.pid ? seams.pid() : show('MainPID');
       if (!pid || !/^[1-9][0-9]*$/u.test(pid)) {
-        // Between two runs it has none for a moment.
-        if (++none > 6) throw new KitchenError('E_UNIT', 'the agent does not run, and its Web UI is part of it. Start it with ' + typed(agentCommand('start', file)));
+        // Between two runs, and while its checks before the start run, it has none.
+        if (seams.pid || show('ActiveState') !== 'activating') throw new KitchenError('E_UNIT', 'the agent does not run, and its Web UI is part of it. Start it with ' + typed(agentCommand('start', file)));
       } else if (listener(pid, page.port)) break;
       // Whoever has the port now and is not the agent keeps it. The Host tries again every 15 seconds.
       else if (await answered(host, page.port) && ++others > 6) throw new KitchenError('E_CHECK', 'another program has port ' + page.port + ', so the agent runs without its Web UI. ' +
@@ -125,16 +126,18 @@ async function ready(ctx: Context, file: string, decl: Declaration, page: NonNul
  */
 export async function showWeb(ctx: Context, file: string, ui: KitchenUI, seams: WebSeams = {}): Promise<Outcome> {
   let { decl } = ctx;
+  const off = () => new KitchenError('E_CONTRACT', 'its Web UI is off. To turn it on, run the install command again, go through the questions and tick Web UI');
   const service = decl.launch !== 'tui';
   if (service) try { decl = readCurrentRelease(locatorPath(ctx.keep), ctx.uid, ctx.host ?? realHost).decl; }
   catch {
     let builds: string[] = [];
     try { builds = fs.readdirSync(path.join(decl.paths.root, 'builds')); } catch { /* none */ }
+    if (builds.length && !webUi(decl)) throw off();
     throw builds.length ? new KitchenError('E_UNIT', 'the agent is stopped, and its Web UI is part of it. Start it with ' + typed(agentCommand('start', file)))
       : new KitchenError('E_NOT_PREPARED', 'the agent is not installed yet');
   }
   const page = webUi(decl);
-  if (!page) throw new KitchenError('E_CONTRACT', 'its Web UI is off. To turn it on, run the install command again, go through the questions and tick Web UI');
+  if (!page) throw off();
   const url = 'http://' + written(near(page.host)) + ':' + page.port, core = { web: { url, username: page.username }, changed: false };
   const known = service ? deployedSecrets(decl.paths.root, ctx.uid, [page.secret], []) : storedSecrets(decl.paths.secrets_file, ctx.uid, ctx.scrubber), password = known.get(page.secret);
   if (typeof password !== 'string') throw new KitchenError('E_SECRETS', service ? 'the running agent has no password for its Web UI; restart it' : 'the password of its Web UI is not in ' + homely(decl.paths.secrets_file) + ': it was given with --secrets-fd');
@@ -144,9 +147,9 @@ export async function showWeb(ctx: Context, file: string, ui: KitchenUI, seams: 
   ui.section('Its Web UI');
   ui.credentials([['Web UI:', url], ['Login:', page.username], ['Password:', password]]);
   if (!service) ui.note('The page is there while the chat with the agent is open.');
-  if (!LOOPBACK.includes(page.host)) ui.note('It listens on ' + page.host + ', so others in your network can reach it too. The password and the conversation go through the network unencrypted.');
+  if (!loopback(page.host)) ui.note('It listens on ' + page.host + ', so others in your network can reach it too. The password and the conversation go through the network unencrypted.');
   if (!(seams.atTheScreen ?? atTheScreen)()) {
-    ui.note('You are at this computer from another one, or it has no browser. To open the page on your own computer, run this there, leave it open, and open ' + (LOOPBACK.includes(near(page.host)) ? 'the address above' : 'http://127.0.0.1:' + page.port) + ':');
+    ui.note('You are at this computer from another one, or it has no browser. To open the page on your own computer, run this there, leave it open, and open ' + (loopback(near(page.host)) ? 'the address above' : 'http://127.0.0.1:' + page.port) + ':');
     ui.plain('  ssh -L ' + page.port + ':' + written(near(page.host)) + ':' + page.port + ' ' + sshTarget());
   } else if (service && ui.interview && await ui.interview.confirm('Open it in your browser now?', true).catch(() => false) && !await (seams.openBrowser ?? openBrowser)(url))
     ui.note('No browser opened. Open the address yourself.');

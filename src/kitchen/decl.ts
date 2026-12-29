@@ -1238,6 +1238,8 @@ export function webUi(decl: Pick<ResolvedDeclaration, 'agent' | 'module_secrets'
   };
   const host = bound('host'), port = bound('port');
   if (!host || !port || decl.parameters?.[port[0]]?.kind !== 'port') throw new DeclError('module_secrets', 'the Web UI needs its host and its port bound to settings, the port to one of kind port');
+  // The Host refuses to start with a port or a scheme there.
+  if (!/^(?:[A-Za-z0-9._-]+|[0-9A-Fa-f]*:[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*)$/u.test(host[1])) throw new DeclError('settings.' + host[0], 'is an address or a host name alone, without a port or http://');
   return { host: host[1], port: Number(port[1]), setting: port[0], username: own.username, secret: own.password };
 }
 

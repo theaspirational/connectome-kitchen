@@ -1115,8 +1115,9 @@ no connector gets this one.
   from another computer the `ssh -L` command is shown. Without a terminal the
   receipt has the address and the user name, never the password. A page that is
   not there is said with its reason and fails no installation.
-- **An own password** (8 characters or more, and no word that stands in the
-  settings, like the agent's name): stop the agent, write it into the secrets file
+- **An own password** (8 characters or more; letters, digits, spaces and
+  hyphens only, since a `$`, a backquote, a quote or a backslash is refused or needs
+  escaping; and no word that stands in the settings, like the agent's name): stop the agent, write it into the secrets file
   as `WEBUI_PASSWORD`, delete `secrets.env` in the folders of `<root>/builds` (it
   holds the old one; [the secrets model](#the-stable-launcher-launch-stable)) and
   start the agent. Installations and updates keep it.

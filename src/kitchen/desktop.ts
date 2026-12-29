@@ -34,6 +34,6 @@ export async function openBrowser(url: string): Promise<boolean> {
     const child = spawn(XDG_OPEN, [url], { stdio: 'ignore', detached: true, env: { ...process.env, PATH: '/usr/local/bin:/usr/bin:/bin:/snap/bin', ...started.screen } });
     const failed = new Promise<boolean>(resolve => { child.once('error', () => resolve(true)).once('exit', status => resolve(status !== 0)); });
     child.unref();
-    return !await Promise.race([failed, wait(2000, false)]);
+    return !await Promise.race([failed, wait(2000, false, { ref: false })]);
   } catch { return false; }
 }
