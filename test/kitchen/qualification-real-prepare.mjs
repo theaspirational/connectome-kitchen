@@ -148,7 +148,7 @@ class PrepareProbe extends Run {
             need(++count <= 256 && n <= 8192, 'tool inventory limit');
             const row = JSON.parse(pending.slice(0, n));
             pending = pending.slice(n + 1);
-            if (row.type === 'command-output' && row.text?.includes('memory--okfy_show')) {
+            if (row.type === 'command-output' && /memory--(?:read|okfy_show)\b/.test(row.text ?? '')) {
               found = true;
               break;
             }
