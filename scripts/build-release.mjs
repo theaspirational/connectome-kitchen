@@ -10,7 +10,7 @@
  * - recipe.json, seed.bundle and template.yaml's settings, what binds them (for each route its own) and questions, the agent's own name and
  *   its first note: from --template, the template's repository (recipe.json, template.yaml and setup.json). A recipe names the Git form's copy of the extension; here it is the Host's;
  * - host.gz: with --host, --agent-framework and --context-manager, their committed sources in place of those in the tree.
- *   The Host runs from its TypeScript, so nothing is built. Chronicle is the version of the Host's package-lock.json;
+ *   The Host runs from its TypeScript, so of it only its web pages (dist/web) are built, with npm. Chronicle is the version of the Host's package-lock.json;
  *   every other dependency has to be in the tree already, in a version that their package.json take;
  * - host.gz (macOS): Chronicle's addon and OpenTUI's library, from the npm tarballs of the versions already in the tree,
  *   each checked against the registry's integrity value;
@@ -156,6 +156,29 @@ function writeVenv(file, venv) {
   const text = fs.readFileSync(file, 'utf8');
   fs.writeFileSync(file, JSON.stringify(venv, null, /^\{\n( +)/u.exec(text)?.[1]) + (text.endsWith('\n') ? '\n' : ''));
 }
+/** The Host's web pages (web/), built from the committed sources with the packages that their lock file names; nothing of those runs a script of its own. */
+function webPages(checkout, tree) {
+  const from = path.join(work, 'web-source'), npm = (...args) => execFileSync('npm', ['--prefix', path.join(from, 'web'), ...args], { cwd: from, stdio: ['ignore', 'ignore', 'inherit'] });
+  git(work, 'clone', '-q', '--no-hardlinks', checkout, from); git(from, 'checkout', '-q', '--detach', git(checkout, 'rev-parse', 'HEAD'));
+  npm('ci', '--ignore-scripts', '--no-audit', '--no-fund');
+  npm('run', 'build');
+  const made = path.join(from, 'dist/web'), to = path.join(tree, 'dist/web');
+  must(fs.existsSync(path.join(made, 'index.html')), 'the web pages were not built');
+  fs.rmSync(to, { recursive: true, force: true });
+  for (const file of files(made)) {
+    fs.mkdirSync(path.dirname(path.join(to, file)), { recursive: true });
+    fs.writeFileSync(path.join(to, file), fs.readFileSync(path.join(made, file)));
+    fs.chmodSync(path.join(to, file), 0o644);
+  }
+  // What of these is in the pages; the build names tailwindcss and its license in the style sheet too.
+  webNotices = ['solid-js', 'marked', 'dompurify', 'tailwindcss'].map(name => {
+    const dir = path.join(from, 'web/node_modules', name), { version, license } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    const texts = fs.readdirSync(dir).filter(leaf => /^licen[cs]e(?:[.-]|$)/iu.test(leaf)).sort().map(leaf => fs.readFileSync(path.join(dir, leaf), 'utf8').trim());
+    must(license && texts.length, name + ' has no license');
+    return { name, version, license, text: texts.join('\n\n') };
+  });
+}
+let webNotices = [];
 must(!options.host === !options['agent-framework'] && (options.host || !options['context-manager']), '--host and --agent-framework go together, and --context-manager with them');
 const sources = {};
 const host = (mac || options.host) && await repack('host', spec.pins.host, async tree => {
@@ -171,6 +194,7 @@ const host = (mac || options.host) && await repack('host', spec.pins.host, async
       sources.chronicle = 'npm:@animalabs/chronicle@' + version;
     }
     dependenciesHold(tree, before);
+    webPages(checkout, tree);
     template = template.replaceAll(spec.pins.host.commit, sources.host);
   }
   if (!mac) return {};
@@ -279,6 +303,7 @@ for (const route of Object.values(next.agent.model_bindings)) {
 const kept = JSON.parse(fs.readFileSync(path.join(options.template, 'template.yaml'), 'utf8'));
 Object.assign(next.parameters, kept.parameters);
 next.agent.bindings = kept.agent.bindings;
+if (kept.module_secrets) next.module_secrets = kept.module_secrets; else delete next.module_secrets;
 for (const [id, route] of Object.entries(next.agent.model_bindings)) {
   const from = kept.agent.model_bindings[id === 'claude-api' ? 'claude' : id];
   must(from, 'the template repository has no route ' + id);
@@ -344,6 +369,15 @@ put('COMMIT', commit + '\n');
 const shared = Object.values(next.externals).map(external => external.package);
 put('PACKAGES', shared.map(pin => pin.input + ' ' + [fs.statSync(path.join(media, pin.input)).size, pin.sha256, pin.tree_sha256].join(',') + '\n').join(''));
 fs.cpSync(path.join(source, 'licenses'), path.join(release, 'licenses'), { recursive: true });
+if (webNotices.length) {
+  const text = '# The Web UI\n\nThe pages in dist/web of host.gz are built from the Host\'s own web/ and hold parts of these packages.\n' +
+    webNotices.map(each => '\n## ' + each.name + ' ' + each.version + ' (' + each.license + ')\n\n' + each.text + '\n').join('');
+  put('licenses/LICENSES-WebUI.md', text);
+  const file = path.join(release, 'licenses/inventory.json'), inventory = JSON.parse(fs.readFileSync(file, 'utf8'));
+  inventory.components = [...inventory.components.filter(each => each.location !== 'dist/web'), ...webNotices.map(({ name, version, license }) =>
+    ({ archive: 'host.gz', location: 'dist/web', name, version, license, notices: { 'licenses/LICENSES-WebUI.md': sha256(text) } }))];
+  fs.writeFileSync(file, JSON.stringify(inventory, null, 2) + '\n');
+}
 const from = JSON.parse(fs.readFileSync(path.join(source, 'RELEASE.json'), 'utf8'));
 const name = options.release ?? from.release;
 // What the first screen of install.sh lists (scripts/build-installer.sh).

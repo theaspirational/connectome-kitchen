@@ -4,7 +4,7 @@ import path from 'node:path';
 import { realHost } from '../io/host.js';
 import { cliChecks, codexHome, systemCli, type CliFacts, type CliSystemSkips } from './agent-cli.js';
 import { frozenPins, resolveLatest, trackingNames } from './cli-pins.js';
-import { AmbiguousBinding, CLI_NAMES, chosenBinding, fileSecretNames, secretValueRules, implicitBinding, matchesModel, modelBindings, offersCodexLogin, readStoredTemplate, readTemplateDeclaration, resolveDeclarations, secretNames, selectAgent, validateInstanceDeclaration, type Declaration, type TemplateReference } from './decl.js';
+import { AmbiguousBinding, CLI_NAMES, chosenBinding, fileSecretNames, secretValueRules, implicitBinding, madeSecretNames, matchesModel, modelBindings, offersCodexLogin, readStoredTemplate, readTemplateDeclaration, resolveDeclarations, secretNames, selectAgent, validateInstanceDeclaration, type Declaration, type TemplateReference } from './decl.js';
 import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclarationDirectory, type DeclarationSnapshot } from './decl-edit.js';
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
@@ -14,7 +14,7 @@ import { callerFromBytes, cliSkipReceipt, declarationFailure, FORMER_UNIT_DETAIL
 import { canonicalJson, sha256 } from './recipe.js';
 import { fetchCheckpoint, receiptLine, writeAtomic } from './receipt.js';
 import { BindingRecordMismatch, locatorPath, profileOf, readCurrentRelease, readPreparedRelease, retainedReleases } from './release.js';
-import { readKitchenSecrets } from './secrets.js';
+import { deployedSecrets, readKitchenSecrets } from './secrets.js';
 import { openTemplateGit } from './template-git.js';
 import { rewriteTemplatePin } from './decl-spans.js';
 import { accepts, askAnswer, chooseBinding, chooseBindingId, defaultFor, field, noteJsonRewrite, offeredToExisting, readDocument, requiredAnswers, setField, type Document } from './install-answers.js';
@@ -367,6 +367,8 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     if (relabeling && (declaration.paths.secrets_file !== deployed.decl.paths.secrets_file ||
         codexHome(declaration) !== codexHome(deployed.decl)))
       throw new KitchenError('E_DECL', 'legacy binding adoption requires unchanged credential and Codex home paths');
+    // The way back to a release from before it: that one would find a password in the keys that it does not know.
+    if (deployed.decl.module_secrets && !targetTemplate.module_secrets) throw new KitchenError('E_DECL', 'that release has no Web UI for this agent, and the agent runs with one now. Turn it off first: run the install command of the release it is on, go through the questions and take the tick at Web UI away. Then go to the other release');
     summary = pinChanges(pinView(deployed.decl, { pin: previous, bytes: deployed.templateBytes }, true),
       pinView(declaration, { pin: target, bytes: manifest }));
     if (bindingSwitch) {
@@ -536,19 +538,20 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
       enter('credentials');
       ctx.bindingSwitch!.recheck();
       const file = declaration.paths.secrets_file;
-      const names = secretNames(declaration), multiline = fileSecretNames(declaration), rules = secretValueRules(declaration);
+      const names = secretNames(declaration), made = madeSecretNames(declaration), multiline = fileSecretNames(declaration), rules = secretValueRules(declaration);
       const ui = options.ui;
       if (file === original.file) throw new KitchenError('E_DECL', 'the secrets file cannot name the declaration');
       requireAncestors(file, uid, caller.host ?? realHost);
-      if (!options.descriptor && !ui?.interview && names.length)
-        throw new KitchenError('E_SECRETS', 'a binding switch needs fresh credentials for ' + names.join(', ') + '; use --secrets-fd or --interactive');
+      const asked = names.filter(name => !made.includes(name));
+      if (!options.descriptor && !ui?.interview && asked.length)
+        throw new KitchenError('E_SECRETS', 'a binding switch needs fresh credentials for ' + asked.join(', ') + '; use --secrets-fd or --interactive');
       if (offersCodexLogin(declaration)) {
         if (!ui?.interview) throw new KitchenError('E_SECRETS', 'switching to a local Codex binding requires --interactive login');
         const login = await chooseCodexAuth(ui);
         if (login.method === 'api-key') throw new Error('unavailable login choice');
         choice = login;
       }
-      const creds = await collectSecrets(file, uid, names, { ...(ui && { ui }), scrubber: caller.scrubber, multiline, rules,
+      const creds = await collectSecrets(file, uid, names, { ...(ui && { ui }), scrubber: caller.scrubber, multiline, made, rules, running: () => deployedSecrets(layer.paths.root, uid, made, []),
         ...(options.descriptor && { descriptor: options.descriptor }) }, true);
       if (!('content' in creds)) throw new Error('binding switch must collect fresh credentials');
       if (caller.scrubber.unsafe(bytes.toString('utf8')))

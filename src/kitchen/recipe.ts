@@ -16,6 +16,7 @@ export const sha256 = (bytes: Uint8Array | string): string => createHash('sha256
 export function pruneConnectors(recipe: Obj, decl: Declaration): void {
   for (const [key, parameter] of Object.entries(decl.parameters ?? {})) {
     const value = decl.settings?.[key] ?? parameter.default;
+    if (parameter.module && value === 'off' && isObj(recipe.modules)) recipe.modules[parameter.module] = false;
     if (parameter.connector && value === 'off' && isObj(recipe.mcpServers)) {
       delete recipe.mcpServers[parameter.connector];
       if (isObj(recipe.extensions)) for (const ext of Object.values(recipe.extensions)) {
@@ -39,7 +40,7 @@ export function renderRecipe(recipe: Obj, decl: Declaration): void {
   for (const [key, parameter] of Object.entries(decl.parameters ?? {})) {
     const value = decl.settings?.[key] ?? parameter.default;
     if (value === undefined) throw new KitchenError('E_RECIPE', 'a declared parameter needs a setting or a default');
-    sources.set('parameters.' + key, parameter.kind === 'integer' ? Number(value) : value);
+    sources.set('parameters.' + key, parameter.kind === 'integer' || parameter.kind === 'port' ? Number(value) : value);
   }
   pruneConnectors(recipe, decl);
   if (!isObj(recipe.agent)) throw new KitchenError('E_RECIPE', 'the recipe has no agent');

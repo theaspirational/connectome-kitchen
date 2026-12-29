@@ -144,7 +144,7 @@ export function routeLabel(id: string, route: AgentRoute): string {
 /** What to call a credential when asking for it; the name in the declaration follows in brackets. */
 export function secretLabel(name: string): string {
   const words = { ANTHROPIC_API_KEY: 'Your Claude API key', ANTHROPIC_AUTH_TOKEN: 'Your Claude auth token', OPENAI_API_KEY: 'Your OpenAI API key',
-    CODEX_GATE_TOKEN: 'Your Codex gateway token', CODEX_BASE_URL: 'The address of the Codex gateway', TELEGRAM_BOT_TOKEN: 'The bot token from @BotFather' }[name];
+    CODEX_GATE_TOKEN: 'Your Codex gateway token', CODEX_BASE_URL: 'The address of the Codex gateway', TELEGRAM_BOT_TOKEN: 'The bot token from @BotFather', WEBUI_PASSWORD: 'The password of its Web UI' }[name];
   return words ? words + ' (' + name + ')' : 'Secret ' + name;
 }
 
