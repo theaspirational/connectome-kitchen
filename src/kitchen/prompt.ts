@@ -257,14 +257,20 @@ class TerminalInterview implements Interview {
     const cut = (text: string) => text.length > width ? text.slice(0, width - 1) + '…' : text;
     const clear = () => { if (height) process.stderr.write('\x1b[' + height + 'A\r\x1b[J'); };
     const draw = () => {
-      const lines = wrap(label, width);
-      for (const [i, item] of items.entries()) {
-        const row = cut((i === focus ? '› ' : '  ') + (ticked ? (ticked[i] ? '[x] ' : '[ ] ') : i + 1 + ') ') + item.label);
-        lines.push(i === focus ? tint(36, row) : row);
-        if (item.detail) lines.push(...wrap(item.detail, width - 6).map(line => tint(2, '      ' + line)));
-      }
+      const rows = (whole: boolean) => {
+        const lines = wrap(label, width);
+        for (const [i, item] of items.entries()) {
+          const row = cut((i === focus ? '› ' : '  ') + (ticked ? (ticked[i] ? '[x] ' : '[ ] ') : i + 1 + ') ') + item.label);
+          lines.push(i === focus ? tint(36, row) : row);
+          if (item.detail && (whole || i === focus)) lines.push(...wrap(item.detail, width - 6).map(line => tint(2, '      ' + line)));
+        }
+        return [...lines, tint(2, cut(keys))];
+      };
+      // What is taller than the terminal cannot be redrawn in place: there only the row it stands on is explained.
+      let lines = rows(true);
+      if (lines.length >= (process.stderr.rows || Infinity)) lines = rows(false);
       clear();
-      height = lines.push(tint(2, cut(keys)));
+      height = lines.length;
       process.stderr.write(lines.map(line => this.display.label(line) + '\n').join(''));
     };
     draw();

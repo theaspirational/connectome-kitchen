@@ -38,3 +38,32 @@ test('a terminal question leaves the terminal to a child, asks again, hides a pa
     assert.ok(out.includes(line), line + '\n' + out);
   assert.ok(!out.includes('not-echoed-value'), 'the password is not echoed');
 });
+
+test('a list taller than the terminal explains only its own row, and a password is shown where it is meant to be', { skip: !python && 'needs python3 for the pseudo-terminal' }, () => {
+  const script = path.join(scratch, 'small.mjs'), log = path.join(scratch, 'small.log');
+  fs.writeFileSync(script, [
+    'import { openKitchenUI } from ' + JSON.stringify(path.resolve('dist/kitchen/prompt.js')) + ';',
+    'import { SecretScrubber } from ' + JSON.stringify(path.resolve('dist/kitchen/secrets.js')) + ';',
+    "const scrubber = new SecretScrubber(), ui = openKitchenUI(scrubber, false);",
+    "const items = ['one', 'two', 'three'].map(label => ({ label, checked: false, detail: ('about ' + label + ' ').repeat(20).trim() }));",
+    "console.log('ticked ' + JSON.stringify(await ui.interview.checklist('Which', items)));",
+    "scrubber.register('a-secret-of-the-test');",
+    "ui.note('note a-secret-of-the-test');",
+    "ui.credentials([['Login:', 'admin'], ['Password:', 'a-secret-of-the-test']]);",
+    "ui.interview.close();",
+  ].join('\n'));
+  const run = rows => {
+    const done = spawnSync(python, ['-I', path.resolve('test/kitchen/pty-drive.py'), log, '20', 'Enter goes on', '\x1b[A ', '--',
+      '/bin/sh', '-c', 'stty rows ' + rows + ' cols 80; exec "$0" "$1"', process.execPath, script], { encoding: 'utf8' });
+    const out = fs.readFileSync(log, 'utf8');
+    assert.equal(done.status, 0, out);
+    assert.ok(out.includes('ticked [false,false,true]'), out);
+    return { out, first: out.slice(0, out.indexOf('Enter goes on')), heights: [...out.matchAll(/\x1b\[(\d+)A/gu)].map(match => Number(match[1])) };
+  };
+  const small = run(12), large = run(40);
+  assert.ok(small.heights.length >= 2 && small.heights.every(height => height < 12), String(small.heights));
+  assert.ok(small.first.includes('about one') && !small.first.includes('about two'));
+  assert.ok(['one', 'two', 'three'].every(each => large.first.includes('about ' + each)));
+  assert.match(small.out, /Password:  a-secret-of-the-test/u);
+  assert.ok(!small.out.includes('note a-secret'));
+});
