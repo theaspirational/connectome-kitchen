@@ -93,6 +93,8 @@ test('Kitchen makes the password: nobody is asked, one that is there stays, and 
     assert.equal((await collect(['ANTHROPIC_AUTH_TOKEN', ...made])).stored.WEBUI_PASSWORD, 'a password of my own');
     write({ ANTHROPIC_AUTH_TOKEN: 'key-of-the-test' });
     assert.equal((await collect(['ANTHROPIC_AUTH_TOKEN', ...made], { running: () => new Map([['WEBUI_PASSWORD', 'the one it runs with']]) })).stored.WEBUI_PASSWORD, 'the one it runs with');
+    // The keys by --secrets-fd: Kitchen writes none down and makes none, and says what is missing.
+    await assert.rejects(collect(['ANTHROPIC_AUTH_TOKEN', ...made], { descriptor: new Map([['ANTHROPIC_AUTH_TOKEN', 'key-of-the-test']]) }), error => /--secrets-fd have none for its Web UI.*WEBUI_PASSWORD/u.test(error.detail));
     // Turned off.
     write({ ANTHROPIC_AUTH_TOKEN: 'key-of-the-test', WEBUI_PASSWORD: 'a password of my own' });
     const off = await collect(['ANTHROPIC_AUTH_TOKEN'], { made: [] });
@@ -148,6 +150,11 @@ test('the way in is shown once the agent itself answers there, and a browser is 
     assert.equal(remote.said[1], 'Web UI: http://127.0.0.1:' + port);
     assert.ok(remote.said.some(line => /others in your network can reach it too.*unencrypted/u.test(line)));
     assert.match(remote.said.at(-1), new RegExp('^  ssh -L ' + port + ':127\\.0\\.0\\.1:' + port + ' \\S+@', 'u'));
+    // At one address of a network the way through SSH ends at the person's own computer, not at that address.
+    const lan = await show({ web_host: '192.0.2.5' }, { atTheScreen: () => false });
+    assert.ok(lan.said.some(line => line.endsWith('and open http://127.0.0.1:' + port + ':')));
+    assert.match(lan.said.at(-1), new RegExp('^  ssh -L ' + port + ':192\\.0\\.2\\.5:' + port + ' ', 'u'));
+    assert.equal((await show({ web_host: '2001:db8::1' })).said[1], 'Web UI: http://[2001:db8::1]:' + port);
     assert.deepEqual([seen, remote.opened], [[], []]);
   } finally { await closed(page); fs.rmSync(keep, { recursive: true, force: true }); }
 });

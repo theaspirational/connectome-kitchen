@@ -279,6 +279,8 @@ export async function collectSecrets(file: string, uid: number, names: readonly 
   // `made`: the passwords that Kitchen makes itself, for which nobody is asked.
   const { ui, descriptor, scrubber, multiline = [], made = [], rules = new Map() } = options;
   const nobodyAsked = names.every(name => made.includes(name));
+  const absent = descriptor ? made.filter(name => names.includes(name) && !descriptor.has(name)) : [];
+  if (absent.length) throw new KitchenError('E_SECRETS', 'the keys given by --secrets-fd have none for its Web UI. Add a password of yours to them, 8 characters or more: ' + absent.join(', '));
   const whyNotSecret = (name: string, value: string) => !value.trim() ? 'Nothing arrived.'
     : name.endsWith('_URL') ? 'That is not a plain web address, like https://gate.example.com/v1.'
     : Buffer.byteLength(value) < 8 ? 'That is too short to be the real one.'

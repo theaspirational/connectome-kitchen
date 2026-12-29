@@ -93,12 +93,13 @@ the empty lock directory with `rmdir`. Keep the digest-named installations.
 `kitchen` is the command of connectome-kitchen. A person names an agent by its folder's name in `~/connectome`:
 `kitchen chat my-agent`. With only one agent there the name can be left out. `stop` is another word for `remove`. The
 name stands for `--decl ~/connectome/<name>/agent.yaml`, the form below, which scripts and receipts use; it works for
-`chat`, `start`, `stop`, `remove`, `readback`, `verify`, `update`, `remote`, `login` and `delete` (which always wants the name), and a link in that folder is
+`chat`, `web`, `start`, `stop`, `remove`, `readback`, `verify`, `update`, `remote`, `login` and `delete` (which always wants the name), and a link in that folder is
 followed. `kitchen help` lists the commands in words.
 
 ```
 kitchen new <name> --from <source> [--commit <commit>] [--out <absolute path>] [--model <id>] [--human]
 kitchen chat [--decl <absolute agent.yaml>] [--secrets-fd <n>]
+kitchen web [--decl <absolute agent.yaml>]
 kitchen remote [--decl <absolute agent.yaml>]
 kitchen install --from <source> [--commit <commit>] [--bundle <absolute file>] [--dir <directory>] [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
 kitchen install --decl <absolute agent.yaml> [--bundle <absolute file>] [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
@@ -579,7 +580,8 @@ keys are accepted. The resolved form after merging an instance and template must
 | `launch?` | Instance only: `stable` opts this agent in to [the stable launcher](#the-stable-launcher-launch-stable). Absent (the default): the build-bound unit and its local check, unchanged (its rollback stop is proven first: [A first start that failed](#operations)). `install` writes `stable` into its own starter for a prebuilt release whose template sets `install.launch: stable` ([prebuilt-host.md](prebuilt-host.md)) |
 | `build?` | `{network?}`: for prebuilt Host only `none` (default); for Cook, `public` (default) or `none` (isolation policy, not a guarantee of an offline install) |
 | `profile?` | `{id, version}`: one profile, ID is a word and version a positive safe integer |
-| `parameters?` | `{<name>: {kind, default?}}`; name matches `^[a-z][a-z0-9_]{0,31}$`, kind is `word`, `text`, `title` (a name in any script), `sha256`, `integer`, `optional_id` or `toggle`; default, when supplied, follows that kind |
+| `parameters?` | `{<name>: {kind, default?, connector?, module?}}`; name matches `^[a-z][a-z0-9_]{0,31}$`, kind is `word`, `text`, `title` (a name in any script), `sha256`, `integer`, `port` (1024 to 65535), `optional_id` or `toggle`; default, when supplied, follows that kind. `connector` and `module`: [Template settings](#template-settings) |
+| `module_secrets?` | Template and standalone: `{webui: {username, password}}`, where `password` is the **name** of the secret that Kitchen makes; see [The agent's Web UI](#the-agents-web-ui) |
 | `pins.node` | `{version, sha256}`: `24.14.0` and digest of the Node **executable**; or the system form `{min_version}`: the Node running connectome-kitchen must be that version or newer (a Cook build also needs a Node its archive reader is verified on, 24.14.0) |
 | `pins.bun` | `{version, input, sha256, url?}`; or the system form `{min_version}`: the machine's Bun, `tools.bun` (by default the first `bun` on PATH, else `/usr/local/bin/bun`, one beside Node, or `~/.bun/bin/bun`), at that version or newer. A prebuilt build copies it and records its digest; Cook runs it in place |
 | `pins.python?` | System form only: `{min_version, tags}`, the machine's CPython for shared packages with `python/venv.json` (`tools.python`, by default the first `python3.M` for each tag, then `python3`, on PATH); required with any `state.<key>.init`. See [State init](#state-init-a-fresh-bundle_uid-from-okfy) |
@@ -1076,6 +1078,53 @@ otherwise: `update` asks once at a terminal (`--interactive`), after the
 prompt's help, and keeps the answer in `settings`. Without a terminal it asks
 nothing, leaves it off and says so (`left_off` in the receipt). An update back
 to a template that does not have a setting takes it out of `agent.yaml`.
+
+### The agent's Web UI
+
+The Host has a Web UI of its own (`modules.webui`). A template offers it with a
+toggle that names the module, two settings and a password that Kitchen makes:
+
+```yaml
+parameters:
+  web: {kind: toggle, module: webui, default: "off"}
+  web_host: {kind: word, default: 127.0.0.1}
+  web_port: {kind: port, default: "7340"}
+module_secrets:
+  webui: {username: admin, password: WEBUI_PASSWORD}
+agent:
+  bindings:
+    - {at: /modules/webui/host, value: parameters.web_host}
+    - {at: /modules/webui/port, value: parameters.web_port}
+```
+
+The pinned recipe has the module with `basicAuth` of that user name and
+`${WEBUI_PASSWORD}`. A reference to a secret stands nowhere else in a recipe, and
+no connector gets this one.
+
+- **Off** (the default) the recipe gets `webui: false`. There is no password, no
+  binding and no port, and nothing listens.
+- **On**, `install` writes `web_port` into the settings once: the template's port,
+  or the next one that no other agent of the account has and nothing listens on.
+  It makes the password and puts it beside the agent's other keys. Whoever turns
+  it on later goes through the questions again (`install`); the other keys stay as
+  they are, and an older release's update asks nothing and leaves it off.
+- **The way in** is shown at the end of an installation at a terminal, and by
+  `kitchen web`, once the page has answered to that password: address, user name,
+  password. The password is sent to the agent's own process only, never to another
+  program that has its port. At the computer's own screen a browser is offered;
+  from another computer the `ssh -L` command is shown. Without a terminal the
+  receipt has the address and the user name, never the password. A page that is
+  not there is said with its reason and fails no installation.
+- **An own password** (8 characters or more, and no word that stands in the
+  settings, like the agent's name): stop the agent, write it into the secrets file
+  as `WEBUI_PASSWORD`, delete `secrets.env` in the folders of `<root>/builds` (it
+  holds the old one; [the secrets model](#the-stable-launcher-launch-stable)) and
+  start the agent. Installations and updates keep it.
+- **With `--secrets-fd`** Kitchen writes no key down and makes none: the
+  descriptor holds a `WEBUI_PASSWORD` of your own.
+- **Going back** to a release whose template has no Web UI is refused while it is
+  on. Turn it off first.
+- For a terminal profile (`launch: tui`) the page is there while the chat is open.
 
 ## State ownership and prepare
 

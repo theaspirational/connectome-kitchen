@@ -31,6 +31,7 @@ It asks for a model, a name and what else the template wants to know, builds the
 
 ```sh
 kitchen chat mac        # talk to it; /detach leaves it running
+kitchen web mac         # its Web UI, where you turned it on: the address, login and password
 kitchen stop mac        # stop it; its memory and conversation stay
 kitchen start mac       # start it again
 kitchen update mac      # move it to the template's newer release: shows what changes, keeps memory and settings
