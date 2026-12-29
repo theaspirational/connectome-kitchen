@@ -154,6 +154,9 @@ const alive = (processes: readonly Process[]): Process[] =>
 
 /** Where the units are on both systems: the user manager's own directory on Linux. */
 export const unitDirectory = (): string => path.join(accountInfo().homedir, '.config/systemd/user');
+/** Where the unit's own words are: launchd's job writes them to a file of this service manager's (Manager.log). */
+export const logCommand = (unit: string): string =>
+  MAC ? 'tail -n 50 ~/Library/Logs/connectome/' + unit.replace(/\.service$/u, '') + '.log' : 'journalctl --user -n 50 -u ' + unit;
 /** What a person types to see the unit. */
 export const inspectCommand = (unit: string): string =>
   MAC ? 'launchctl print ' + loginDomain() + '/' + unit.replace(/\.(?:service|timer)$/u, '') : 'systemctl --user status ' + unit;

@@ -4,7 +4,7 @@ import { accountInfo } from '../io/account.js';
 import path from 'node:path';
 import { realHost } from '../io/host.js';
 import { SECRET_LIMIT, type ValueRules } from '../io/secret-environment.js';
-import { chosenBinding, directSecretNames, fileSecretNames, secretFiles, implicitBinding, secretValueRules, modelBindings, offersCodexLogin, resolveDeclarations, secretNames, TOOL_DEFAULTS, validateAgentName, validateInstanceDeclaration, validateTemplateReference,
+import { chosenBinding, directSecretNames, fileSecretNames, secretFiles, implicitBinding, secretValueRules, modelBindings, madeSecretNames, offersCodexLogin, resolveDeclarations, secretNames, TOOL_DEFAULTS, validateAgentName, validateInstanceDeclaration, validateTemplateReference,
   type CliPins, type InstallPrompt, type TemplateDeclaration, type TemplateReference } from './decl.js';
 import { resolveLatest, trackingNames } from './cli-pins.js';
 import { authFile, systemCli, systemCliRefusal, type CliFacts, type CliSystemSkips } from './agent-cli.js';
@@ -32,6 +32,7 @@ import { annotateContext, fetchCheckpoint, operationFailure, receiptLine, writeA
 import { locatorPath, readCurrentRelease } from './release.js';
 import { activationSecrets, readKitchenSecrets, deployedSecrets, storedSecrets, type SecretScrubber } from './secrets.js';
 import { occupied, renameNoReplace, requireAncestors } from './state.js';
+import { choosePort, makePassword, showWeb } from './web.js';
 
 export interface InstallArgs {
   bundle?: string;
@@ -47,12 +48,12 @@ export interface InstallArgs {
   secretsFd: number | null;
 }
 
-type Step = 'template' | 'confirm' | 'prerequisites' | 'answers' | 'secrets' | 'declaration' | 'fetch' | 'packages' | 'plan' | 'prepare' | 'verify' | 'login' | 'start' | 'remote';
+type Step = 'template' | 'confirm' | 'prerequisites' | 'answers' | 'secrets' | 'declaration' | 'fetch' | 'packages' | 'plan' | 'prepare' | 'verify' | 'login' | 'start' | 'remote' | 'web';
 const STEP_WORDS: Record<Step, string> = { template: 'the template could not be read', confirm: 'the template was not accepted',
   prerequisites: 'something the agent runs on is missing', answers: 'an answer does not work', secrets: 'the credentials do not work yet',
   declaration: 'the agent\'s settings could not be written', fetch: 'a part of the agent could not be fetched', packages: 'a shared package is missing',
   plan: 'the plan does not hold', prepare: 'the agent could not be built', verify: 'a check before the first start failed',
-  login: 'the sign-in did not finish', start: 'the agent did not start', remote: 'the backup was not set up' };
+  login: 'the sign-in did not finish', start: 'the agent did not start', remote: 'the backup was not set up', web: 'its Web UI could not be shown' };
 const STAGE_WORDS = { fetch: 'Fetch its parts and check their SHA-256', plan: 'Plan the build', prepare: 'Build it and create its empty memory',
   verify: 'Check everything before the first start', start: 'Start it as a service of your account' };
 type CallerOptions = NonNullable<Parameters<typeof callerFromBytes>[1]>;
@@ -274,8 +275,12 @@ export function safeDirectory(directory: string, uid: number, privateMode: boole
 
 type SecretPublication = { content: string; replaces?: true } | { existing: true };
 export async function collectSecrets(file: string, uid: number, names: readonly string[],
-  options: Pick<InstallOptions, 'descriptor' | 'scrubber'> & { ui?: KitchenUI; multiline?: readonly string[]; rules?: ValueRules; running?: () => ReadonlyMap<string, unknown> }, fresh = false): Promise<SecretPublication> {
-  const { ui, descriptor, scrubber, multiline = [], rules = new Map() } = options;
+  options: Pick<InstallOptions, 'descriptor' | 'scrubber'> & { ui?: KitchenUI; multiline?: readonly string[]; made?: readonly string[]; rules?: ValueRules; running?: () => ReadonlyMap<string, unknown> }, fresh = false): Promise<SecretPublication> {
+  // `made`: the passwords that Kitchen makes itself, for which nobody is asked.
+  const { ui, descriptor, scrubber, multiline = [], made = [], rules = new Map() } = options;
+  const nobodyAsked = names.every(name => made.includes(name));
+  const absent = descriptor ? made.filter(name => names.includes(name) && !descriptor.has(name)) : [];
+  if (absent.length) throw new KitchenError('E_SECRETS', 'the keys given by --secrets-fd have none for its Web UI. Add a password of yours to them, 8 characters or more: ' + absent.join(', '));
   const whyNotSecret = (name: string, value: string) => !value.trim() ? 'Nothing arrived.'
     : name.endsWith('_URL') ? 'That is not a plain web address, like https://gate.example.com/v1.'
     : Buffer.byteLength(value) < 8 ? 'That is too short to be the real one.'
@@ -289,11 +294,11 @@ export async function collectSecrets(file: string, uid: number, names: readonly 
   const replaces = !fresh && occupied(file);
   if (replaces) {
     const existing = readKitchenSecrets(file, uid, names, scrubber, multiline, rules);
-    if (!descriptor && existing.values === 'descriptor_required' && ui?.inputUnavailable)
+    if (!descriptor && existing.values === 'descriptor_required' && ui?.inputUnavailable && !nobodyAsked)
       throw terminalInputUnavailable('--secrets-fd');
     // A connector turned on or off, or another way to the model, changes which keys there are. What is there and still
     // needed stays as it is; what is missing is asked for below; the rest goes. An empty file has only missing ones.
-    const changed = !descriptor && (existing.values === 'invalid' ? existing.reason === 'names' : existing.values === 'descriptor_required' && questions);
+    const changed = !descriptor && (existing.values === 'invalid' ? existing.reason === 'names' : existing.values === 'descriptor_required' && (questions || nobodyAsked));
     if (!changed) {
       activationSecrets(existing, descriptor, names, scrubber, multiline, rules);
       return { existing: true };
@@ -320,6 +325,11 @@ export async function collectSecrets(file: string, uid: number, names: readonly 
     if (Buffer.byteLength(content) > SECRET_LIMIT) throw new KitchenError('E_SECRETS', 'size');
     return { content, ...(replaces && { replaces }) };
   };
+  for (const name of made) if (names.includes(name) && !values.has(name)) {
+    const running = options.running?.().get(name), value = fits(name, running) ? running : makePassword();
+    scrubber.register(value);
+    values.set(name, value);
+  }
   const missing = names.filter(name => !values.has(name));
   if (!missing.length) return publication();
   if (ui?.inputUnavailable) throw terminalInputUnavailable('--secrets-fd');
@@ -515,6 +525,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     // author's defaults. An edited declaration offers its accepted values first.
     const starter = !snapshot || untouchedStarter(snapshot, resolved.ref, resolved.template.state, username, homedir);
     const candidate = await interview(doc, resolved.template, starter, args, options, retained, folder);
+    await choosePort(candidate, resolved.template, snapshot?.file);
     if (args.tui && candidate.launch === 'stable') throw new KitchenError('E_DECL', '--tui cannot replace a stable service');
     if ((args.tui || resolved.template.install?.launch === 'tui') && candidate.launch === undefined) candidate.launch = 'tui';
     // A release's stable default (prebuilt Host only; docs/prebuilt-host.md) fills only the starter of a --from install,
@@ -641,7 +652,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     const secretPath = declaration.paths.secrets_file;
     requireAncestors(secretPath, uid, realHost);
     if (secretPath === snapshot.file) throw new KitchenError('E_DECL', 'the secrets file cannot name the declaration');
-    const secrets = await collectSecrets(secretPath, uid, secretNames(declaration), { ...options, multiline: fileSecretNames(declaration), rules: secretValueRules(declaration),
+    const secrets = await collectSecrets(secretPath, uid, secretNames(declaration), { ...options, multiline: fileSecretNames(declaration), made: madeSecretNames(declaration), rules: secretValueRules(declaration),
       running: () => deployedSecrets(declaration.paths.root, uid, directSecretNames(declaration), secretFiles(declaration)) });
     const interactive = questions && !args.yes && args.answers === null;
     if (!interactive || (!resolved.template.install?.remote && declaration.launch !== 'tui' && !resolved.template.install?.chat)) questions?.close();
@@ -752,6 +763,15 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       }
       if (!steps.remote || steps.remote.status || steps.remote.core['origin'] === 'skipped') later.push(['Back up its memory to a private Git repository:', retry]);
     }
+    if (declaration.module_secrets && interactive) {
+      try { steps.web = await showWeb(resolveCaller({ ...current, changes }), snapshot.file, ui); }
+      catch (error) {
+        steps.web = operationFailure(error);
+        ui.section('Its Web UI');
+        ui.note('It is not there: ' + (error instanceof KitchenError ? error.detail : 'the check of it failed') + '. Everything else is done.');
+      }
+    }
+    if (declaration.module_secrets) later.push(['Open its Web UI, and see the login and password again:', agentCommand('web', snapshot.file)]);
     const result = report();
     if (declaration.launch === 'tui' || resolved.template.install?.chat) {
       const command = agentCommand('chat', snapshot.file);

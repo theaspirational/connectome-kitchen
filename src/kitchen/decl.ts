@@ -71,7 +71,7 @@ type Layer = NonNullable<DeclError['layer']>;
 const INSTANCE_REQUIRED = ['name', 'user', 'home', 'paths', 'inputs'] as const;
 const INSTANCE_OPTIONAL = ['tools', 'git', 'settings', 'agreed', 'cli_pins', 'launch'] as const;
 const TEMPLATE_REQUIRED = ['pins'] as const;
-const TEMPLATE_OPTIONAL = ['profile', 'build', 'externals', 'connector_secrets', 'parameters', 'state', 'plugin', 'agent_clis'] as const;
+const TEMPLATE_OPTIONAL = ['profile', 'build', 'externals', 'connector_secrets', 'module_secrets', 'parameters', 'state', 'plugin', 'agent_clis'] as const;
 const TEMPLATE_AGENT_FIXED = ['provider', 'recipe', 'secrets', 'bindings', 'model_bindings', 'params'] as const;
 const INSTANCE_NAME = /^[a-z][a-z0-9-]{0,30}$/u;
 export const validateAgentName = (value: Json | undefined) => string(value, 'name', INSTANCE_NAME, 'an agent name matching ' + INSTANCE_NAME.source);
@@ -516,7 +516,9 @@ function stateInit(value: Json, at: string, storedPython: boolean) {
 
 const word = (value: Json | undefined, at: string) => string(value, at, WORD, 'a word matching ' + WORD.source);
 const parameterName = (value: string, at: string) => string(value, at, PARAMETER_NAME, 'a parameter name matching ' + PARAMETER_NAME.source);
-const PARAMETER_KINDS = ['word', 'text', 'title', 'sha256', 'integer', 'optional_id', 'toggle'] as const;
+/** The Host modules that a toggle turns on and off and that Kitchen gives a secret: its Web UI. */
+const MODULES = ['webui'] as const;
+const PARAMETER_KINDS = ['word', 'text', 'title', 'sha256', 'integer', 'port', 'optional_id', 'toggle'] as const;
 function parameterValue(value: Json, at: string, kind: (typeof PARAMETER_KINDS)[number]): string {
   switch (kind) {
     case 'toggle': return choices(value, at, ['on', 'off'] as const);
@@ -525,6 +527,12 @@ function parameterValue(value: Json, at: string, kind: (typeof PARAMETER_KINDS)[
     case 'integer': {
       const n = string(value, at, /^[1-9][0-9]{0,15}$/u, 'a positive integer');
       if (!Number.isSafeInteger(Number(n))) throw new DeclError(at, 'outside the supported integer range');
+      return n;
+    }
+    // A port that an ordinary account may listen on.
+    case 'port': {
+      const n = parameterValue(value, at, 'integer');
+      if (Number(n) < 1024 || Number(n) > 65535) throw new DeclError(at, 'a port is a number from 1024 to 65535');
       return n;
     }
     case 'word': return word(value, at);
@@ -536,12 +544,14 @@ function parameterValue(value: Json, at: string, kind: (typeof PARAMETER_KINDS)[
 }
 function parameter(value: Json, at: string, key: string) {
   parameterName(key, at);
-  const record = closed(value, at, ['kind'], ['default', 'connector']);
+  const record = closed(value, at, ['kind'], ['default', 'connector', 'module']);
   const kind = choices(record.kind, join(at, 'kind'), PARAMETER_KINDS);
   const connector = optional(record.connector, join(at, 'connector'), (v, k) => word(v,k));
   if (connector && (kind !== 'optional_id' && kind !== 'toggle'))
     throw new DeclError(at, 'an optional connector takes a toggle or an optional numeric ID');
-  return { kind, ...(connector && { connector }),
+  const module = optional(record.module, join(at, 'module'), (v, k) => choices(v, k, MODULES));
+  if (module && (kind !== 'toggle' || connector)) throw new DeclError(at, 'a Host module takes a toggle of its own');
+  return { kind, ...(connector && { connector }), ...(module && { module }),
     ...(record.default === undefined ? {} : { default: parameterValue(record.default, join(at, 'default'), kind) }) };
 }
 
@@ -609,13 +619,32 @@ function connectorSecrets(value: Json, at: string, externals: Record<string, unk
   });
 }
 export type ConnectorSecrets = ReturnType<typeof connectorSecrets>;
-type SecretRoutes = { agent: { secrets?: readonly string[] }; connector_secrets?: ConnectorSecrets };
+/**
+ * Per Host module, its user name and the password that Kitchen makes for it (its name only): the recipe holds them in the
+ * module's `basicAuth`, the password as `${NAME}`, and it is delivered to the Host's environment directly.
+ */
+function moduleSecrets(value: Json, at: string) {
+  return map(value, at, (entry, pointer, key) => {
+    choices(key, pointer, MODULES);
+    // As above: the field is named in words, or the receipt would take the pointer for a credential.
+    const record = closed(entry, pointer, ['username', 'password']);
+    let name: string;
+    try { name = secretName(record.password!, pointer); }
+    catch (error) { throw error instanceof DeclError ? new DeclError(pointer, 'the name of its secret is not usable (' + error.detail + ')') : error; }
+    if (hostOwned(name)) throw new DeclError(pointer, 'the name of its secret is one the Host passes to every connector or reads itself');
+    return { username: word(record.username, join(pointer, 'username')), password: name };
+  });
+}
+export type ModuleSecrets = ReturnType<typeof moduleSecrets>;
+type SecretRoutes = { agent: { secrets?: readonly string[] }; connector_secrets?: ConnectorSecrets; module_secrets?: ModuleSecrets };
 /** File bindings in declaration order, as the engine's `secret_files` records. */
 export const secretFiles = (decl: SecretRoutes) =>
   Object.values(decl.connector_secrets ?? {}).flatMap(entry => (entry.files ?? []).map(({ secret, env }) => ({ secret, env })));
-/** Names delivered to the unit environment directly: the agent's, then each websocket server's token. */
+/** The names of the passwords that Kitchen makes itself: nobody is asked for one. */
+export const madeSecretNames = (decl: Pick<SecretRoutes, 'module_secrets'>): string[] => Object.values(decl.module_secrets ?? {}).map(entry => entry.password);
+/** Names delivered to the unit environment directly: the agent's, then each websocket server's token, then each module's password. */
 export const directSecretNames = (decl: SecretRoutes): string[] => [...(decl.agent.secrets ?? []),
-  ...Object.values(decl.connector_secrets ?? {}).flatMap(entry => entry.token === undefined ? [] : [entry.token])];
+  ...Object.values(decl.connector_secrets ?? {}).flatMap(entry => entry.token === undefined ? [] : [entry.token]), ...madeSecretNames(decl)];
 /** Every name the operator's secrets source holds. */
 export const secretNames = (decl: SecretRoutes): string[] => [...directSecretNames(decl), ...secretFiles(decl).map(file => file.secret)];
 /** Names whose values become file contents and so may span lines. */
@@ -809,11 +838,15 @@ function templateFields(top: Obj, stored: boolean) {
       ...(data === undefined ? {} : { data }), ...(node === undefined ? {} : { node }) };
   }));
   const connector_secrets = optional(top.connector_secrets, 'connector_secrets', (v, at) => connectorSecrets(v, at, externals ?? {}));
+  const module_secrets = optional(top.module_secrets, 'module_secrets', moduleSecrets);
+  const toggled = Object.values(parameters ?? {}).flatMap(entry => entry.module ? [entry.module] : []);
+  if (new Set(toggled).size !== toggled.length) throw new DeclError('parameters', 'a Host module has one toggle');
   const agent_clis: CliPolicies | undefined = optional(top.agent_clis, 'agent_clis', (v, at) => cliTable(v, at, cliPolicy));
   const plugin = optional(top.plugin, 'plugin', value => pluginRecord(value, state ?? {}));
   return { pins, build, ...(agent_clis === undefined ? {} : { agent_clis }), ...(profile === undefined ? {} : { profile }),
     ...(parameters === undefined ? {} : { parameters }), ...(state === undefined ? {} : { state }),
     ...(externals === undefined ? {} : { externals }), ...(connector_secrets === undefined ? {} : { connector_secrets }),
+    ...(module_secrets === undefined ? {} : { module_secrets }),
     ...(plugin === undefined ? {} : { plugin }) };
 }
 const LEGACY_BINDING = 'legacy';
@@ -1116,6 +1149,10 @@ function parseResolvedFields(data: Json, stored: boolean) {
       .flatMap(entry => [...(entry.files ?? []).flatMap(file => [file.secret, file.env]), ...(entry.token === undefined ? [] : [entry.token])]);
     if (connectorNames.some(name => agent.secrets?.includes(name)))
       throw new DeclError('connector_secrets', 'a connector secret or environment name is also an agent secret');
+    const made = madeSecretNames(template);
+    webUi({ ...instance, ...template, agent });
+    if (new Set(made).size !== made.length || made.some(name => agent.secrets?.includes(name) || connectorNames.includes(name)))
+      throw new DeclError('module_secrets', 'the password of a Host module needs a name of its own');
     // Agent secrets go into the Host's environment directly, beside the connectors' tokens and paths: with those
     // declared, none may be a name every connector receives, or a Host input of another route or purpose.
     if (template.connector_secrets) agent.secrets?.forEach((name, i) => {
@@ -1170,16 +1207,40 @@ export function resolveDeclarations(instance: InstanceDeclaration, template: Tem
   // Never mutate the verified template while deriving an instance.
   const fields = structuredClone(templateFields);
   for (const [key, spec] of Object.entries(fields.parameters ?? {})) {
-    const id = spec.connector;
+    const id = spec.connector, off = (instance.settings?.[key] ?? spec.default) === 'off';
+    if (spec.module && off) {
+      if (fields.module_secrets) delete fields.module_secrets[spec.module];
+      if (agent.bindings) agent.bindings = agent.bindings.filter(b => !b.at.startsWith('/modules/' + spec.module + '/'));
+    }
     if (!id) continue;
     if (!fields.externals || !Object.hasOwn(fields.externals, id)) throw new DeclError('parameters.' + key, 'unknown external');
-    if ((instance.settings?.[key] ?? spec.default) !== 'off') continue;
+    if (!off) continue;
     delete fields.externals[id];
     if (fields.connector_secrets) delete fields.connector_secrets[id];
     if (agent.bindings) agent.bindings = agent.bindings.filter(b => !b.at.startsWith('/mcpServers/' + id + '/'));
   }
+  if (fields.module_secrets && !Object.keys(fields.module_secrets).length) delete fields.module_secrets;
   return validateResolvedDeclaration({ ...fields, ...instanceFields, paths, tools,
     ...(Object.keys(policies).length ? { agent_clis: policies } : {}), ...(profile && { profile }), ...(plugin && { plugin }), agent });
+}
+
+/**
+ * The agent's Web UI: where it listens, by the settings bound to it, and who may in. Null where it is off. `setting` is the one
+ * that holds its port.
+ */
+export function webUi(decl: Pick<ResolvedDeclaration, 'agent' | 'module_secrets' | 'parameters' | 'settings'>): { host: string; port: number; setting: string; username: string; secret: string } | null {
+  const own = decl.module_secrets?.['webui'];
+  if (!own) return null;
+  const bound = (slot: string): [string, string] | undefined => {
+    const key = decl.agent.bindings?.find(each => each.at === '/modules/webui/' + slot && each.value.startsWith('parameters.') && !each.map)?.value.slice('parameters.'.length);
+    const value = key === undefined ? undefined : decl.settings?.[key] ?? decl.parameters?.[key]?.default;
+    return key === undefined || value === undefined ? undefined : [key, value];
+  };
+  const host = bound('host'), port = bound('port');
+  if (!host || !port || decl.parameters?.[port[0]]?.kind !== 'port') throw new DeclError('module_secrets', 'the Web UI needs its host and its port bound to settings, the port to one of kind port');
+  // The Host refuses to start with a port or a scheme there.
+  if (!/^(?:[A-Za-z0-9._-]+|[0-9A-Fa-f]*:[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*)$/u.test(host[1])) throw new DeclError('settings.' + host[0], 'is an address or a host name alone, without a port or http://');
+  return { host: host[1], port: Number(port[1]), setting: port[0], username: own.username, secret: own.password };
 }
 
 export type AgentRoute = { provider: string; secrets?: readonly string[] };

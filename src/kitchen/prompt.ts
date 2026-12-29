@@ -33,6 +33,8 @@ export interface KitchenUI {
   plain(text: string): void;
   success(text: string): void;
   failure(text: string): void;
+  /** The way in to something, with its password: at a terminal only, and past the check that keeps secrets off the screen. */
+  credentials?(rows: readonly (readonly [label: string, value: string])[]): void;
   spinner(label: string): (ok: boolean) => void;
 }
 
@@ -56,7 +58,14 @@ export function wrap(text: string, width: number): string[] {
 class Display implements KitchenUI {
   interview?: Interview;
   inputUnavailable?: boolean;
-  constructor(readonly scrubber: SecretScrubber, readonly rich: boolean) {}
+  credentials?: (rows: readonly (readonly [label: string, value: string])[]) => void;
+  constructor(readonly scrubber: SecretScrubber, readonly rich: boolean, terminal = false) {
+    if (terminal) this.credentials = rows => {
+      const width = Math.max(...rows.map(([label]) => label.length)) + 2;
+      for (const [label, value] of rows)
+        process.stderr.write(this.label(label.padEnd(width) + value.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '?')) + '\n');
+    };
+  }
 
   label(text: string): string { return (this.rich ? tint(36, '│') + '  ' : '  ') + text; }
   /** Wrapped inside the frame. Text that starts with spaces is a list's line and stays whole. */
@@ -109,7 +118,7 @@ class Display implements KitchenUI {
 
 export function openKitchenUI(scrubber: SecretScrubber, plain: boolean): KitchenUI {
   const terminal = isatty(0) && isatty(2);
-  const display = new Display(scrubber, terminal && !plain);
+  const display = new Display(scrubber, terminal && !plain, terminal);
   if (terminal) {
     // Own a separate, CLOEXEC handle. Do not instantiate process.stdin: main
     // replaces fd 0 before resolution, even when the terminal is still available.
@@ -118,7 +127,7 @@ export function openKitchenUI(scrubber: SecretScrubber, plain: boolean): Kitchen
     catch {
       // The inherited terminal can be usable but not reopenable (e.g. after su).
       // Defer refusal until the command actually needs an answer.
-      return Object.assign(new Display(scrubber, false), { inputUnavailable: true });
+      return Object.assign(new Display(scrubber, false, true), { inputUnavailable: true });
     }
     try { display.interview = new TerminalInterview(fd, display); }
     catch (error) { fs.closeSync(fd); throw error; }
@@ -248,14 +257,20 @@ class TerminalInterview implements Interview {
     const cut = (text: string) => text.length > width ? text.slice(0, width - 1) + '…' : text;
     const clear = () => { if (height) process.stderr.write('\x1b[' + height + 'A\r\x1b[J'); };
     const draw = () => {
-      const lines = wrap(label, width);
-      for (const [i, item] of items.entries()) {
-        const row = cut((i === focus ? '› ' : '  ') + (ticked ? (ticked[i] ? '[x] ' : '[ ] ') : i + 1 + ') ') + item.label);
-        lines.push(i === focus ? tint(36, row) : row);
-        if (item.detail) lines.push(...wrap(item.detail, width - 6).map(line => tint(2, '      ' + line)));
-      }
+      const rows = (whole: boolean) => {
+        const lines = wrap(label, width);
+        for (const [i, item] of items.entries()) {
+          const row = cut((i === focus ? '› ' : '  ') + (ticked ? (ticked[i] ? '[x] ' : '[ ] ') : i + 1 + ') ') + item.label);
+          lines.push(i === focus ? tint(36, row) : row);
+          if (item.detail && (whole || i === focus)) lines.push(...wrap(item.detail, width - 6).map(line => tint(2, '      ' + line)));
+        }
+        return [...lines, tint(2, cut(keys))];
+      };
+      // What is taller than the terminal cannot be redrawn in place: there only the row it stands on is explained.
+      let lines = rows(true);
+      if (lines.length >= (process.stderr.rows || Infinity)) lines = rows(false);
       clear();
-      height = lines.push(tint(2, cut(keys)));
+      height = lines.length;
       process.stderr.write(lines.map(line => this.display.label(line) + '\n').join(''));
     };
     draw();

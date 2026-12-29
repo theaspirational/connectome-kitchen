@@ -336,7 +336,7 @@ $(short "$decl").terminal"
     # questions are the way on: a setting may be what it is refused for, and going through them builds what is missing.
     if begin; then
       say "This agent runs $release."
-      ask 'Go through its questions again, to change its settings or turn Shell or Telegram on or off? [y/N]' n || { say "Its settings stay as they are. Talk to it:
+      ask 'Go through its questions again, to change its settings or turn Shell, Telegram or its Web UI on or off? [y/N]' n || { say "Its settings stay as they are. Talk to it:
   $(kitchen_command chat)"; return; }
     else
       printf '%s\n' "$done"

@@ -263,7 +263,8 @@ export function validatePinnedRecipe(bytes: Buffer, decl?: Declaration): void {
 /**
  * The only recipe members that may hold a credential-named name and a `${NAME}` placeholder, each with the one exact
  * value it may hold: a declared file binding's env entry of its own server (the engine puts the file's path in that
- * name), and a declared websocket server's token (the engine puts the secret in that name). Keyed by member path.
+ * name), a declared websocket server's token, and a Host module's password (the engine puts the secret in that name).
+ * Keyed by member path.
  */
 type RecipeReferences = ReadonlyMap<string, string>;
 // JSON of the segment list: one encoding per path, whatever a key holds (the strict reader admits an escaped NUL in a
@@ -280,6 +281,8 @@ function recipeReferences(decl: Declaration): RecipeReferences {
       allowed.set(memberPath(['mcpServers', server, TOKEN_TRANSPORT]), 'header');
     }
   }
+  for (const [module, { password }] of Object.entries(decl.module_secrets ?? {}))
+    allowed.set(memberPath(['modules', module, 'basicAuth', 'password']), '${' + password + '}');
   return allowed;
 }
 
@@ -394,9 +397,15 @@ function effectiveFacts(decl: Declaration, r: Obj, bytes: Buffer, digest: string
   const mcp = (servers ?? {}) as Obj;
   const connectors = decl.connector_secrets ?? {};
   const tokens = Object.entries(connectors).filter(([, entry]) => entry.token !== undefined);
-  // Connector secrets reach the Host's environment; no server may take that whole environment.
-  need(Object.keys(connectors).length === 0 || Object.values(mcp).every(srv => !isObj(srv) || srv.inheritEnv !== true),
-    'with connector secrets declared, no recipe server may inherit the Host environment');
+  // A module's password is where the Host looks for it, or its page would answer without one.
+  for (const [module, { username, password }] of Object.entries(decl.module_secrets ?? {})) {
+    const auth = isObj(r.modules) && isObj(r.modules[module]) ? (r.modules[module] as Obj).basicAuth : undefined;
+    need(isObj(auth) && auth.username === username && auth.password === '${' + password + '}',
+      'a Host module with a declared password takes it in basicAuth, with the declared user name, and only as the reference to it');
+  }
+  // Connector secrets and a module's password reach the Host's environment; no server may take that whole environment.
+  need(Object.keys(connectors).length + Object.keys(decl.module_secrets ?? {}).length === 0 || Object.values(mcp).every(srv => !isObj(srv) || srv.inheritEnv !== true),
+    'with ' + (Object.keys(connectors).length ? 'connector' : 'module') + ' secrets declared, no recipe server may inherit the Host environment');
   need(Object.keys(mcp).length === Object.keys(pins).length + tokens.length, 'the recipe must name exactly the declared external and token servers');
   for (const [name, { token }] of tokens) {
     const entry = Object.hasOwn(mcp, name) ? mcp[name] : undefined;

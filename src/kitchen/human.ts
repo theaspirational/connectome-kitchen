@@ -13,6 +13,7 @@ export const HELP = [
   'is elsewhere, name its settings file instead: --decl /full/path/to/agent.yaml',
   '',
   '  kitchen chat AGENT       talk to the agent; /detach leaves it running',
+  '  kitchen web AGENT        open its Web UI, and show the login and password',
   '  kitchen stop AGENT       stop it; its memory and conversation stay (remove is the same)',
   '  kitchen start AGENT      start it again',
   '  kitchen readback AGENT   show what is installed and whether it runs',
@@ -32,7 +33,7 @@ export const HELP = [
   'https://github.com/theaspirational/connectome-kitchen/blob/main/docs/kitchen-cli.md',
 ];
 
-const DOING: Record<string, string> = { new: 'write the declaration', install: 'install the agent', login: 'sign in', remote: 'set up the backup', chat: 'open the chat',
+const DOING: Record<string, string> = { new: 'write the declaration', install: 'install the agent', login: 'sign in', remote: 'set up the backup', chat: 'open the chat', web: 'show the Web UI',
   prerequisites: 'install what is missing', fetch: 'fetch the parts', plan: 'make the plan', prepare: 'build the agent', verify: 'finish the checks', start: 'start the agent',
   readback: 'read everything back', remove: 'stop the agent', update: 'update the agent', adopt: 'take over the old agent', delete: 'delete the agent', uninstall: 'uninstall' };
 
@@ -121,6 +122,7 @@ export function humanOutcome(op: string | undefined, outcome: Outcome, decl: str
     if (stays.length) lines.push('This would stay:', ...stays.map(({ path: at, why }) => '  ' + homely(at) + '  (' + why + ')'));
     lines.push(...words(core['notes']), 'Nothing has been deleted.');
   }
+  else if (op === 'web') lines.push('Its Web UI: ' + String(record(core['web'])['url']) + '  (login ' + String(record(core['web'])['username']) + ')');
   else if (op === 'login') lines.push('Signed in.');
   else if (op === 'plan' || op === 'fetch' || op === 'prepare' || op === 'readback') {
     lines.push({ plan: 'The plan holds. Nothing was changed.', fetch: 'Every part is here and has the right SHA-256.', prepare: 'The agent is built. Nothing was started.', readback: 'Everything is as it was installed.' }[op]);
