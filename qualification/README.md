@@ -436,7 +436,7 @@ real bootstrap, local Git, memory seed and Cook. It checks a fresh prepared
 build, the extension pin in the lock, and the pinned Host extension's own
 `toolIsolation` on Cook's lowered recipe with IP sockets blocked. The optional
 `--start-host` then starts Host with the mock provider, the same memory
-connector and IP sockets blocked. It checks discovery of `memory--okfy_show`
+connector and IP sockets blocked. It checks discovery of `memory--read`
 and shuts Host down without sending any turn. It uses an inert value and a
 fake linger query and never invokes the real manager. This does not substitute
 for VM systemd activation, reboot or qualification.
