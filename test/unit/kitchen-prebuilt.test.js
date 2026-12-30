@@ -306,7 +306,7 @@ test('packaged CLI: a fresh starter whose answers name a deployed agent is refus
     assert.equal(outcome.resume, undefined);
     assert.deepEqual(Object.keys(outcome.steps), ['answers']);
     assert.ok(outcome.msg.includes('already has an agent called ' + w.name + ': its service is ' + unitFile), outcome.msg);
-    assert.match(outcome.msg, /kitchen update --decl \/full\/path\/to\/its\/agent\.yaml/u);
+    assert.match(outcome.msg, /connectome update --decl \/full\/path\/to\/its\/agent\.yaml/u);
     assert.deepEqual(witness(), before);
     if (dir) assert.equal(fs.existsSync(dir), false, 'no starter, declaration or directory is left');
   };
