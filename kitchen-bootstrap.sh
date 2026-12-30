@@ -13,6 +13,11 @@ export PATH
 umask 077
 
 bundle_sha=UNSET
+# One Kitchen looks after every agent of an account, whichever release brought it, so a release never puts its own in place of a
+# newer one. Newer is a higher `knows`, raised when Kitchen learns a kind of agent that the ones before cannot look after; and
+# of two that know the same, the later commit: `built`, in seconds since 1970, filled at release time (UNSET says nothing).
+knows=1
+built=UNSET
 min_bun=1.4.4
 min_node=24.14.0
 bundle=kitchen-0.1.0.mjs
@@ -158,9 +163,20 @@ mkdir -- "$scratch/kitchen"
 mv -- "$scratch/$bundle" "$scratch/kitchen/kitchen.mjs"
 chmod 0444 "$scratch/kitchen/kitchen.mjs"
 
+regular() { [ ! -L "$1" ] && [ -f "$1" ]; }
+case $built in *[!0-9]*) age= ;; *) age=$((knows * 10000000000 + built)) ;; esac
+if [ -n "$age" ] && regular "$store/built" && regular "$launcher"; then
+  read -r there whose <"$store/built" || :
+  case $there in ''|*[!0-9]*) there=0 ;; esac
+  # Only while it is the very command that was written down, and it works.
+  if [ "$there" -gt "$age" ] && [ "$whose" = "$(digest "$launcher")" ] && "$launcher" version >/dev/null 2>&1; then
+    printf 'command: %s, which is newer than the one of this release and stays\n' "$launcher"
+    exit 0
+  fi
+fi
+
 # Refuse before publishing the object if an existing directory is different.
 one_leaf() { [ "$(find "$1" -mindepth 1 -maxdepth 1 -exec printf x \;)" = x ]; }
-regular() { [ ! -L "$1" ] && [ -f "$1" ]; }
 safe_dir "$store/kitchen"
 bundle_installed=no
 if present "$bundle_target"; then
@@ -218,6 +234,7 @@ case $launcher_action in
     link_new "$launcher_tmp" "$launcher" || die 'launcher appeared before publication'
     publish_new "$scratch/launcher.json" "$record" ;;
 esac
+if [ -z "$age" ]; then rm -f -- "$store/built"; else printf '%s %s\n' "$age" "$launcher_sha" >"$scratch/built"; move "$scratch/built" "$store/built"; fi
 # The same command by the name that people know: a link beside it, so that it follows every later release. Whatever else has
 # that name there stays, as the command of an installation of Anima Labs' own, and then the name is only `kitchen`.
 named=$bindir/connectome

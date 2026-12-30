@@ -346,7 +346,7 @@ const put = (name, bytes, mode = 0o644) => fs.writeFileSync(path.join(release, n
 put('kitchen-0.1.0.mjs', cli);
 const minimums = { bun: spec.pins.bun.min_version, python: spec.pins.python.min_version };
 const withMinimums = text => Object.entries(minimums).reduce((all, [tool, version]) => all.replace(new RegExp('^min_' + tool + '=.*$', 'mu'), 'min_' + tool + '=' + version), text);
-put('kitchen-bootstrap.sh', withMinimums(fs.readFileSync(path.join(repo, 'kitchen-bootstrap.sh'), 'utf8')).replace('bundle_sha=UNSET', 'bundle_sha=' + sha256(cli)), 0o755);
+put('kitchen-bootstrap.sh', withMinimums(fs.readFileSync(path.join(repo, 'kitchen-bootstrap.sh'), 'utf8')).replace('bundle_sha=UNSET', 'bundle_sha=' + sha256(cli)).replace('built=UNSET', 'built=' + git(repo, 'log', '-1', '--format=%ct')), 0o755);
 put('kitchen-store.mjs', fs.readFileSync(path.join(repo, 'dist/kitchen-store.mjs')));
 const own = path.join(here, mac ? 'macos' : 'ubuntu');
 if (!mac) for (const helper of ['kitchen-store', 'kitchen-store.mjs']) must(fs.readFileSync(path.join(own, 'install-prerequisites.sh'), 'utf8').includes(sha256(fs.readFileSync(path.join(source, helper)))),
