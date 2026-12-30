@@ -145,9 +145,7 @@ step 'an update whose Host does not live is stopped, and says so'
 others() { trap - ERR; pgrep -f "$root/builds/.*/app/src/index.ts" | while read -r p; do ps -ww -o command= -p "$p" | grep -q "$old" || echo "$p"; done; }
 ( set +e; trap - ERR; while :; do for p in $(others); do kill -KILL "$p"; done; sleep 0.02; done ) 2>/dev/null & killer=$!
 if kitchen update "${to[@]}"; then taken=yes; else taken=no; fi
-# launchd waits ten seconds before each next run, without a limit: what follows here meets the job in that wait, not by luck.
-sleep 12; [ -z "$mac" ] || { for _ in $(seq 300); do shown | grep -q 'state = spawn scheduled' && break; sleep 0.1; done; shown | grep -E '^	state ='; }
-kill $killer; now
+sleep 12; kill $killer; now
 [ $taken = no ] || fail 'the update says it succeeded'
 [ "$(hosts)" = 0 ] || fail 'a Host runs after a failed update'
 step 'back to the earlier release by hand'
@@ -155,6 +153,25 @@ kitchen update --bundle "$was/agent.bundle" --to "$(cat "$was/COMMIT")" || fail 
 back=$(wait_main) || fail 'the earlier release does not run'; now
 [ "$(release)" = "$old" ] && [ "$(hosts)" = 1 ] || fail 'the earlier release is not back'
 chat back.log 'on the earlier release' MOCK-REPLY-OK
+if [ -n "$mac" ]; then
+  # launchd waits ten seconds before each next run of a Host that keeps ending, without a limit: made here, not met by luck.
+  waiting() {
+    ( set +e; trap - ERR; while :; do pkill -KILL -f "$root/builds/.*/app/src/index.ts"; sleep 0.02; done ) 2>/dev/null & killer=$!
+    for _ in $(seq 400); do shown | grep -q 'state = spawn scheduled' && break; sleep 0.1; done
+    kill $killer; shown | grep '^	state = spawn scheduled$' || fail 'launchd does not wait'
+  }
+  step 'between two runs: the agent is stopped, and started again'
+  waiting; kitchen remove || fail 'no stop between two runs'
+  ! shown >/dev/null 2>&1 && [ "$(hosts)" = 0 ] || fail 'something is left'
+  kitchen start || fail 'no start after it'; wait_main >/dev/null || fail 'it does not run'
+  step 'between two runs: started, updated, and taken back'
+  waiting; kitchen start || fail 'no start between two runs'; wait_main >/dev/null || fail 'it does not run'
+  waiting; kitchen update "${to[@]}" || fail 'no update between two runs'; now
+  [ "$(release)" != "$old" ] && [ "$(hosts)" = 1 ] || fail 'the new release does not run alone'
+  waiting; kitchen update --bundle "$was/agent.bundle" --to "$(cat "$was/COMMIT")" || fail 'no way back between two runs'; now
+  [ "$(release)" = "$old" ] && [ "$(hosts)" = 1 ] || fail 'the earlier release is not back alone'
+  chat between.log 'after all that' MOCK-REPLY-OK
+fi
 step 'the one command updates'
 installer "$b" whole.log 'Number [1]' '' 'Continue?' y 'Turn it on for this agent?' y 'then Enter' '' 'Update the agent' y -- || fail update
 wait_main >/dev/null || fail 'no running Host after the update'; now; strip whole.log 25
