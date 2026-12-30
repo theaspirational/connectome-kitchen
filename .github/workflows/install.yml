@@ -7,7 +7,7 @@ permissions:
 jobs:
   install:
     # Each machine is a whole installation of its own: `fresh` as a new person meets it, `service` over the published release.
-    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15, ubuntu-24.04], test: [fresh, service] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15, ubuntu-24.04], test: [fresh, service, web] } }
     concurrency: { group: 'trial-7-install-${{ matrix.os }}-${{ matrix.test }}', cancel-in-progress: true }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: theaspirational/telegram-bot-mcpl, ref: 592ca2109eed6d2fc952c4d9541b89d7f6e71df5, path: telegram }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: 824fb80920e05ce30777f16f9dd7b32c3864167b, path: host }
+        with: { repository: theaspirational/connectome-host, ref: ac58bdb81bee386c6e06d9f2a0daef790a87127c, path: host }
       - uses: actions/checkout@v4
         with: { repository: theaspirational/agent-framework, ref: 5d64e31c399bdf2e54a2109efc16c487a79ba421, path: agent-framework }
       - uses: actions/checkout@v4
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: theaspirational/okfy, ref: 5961617accb9f383e597cb7d313ac83e95db370c, path: okfy }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: c32f3bdd762a42278f6d38a3b074676f13796022, path: template }
+        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: fccc0dfd78162c31d9989ef7caa3f9d9cb4a283a, path: template }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }
       - uses: astral-sh/setup-uv@v6 # builds OKFy's wheels
