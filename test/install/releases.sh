@@ -27,11 +27,15 @@ for each in "$@"; do
     bun "$repo/scripts/build-release.mjs" $platform "$out/$name/from/$program" "$out/$name/$platform" \
       --template "$repo/template" --host "$repo/host" --agent-framework "$repo/agent-framework" \
       --context-manager "$repo/context-manager" --okfy "$repo/okfy" \
-      --telegram "$repo/telegram" --release "$name"
+      --release v0.1.0-rc.8 --profile-step 9
     mv "$out/$name/$platform"/*.tar.gz "$out/$name/"
   done
   mv "$out/$name/$here/connectome-agent" "$out/$name/release"
   cat "$out/$name/release/RELEASE.json" # its tree digests are to be those of a release made elsewhere
-  sh "$repo/scripts/build-installer.sh" "$name" "$out/$name" >"$out/$name/install.sh"
+  sh "$repo/scripts/build-installer.sh" v0.1.0-rc.8 "$out/$name" >"$out/$name/install.sh"
   if command -v sha256sum >/dev/null; then (cd "$out/$name" && sha256sum ./*.tar.gz install.sh); else (cd "$out/$name" && shasum -a 256 ./*.tar.gz install.sh); fi
+done
+# The build that was given out, byte for byte: what is tested here is that one.
+cd "$out/next"; for sum in 47099fb80595cf96033972ff667fb5d1bdd64cd5601d346d45c5902a99d8cd2d:macos-arm64 e83541e69dc4f9ce7a2bf13cf198f9bf76839c0b42d1079b4d3d2f92ee4ffdd9:ubuntu-24.04-x86_64; do
+  if [ "$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' connectome-agent-v0.1.0-rc.8-${sum#*:}.tar.gz)" = "${sum%%:*}" ]; then echo "the same archive: ${sum#*:}"; else echo "NOT the same archive: ${sum#*:}"; fi
 done
