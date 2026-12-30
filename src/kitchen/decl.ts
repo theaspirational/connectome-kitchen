@@ -542,9 +542,25 @@ function parameterValue(value: Json, at: string, kind: (typeof PARAMETER_KINDS)[
     case 'sha256': return sha256(value, at);
   }
 }
+/**
+ * The setting of an earlier template that this one takes the place of: an update gives the agent a share of its number, in percent, or
+ * the answer that says what the agent did then. A share of 100 is the number itself, which an older template gets back on the way back.
+ */
+function formerSetting(value: Json, at: string, kind: (typeof PARAMETER_KINDS)[number]) {
+  const record = closed(value, at, ['setting'], ['percent', 'answer']);
+  const setting = parameterName(string(record.setting, join(at, 'setting')), join(at, 'setting'));
+  const percent = optional(record.percent, join(at, 'percent'), (v, k) => {
+    if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1 || v > 100) throw new DeclError(k, 'a percent is a whole number from 1 to 100');
+    return v;
+  });
+  const answer = optional(record.answer, join(at, 'answer'), (v, k) => parameterValue(v, k, kind));
+  if ((percent === undefined) === (answer === undefined)) throw new DeclError(at, 'takes a percent or an answer');
+  if (percent !== undefined && kind !== 'integer') throw new DeclError(at, 'a percent belongs to an integer');
+  return { setting, ...(percent !== undefined && { percent }), ...(answer !== undefined && { answer }) };
+}
 function parameter(value: Json, at: string, key: string) {
   parameterName(key, at);
-  const record = closed(value, at, ['kind'], ['default', 'connector', 'module', 'needs']);
+  const record = closed(value, at, ['kind'], ['default', 'connector', 'module', 'needs', 'from']);
   const kind = choices(record.kind, join(at, 'kind'), PARAMETER_KINDS);
   const connector = optional(record.connector, join(at, 'connector'), (v, k) => word(v,k));
   if (connector && (kind !== 'optional_id' && kind !== 'toggle'))
@@ -554,7 +570,8 @@ function parameter(value: Json, at: string, key: string) {
   // Something that works only with another toggle on: installParameters checks that it is there.
   const needs = optional(record.needs, join(at, 'needs'), (v, k) => parameterName(string(v, k), k));
   if (needs && kind !== 'toggle') throw new DeclError(at, 'only a toggle needs another one');
-  return { kind, ...(connector && { connector }), ...(module && { module }), ...(needs && { needs }),
+  const from = optional(record.from, join(at, 'from'), (v, k) => formerSetting(v, k, kind));
+  return { kind, ...(connector && { connector }), ...(module && { module }), ...(needs && { needs }), ...(from && { from }),
     ...(record.default === undefined ? {} : { default: parameterValue(record.default, join(at, 'default'), kind) }) };
 }
 
@@ -563,7 +580,7 @@ function binding(value: Json, at: string) {
   const pointer = string(record.at, join(at, 'at'), /^(?:\/(?:[^~/]|~[01])*)*$/u, 'a JSON pointer');
   const source = string(record.value, join(at, 'value'));
   const external = /^externals\.(.+)\.(?:command|script)$/u.exec(source);
-  if (!['name', 'agent.provider', 'agent.model', 'paths.data_dir'].includes(source)) {
+  if (!['name', 'agent.provider', 'agent.model', 'agent.model_limit', 'paths.data_dir'].includes(source)) {
     if (source.startsWith('state.')) stateKey(source.slice('state.'.length), join(at, 'value'));
     else if (source.startsWith('parameters.')) parameterName(source.slice('parameters.'.length), join(at, 'value'));
     else if (!external || !external_name(external[1]!)) throw new DeclError(join(at, 'value'), 'not a declaration binding source');
@@ -887,19 +904,28 @@ function agentFields(record: Obj, at: string) {
     ...(params === undefined ? {} : { params }) };
 }
 
+const tokenCount = (value: Json, at: string): number => {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) throw new DeclError(at, 'must be a number of tokens');
+  return value;
+};
+
 function modelTable(value: Json, fields: ReturnType<typeof templateFields>) {
   const at = 'agent.model_bindings';
   const table = map(value, at, (entry, at, id) => {
     bindingId(id, at);
     if (id === LEGACY_BINDING || id === API_KEY_BINDING) throw new DeclError(at, 'reserved implicit binding id');
     const record = closed(entry, at, ['provider', 'models', 'secrets'],
-      ['params', 'recipe', 'bindings', 'agent_clis', 'profile', 'plugin', 'switch_from']);
+      ['params', 'recipe', 'bindings', 'agent_clis', 'profile', 'plugin', 'switch_from', 'limits']);
     const agent = agentFields(record, at);
     const models = unique(list(record.models, join(at, 'models'), (value, at) => {
       // A literal id or a nonempty literal prefix followed by a single trailing "*".
       return typeof value === 'string' && value.endsWith('*') ? word(value.slice(0, -1), at) + '*' : word(value, at);
     }), join(at, 'models'));
     if (!models.length) throw new DeclError(join(at, 'models'), 'must not be empty');
+    const limits = optional(record.limits, join(at, 'limits'), (v, k) => map(v, k, (tokens, k, name) => {
+      if (!models.some(each => matchesModel(each, name.replace(/\*$/u, '')))) throw new DeclError(k, 'is none of the models of this route');
+      return tokenCount(tokens, k);
+    }));
     const recipe = optional(record.recipe, join(at, 'recipe'), inputRecord);
     const agent_clis = optional(record.agent_clis, join(at, 'agent_clis'), (v, at) => cliTable(v, at, cliPolicy));
     const profile = optional(record.profile, join(at, 'profile'), profileRecord);
@@ -908,7 +934,7 @@ function modelTable(value: Json, fields: ReturnType<typeof templateFields>) {
     if (agent.params?.codex !== undefined && agent.provider !== 'openai-codex')
       throw new DeclError(join(at, 'params.codex'), 'only valid on openai-codex');
     const switch_from = optional(record.switch_from, join(at, 'switch_from'), (v, at) => unique(list(v, at, bindingId), at));
-    return { ...agent, models, recipe, agent_clis, profile, plugin, switch_from };
+    return { ...agent, models, limits, recipe, agent_clis, profile, plugin, switch_from };
   });
   if (!Object.keys(table).length) throw new DeclError(at, 'must not be empty');
   for (const [id, route] of Object.entries(table)) {
@@ -969,8 +995,14 @@ export interface InstallPrompt {
   default?: string;
   choices?: readonly string[];
   required: boolean;
-  /** `min` and `max` bound a whole number. */
-  validation?: { enum?: readonly string[]; pattern?: RegExp; minLength?: number; maxLength?: number; min?: number; max?: number };
+  /** Asked by itself, not in one question with the settings that have a good answer already. */
+  alone?: true;
+  /**
+   * `min` and `max` bound a whole number. When it is asked, so do the limit of the chosen model (`model`), and another setting that it
+   * has to stay under by some tokens (`below`), of which a new answer starts at a share.
+   */
+  validation?: { enum?: readonly string[]; pattern?: RegExp; minLength?: number; maxLength?: number; min?: number; max?: number;
+    model?: true; below?: { setting: string; by: number; start: number } };
 }
 
 // Only these instance slots may be prompted. Account, derived root and frozen agreements
@@ -1042,7 +1074,8 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
   return { ...(record.chat === true && { chat: true }), ...(launch && { launch }), ...(remote && { remote }), prompts: prompts.map(([key, entry]): InstallPrompt => {
     const pointer = member('install.prompts', key);
     if (!promptDecoder(key, template)) throw new DeclError('install.prompts', 'target is not a promptable instance key');
-    const p = closed(entry, pointer, ['label'], ['help', 'default', 'choices', 'validation', 'required']);
+    const p = closed(entry, pointer, ['label'], ['help', 'default', 'choices', 'validation', 'required', 'alone']);
+    if (p.alone !== undefined && p.alone !== true) throw new DeclError(join(pointer, 'alone'), 'must be true');
     const label = plainPromptText(p.label, join(pointer, 'label'), 120);
     const help = optional(p.help, join(pointer, 'help'), (v, k) => plainPromptText(v, k, 400));
     if (p.required !== undefined && typeof p.required !== 'boolean')
@@ -1057,13 +1090,21 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
       return v;
     };
     const validation = optional(p.validation, join(pointer, 'validation'), (v, k) => {
-      const r = closed(v, k, [], ['enum', 'pattern', 'minLength', 'maxLength', 'min', 'max']);
+      const r = closed(v, k, [], ['enum', 'pattern', 'minLength', 'maxLength', 'min', 'max', 'model', 'below']);
       const whole = (v: Json, k: string) => {
         if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1) throw new DeclError(k, 'must be a positive integer');
         return v;
       };
       const min = optional(r.min, join(k, 'min'), whole), max = optional(r.max, join(k, 'max'), whole);
-      if ((min !== undefined || max !== undefined) && template.parameters?.[key.slice(9)]?.kind !== 'integer') throw new DeclError(k, 'min and max belong to an integer setting');
+      if (r.model !== undefined && r.model !== true) throw new DeclError(join(k, 'model'), 'must be true');
+      const below = optional(r.below, join(k, 'below'), (v, at) => {
+        const b = closed(v, at, ['setting', 'by', 'start']), setting = parameterName(string(b.setting, join(at, 'setting')), join(at, 'setting'));
+        if (template.parameters?.[setting]?.kind !== 'integer') throw new DeclError(join(at, 'setting'), 'must name an integer setting');
+        const start = whole(b.start!, join(at, 'start'));
+        if (start > 100) throw new DeclError(join(at, 'start'), 'a percent is a whole number from 1 to 100');
+        return { setting, by: whole(b.by!, join(at, 'by')), start };
+      });
+      if ((min !== undefined || max !== undefined || r.model || below) && template.parameters?.[key.slice(9)]?.kind !== 'integer') throw new DeclError(k, 'min and max belong to an integer setting');
       if ((min ?? 1) > (max ?? Infinity)) throw new DeclError(k, 'min exceeds max');
       const values = optional(r.enum, join(k, 'enum'), options);
       const pattern = optional(r.pattern, join(k, 'pattern'), promptPattern);
@@ -1071,12 +1112,13 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
       const maxLength = optional(r.maxLength, join(k, 'maxLength'), length);
       if ((minLength ?? 1) > (maxLength ?? 4096)) throw new DeclError(k, 'minLength exceeds maxLength');
       return { ...(values && { enum: values }), ...(pattern && { pattern }),
-        ...(minLength && { minLength }), ...(maxLength && { maxLength }), ...(min && { min }), ...(max && { max }) };
+        ...(minLength && { minLength }), ...(maxLength && { maxLength }), ...(min && { min }), ...(max && { max }),
+        ...(r.model === true && { model: true as const }), ...(below && { below }) };
     });
     const choices = optional(p.choices, join(pointer, 'choices'), options);
     if (promptTool(key) && (p.default !== undefined || choices || validation?.enum))
       throw new DeclError(pointer, 'tool paths must be entered explicitly, without default, choices or enum');
-    const prompt: InstallPrompt = { key, label, required: p.required === true, ...(help && { help }),
+    const prompt: InstallPrompt = { key, label, required: p.required === true, ...(p.alone === true && { alone: true }), ...(help && { help }),
       ...(validation && { validation }), ...(choices && { choices }) };
     const check = (value: Json, at: string, rule: InstallPrompt) => {
       try { return validateInstallAnswer(rule, value, template); }
@@ -1140,7 +1182,7 @@ function parseResolvedFields(data: Json, stored: boolean) {
   return inLayer('resolved', () => {
     const top = closed(document(data), '', ['schema', 'agent', ...INSTANCE_REQUIRED, ...TEMPLATE_REQUIRED],
       [...INSTANCE_OPTIONAL.filter(key => key !== 'cli_pins'), ...TEMPLATE_OPTIONAL]);
-    const record = closed(top.agent, 'agent', ['provider', 'recipe', 'model'], ['secrets', 'bindings', 'auth', 'binding', 'params', 'legacy_storage']);
+    const record = closed(top.agent, 'agent', ['provider', 'recipe', 'model'], ['secrets', 'bindings', 'auth', 'binding', 'params', 'legacy_storage', 'model_limit']);
     const instance = instanceFields(top);
     const template = templateFields(top, stored);
     const auth = optional(record.auth, 'agent.auth', (v, at) => choices(v, at, ['api-key']));
@@ -1148,8 +1190,9 @@ function parseResolvedFields(data: Json, stored: boolean) {
     const storage = optional(record.legacy_storage, 'agent.legacy_storage', legacyStorage);
     if (storage && (!selected || implicitBinding(selected) || auth))
       throw new DeclError('agent.legacy_storage', 'requires an explicit model binding');
+    const model_limit = optional(record.model_limit, 'agent.model_limit', tokenCount);
     const agent = { ...agentFields(record, 'agent'), recipe: inputRecord(record.recipe, 'agent.recipe'),
-      model: word(record.model, 'agent.model'), ...(auth && { auth }), ...(selected && { binding: selected }), ...(storage && { legacy_storage: storage }) };
+      model: word(record.model, 'agent.model'), ...(model_limit !== undefined && { model_limit }), ...(auth && { auth }), ...(selected && { binding: selected }), ...(storage && { legacy_storage: storage }) };
     if (selected && implicitBinding(selected) && (selected === API_KEY_BINDING) !== (auth === 'api-key'))
       throw new DeclError('agent.binding', 'does not match the implicit auth route');
     if (auth && (agent.provider !== 'openai-responses' || !agent.secrets?.includes('OPENAI_API_KEY')))
@@ -1278,6 +1321,12 @@ export const chosenBinding = (agent: { binding?: string; auth?: 'api-key' }) =>
 export const usesLegacyStorage = (agent: Parameters<typeof chosenBinding>[0] & { legacy_storage?: true }) =>
   agent.legacy_storage === true || implicitBinding(chosenBinding(agent));
 
+/** What a route's provider takes in one request for a model, in tokens: by its own name, else by the longest prefix. Undefined where the template does not know. */
+export function limitOf(limits: Readonly<Record<string, number>> | undefined, model: string): number | undefined {
+  const names = Object.keys(limits ?? {}).filter(each => matchesModel(each, model)).sort((a, b) => Number(a.endsWith('*')) - Number(b.endsWith('*')) || b.length - a.length);
+  return names.length ? limits![names[0]!] : undefined;
+}
+
 /** Resolve exact IDs or author-declared prefixes only. Legacy templates declare one unrestricted route. */
 export function selectAgent(override: InstanceDeclaration['agent'], template: TemplateDeclaration) {
   const { model: requested, binding: selected, auth, legacy_storage } = override ?? {};
@@ -1296,8 +1345,8 @@ export function selectAgent(override: InstanceDeclaration['agent'], template: Te
     const match = matches.find(([id]) => !selected || id === selected);
     if (!match) throw new DeclError('agent.binding', 'the selected binding does not allow this model; matches: ' + bindingOptions(Object.fromEntries(matches)));
     const [id, { recipe, bindings, ...route }] = match;
-    const { models: _models, switch_from, agent_clis, profile, plugin, ...agent } = route;
-    return { agent: { ...agent, model, binding: id, ...(legacy_storage && { legacy_storage }), recipe: recipe ?? base.recipe,
+    const { models: _models, limits, switch_from, agent_clis, profile, plugin, ...agent } = route, model_limit = limitOf(limits, model);
+    return { agent: { ...agent, model, ...(model_limit !== undefined && { model_limit }), binding: id, ...(legacy_storage && { legacy_storage }), recipe: recipe ?? base.recipe,
       ...((bindings || base.bindings) && { bindings: [...(base.bindings ?? []), ...(bindings ?? [])] }) },
       agent_clis, profile, plugin, switch_from };
   }

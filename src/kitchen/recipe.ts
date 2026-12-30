@@ -28,7 +28,9 @@ export function pruneConnectors(recipe: Obj, decl: Declaration): void {
 }
 
 export function renderRecipe(recipe: Obj, decl: Declaration): void {
-  const sources = new Map<string, string | number>([
+  const sources = new Map<string, string | number | null>([
+    // A model whose limit nobody has written down has none in the recipe.
+    ['agent.model_limit', decl.agent.model_limit ?? null],
     ['name', decl.name], ['agent.provider', decl.agent.provider], ['agent.model', decl.agent.model],
     ['paths.data_dir', decl.paths.data_dir],
   ]);

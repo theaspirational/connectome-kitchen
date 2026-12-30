@@ -430,3 +430,42 @@ test('what a new agent has on is offered to one from before it, once; without a 
   assert.equal(parseDeclaration(read(w.decl)).settings, undefined);
   assert.ok(back.changes.includes('declaration settings removed: manage'));
 });
+
+test('an agent sized by one number gets the two limits out of it, may still pass the hard one unless its person says no, and has its number again on the way back', t => {
+  const { w, a, t2, commitTemplate } = fixture(t), recipe = JSON.parse(read(path.join(a.directory, 'recipe.json')));
+  const template = (parameters, bindings, slots, install) => {
+    const next = structuredClone(t2), text = JSON.stringify({ ...recipe, ...slots }) + '\n';
+    next.parameters = { ...t2.parameters, ...parameters };
+    next.agent.bindings = [...t2.agent.bindings ?? [], ...bindings];
+    if (install) next.install = { prompts: install };
+    fs.writeFileSync(path.join(a.directory, 'recipe.json'), text);
+    next.agent.recipe.sha256 = sha256(text);
+    return commitTemplate(next);
+  };
+  const before = template({ context_max: { kind: 'integer', default: '160000' } }, [{ at: '/size', value: 'parameters.context_max' }], { size: null });
+  const from = answer => ({ setting: 'context_max', ...answer }), question = 'May it pass the hard limit?';
+  const after = template({ soft: { kind: 'integer', default: '160000', from: from({ percent: 60 }) }, hard: { kind: 'integer', default: '272000', from: from({ percent: 100 }) }, pass: { kind: 'word', default: 'no', from: from({ answer: 'yes' }) } },
+    [{ at: '/soft', value: 'parameters.soft' }, { at: '/hard', value: 'parameters.hard' }, { at: '/pass', value: 'parameters.pass', map: { no: false, yes: true } }, { at: '/takes', value: 'agent.model_limit' }],
+    { soft: null, hard: null, pass: null, takes: null },
+    { 'settings.hard': { label: 'Hard limit', default: '272000', validation: { min: 55000, model: true } }, 'settings.soft': { label: 'Soft limit', default: '160000', validation: { below: { setting: 'hard', by: 45000, start: 60 } } },
+      'settings.pass': { label: question, help: 'What it means for you.', default: 'no', choices: ['no', 'yes'], alone: true } });
+  const recipeNow = () => { const { soft, hard, pass, takes } = JSON.parse(read(path.join(current(w), 'cook-recipe.json'))); return [soft, hard, pass, takes]; };
+  const settings = () => parseDeclaration(read(w.decl)).settings;
+  result(invoke(w, 'update', ['--to', before.commit]), 'update');
+  assert.equal(settings(), undefined);
+  // Nobody to ask: it goes on as it was, and that is said.
+  const done = result(invoke(w, 'update', ['--to', after.commit]), 'update');
+  assert.deepEqual(done.kept, [question + ' yes']);
+  assert.deepEqual([settings(), recipeNow()], [{ soft: '96000', hard: '160000', pass: 'yes' }, [96000, 160000, true, null]]);
+  result(invoke(w, 'update', ['--to', before.commit]), 'update');
+  assert.deepEqual(settings(), { context_max: '160000' });
+  // At a terminal it is a question, with what it means, that starts at what the agent does now.
+  const log = path.join(w.scratch, 'terminal.log');
+  const asked = kitchen(w, node, ['update', '--decl', w.decl, '--to', after.commit, '--interactive'], { driver,
+    shell: 'exec /usr/bin/python3 -I "' + path.join(ROOT, 'test/kitchen/pty-drive.py') + '" "' + log + '" 60 "' + question + '" "1" -- "$@"' });
+  assert.equal(asked.status, 0, read(log));
+  assert.match(read(log), /What it means for you\./u);
+  assert.deepEqual([settings(), recipeNow()], [{ soft: '96000', hard: '160000', pass: 'no' }, [96000, 160000, false, null]]);
+  // Later updates ask nothing more.
+  assert.equal(result(invoke(w, 'update', ['--to', after.commit]), 'update').kept, undefined);
+});

@@ -580,7 +580,7 @@ keys are accepted. The resolved form after merging an instance and template must
 | `launch?` | Instance only: `stable` opts this agent in to [the stable launcher](#the-stable-launcher-launch-stable). Absent (the default): the build-bound unit and its local check, unchanged (its rollback stop is proven first: [A first start that failed](#operations)). `install` writes `stable` into its own starter for a prebuilt release whose template sets `install.launch: stable` ([prebuilt-host.md](prebuilt-host.md)) |
 | `build?` | `{network?}`: for prebuilt Host only `none` (default); for Cook, `public` (default) or `none` (isolation policy, not a guarantee of an offline install) |
 | `profile?` | `{id, version}`: one profile, ID is a word and version a positive safe integer |
-| `parameters?` | `{<name>: {kind, default?, connector?, module?, needs?}}`; name matches `^[a-z][a-z0-9_]{0,31}$`, kind is `word`, `text`, `title` (a name in any script), `sha256`, `integer`, `port` (1024 to 65535), `optional_id` or `toggle`; default, when supplied, follows that kind. `connector`, `module` and `needs`: [Template settings](#template-settings) |
+| `parameters?` | `{<name>: {kind, default?, connector?, module?, needs?, from?}}`; name matches `^[a-z][a-z0-9_]{0,31}$`, kind is `word`, `text`, `title` (a name in any script), `sha256`, `integer`, `port` (1024 to 65535), `optional_id` or `toggle`; default, when supplied, follows that kind. `connector`, `module`, `needs` and `from`: [Template settings](#template-settings) |
 | `module_secrets?` | Template and standalone: `{webui: {username, password}}`, where `password` is the **name** of the secret that Kitchen makes; see [The agent's Web UI](#the-agents-web-ui) |
 | `pins.node` | `{version, sha256}`: `24.14.0` and digest of the Node **executable**; or the system form `{min_version}`: the Node running connectome-kitchen must be that version or newer (a Cook build also needs a Node its archive reader is verified on, 24.14.0) |
 | `pins.bun` | `{version, input, sha256, url?}`; or the system form `{min_version}`: the machine's Bun, `tools.bun` (by default the first `bun` on PATH, else `/usr/local/bin/bun`, one beside Node, or `~/.bun/bin/bun`), at that version or newer. A prebuilt build copies it and records its digest; Cook runs it in place |
@@ -1087,6 +1087,51 @@ to a template that does not have a setting takes it out of `agent.yaml`.
 A box that is off for a new agent too is not asked about at an update. The
 update names what is new there (`new_choices` in the receipt), and the
 installer's questions, gone through again, show all of them.
+
+A setting may take the place of one that an earlier template had. Its `from`
+says which one, and what an agent with that one gets here:
+
+```yaml
+parameters:
+  context_soft_limit: {kind: integer, default: "160000", from: {setting: context_max, percent: 60}}
+  context_hard_limit: {kind: integer, default: "272000", from: {setting: context_max, percent: 100}}
+  pass_hard_limit: {kind: word, default: "no", from: {setting: context_max, answer: "yes"}}
+```
+
+- `percent` is a share of the old number, the agent's own or the old template's
+  default. An update writes it into `agent.yaml`. A share of 100 is the number
+  itself, which goes back under its old name in an update back to a template
+  that has that one.
+- `answer` is what the agent did without anybody having been asked. An update at
+  a terminal asks whether it may go on, starting at that answer. Without a
+  terminal it goes on, and the receipt says so (`kept`).
+
+### What a model takes
+
+`limits` of a model binding says how many tokens the provider takes in one
+request for a model, by its name or by a prefix with a `*`: an exact name wins,
+then the longest prefix. `value: agent.model_limit` puts the number of the chosen
+model into the recipe, and `null` where the list has none. It is not in
+`agent.yaml`, so it follows a new template and `update --model` by itself.
+
+```yaml
+      models: [example-codex, "example-*"]
+      limits: {example-codex: 272000, "example-large-*": 872000}
+```
+
+The question of an integer setting can go by it, and by another setting:
+
+- `validation: {model: true}` takes no more than the model does, and the
+  installer says what that is.
+- `validation: {below: {setting: context_hard_limit, by: 45000, start: 60}}` stays
+  that many tokens under the other setting, whose question comes before this one.
+  Its default is no more than `start` percent of the other one's answer.
+
+These two hold where a question is asked. A number that is in `agent.yaml` already
+stays: where the model takes less than the hard limit there, as after a change of
+the model, the update says so (`lowered` in the receipt), and the Host goes by
+what the model takes. `alone: true` on a prompt asks it by itself, and not in the
+one question about the settings that have a good answer already.
 
 A label like `Files: a folder of its own` is shown whole in the list, and by the
 part before the colon where several are named in one line. A list that is taller

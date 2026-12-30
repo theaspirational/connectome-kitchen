@@ -1,5 +1,5 @@
 /** Shared collection/validation for install and update. Only closed prompt keys reach the editor. */
-import { AmbiguousBinding, filled, modelBindings, selectAgent, validateInstallAnswer, type AgentRoute, type InstanceDeclaration, type InstallPrompt, type TemplateDeclaration } from './decl.js';
+import { AmbiguousBinding, filled, limitOf, matchesModel, modelBindings, selectAgent, validateInstallAnswer, type AgentRoute, type InstanceDeclaration, type InstallPrompt, type TemplateDeclaration } from './decl.js';
 import { accountInfo } from '../io/account.js';
 import { KitchenError } from './errors.js';
 import { briefly, type Interview, type KitchenUI } from './prompt.js';
@@ -59,6 +59,63 @@ export function offeredFor(prompt: InstallPrompt, doc: Document, now: Document, 
   return own ?? (without !== undefined && accepts(prompt, without, template) ? without : usual);
 }
 
+/** What the provider takes in one request for the model of `doc`, in tokens, where the template knows; of several routes that fit, the least. */
+export function modelLimit(doc: Document, template: TemplateDeclaration): number | undefined {
+  const model = field(doc, 'agent.model') ?? template.agent.model, binding = field(doc, 'agent.binding');
+  const known = typeof model !== 'string' ? [] : Object.entries(modelBindings(template) ?? {})
+    .filter(([id, route]) => (binding === undefined || binding === id) && route.models.some(each => matchesModel(each, model)))
+    .flatMap(([, route]) => limitOf(route.limits, model) ?? []);
+  return known.length ? Math.min(...known) : undefined;
+}
+
+/** What to say of the model where its limit bounds an answer. */
+export function limitWords(prompt: InstallPrompt, doc: Document, template: TemplateDeclaration): string | undefined {
+  if (!prompt.validation?.model) return undefined;
+  const model = String(field(doc, 'agent.model') ?? template.agent.model), takes = modelLimit(doc, template);
+  return takes === undefined ? 'How much ' + model + ' takes in one request is not known here, so stay under what its provider says.'
+    : model + ' takes ' + takes + ' tokens in one request at most.';
+}
+
+/** Said where the hard limit in agent.yaml is over what the model takes: the Host then lowers both limits, and the file stays as it is. */
+export function overModelLimit(doc: Document, template: TemplateDeclaration): string | undefined {
+  const prompt = template.install?.prompts.find(each => each.validation?.model), key = prompt?.key.slice(9), takes = modelLimit(doc, template);
+  const own = key === undefined ? undefined : field(doc, 'settings.' + key) ?? template.parameters?.[key]?.default;
+  return takes === undefined || own === undefined || Number(own) <= takes ? undefined
+    : String(field(doc, 'agent.model') ?? template.agent.model) + ' takes ' + takes + ' tokens in one request at most, so that is the hard limit in place of ' + String(own) + ', and the soft limit is lower in proportion.';
+}
+
+/**
+ * A question about a number of tokens with the bounds that hold for this agent now: the limit of its model, and the setting that it has
+ * to stay under (`now` holds the answers given so far). Its default follows them.
+ */
+export function boundedFor(prompt: InstallPrompt, now: Document, template: TemplateDeclaration): InstallPrompt {
+  const { model, below, max, min } = prompt.validation ?? {}, takes = model && modelLimit(now, template);
+  const over = below && Number(field(now, 'settings.' + below.setting) ?? template.parameters?.[below.setting]?.default);
+  const most = Math.min(max ?? Infinity, takes ?? Infinity, over ? over - below!.by : Infinity);
+  if (!Number.isFinite(most)) return prompt;
+  const usual = Math.min(Number(prompt.default ?? most), most, over ? Math.floor(over * below!.start / 100_000) * 1000 : Infinity);
+  return { ...prompt, validation: { ...prompt.validation, max: most }, ...(prompt.default !== undefined && { default: String(Math.max(usual, min ?? 1)) }) };
+}
+
+/**
+ * The settings in `from` that settings of the target template take the place of, as an agent with `settings` had them (a parameter's
+ * `from`), and on the way back the number that such a setting was made of.
+ */
+export function carriedSettings(settings: Readonly<Record<string, string>>, former: TemplateDeclaration['parameters'], target: TemplateDeclaration['parameters']): Map<string, string> {
+  const carried = new Map<string, string>(), had = (key: string) => settings[key] ?? former?.[key]?.default;
+  for (const [key, { from }] of Object.entries(target ?? {})) {
+    if (!from || Object.hasOwn(former ?? {}, key) || Object.hasOwn(target!, from.setting)) continue;
+    const value = had(from.setting);
+    if (value !== undefined) carried.set(key, from.answer ?? String(Math.floor(Number(value) * from.percent! / 100)));
+  }
+  for (const [key, { from }] of Object.entries(former ?? {})) {
+    if (from?.percent !== 100 || Object.hasOwn(target ?? {}, key) || !Object.hasOwn(target ?? {}, from.setting) || Object.hasOwn(former!, from.setting)) continue;
+    const value = had(key);
+    if (value !== undefined) carried.set(from.setting, value);
+  }
+  return carried;
+}
+
 const settingOf = (prompt: InstallPrompt, template: TemplateDeclaration) => prompt.key.startsWith('settings.') ? template.parameters?.[prompt.key.slice(9)] : undefined;
 /** Asked on the one list of boxes: what the agent may use, a connector or something else that is on or off. */
 export const isBox = (prompt: InstallPrompt, template: TemplateDeclaration): boolean => {
@@ -77,8 +134,9 @@ export const newChoices = (former: Readonly<Record<string, unknown>>, template: 
   .map(prompt => briefly(boxLabel(prompt, template)));
 
 export async function askAnswer(interview: Interview, prompt: InstallPrompt, template: TemplateDeclaration,
-  ui: KitchenUI, fallback?: string, turnedOn = false): Promise<string | undefined> {
+  ui: KitchenUI, fallback?: string, turnedOn = false, limit?: string): Promise<string | undefined> {
   if (prompt.help && !turnedOn) ui.note(prompt.help);
+  if (limit) ui.note(limit);
   const param = prompt.key.startsWith('settings.') && template.parameters?.[prompt.key.slice(9)];
   if (param && param.connector && param.kind === 'optional_id' && !turnedOn && (!fallback || fallback === 'off')) {
     if (!await interview.confirm('Turn on ' + connectorName(param.connector) + '?')) return 'off';

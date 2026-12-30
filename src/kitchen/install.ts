@@ -18,7 +18,7 @@ import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclara
   type DeclarationSnapshot } from './decl-edit.js';
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
-import { accepts, askAnswer, askBoxes, askModel, chooseBinding, field, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, isBox, whyNot, type Document } from './install-answers.js';
+import { accepts, askAnswer, askBoxes, askModel, boundedFor, chooseBinding, field, limitWords, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, isBox, whyNot, type Document } from './install-answers.js';
 import { readBoundedFd, templateView } from './inputs.js';
 import { remote } from './remote.js';
 import { resolveTemplate, scatteredStarter, starterInstance, TOFU } from './new.js';
@@ -160,7 +160,7 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
   const root = field(doc, 'paths.root'), deployed = typeof root !== 'string' || occupied(path.join(root, 'current'));
   const usual = (prompt: InstallPrompt) => offeredFor(prompt, doc, result, template, starter, deployed);
   const settings = prompts.filter(prompt => /^(?:settings|git)\./u.test(prompt.key) && !boxes.includes(prompt) &&
-    parameter(prompt)?.kind !== 'title' && prompt.validation?.min === undefined && accepts(prompt, usual(prompt), template));
+    parameter(prompt)?.kind !== 'title' && prompt.validation?.min === undefined && !prompt.alone && accepts(prompt, usual(prompt), template));
   let on: Map<string, boolean> | undefined, keep: boolean | undefined;
   // The agent is called what the person types (`title`, where the template has such a setting); the name of its folder
   // and service is made from that, and an agent that has one already keeps it.
@@ -175,7 +175,8 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
       ui.note(whyNot(prompt, text, template));
     }
   };
-  for (const prompt of prompts) {
+  for (const each of prompts) {
+    const prompt = boundedFor(each, result, template);
     const key = prompt.key;
     const current = field(doc, key);
     const accepted = accepts(prompt, current, template) ? current : undefined;
@@ -212,7 +213,7 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
         keep = await ask.confirm('Keep these settings?', true);
       }
       value = keep ? usual(prompt) : await askAnswer(ask, prompt, template, ui, fallback);
-    } else if (ask) value = await askAnswer(ask, prompt, template, ui, fallback);
+    } else if (ask) value = await askAnswer(ask, prompt, template, ui, fallback, false, limitWords(prompt, result, template));
     else value = fallback;
     if (value !== undefined) {
       setField(result, key, value);
