@@ -12,7 +12,7 @@ mkdir "$out"
 # The archives name the commit of Kitchen that made them: the one given out, not this branch's.
 echo node_modules >>"$repo/.git/info/exclude"
 kitchen() { git -C "$repo" fetch -q --depth 1 origin "$2"; git -C "$repo" worktree add -q --detach "$1" "$2"; ln -s "$repo/node_modules" "$1/node_modules"; (cd "$1" && bun run build >/dev/null); }
-kitchen "$HOME/kitchen-given" 842833e7d19bb79acffc980b84ec70be2935d607
+kitchen "$HOME/kitchen-given" 2cc3341356ac688783d1a00a5efd64d43a0c6b6e
 # The eighth build of rc.7, with one list of boxes: an agent of it is updated.
 kitchen "$HOME/kitchen-before" 6a757dcb221721b57f254ff7d551527caa05d165
 git clone -q https://github.com/theaspirational/connectome-bundle-memory-agent-template.git "$HOME/template-before"; git -C "$HOME/template-before" checkout -q 9570ed8f55c9c49ccb9583ac7bc0e17eb180122c
@@ -44,6 +44,6 @@ for each in "$@"; do
   if command -v sha256sum >/dev/null; then (cd "$out/$name" && sha256sum ./*.tar.gz install.sh); else (cd "$out/$name" && shasum -a 256 ./*.tar.gz install.sh); fi
 done
 # The build that was rehearsed on Ubuntu, byte for byte where the machine packs alike.
-cd "$out/next"; for sum in 18a3cb8a3ed8156f1f1eaa31a8eca2d3087127edb3de17a58136e35ba7664cb7:macos-arm64 2f608d3cc16d4ee856cb1b07e39c9f831950d9566c96a85c07f8880da32ac929:ubuntu-24.04-x86_64; do
+cd "$out/next"; for sum in c95e7615dd04591bb7793d3ecb185bef426506b64d63d9ae87f0fc65806534b7:macos-arm64 88c86839be8a770d0799da86ee5086280e8aa39b00af9fb83925f2ccd49229c5:ubuntu-24.04-x86_64; do
   if [ "$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' connectome-agent-v0.1.0-rc.7-${sum#*:}.tar.gz)" = "${sum%%:*}" ]; then echo "the same archive: ${sum#*:}"; else echo "NOT the same archive: ${sum#*:}"; fi
 done
