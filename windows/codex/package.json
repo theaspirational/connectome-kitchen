@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "The Codex CLI, which signs in to ChatGPT. Installed only for an agent that uses it.",
+  "dependencies": {
+    "@openai/codex": "0.180.0"
+  }
+}

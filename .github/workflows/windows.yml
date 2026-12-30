@@ -1,0 +1,56 @@
+name: Windows
+on:
+  push:
+    branches: [feat/windows]
+permissions:
+  contents: read
+concurrency: { group: windows, cancel-in-progress: true }
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 windows/seal.py 0.1.0-ci https://example.invalid dist
+      - uses: actions/upload-artifact@v4
+        with: { name: dist, path: dist }
+  install:
+    # The one line, the questions and the chat, in both PowerShells; a profile with a space and Cyrillic letters in its name.
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, shell: powershell.exe }
+          - { os: windows-2025, shell: pwsh.exe }
+          - { os: windows-11-arm, shell: powershell.exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: 'C:\t\dist' }
+      - run: |
+          $OutputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          $null = New-Item -ItemType Directory C:\t\tools, 'C:\t\Василь П'
+          Push-Location C:\t\tools; npm i --silent --no-audit --no-fund node-pty@1.1.0 "@xterm/headless@5.5.0"; Pop-Location
+          node test/windows/install.mjs C:\t\dist C:\t\tools ${{ matrix.shell }} 'C:\t\Василь П\connectome'
+  clean:
+    # A Windows with nothing added, no C++ runtime among the rest, and an account that is no administrator.
+    needs: pack
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: 'C:\t\dist' }
+      - run: |
+          $null = New-Item -ItemType Directory C:\t\node, C:\t\tools; Copy-Item (Get-Command node).Source C:\t\node\
+          Push-Location C:\t\tools; npm i --silent --no-audit --no-fund node-pty@1.1.0 "@xterm/headless@5.5.0"; Pop-Location
+          icacls C:\t /grant '*S-1-1-0:(OI)(CI)M' /T /Q
+          docker run --rm --user ContainerUser -v "${env:GITHUB_WORKSPACE}\test\windows:C:\test" -v C:\t:C:\t mcr.microsoft.com/windows/servercore:ltsc2022 powershell -NoProfile -Command "whoami; ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators'); Test-Path C:\Windows\System32\vcruntime140.dll; C:\t\node\node.exe C:\test\install.mjs C:\t\dist C:\t\tools powershell.exe C:\Users\ContainerUser\connectome; exit `$LASTEXITCODE"
