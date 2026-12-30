@@ -68,8 +68,8 @@ installer() { # <release> <log> <cues>... -- <options>...: its install.sh, with 
 missing=(); [ -z "$mac" ] || missing=('Install the missing prerequisites?' 1)
 interview=('Trust this pinned template' y 'Agent model' 1 'Agent name' "$name" 'Name for the memory' Test 'Email for' test@users.noreply.example
   'Reasoning effort' '' 'Maximum context' '' 'Shell access' 2 'nable telegram?' '' 'Model binding' 2 CODEX_GATE_TOKEN placeholder-not-a-real-token CODEX_BASE_URL http://localhost:8765/codex)
-questions=('then Enter' 4 'then Enter' '' 'your agent called?' "$name" 'Enter goes on' '' 'in tokens [160000]' '' 'Keep these settings?' '' '(hidden): ' placeholder-not-a-real-token '(hidden): ' http://localhost:8765/codex)
-again=('then Enter' '' 'then Enter' '' 'your agent called?' '' 'Enter goes on' '' 'in tokens [' '' 'Keep these settings?' '')
+questions=('then Enter' 4 'then Enter' '' 'your agent called?' "$name" 'Enter goes on' '' 'in tokens [272000]' '' 'in tokens [160000]' '' 'then Enter' '' 'Keep these settings?' '' '(hidden): ' placeholder-not-a-real-token '(hidden): ' http://localhost:8765/codex)
+again=('then Enter' '' 'then Enter' '' 'your agent called?' '' 'Enter goes on' '' 'in tokens [' '' 'in tokens [' '' 'then Enter' '' 'Keep these settings?' '')
 bun "$here/mock-gate.mjs" "$work/gate.log" 8765 & gate=$!
 
 step 'an archive that is not the released one is refused'
@@ -123,7 +123,7 @@ third=$(wait_main) || fail 'no running Host'; [ "$(hosts)" = 1 ]
 
 step 'the next release: the one command shows the update and asks'
 history=$(git -C "$pack" log --format=%H | wc -l | tr -d ' ') old=$(release)
-installer "$b" plan.log 'Number [1]' '' 'Continue?' y 'Turn it on for this agent?' n 'Update the agent' n -- || fail 'the plan of the update'
+installer "$b" plan.log 'Number [1]' '' 'Continue?' y 'Turn it on for this agent?' n 'then Enter' '' 'Update the agent' n -- || fail 'the plan of the update'
 strip plan.log 12
 [ "$(main_pid)" = "$third" ] || fail 'a plan touched the running agent'
 was=$a/release
@@ -152,7 +152,7 @@ back=$(wait_main) || fail 'the earlier release does not run'; now
 [ "$(release)" = "$old" ] && [ "$(hosts)" = 1 ] || fail 'the earlier release is not back'
 chat back.log 'on the earlier release' MOCK-REPLY-OK
 step 'the one command updates'
-installer "$b" whole.log 'Number [1]' '' 'Continue?' y 'Turn it on for this agent?' y 'Update the agent' y -- || fail update
+installer "$b" whole.log 'Number [1]' '' 'Continue?' y 'Turn it on for this agent?' y 'then Enter' '' 'Update the agent' y -- || fail update
 wait_main >/dev/null || fail 'no running Host after the update'; now; strip whole.log 25
 [ "$(release)" != "$old" ] && [ "$(hosts)" = 1 ] || fail 'the new release does not run alone'
 # The way back is judged from the conversation as it is then: not while a Host that has just started still opens it.
