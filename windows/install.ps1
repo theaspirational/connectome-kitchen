@@ -105,7 +105,7 @@ function Install-Connectome {
   # in the computer's own code page and the profile's name can have any letters. 88 is `kitchen uninstall` asking for what the program
   # cannot do while it runs: `(goto)` ends the batch file, so that cmd does not look for the rest of what it then deletes.
   $of = '%~dp0..\builds\' + $version
-  $line = '@"' + $of + '\bun.exe" --no-install --no-env-file "--config=' + $of + '\empty.toml" "' + $of + '\kitchen.mjs" %* & if errorlevel 89 (exit /b 1) else if errorlevel 88 ((goto) 2>nul & rmdir /s /q "%~dp0..") else if errorlevel 1 (exit /b 1) else (exit /b 0)'
+  $line = '@"' + $of + '\bun.exe" --no-install --no-env-file "--config=' + $of + '\empty.toml" "' + $of + '\kitchen.mjs" %* & if not errorlevel 0 (exit /b 1) else if errorlevel 89 (exit /b 1) else if errorlevel 88 ((goto) 2>nul & rmdir /s /q "%~dp0..") else if errorlevel 1 (exit /b 1) else (exit /b 0)'
   [IO.File]::WriteAllText((Join-Path $bin 'kitchen.cmd'), "$line`r`n", [Text.Encoding]::ASCII)
   Add-ToPath $bin
 
