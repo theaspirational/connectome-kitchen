@@ -203,6 +203,33 @@ test('offline bootstrap: the same command is there as connectome, also for an in
   }
 });
 
+test('the installer of an older release leaves the newer Kitchen of the account in place, while that one works', () => {
+  const w = fixture('newer'), store = path.join(w.base, '.kitchen'), bundle = path.join(path.dirname(w.script), 'kitchen-0.1.0.mjs');
+  const run = (knows, built) => {
+    fs.appendFileSync(bundle, '\n// ' + knows + ' ' + built + '\n');
+    fs.writeFileSync(w.script, fs.readFileSync(w.script, 'utf8').replace(/^bundle_sha=.*$/mu, 'bundle_sha=' + sha256File(bundle)).replace(/^knows=.*$/mu, 'knows=' + knows).replace(/^built=.*$/mu, 'built=' + built));
+    const out = w.invoke();
+    assert.equal(out.status, 0, out.stderr);
+    return fs.readFileSync(w.launcher, 'utf8');
+  };
+  const first = run(1, 200);
+  assert.equal(run(1, 100), first, 'an earlier one');
+  const later = run(1, 300);
+  assert.notEqual(later, first);
+  const more = run(2, 100);
+  assert.notEqual(more, later, 'one that knows more');
+  assert.equal(run(1, 400), more, 'a later one that knows less');
+  assert.match(fs.readFileSync(path.join(store, 'built'), 'utf8'), /^20000000100 [0-9a-f]{64}\n$/u);
+  // One that does not say puts itself there, as before; what was written down is of another command then.
+  const silent = run(1, 'UNSET');
+  assert.notEqual(silent, more);
+  assert.notEqual(run(1, 100), silent);
+  // A newer one that does not run any more is replaced.
+  const broken = run(3, 100);
+  fs.rmSync(path.join(store, 'kitchen', /kitchen\/([0-9a-f]{64})\//u.exec(broken)[1]), { recursive: true });
+  assert.notEqual(run(1, 100), broken);
+});
+
 test('offline bootstrap refuses a foreign launcher, preserving it and publishing no objects', () => {
   const w = fixture('foreign');
   fs.mkdirSync(path.dirname(w.launcher), { recursive: true });
