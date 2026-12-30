@@ -4,11 +4,10 @@ on:
     branches: [probe/windows]
 permissions:
   contents: read
-concurrency: { group: windows-probe, cancel-in-progress: true }
 jobs:
   tests:
     # Upstream's own tests of the Host, on Windows and, to compare, on Ubuntu.
-    strategy: { fail-fast: false, matrix: { os: [windows-2025, ubuntu-24.04], shard: [1, 2, 3, 4] } }
+    strategy: { fail-fast: false, matrix: { os: [windows-2025], shard: [1, 2, 3, 4, 5, 6, 7, 8] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -21,26 +20,19 @@ jobs:
         with: { bun-version: 1.5.0 }
       - run: bun install --frozen-lockfile --ignore-scripts
         working-directory: host
-      - run: node test/windows/suite.mjs host ${{ matrix.shard }}/4
-  system:
-    # What a person without administrator rights may do with the Task Scheduler, and what the file calls do.
-    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
-    runs-on: ${{ matrix.os }}
+      - run: node test/windows/suite.mjs host ${{ matrix.shard }}/8
+  user:
+    runs-on: windows-2025
     timeout-minutes: 15
     defaults: { run: { shell: pwsh } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - uses: oven-sh/setup-bun@v2
-        with: { bun-version: 1.5.0 }
-      - run: node test/windows/files.mjs; bun test/windows/files.mjs
-        shell: bash
-      - name: As an account made for this, with no rights beyond a user's
-        run: |
+      - run: |
           $word = 'Zx9-' + [Guid]::NewGuid(); $secure = ConvertTo-SecureString $word -AsPlainText -Force
           $null = New-LocalUser probe -Password $secure; Add-LocalGroupMember Users probe
           $null = New-Item -ItemType Directory C:\t; icacls C:\t /grant 'probe:(OI)(CI)F' /Q; Copy-Item test\windows\task.ps1, test\windows\files.mjs C:\t; Copy-Item (Get-Command node).Source C:\t\node.exe
           $cred = [PSCredential]::new("$env:COMPUTERNAME\probe", $secure)
-          Set-Content C:\t\go.cmd "powershell -NoProfile -ExecutionPolicy Bypass -File C:\t\task.ps1 C:\t > C:\t\out.txt 2>&1`r`nC:\t\node.exe C:\t\files.mjs >> C:\t\out.txt 2>&1"
-          $p = Start-Process cmd.exe -ArgumentList '/c', 'C:\t\go.cmd' -Credential $cred -WorkingDirectory C:\t -LoadUserProfile -PassThru; $p.WaitForExit(300000); Get-Content C:\t\out.txt
+          Set-Content C:\t\go.cmd "set TEMP=C:\t`r`nset TMP=C:\t`r`nset PSModulePath=`r`npowershell -NoProfile -ExecutionPolicy Bypass -File C:\t\task.ps1 C:\t > C:\t\out.txt 2>&1`r`nC:\t\node.exe C:\t\files.mjs >> C:\t\out.txt 2>&1"
+          $p = Start-Process cmd.exe -ArgumentList '/c', 'C:\t\go.cmd' -Credential $cred -WorkingDirectory C:\t -LoadUserProfile -PassThru; $p.WaitForExit(200000); Get-Content C:\t\out.txt

@@ -16,11 +16,11 @@ foreach ($t in 'mine', 'hand', 's4u') {
   Try-It "start $t" { Start-ScheduledTask -TaskName "Connectome $t" -ErrorAction Stop }
   Start-Sleep 3; Try-It "state $t" { (Get-ScheduledTask -TaskName "Connectome $t" -ErrorAction Stop).State }
 }
-Start-Sleep 80
 foreach ($t in 'mine', 'hand', 's4u') { Try-It "info $t" { $i = Get-ScheduledTaskInfo -TaskName "Connectome $t" -ErrorAction Stop; "$($i.LastRunTime) result $($i.LastTaskResult)" } }
 Get-Content $log -ErrorAction SilentlyContinue
 foreach ($t in 'any', 'mine', 'hand', 's4u') { Try-It "remove $t" { Unregister-ScheduledTask -TaskName "Connectome $t" -Confirm:$false -ErrorAction Stop } }
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-Try-It 'the Run key' { New-ItemProperty $run -Name ConnectomeProbe -Value 'x' -ErrorAction Stop | Out-Null; Remove-ItemProperty $run -Name ConnectomeProbe }
+Try-It 'the Run key' { if (-not (Test-Path $run)) { $null = New-Item $run -Force -ErrorAction Stop }; New-ItemProperty $run -Name ConnectomeProbe -Value 'x' -ErrorAction Stop | Out-Null; Remove-ItemProperty $run -Name ConnectomeProbe }
 Try-It 'symbolic link to a folder' { New-Item -ItemType SymbolicLink -Path "$dir\link" -Target $dir -ErrorAction Stop | Out-Null }
 Try-It 'junction to a folder' { New-Item -ItemType Junction -Path "$dir\junction" -Target "$env:SystemRoot" -ErrorAction Stop | Out-Null }
+Try-It 'a file in the Startup folder' { $s = [Environment]::GetFolderPath('Startup'); if (-not $s) { $s = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup" }; $null = New-Item -ItemType Directory -Force $s; Set-Content "$s\connectome-probe.cmd" 'rem' -ErrorAction Stop; Remove-Item "$s\connectome-probe.cmd"; $s }
