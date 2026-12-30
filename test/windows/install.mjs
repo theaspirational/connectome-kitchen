@@ -65,5 +65,5 @@ await step('delete asks for the name', async () => { shown = kitchen('delete', '
 if (win) await step('uninstall leaves nothing of the program', async () => {
   const user = () => spawnSync('reg', ['query', 'HKCU\\Environment', '/v', 'Path'], { encoding: 'utf8' }).stdout; must(user().includes('.program'), 'was not on the PATH'); console.log(user());
   shown = kitchen('uninstall'); await shown.see(/Remove it\?/u, 10_000); await shown.type('y'); await shown.end(20_000); for (let i = 0; i < 60 && fs.existsSync(path.join(root, '.program')); i++) await sleep(500);
-  must(!fs.existsSync(path.join(root, '.program')), 'the program is still there: ' + fs.readdirSync(path.join(root, '.program'), { recursive: true }).slice(0, 5)); must(!user().includes('.program'), 'still on the PATH: ' + user()); });
+  must(!fs.existsSync(path.join(root, '.program')), 'the program is still there'); must(!user().includes('.program'), 'still on the PATH: ' + user()); });
 console.log('\n' + results.map(r => r.join('  ')).join('\n')); model.kill(); process.exit(results.some(r => r[0] !== 'ok') ? 1 : 0);
