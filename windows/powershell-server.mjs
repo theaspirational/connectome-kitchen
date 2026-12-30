@@ -40,8 +40,10 @@ export function run({ command, folder, seconds = 60 }) {
       fs.writeFileSync(file, '\ufeff' + script, { flag: 'wx' });
     }
     const limit = Math.min(600, Math.max(1, Number(seconds) || 60)) * 1000;
+    // PowerShell 5.1 given the module folders of a PowerShell 7 above it lacks its own commands. Without the variable each finds its own.
+    const env = Object.fromEntries(Object.entries({ ...process.env, POWERSHELL_TELEMETRY_OPTOUT: '1' }).filter(([key]) => key.toLowerCase() !== 'psmodulepath'));
     const child = spawn(shell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', ...(file ? ['-File', file] : ['-EncodedCommand', encoded])],
-      { cwd: folder || process.cwd(), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env, POWERSHELL_TELEMETRY_OPTOUT: '1' } });
+      { cwd: folder || process.cwd(), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env });
     let head = '', tail = '', dropped = 0, late = false, over = false;
     const take = text => {
       const room = Math.max(0, KEEP / 2 - head.length); head += text.slice(0, room); tail += text.slice(room);

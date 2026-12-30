@@ -25,9 +25,10 @@ function open(file, args, extra = {}) {
   p.onExit(e => { o.exit = e; }); return o;
 }
 let shown;
-async function step(name, run) { const t = Date.now(); let error; try { await run(); } catch (e) { error = e; } results.push([error ? 'FAIL' : 'ok', name, ((Date.now() - t) / 1000).toFixed(1) + 's']);
+async function step(name, run) { const t = Date.now(); let error; try { await run(); } catch (e) { error = e; } if (error && results.length === 0) { console.log(error.stack + '\n' + shown?.all()); process.exit(1); }
+  results.push([error ? 'FAIL' : 'ok', name, ((Date.now() - t) / 1000).toFixed(1) + 's']);
   console.log('\n=== ' + results.at(-1).join('  ') + (error ? '\n' + error.stack : '') + '\n' + (shown?.all().split('\n').slice(-45).join('\n') ?? '')); if (error) { try { shown?.p.kill(); } catch {} } }
-const kitchen = (...words) => win ? open(process.env.ComSpec, ['/d', '/c', path.join(root, '.program', 'bin', 'kitchen.cmd'), ...words]) : open('bash', [shell, ...words]);
+const kitchen = (...words) => win ? open(process.env.ComSpec, '/d /s /c ""' + path.join(root, '.program', 'bin', 'kitchen.cmd') + '" ' + words.join(' ') + '"') : open('bash', [shell, ...words]);
 const must = (ok, what) => { if (!ok) throw new Error(what); };
 
 await step('one line installs, asks and opens the chat', async () => {

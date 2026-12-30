@@ -12,6 +12,8 @@ function Install-Connectome {
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue' # 5.1 downloads many times slower while it draws its bar
   Set-StrictMode -Version 2
+  # Started from PowerShell 7, 5.1 inherits its module folders and then lacks its own commands.
+  if ($PSVersionTable.PSVersion.Major -lt 6) { $env:PSModulePath = "$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules" }
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
   $version = '@VERSION@'
