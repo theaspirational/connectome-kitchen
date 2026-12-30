@@ -93,7 +93,7 @@ test('a job between two runs is starting again by itself, neither running nor st
 });
 
 test('a unit that is gone is forgotten once its job has ended, and not while it runs', () => {
-  for (const [name, now, status] of [['refused by its check', { state: 'not running', end: '0' }, 'not-found'], ['running', { state: 'running', pid: alive(), line: 'bun /r/app/src/index.ts' }, 'loaded']]) {
+  for (const [name, now, status] of [['refused by its check', { state: 'not running', end: '0' }, 'not-found'], ['ended with an error', { state: 'not running', end: '78: EX_CONFIG' }, 'not-found'], ['running', { state: 'running', pid: alive(), line: 'bun /r/app/src/index.ts' }, 'loaded']]) {
     const w = world({ now: [now] });
     w.gone();
     assert.equal(w.call('daemon-reload').status, 0, name);

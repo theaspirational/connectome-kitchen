@@ -20,7 +20,7 @@ import type { Account, Host, PathInfo } from './io/host.js';
 import { openSecretFile, SecretReadError } from './io/secret-files.js';
 import { readSecretEnvironment, SECRET_LIMIT, usableValues } from './io/secret-environment.js';
 import type { KitchenSecretsPolicy } from './io/secret-environment.js';
-import { isStopped, pidGone, RELEASE_PROPERTIES, releaseLinkMatches, showsRelease, showUnit, showUnitProperties } from './io/unit-state.js';
+import { isComing, isStopped, pidGone, RELEASE_PROPERTIES, releaseLinkMatches, showsRelease, showUnit, showUnitProperties } from './io/unit-state.js';
 import * as inputs from './inputs.js';
 import { standaloneNames, verifyStandaloneRuntime } from './standalone-stdio.js';
 import { digest, LockError, read_lock } from './lock.js';
@@ -2269,7 +2269,15 @@ export class Deployment {
       // to a fresh nonce written after every change of this activation. The hold (a rollback's, or one a crash left) is
       // replaced by one armed for that nonce: this start's check takes it (a plain hold) before it runs anything. Armed
       // is not issued: only a restart sent (or whose call failed with its outcome unknown) counts (_dispatch).
-      if (this.stable && units.size) { service = 'restart'; this._new_nonce(); }
+      if (this.stable && units.size) {
+        service = 'restart';
+        // A run that the manager is bringing by itself would take what is armed here for this start: it is ended first.
+        for (const [name, source] of units) {
+          const shown = this._loaded_unit_state(name);
+          if (shown !== null && isComing(shown)) this._recovery_stop(name, source, this.build);
+        }
+        this._new_nonce();
+      }
       for (const name of units.keys()) {
         if (this.stable) this._dispatch([...this.systemctl, service, name]);
         else this.runner([...this.systemctl, service, name]);

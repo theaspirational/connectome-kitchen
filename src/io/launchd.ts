@@ -249,17 +249,23 @@ class Manager {
   /** The plist follows the unit file; a running job keeps what it was started from until its next start, as in systemd. */
   reload(): void {
     const wanted = this.wanted(), held = read(this.plist);
-    // A unit that is gone and does not run is forgotten, as systemd forgets it: launchd would keep a job that has ended.
-    if (wanted === null) { try { const job = this.job(); if (job && this.ours(job) && this.phase(job) === 'stopped') run(this.launchctl, ['bootout', this.target]); } catch { /* no answer: it is seen when it is asked about */ } }
     if (wanted !== null) nameProgram(named(readStableUnit(read(this.file)!)!));
-    if (held === wanted) return;
+    if (held === wanted) { if (wanted === null) this.forget(); return; }
     const info = fs.lstatSync(this.plist, { throwIfNoEntry: false });
     if (info && (!info.isFile() || info.uid !== process.getuid!() || !held?.includes(MARKER))) throw new Error(this.plist + ' was not written by connectome-kitchen');
-    if (wanted === null) { fs.unlinkSync(this.plist); return; }
+    if (wanted === null) { fs.unlinkSync(this.plist); this.forget(); return; }
     fs.mkdirSync(path.dirname(this.plist), { recursive: true, mode: 0o700 });
     const temporary = path.join(path.dirname(this.plist), '.' + this.label + '.' + process.pid);
     try { fs.writeFileSync(temporary, wanted, { mode: 0o644, flag: 'wx' }); fs.chmodSync(temporary, 0o644); fs.renameSync(temporary, this.plist); }
     finally { fs.rmSync(temporary, { force: true }); }
+  }
+
+  /** A unit that is gone and does not run is forgotten, as systemd forgets it: launchd would keep a job that has ended, however it did. */
+  private forget(): void {
+    try {
+      const job = this.job();
+      if (job && this.ours(job) && ['stopped', 'failed'].includes(this.phase(job))) run(this.launchctl, ['bootout', this.target]);
+    } catch { /* no answer: it is seen when the unit is asked about */ }
   }
 
   /** Returns when the job, its main process and the descendants it had are gone. */

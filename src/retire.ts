@@ -352,7 +352,8 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
     }
     // Check the engine set again before reload, including any late recreation.
     if (heldEngineArtifacts(j).length !== 0) return conflict('retired artifacts reappeared after the removal checkpoint');
-    if (step === 'removed') {
+    // Once more where the manager still shows the unit after a reload: it may not have taken that up.
+    if (step === 'removed' || (!retiredView(show()) && mayReload(j, show()))) {
       checkArtifacts(j);
       if (!mayReload(j, show())) return conflict('the unit changed after the stopped checkpoint; no stop sent');
       try { dep.runner([...dep.systemctl, 'daemon-reload'], { stdin: 'ignore', timeout: 120000 }); }

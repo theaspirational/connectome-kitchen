@@ -50,6 +50,19 @@ test('the run that the manager brings by itself cannot take the start of the new
   assert.deepEqual(verbs(w, before), ['stop', 'restart']);
 });
 
+test('an update that fails before its start leaves the agent as it was, coming up by itself', () => {
+  const w = agent('update-fails-early'), A = current(w); next(w);
+  const before = count(w);
+  finds(w, WAITS);
+  // The first thing the activation writes fails: a marker of the new release cannot be cleared.
+  const B = fs.readdirSync(path.join(w.root, 'builds')).map(leaf => path.join(w.root, 'builds', leaf)).find(each => each !== A && fs.existsSync(path.join(each, '.prepared')));
+  fs.mkdirSync(path.join(B, '.launched'));
+  fs.writeFileSync(path.join(B, '.launched', 'taken'), '');
+  assert.equal(launch(w, ['start']).status, 1);
+  assert.equal(current(w), A);
+  assert.deepEqual(verbs(w, before), [], 'nothing stopped it');
+});
+
 test('a stop that failed between two runs gives no right to stop a later run', () => {
   const w = agent('stop-resumed'), before = count(w);
   finds(w, WAITS);
