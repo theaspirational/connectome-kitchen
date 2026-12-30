@@ -28,6 +28,9 @@
 # manager that did not answer (stable launcher: Kitchen's gate before the restart refuses, and no restart is sent).
 # A file `foreign-fragment-when` names a path: once it exists, `show` gives FragmentPath as another fragment of the
 # same name (`<state>/elsewhere/<unit>`), as a unit of higher priority would be (stable launcher: no stop without proof).
+# A file `UNIT.moments`, of lines `<ActiveState> <SubState>`, is what each `show` finds, one line after the other, the last one staying: a
+# unit that the manager starts by itself, `activating auto-restart` (it waits for its next run) or `activating condition` (its check
+# runs), both without a main process, until it is `active running` again. A start, restart or stop ends that.
 # The processes get what a user manager gives a
 # unit: HOME, USER, LOGNAME, PATH, XDG_RUNTIME_DIR. Every call is appended to the calls log.
 set -eu
@@ -109,6 +112,7 @@ case "$verb" in
     exit 0 ;;
   restart|start)
     me=$(id -un)
+    rm -f "$state_dir/$unit.moments" "$state_dir/$unit.sub"
     [ -d "$loaded/$unit" ] || load "$unit"
     if [ -e "$state_dir/fail-start" ]; then echo failed >"$state_dir/$unit.state"; exit 1; fi
     if [ -f "$state_dir/replace-then-fail" ]; then
@@ -180,6 +184,7 @@ case "$verb" in
     if [ "$(state_of "$unit")" = failed ]; then echo inactive >"$state_dir/$unit.state"; fi
     exit 0 ;;
   stop)
+    rm -f "$state_dir/$unit.moments" "$state_dir/$unit.sub"
     pidfile=$state_dir/$unit.pid
     if [ -s "$pidfile" ]; then
       pid=$(cat "$pidfile")
@@ -197,11 +202,19 @@ case "$verb" in
   show)
     if [ -f "$state_dir/fail-show-when" ] && [ -e "$(cat "$state_dir/fail-show-when")" ]; then rm -f "$state_dir/fail-show-when"; exit 1; fi
     [ -n "$unit" ] && [ ! -d "$loaded/$unit" ] && load "$unit"
+    if [ -s "$state_dir/$unit.moments" ]; then
+      read -r moment sub <"$state_dir/$unit.moments"
+      echo "$moment" >"$state_dir/$unit.state"; echo "$sub" >"$state_dir/$unit.sub"
+      [ "$(wc -l <"$state_dir/$unit.moments")" -le 1 ] || { sed 1d "$state_dir/$unit.moments" >"$state_dir/$unit.later"; mv "$state_dir/$unit.later" "$state_dir/$unit.moments"; }
+    fi
+    # `UNIT.renew`: after the next `show`, the unit is in another run.
+    if [ -e "$state_dir/$unit.renewed" ]; then rm "$state_dir/$unit.renewed"; started; elif [ -e "$state_dir/$unit.renew" ]; then mv "$state_dir/$unit.renew" "$state_dir/$unit.renewed"; fi
     s=$(state_of "$unit")
     show_property() {
     case "$property" in
       ActiveState) echo "$s" ;;
-      SubState) case "$s" in active) echo running ;; failed) echo failed ;; inactive) echo dead ;; *) echo unknown ;; esac ;;
+      SubState) if [ -s "$state_dir/$unit.sub" ]; then cat "$state_dir/$unit.sub"; return 0; fi
+        case "$s" in active) echo running ;; failed) echo failed ;; inactive) echo dead ;; *) echo unknown ;; esac ;;
       LoadState) if [ -f "$loaded/$unit/fragment" ]; then echo loaded; else echo not-found; fi ;;
       UnitFileState) if [ -e "$unit_dir/default.target.wants/$unit" ]; then echo enabled; else echo disabled; fi ;;
       FragmentPath) shape=fragment
@@ -215,6 +228,7 @@ case "$verb" in
       Result) echo success ;;
       KillMode) echo control-group ;;
       MainPID)
+        if [ "$s" = activating ] && [ -s "$state_dir/$unit.sub" ]; then echo 0; return 0; fi
         if [ -s "$state_dir/$unit.main-pid" ]; then cat "$state_dir/$unit.main-pid"; return 0; fi
         if [ -s "$state_dir/$unit.pid" ]; then cat "$state_dir/$unit.pid"; return 0; fi
         # The one-turn Host already exited. This synthetic nonzero value is above Linux PID_MAX_LIMIT.

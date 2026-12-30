@@ -25,7 +25,7 @@ import type { ActivationCheck, Run, RunOptions } from '../deploy.js';
 import type { RetireOptions } from '../retire.js';
 import { run as engineRun } from '../deploy.js';
 import { cook_words, dispatch, type EngineOptions } from '../engine.js';
-import { isStopped, RELEASE_PROPERTIES, releaseLinkMatches, showsRelease, showUnit, showUnitProperties } from '../io/unit-state.js';
+import { isComing, isStopped, RELEASE_PROPERTIES, releaseLinkMatches, showsRelease, showUnit, showUnitProperties } from '../io/unit-state.js';
 import { installed, requireShared } from './shared-store.js';
 import { realHost } from '../io/host.js';
 import type { Host } from '../io/host.js';
@@ -2237,6 +2237,9 @@ export function requireExistingState(ctx: Context, entries: readonly { present: 
     throw new KitchenError('E_DATA_DIR', 'update requires the existing DATA_DIR; it is not created or repaired');
 }
 
+/** How long a start waits for a run that the manager is bringing by itself: launchd's ten seconds, and the check. */
+const COMING_MS = 20_000;
+
 function startVerified(ctx: Context, v: Verified, externals: Record<string, unknown>, log: (line: Record<string, unknown>) => void, secrets: Map<string, string>, update?: UpdateActivation): Outcome {
   const { decl } = ctx, root = decl.paths.root, host = ctx.host ?? realHost;
   const secret = v.checks.find(check => check.name === 'secrets_file');
@@ -2261,12 +2264,17 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
     { checks: v.checks });
   const activationView = () => showUnitProperties(guardArgv(ctx.unit, decl.tools.systemctl, 'readonly', '/dev/null'),
     ctx.unit, ['ActiveState', 'SubState', 'MainPID', 'UnitFileState', ...RELEASE_PROPERTIES]);
-  const unitBefore = first ? null : activationView();
+  // Under the stable launcher an agent whose Host keeps failing is replaced also between two of its runs: that is most of
+  // its time, and the restart ends whatever comes up meanwhile. A start of the release that is there waits for the run instead.
+  let unitBefore = first ? null : activationView();
+  if (stable && !first && !upgrade) for (const until = performance.now() + COMING_MS; unitBefore !== null && isComing(unitBefore) && performance.now() < until; unitBefore = activationView())
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+  const running = (unit: NonNullable<ReturnType<typeof activationView>>) => unit.ActiveState === 'active' || (stable !== null && upgrade && isComing(unit));
   const stopped = unitBefore !== null && isStopped(unitBefore);
   const fragment = (target: string) => path.join(target, 'managed-units', ctx.unit);
   const beforeMatches = (unit: ReturnType<typeof activationView>) => unit !== null &&
     previous !== null && fragmentShows(ctx, previous, unit) &&
-    (stopped ? isStopped(unit) : unit.ActiveState === 'active');
+    (stopped ? isStopped(unit) : running(unit));
   if (!first && !beforeMatches(unitBefore)) {
     // Keep the existing unit diagnostic shape; release evidence is internal to activation.
     const unit = Object.fromEntries(SHOWN.map(key => [key, unitBefore?.[key] ?? null]));

@@ -47,6 +47,10 @@ export const isStopped = (unit: Readonly<Record<string, string | null>>): boolea
   (unit['ActiveState'] === 'inactive' || unit['ActiveState'] === 'failed') &&
   (unit['SubState'] === 'dead' || unit['SubState'] === 'failed') && unit['MainPID'] === '0';
 
+/** The manager is starting the unit by itself: it waits for the next run after one that failed (launchd ten seconds each time, without
+ * a limit), or the check before that run is under way. The unit has no main process then, so there is no run to tell from another. */
+export const isComing = (unit: Readonly<Record<string, string | null>>): boolean => unit['ActiveState'] === 'activating' && unit['MainPID'] === '0';
+
 export const RELEASE_PROPERTIES = ['LoadState', 'FragmentPath', 'DropInPaths', 'EnvironmentFiles', 'NeedDaemonReload'] as const;
 
 /** Systemd can report the lookup path of a linked unit, not the build file it opened.

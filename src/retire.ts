@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomic_write, Deployment, DeployError, make_directory, syncDirectory } from './deploy.js';
-import { isStopped, showUnitProperties } from './io/unit-state.js';
+import { isComing, isStopped, showUnitProperties } from './io/unit-state.js';
 import { eq, item } from './pylike/py.js';
 import type { PyDict } from './pylike/py.js';
 import { dict } from './pylike/pydump.js';
@@ -142,7 +142,7 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
     if ((stable ? !j.engine.some(e => e.path === dep.launcher && e.kind === 'file') || j.engine.some(e => e.path === envDropin)
       : !j.engine.some(e => e.path === envDropin && e.kind === 'file')) ||
         j.engine.at(-1)?.path !== dep.current || j.kitchen.some(e => e.kind !== 'file' || !kitchen?.paths.includes(e.path)) ||
-        (!running(j.manager) && !isStopped(j.manager)) || (running(j.manager) && !processIdentity(j.manager)) ||
+        (!running(j.manager) && !isStopped(j.manager)) || (running(j.manager) && !processIdentity(j.manager) && !(stable && isComing(j.manager))) ||
         j.manager.LoadState !== 'loaded' || j.manager.NeedDaemonReload !== 'no' || !managerFragment(j.manager, j) ||
         !dropins(j.manager).every(file => [envDropin, localDropin].includes(file))) return conflict('invalid retire ownership or manager evidence');
   };
@@ -193,7 +193,10 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
           ? onDisk(file) && dep._matches(file, pyRecord(j.engine.find(e => e.path === file)!))
           : onDisk(file) && matchesKitchen(file, j.kitchen.find(e => e.path === file))))
       return conflict('cannot prove the manager has loaded just the verified unit and drop-ins; no stop sent');
-    if (!isStopped(v) && !(running(v) && running(j.manager) && processIdentity(v) &&
+    // Between two runs there is no invocation that another one could be taken for: what the manager has loaded is this unit, and
+    // the run that came up meanwhile is that unit's next.
+    const coming = stableJournal(j) && running(v) && running(j.manager) && (isComing(v) || isComing(j.manager));
+    if (!isStopped(v) && !coming && !(running(v) && running(j.manager) && processIdentity(v) &&
         v.InvocationID === j.manager.InvocationID && v.MainPID === j.manager.MainPID)) {
       return conflict('cannot prove the running invocation is still the one approved by preflight; no stop sent');
     }

@@ -145,7 +145,9 @@ step 'an update whose Host does not live is stopped, and says so'
 others() { trap - ERR; pgrep -f "$root/builds/.*/app/src/index.ts" | while read -r p; do ps -ww -o command= -p "$p" | grep -q "$old" || echo "$p"; done; }
 ( set +e; trap - ERR; while :; do for p in $(others); do kill -KILL "$p"; done; sleep 0.02; done ) 2>/dev/null & killer=$!
 if kitchen update "${to[@]}"; then taken=yes; else taken=no; fi
-sleep 12; kill $killer; now
+# launchd waits ten seconds before each next run, without a limit: what follows here meets the job in that wait, not by luck.
+sleep 12; [ -z "$mac" ] || { for _ in $(seq 300); do shown | grep -q 'state = spawn scheduled' && break; sleep 0.1; done; shown | grep -E '^	state ='; }
+kill $killer; now
 [ $taken = no ] || fail 'the update says it succeeded'
 [ "$(hosts)" = 0 ] || fail 'a Host runs after a failed update'
 step 'back to the earlier release by hand'
