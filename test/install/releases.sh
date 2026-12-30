@@ -9,6 +9,9 @@ repo=$(cd "$(dirname "$0")/../.." && pwd -P)
 out=$1; shift
 [ "$(uname -s)" = Darwin ] && here=macos-arm64 || here=ubuntu-24.04-x86_64
 mkdir "$out"
+# The archives name the commit of Kitchen that made them: the one given out, not this branch's.
+given=$HOME/kitchen-given; git -C "$repo" fetch -q --depth 1 origin 721d33de82e30b1514076779c6c84740e6ac690f; git -C "$repo" worktree add -q --detach "$given" 721d33de82e30b1514076779c6c84740e6ac690f
+ln -s "$repo/node_modules" "$given/node_modules"; echo node_modules >>"$repo/.git/info/exclude"; (cd "$given" && bun run build >/dev/null)
 for each in "$@"; do
   name=${each%%=*} from=${each#*=}
   mkdir "$out/$name"
@@ -24,7 +27,7 @@ for each in "$@"; do
   mkdir "$out/$name/from"
   curl -fsSL "$url/$program-$from-ubuntu-24.04-x86_64.tar.gz" | tar -xzf - -C "$out/$name/from"
   for platform in macos-arm64 ubuntu-24.04-x86_64; do
-    bun "$repo/scripts/build-release.mjs" $platform "$out/$name/from/$program" "$out/$name/$platform" \
+    bun "$given/scripts/build-release.mjs" $platform "$out/$name/from/$program" "$out/$name/$platform" \
       --template "$repo/template" --host "$repo/host" --agent-framework "$repo/agent-framework" \
       --context-manager "$repo/context-manager" --okfy "$repo/okfy" \
       --release v0.1.0-rc.8 --profile-step 9
@@ -32,7 +35,7 @@ for each in "$@"; do
   done
   mv "$out/$name/$here/connectome-agent" "$out/$name/release"
   cat "$out/$name/release/RELEASE.json" # its tree digests are to be those of a release made elsewhere
-  sh "$repo/scripts/build-installer.sh" v0.1.0-rc.8 "$out/$name" >"$out/$name/install.sh"
+  sh "$given/scripts/build-installer.sh" v0.1.0-rc.8 "$out/$name" >"$out/$name/install.sh"
   if command -v sha256sum >/dev/null; then (cd "$out/$name" && sha256sum ./*.tar.gz install.sh); else (cd "$out/$name" && shasum -a 256 ./*.tar.gz install.sh); fi
 done
 # The build that was given out, byte for byte: what is tested here is that one.
