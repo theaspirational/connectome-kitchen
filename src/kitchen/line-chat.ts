@@ -8,6 +8,7 @@ import net from 'node:net';
 import path from 'node:path';
 import tty from 'node:tty';
 import { clearLine, createInterface, cursorTo } from 'node:readline';
+import { MAC, terminalPath } from '../io/platform.js';
 import { KitchenError } from './errors.js';
 import { isObj } from './recipe.js';
 
@@ -17,18 +18,20 @@ const word = (value: unknown): string => typeof value === 'string' ? value : '';
 /** Text that others wrote shows as text: nothing in it moves the cursor or changes the terminal. */
 const plain = (text: string): string => text.replace(/\r\n?/gu, '\n').replace(/\t/gu, '    ').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/gu, '');
 
+const LEAVE = /^\/(?:detach|quit|exit)$/u;
 export interface LineChatStreams { input: NodeJS.ReadableStream; output: NodeJS.WritableStream & { columns?: number } }
 
 export async function lineChat(dataDir: string, uid: number, terminal: number, given?: LineChatStreams): Promise<void> {
   const file = path.join(dataDir, 'ipc.sock'), info = fs.lstatSync(file, { throwIfNoEntry: false });
   if (!info?.isSocket() || info.uid !== uid) throw new KitchenError('E_CHECK', 'the agent runs, but does not take a chat yet. Try again in a few seconds.');
-  const { input, output } = given ?? { input: new tty.ReadStream(terminal), output: process.stdout };
+  const { input, output } = given ?? { input: new tty.ReadStream(fs.openSync(terminalPath(terminal), fs.constants.O_RDONLY | fs.constants.O_NOCTTY)), output: process.stdout };
   const socket = net.createConnection(file);
   await new Promise<void>((resolve, reject) => {
     socket.once('connect', resolve).once('error', () => reject(new KitchenError('E_CHECK', 'the agent runs, but does not take a chat yet. Try again in a few seconds.')));
   });
   const send = (message: Record<string, unknown>) => socket.write(JSON.stringify(message) + '\n');
   const screen = createInterface({ input, output, prompt: '> ', terminal: true });
+  const end = () => { if (!given) (input as tty.ReadStream).destroy(); };
   const width = () => Math.max(20, (output.columns || 80) - 1);
   /** Whole lines go above the one that the person is writing. */
   const above = (text: string) => { cursorTo(output, 0); clearLine(output, 0); output.write(text + '\n'); screen.prompt(true); };
@@ -95,14 +98,14 @@ export async function lineChat(dataDir: string, uid: number, terminal: number, g
       timer = undefined;
       const text = lines.join('\n').trim();
       lines = [];
-      if (/^\/(?:detach|quit|exit)$/u.test(text)) { left = true; screen.close(); return void socket.end(() => socket.destroy()); }
       if (!text) return screen.prompt();
       send(/^\/[a-z]/u.test(text) && !text.includes('\n') ? { type: 'command', command: text } : { type: 'text', content: text, from: 'console' });
       screen.prompt();
     };
-    screen.on('line', line => { lines.push(line); clearTimeout(timer); timer = setTimeout(flush, 30); });
-    const leave = () => { left = true; screen.close(); socket.end(() => socket.destroy()); };
+    // Ending the terminal's stream inside its own callback leaves no read of it behind, on which a Mac waits for one more key.
+    const leave = () => { left = true; clearTimeout(timer); screen.close(); end(); socket.end(() => socket.destroy()); };
+    screen.on('line', line => { if (!lines.length && LEAVE.test(line.trim())) return leave(); lines.push(line); clearTimeout(timer); timer = setTimeout(flush, 30); });
     screen.on('SIGINT', leave);
     screen.on('close', () => { if (!left) leave(); });
-  }).finally(() => { screen.close(); if (!given) (input as tty.ReadStream).destroy(); });
+  }).finally(() => { screen.close(); if (!MAC) end(); }); // on a Mac, closing a terminal that is being read from waits: the process ends in a moment anyway
 }
