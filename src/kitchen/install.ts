@@ -177,7 +177,7 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
   };
   for (const each of prompts) {
     const prompt = boundedFor(each, result, template);
-    const key = prompt.key, had = field(doc, key), current = fitted(each, prompt, had, template);
+    const key = prompt.key, had = field(doc, key), current = ask ? fitted(each, prompt, had, template) : had;
     if (typeof current === 'string' && current !== had) setField(doc, key, current);
     const accepted = accepts(prompt, current, template) ? current : undefined;
     // On resume a blank optional answer must not replace a hand-set value

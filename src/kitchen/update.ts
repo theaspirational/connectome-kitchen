@@ -191,7 +191,8 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     const former = readStoredTemplate(utf8.decode(deployed.templateBytes)).parameters ?? {};
     if (!sameTemplate) newOnes = newChoices(former, targetTemplate);
     // Settings that took the place of others: the agent has in them what it had. An update that was cut off may have written them already.
-    const had = { layer: layer.settings ?? {}, parameters: former, deployed: deployed.decl.settings ?? {},
+    const had = { layer: layer.settings ?? {}, parameters: former, deployed: deployed.decl.settings ?? {}, same: sameTemplate,
+      earlier: () => [...retainedReleases(layer.paths.root, uid, caller.host ?? realHost)].filter(release => release.policy.template?.source === previous?.source).map(release => release.decl.settings ?? {}),
       ...(!sameRef(layer.extends, previous) && { ahead: sameRef(layer.extends, target) ? 'target' as const : 'other' as const }) };
     const carried = carriedSettings(had, targetTemplate.parameters), dropped = droppedSettings(had, targetTemplate.parameters);
     const resettled = (doc: Document) => {

@@ -479,6 +479,16 @@ test('an agent sized by one number gets the two limits out of it, may still pass
   fs.writeFileSync(w.decl, mine);
   assert.equal(result(invoke(w, 'update', ['--to', after.commit]), 'update').kept, undefined);
   assert.deepEqual([settings(), recipeNow()], [{ soft: '80000', hard: '200000', pass: 'no' }, [80000, 200000, false, null]]);
+  // Cut off on the way forward, and back.
+  result(invoke(w, 'update', ['--to', before.commit]), 'update');
+  fs.writeFileSync(w.decl, mine);
+  result(invoke(w, 'update', ['--to', before.commit]), 'update');
+  assert.deepEqual(settings(), { context_max: '200000' });
+  // Forward by itself, with nobody to ask: the "no" of before stands.
+  const returned = result(invoke(w, 'update', ['--to', after.commit]), 'update');
+  assert.deepEqual([settings().pass, returned.kept.at(-1)], ['no', question + ' no']);
+  fs.writeFileSync(w.decl, mine);
+  for (const op of ['plan', 'prepare', 'verify', 'start']) result(invoke(w, op), op);
   // Cut off on the way back, and forward again.
   fs.writeFileSync(w.decl, old);
   result(invoke(w, 'update', ['--to', after.commit]), 'update');

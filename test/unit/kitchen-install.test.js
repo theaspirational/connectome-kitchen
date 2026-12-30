@@ -249,7 +249,7 @@ test('the two limits of a conversation: bounded by the model and by each other, 
   assert.deepEqual(said, ['What it means', 'big-2-mini takes 200000 tokens in one request at most.', '300000 is too large: the largest that works is 200000. 200000 is a good start.']);
   assert.match(limitWords(hard, { agent: { model: 'big-9' } }, template), /not known here, so stay under what its provider says/u);
   assert.equal(limitWords(soft, now, template), undefined);
-  assert.match(limitWords({ ...pass, validation: { model: true } }, { agent: { model: 'big-9' } }, template), /even a yes hardly ever/u);
+  assert.match(limitWords({ ...pass, validation: { model: true } }, { agent: { model: 'big-9' } }, template), /even with a yes it does not/u);
   assert.equal(limitWords({ ...pass, validation: { model: true } }, now, template), undefined);
   // The soft one stays under what the model leaves of the hard one, and no bound falls below the smallest answer.
   assert.deepEqual([bounds(soft, 'big-2-mini', { hard: '272000' })[0], bounds(soft, 'big-1', { hard: '50000' })[0]], [155000, 10000]);
@@ -274,7 +274,13 @@ test('an agent from before the two limits has them as shares of its old size, an
   for (const ahead of ['target', 'other']) assert.deepEqual(carried(mine, before, now, { ahead }), {});
   assert.deepEqual(carried({}, before, now, { ahead: 'target' }), {});
   // Cut off on the way back, and forward again: what the agent that runs has, the "no" too.
-  assert.deepEqual(carried({ context_max: '300000' }, now, now, { ahead: 'other', deployed: mine }), mine);
+  assert.deepEqual(carried({ context_max: '300000' }, now, now, { ahead: 'other', deployed: mine, same: true }), mine);
+  // Cut off on the way forward, and back.
+  assert.deepEqual(carried(mine, before, before, { ahead: 'other', deployed: { context_max: '200000' }, same: true }), { context_max: '200000' });
+  assert.deepEqual(droppedSettings({ layer: mine, parameters: before, ahead: 'other', same: true }, before), ['soft', 'hard', 'pass']);
+  assert.deepEqual(carried({ hard: '1' }, now, now, { deployed: mine, same: true }), {});
+  // A "no" of before stands when the agent comes back, and what it answered otherwise too.
+  assert.equal(carried({}, before, now, { earlier: () => [{}, { pass: 'yes' }, { pass: 'no' }] }).pass, 'no');
   assert.deepEqual([droppedSettings({ layer: { context_max: '1', max_stream: '2', mine: '3' }, parameters: before }, now), droppedSettings({ layer: { context_max: '1', max_stream: '2' } }, now)], [['context_max', 'max_stream'], ['context_max']]);
 });
 
