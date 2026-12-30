@@ -50,6 +50,9 @@ await step('install with bun', async () => {
   if (r.code !== 0) fail('bun add: ' + r.code, r.out);
   return tail(r.out, 400) + fs.readdirSync(path.join(app, 'node_modules', '@opentui'));
 });
+// A build of chronicle to try in place of the published one.
+const own = dir => { if (process.env.CHRONICLE) for (const f of fs.readdirSync(process.env.CHRONICLE)) if (f.endsWith('.node')) fs.copyFileSync(path.join(process.env.CHRONICLE, f), path.join(dir, 'node_modules/@animalabs/chronicle', f)); };
+own(app);
 await step('chronicle loads', async () => {
   const r = await run(BUN, ['-e', 'const c=require("@animalabs/chronicle");console.log(Object.keys(c).join(" "))'], { cwd: app });
   if (r.code !== 0) fail('exit ' + r.code, r.out); return r.out;
@@ -128,7 +131,7 @@ await step('the connectome command', async () => {
 });
 await step('a home with a space and Cyrillic letters', async () => {
   const odd = path.join(base, 'Василь П'), dir = path.join(odd, 'app'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'package.json'), '{"private":true}');
-  const i = await run(BUN, ['add', '--ignore-scripts', process.env.HOST_SPEC ?? '@animalabs/connectome-host@0.33.0'], { cwd: dir, ms: 240000 }); if (i.code !== 0) fail('install', i.out);
+  const i = await run(BUN, ['add', '--ignore-scripts', process.env.HOST_SPEC ?? '@animalabs/connectome-host@0.33.0'], { cwd: dir, ms: 240000 }); if (i.code !== 0) fail('install', i.out); own(dir);
   const r = await run(BUN, [path.join(dir, 'node_modules/@animalabs/connectome-host/src/index.ts'), recipe, '--no-tui'], { env: { ...ENV, DATA_DIR: path.join(odd, 'data') }, input: 'word-odd\n', until: '[batch] webui stays up', ms: 60000 });
   if (!/HEARD word-odd/u.test(r.out)) fail('no answer', r.out); return 'ok';
 });
