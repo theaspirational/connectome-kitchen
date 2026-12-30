@@ -6,68 +6,41 @@ permissions:
   contents: read
 concurrency: { group: windows-probe, cancel-in-progress: true }
 jobs:
-  chronicle:
-    # chronicle as published, with the C runtime inside the module, for both processors.
-    runs-on: windows-2022
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-        with: { repository: anima-research/chronicle, ref: v0.9.0 }
-      - uses: actions/setup-node@v4
-        with: { node-version: 24 }
-      - shell: pwsh
-        env: { RUSTFLAGS: "-C target-feature=+crt-static" }
-        run: |
-          rustup target add aarch64-pc-windows-msvc; npm ci --ignore-scripts --no-audit --no-fund; mkdir out | Out-Null
-          foreach ($t in 'x86_64-pc-windows-msvc','aarch64-pc-windows-msvc') { npx napi build --platform --release --features napi-bindings --target $t; if ($LASTEXITCODE) { exit 1 }; }
-          Copy-Item *.node out; Get-ChildItem out | Format-Table Name, Length
-          $dumpbin = (Get-ChildItem 'C:\Program Files\Microsoft Visual Studio\2022\*\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe')[0].FullName; Get-ChildItem out | ForEach-Object { $_.Name; & $dumpbin /dependents $_.FullName | Select-String '\.dll' }
-      - run: node test.mjs && node test-views.mjs && node test-batches.mjs && node test-key-order.mjs
-        shell: bash
-      - uses: actions/upload-artifact@v4
-        with: { name: chronicle, path: out }
-  host:
-    needs: chronicle
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: windows-2025, bun: windows-x64, own: '' }
-          - { os: windows-11-arm, bun: windows-aarch64, own: 'C:\t\chronicle' }
-          - { os: windows-11-arm, bun: windows-x64, own: '' }
-    name: host ${{ matrix.os }} ${{ matrix.bun }}
+  tests:
+    # Upstream's own tests of the Host, on Windows and, to compare, on Ubuntu.
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, ubuntu-24.04], shard: [1, 2, 3, 4] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: anima-research/connectome-host, ref: db07fd91, path: host }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - run: bun install --frozen-lockfile --ignore-scripts
+        working-directory: host
+      - run: node test/windows/suite.mjs host ${{ matrix.shard }}/4
+  system:
+    # What a person without administrator rights may do with the Task Scheduler, and what the file calls do.
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     defaults: { run: { shell: pwsh } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
-      - uses: actions/download-artifact@v4
-        with: { name: chronicle, path: 'C:\t\chronicle' }
-      - run: |
-          mkdir C:\t\bun, C:\t\tools | Out-Null; cd C:\t\bun
-          npm pack --silent "@oven/bun-${{ matrix.bun }}@1.5.0"; tar -xzf (Get-ChildItem *.tgz).Name
-          "BUN=C:\t\bun\package\bin\bun.exe" >> $env:GITHUB_ENV; "CHRONICLE=${{ matrix.own }}" >> $env:GITHUB_ENV
-          cd C:\t\tools; npm i --silent --no-audit --no-fund node-pty@1.1.0 "@xterm/headless@5.5.0"
-      - run: node test/windows/probe.mjs C:\t\p
-      - if: always()
-        run: '& $env:BUN test/windows/more.mjs C:\t\p'
-      - if: always()
-        run: node test/windows/tui.mjs C:\t\p C:\t\tools
-  clean:
-    # Windows with nothing added to it: no Visual C++ runtime, no Git, no WSL.
-    needs: chronicle
-    runs-on: windows-2022
-    timeout-minutes: 30
-    defaults: { run: { shell: pwsh } }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 24 }
-      - uses: actions/download-artifact@v4
-        with: { name: chronicle, path: 'C:\t\chronicle' }
-      - run: |
-          mkdir C:\t\bun, C:\t\node | Out-Null; cd C:\t\bun; npm pack --silent "@oven/bun-windows-x64@1.5.0"; tar -xzf (Get-ChildItem *.tgz).Name
-          Copy-Item (Get-Command node).Source C:\t\node\
-          docker run --rm -v "${env:GITHUB_WORKSPACE}\test\windows:C:\probe" -v C:\t:C:\t -e BUN=C:\t\bun\package\bin\bun.exe -e CHRONICLE=C:\t\chronicle mcr.microsoft.com/windows/servercore:ltsc2022 C:\t\node\node.exe C:\probe\probe.mjs C:\p
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - run: node test/windows/files.mjs; bun test/windows/files.mjs
+        shell: bash
+      - name: As an account made for this, with no rights beyond a user's
+        run: |
+          $word = 'Probe-' + [Guid]::NewGuid(); $secure = ConvertTo-SecureString $word -AsPlainText -Force
+          $null = New-LocalUser probe -Password $secure; Add-LocalGroupMember Users probe
+          $null = New-Item -ItemType Directory C:\t; icacls C:\t /grant 'probe:(OI)(CI)F' /Q; Copy-Item test\windows\task.ps1, test\windows\files.mjs C:\t; Copy-Item (Get-Command node).Source C:\t\node.exe
+          $cred = [PSCredential]::new("$env:COMPUTERNAME\probe", $secure)
+          Set-Content C:\t\go.cmd "powershell -NoProfile -ExecutionPolicy Bypass -File C:\t\task.ps1 C:\t > C:\t\out.txt 2>&1`r`nC:\t\node.exe C:\t\files.mjs >> C:\t\out.txt 2>&1"
+          $p = Start-Process cmd.exe -ArgumentList '/c', 'C:\t\go.cmd' -Credential $cred -WorkingDirectory C:\t -LoadUserProfile -PassThru; $p.WaitForExit(300000); Get-Content C:\t\out.txt

@@ -1,0 +1,22 @@
+// What the file calls that the Host's updater and Kitchen rest on do here. Run by Bun and by Node.
+import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'files-')), at = (...n) => path.join(dir, ...n);
+const t = (name, run) => { try { console.log('ok  ', name, run() ?? ''); } catch (e) { console.log('FAIL', name, e.code ?? e.message); } };
+fs.mkdirSync(at('r1')); fs.mkdirSync(at('r2')); fs.writeFileSync(at('r1', 'x'), '1'); fs.writeFileSync(at('r2', 'x'), '2'); fs.writeFileSync(at('a'), 'a'); fs.writeFileSync(at('b'), 'b');
+t('rename a file over a file', () => { fs.renameSync(at('a'), at('b')); return fs.readFileSync(at('b'), 'utf8'); });
+t('rename a file over one that is open for reading', () => { fs.writeFileSync(at('a'), 'new'); const fd = fs.openSync(at('b'), 'r'); try { fs.renameSync(at('a'), at('b')); } finally { fs.closeSync(fd); } });
+t('rename a folder with an open file in it', () => { fs.mkdirSync(at('d')); const fd = fs.openSync(at('d', 'f'), 'w'); try { fs.renameSync(at('d'), at('e')); } finally { fs.closeSync(fd); } });
+t('delete an open file', () => { const fd = fs.openSync(at('open'), 'w'); try { fs.unlinkSync(at('open')); return fs.readdirSync(dir).includes('open') ? 'still listed' : 'gone'; } finally { fs.closeSync(fd); } });
+t('fsync a folder', () => { const fd = fs.openSync(dir, 'r'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } });
+t('symlink to a folder (dir)', () => fs.symlinkSync('r1', at('ln'), 'dir'));
+t('symlink with no type', () => fs.symlinkSync('r1', at('ln2')));
+t('symlink to a file', () => fs.symlinkSync('b', at('lnf'), 'file'));
+t('junction', () => { fs.symlinkSync(at('r1'), at('cur'), 'junction'); return fs.readFileSync(at('cur', 'x'), 'utf8') + ' ' + fs.readlinkSync(at('cur')); });
+t('rename a junction over a junction', () => { fs.symlinkSync(at('r2'), at('cur2'), 'junction'); fs.renameSync(at('cur2'), at('cur')); return fs.readFileSync(at('cur', 'x'), 'utf8'); });
+t('chmod 600 and read it back', () => { fs.chmodSync(at('b'), 0o600); return (fs.statSync(at('b')).mode & 0o777).toString(8); });
+t('mkdir 700 and read it back', () => { fs.mkdirSync(at('m'), { mode: 0o700 }); return (fs.statSync(at('m')).mode & 0o777).toString(8); });
+t('uid', () => String(process.getuid?.()) + ' ' + fs.statSync(at('b')).uid);
+t('inode numbers', () => fs.statSync(at('b'), { bigint: true }).ino + ' ' + fs.statSync(at('b'), { bigint: true }).dev);
+t('statfs', () => fs.statfsSync(dir).bavail > 0);
+t('kill 0 on itself', () => process.kill(process.pid, 0));
+t('hard link', () => fs.linkSync(at('b'), at('hard')));
