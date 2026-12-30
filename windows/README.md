@@ -13,10 +13,14 @@ connectome\agent\       agent.yaml  its settings
                         conversation\  what you and it have said
                         files\  its notes and what it makes
                         secrets\  its key or its ChatGPT sign-in
+                        system\  what the program keeps for it
 connectome\.program\    the program: Bun, the Host from npm, this command
 ```
 
 `connectome chat` opens the chat, `/quit` closes it. `connectome help` lists the rest.
+
+Several agents can live side by side: `connectome install` makes one more. Each stays on the version it was made with, its own Host and Bun
+included. `connectome update` brings a new program and moves nobody; `connectome update <name>` moves one agent.
 
 ## What it needs
 
@@ -29,7 +33,7 @@ connectome\.program\    the program: Bun, the Host from npm, this command
 - The agent runs only while its window is open. There is no service and no start at login.
 - One way to talk to it: the terminal. No web page, Telegram or Discord is set up.
 - No template and no plugins: the agent's instructions are in `connectome.mjs`.
-- An update keeps the version before, but `connectome` does not go back to it by itself.
+- There is no command that takes an agent back to the version before. Its conversation from then is kept in `system\before-<version>`.
 - The key and the sign-in are files that Windows keeps to this account, SYSTEM and the administrators. They are not encrypted.
 
 ## How it is made
