@@ -516,8 +516,8 @@ function stateInit(value: Json, at: string, storedPython: boolean) {
 
 const word = (value: Json | undefined, at: string) => string(value, at, WORD, 'a word matching ' + WORD.source);
 const parameterName = (value: string, at: string) => string(value, at, PARAMETER_NAME, 'a parameter name matching ' + PARAMETER_NAME.source);
-/** The Host modules that a toggle turns on and off and that Kitchen gives a secret: its Web UI. */
-const MODULES = ['webui'] as const;
+/** The Host modules that have settings of their own in the recipe, and that a toggle turns on and off whole. */
+const MODULES = ['webui', 'workspace', 'fetch', 'retrieval', 'instructions'] as const;
 const PARAMETER_KINDS = ['word', 'text', 'title', 'sha256', 'integer', 'port', 'optional_id', 'toggle'] as const;
 function parameterValue(value: Json, at: string, kind: (typeof PARAMETER_KINDS)[number]): string {
   switch (kind) {
@@ -544,14 +544,17 @@ function parameterValue(value: Json, at: string, kind: (typeof PARAMETER_KINDS)[
 }
 function parameter(value: Json, at: string, key: string) {
   parameterName(key, at);
-  const record = closed(value, at, ['kind'], ['default', 'connector', 'module']);
+  const record = closed(value, at, ['kind'], ['default', 'connector', 'module', 'needs']);
   const kind = choices(record.kind, join(at, 'kind'), PARAMETER_KINDS);
   const connector = optional(record.connector, join(at, 'connector'), (v, k) => word(v,k));
   if (connector && (kind !== 'optional_id' && kind !== 'toggle'))
     throw new DeclError(at, 'an optional connector takes a toggle or an optional numeric ID');
   const module = optional(record.module, join(at, 'module'), (v, k) => choices(v, k, MODULES));
   if (module && (kind !== 'toggle' || connector)) throw new DeclError(at, 'a Host module takes a toggle of its own');
-  return { kind, ...(connector && { connector }), ...(module && { module }),
+  // Something that works only with another toggle on: installParameters checks that it is there.
+  const needs = optional(record.needs, join(at, 'needs'), (v, k) => parameterName(string(v, k), k));
+  if (needs && kind !== 'toggle') throw new DeclError(at, 'only a toggle needs another one');
+  return { kind, ...(connector && { connector }), ...(module && { module }), ...(needs && { needs }),
     ...(record.default === undefined ? {} : { default: parameterValue(record.default, join(at, 'default'), kind) }) };
 }
 
@@ -841,6 +844,12 @@ function templateFields(top: Obj, stored: boolean) {
   const module_secrets = optional(top.module_secrets, 'module_secrets', moduleSecrets);
   const toggled = Object.values(parameters ?? {}).flatMap(entry => entry.module ? [entry.module] : []);
   if (new Set(toggled).size !== toggled.length) throw new DeclError('parameters', 'a Host module has one toggle');
+  for (const [key, { needs, default: usual }] of Object.entries(parameters ?? {})) {
+    const other = needs === undefined ? undefined : Object.hasOwn(parameters!, needs) ? parameters![needs] : null;
+    if (other === undefined) continue;
+    if (other?.kind !== 'toggle' || other.needs !== undefined) throw new DeclError('parameters.' + key, 'needs a toggle that stands on its own');
+    if (usual === 'on' && other.default !== 'on') throw new DeclError('parameters.' + key, 'is on by default and what it needs is not');
+  }
   const agent_clis: CliPolicies | undefined = optional(top.agent_clis, 'agent_clis', (v, at) => cliTable(v, at, cliPolicy));
   const plugin = optional(top.plugin, 'plugin', value => pluginRecord(value, state ?? {}));
   return { pins, build, ...(agent_clis === undefined ? {} : { agent_clis }), ...(profile === undefined ? {} : { profile }),
@@ -1206,8 +1215,10 @@ export function resolveDeclarations(instance: InstanceDeclaration, template: Tem
   // A disabled connector has no install, credential, or launcher requirements.
   // Never mutate the verified template while deriving an instance.
   const fields = structuredClone(templateFields);
+  const isOff = (key: string) => (instance.settings?.[key] ?? fields.parameters?.[key]?.default) === 'off';
   for (const [key, spec] of Object.entries(fields.parameters ?? {})) {
-    const id = spec.connector, off = (instance.settings?.[key] ?? spec.default) === 'off';
+    const id = spec.connector, off = isOff(key);
+    if (spec.needs && !off && isOff(spec.needs)) throw new DeclError('settings.' + key, 'works only with ' + spec.needs + ' on: turn that on too, or this off');
     if (spec.module && off) {
       if (fields.module_secrets) delete fields.module_secrets[spec.module];
       if (agent.bindings) agent.bindings = agent.bindings.filter(b => !b.at.startsWith('/modules/' + spec.module + '/'));

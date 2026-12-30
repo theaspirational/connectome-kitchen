@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { defaultBun } from '../../dist/kitchen/atomic.js';
 import { pack } from '../../dist/kitchen/store.js';
-import { stageHost } from '../../dist/kitchen/prebuilt.js';
+import { checkPrebuiltRecipe, stageHost } from '../../dist/kitchen/prebuilt.js';
 import { openTemplateGit } from '../../dist/kitchen/template-git.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { starterInstance } from '../../dist/kitchen/new.js';
@@ -44,6 +44,14 @@ test('prebuilt Host staging checks both digests and entrypoint; media cannot ove
   for (const [source, id, media] of [['example.org/template', 'c'.repeat(40), object], ['bundle:main', null, object],
     ['bundle:main', 'c'.repeat(40), undefined]])
     await assert.rejects(openTemplateGit('/usr/bin/git', source, id, uid, {}, media), { code: 'E_TEMPLATE' });
+});
+
+test('a prebuilt recipe may have mounts of its own where each has an absolute path', () => {
+  const check = workspace => checkPrebuiltRecipe({ name: 'x', modules: { workspace } });
+  for (const taken of [undefined, false, true, { mounts: [{ name: 'files', path: '/home/x/data/files', mode: 'read-write' }] }])
+    assert.doesNotThrow(() => check(taken));
+  for (const refused of ['on', {}, { mounts: [{ name: 'files' }] }, { mounts: [{ name: 'files', path: './files' }] }, { mounts: ['/files'] }])
+    assert.throws(() => check(refused), { code: 'E_RECIPE' });
 });
 
 // Use the packaged command directly: no driver, test seams or systemd. The service + OKFy

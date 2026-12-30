@@ -11,7 +11,7 @@ import { deployedSecrets, SecretScrubber } from '../../dist/kitchen/secrets.js';
 import { collectSecrets } from '../../dist/kitchen/install.js';
 import { humanOutcome } from '../../dist/kitchen/human.js';
 import { forgetSupersededSecrets } from '../../dist/kitchen/owned-build.js';
-import { askBoxes, defaultFor, isBox, offeredFor, offeredToExisting } from '../../dist/kitchen/install-answers.js';
+import { askBoxes, defaultFor, isBox, newChoices, offeredFor, offeredToExisting } from '../../dist/kitchen/install-answers.js';
 
 const hash = 'a'.repeat(64), commit = 'b'.repeat(40);
 const pin = { input: 'example', sha256: hash };
@@ -219,6 +219,25 @@ test('a setting that is on or off is a box beside the connectors, and an agent f
   const offered = settings => prompts.filter(prompt => offeredToExisting(prompt, { settings }, template)).map(prompt => prompt.key);
   assert.deepEqual([offered({ shell: 'on' }), offered({ manage: 'off' }), offered({ manage: 'on' })], [['settings.manage'], [], []]);
   assert.match(humanOutcome('update', { status: 0, core: { changed: true, left_off: ['Its own settings'] } }, null).join('\n'), /New, and off for this agent: Its own settings\. .* go through the questions/u);
+});
+
+test('a tool that works only with another one brings it along, and an update names what is new without turning it on', async () => {
+  const parameters = { lessons: { kind: 'toggle', default: 'off' }, recall: { kind: 'toggle', needs: 'lessons', module: 'retrieval', default: 'off' }, wakes: { kind: 'toggle', default: 'on' }, room: { kind: 'integer', default: '1' } };
+  const prompts = { 'settings.lessons': { label: 'Lessons: short rules', default: 'off' }, 'settings.recall': { label: 'Lesson recall: brings them', default: 'off' },
+    'settings.wakes': { label: 'Reminders: wakes by itself', default: 'on' }, 'settings.room': { label: 'Room', default: '1' } };
+  const read = (change = {}) => validateTemplateDeclaration({ ...manifest(), parameters: { ...parameters, ...change }, install: { prompts } });
+  const template = read(), boxes = template.install.prompts.filter(prompt => isBox(prompt, template)), notes = [];
+  const pick = async (...ticked) => Object.fromEntries(await askBoxes({ checklist: async (_, items) => items.map((_, i) => ticked.includes(i)) }, boxes, template, () => undefined, text => notes.push(text)));
+  assert.deepEqual(await pick(1), { 'settings.lessons': true, 'settings.recall': true, 'settings.wakes': false });
+  assert.deepEqual(notes.splice(0), ['Lesson recall works only with Lessons, so that is on too.']);
+  assert.deepEqual([await pick(0, 1), await pick(2), notes], [{ 'settings.lessons': true, 'settings.recall': true, 'settings.wakes': false }, { 'settings.lessons': false, 'settings.recall': false, 'settings.wakes': true }, []]);
+  // What an agent had before the update is not new, what is on without an answer is not off, and a number is no choice.
+  assert.deepEqual(newChoices({}, template), ['Lessons', 'Lesson recall']);
+  assert.deepEqual(newChoices({ lessons: {} }, template), ['Lesson recall']);
+  assert.match(humanOutcome('update', { status: 0, core: { changed: true, new_choices: ['Lessons', 'Lesson recall'] } }, null).join('\n'), /off until you turn them on: Lessons, Lesson recall\. To choose, go through the questions/u);
+  for (const [change, why] of [[{ recall: { kind: 'toggle', needs: 'nothing' } }, /needs a toggle that stands on its own/u], [{ recall: { kind: 'toggle', needs: 'room' } }, /needs a toggle/u],
+    [{ recall: { kind: 'toggle', needs: 'lessons', default: 'on' } }, /on by default and what it needs is not/u], [{ room: { kind: 'integer', needs: 'lessons' } }, /only a toggle needs/u]])
+    assert.throws(() => read(change), why);
 });
 
 test('the author of the memory is offered under the name of the agent', () => {

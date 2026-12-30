@@ -106,6 +106,8 @@ export function humanOutcome(op: string | undefined, outcome: Outcome, decl: str
     else lines.push('There was nothing to change.');
     for (const what of Array.isArray(core['left_off']) ? core['left_off'] as string[] : [])
       lines.push('New, and off for this agent: ' + what + '. An update does not turn it on by itself. To turn it on, go through the questions of the installation again.');
+    const choices = Array.isArray(core['new_choices']) ? core['new_choices'] as string[] : [];
+    if (choices.length) lines.push('New for the agent, and off until you turn them on: ' + choices.join(', ') + '. To choose, go through the questions of the installation again: they say what each one does.');
   }
   else if (op === 'delete' || op === 'uninstall') {
     const agents = (Array.isArray(core['agents']) ? core['agents'] : []) as { name: string; deletes: { path: string }[]; not_ours: { path: string }[]; stays: { path: string; why: string }[]; memory: string[] }[];

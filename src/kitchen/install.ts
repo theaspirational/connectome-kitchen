@@ -201,7 +201,7 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
       value = titled ??= await called(prompt, fallback);
     } else if (ask && boxes.includes(prompt)) {
       // An agent that runs without an answer has what the template gives it then, which need not be what a new one is offered.
-      on ??= await askBoxes(ask, boxes, template, key => starter ? undefined : field(doc, key) ?? (deployed ? template.parameters![key.slice(9)]!.default : undefined));
+      on ??= await askBoxes(ask, boxes, template, key => starter ? undefined : field(doc, key) ?? (deployed ? template.parameters![key.slice(9)]!.default : undefined), text => ui.note(text));
       if (!on.get(key)) value = 'off';
       else if (parameter(prompt)!.kind === 'toggle') value = 'on';
       else value = await askAnswer(ask, { ...prompt, required: true }, template, ui, fallback === 'off' ? undefined : fallback, true);

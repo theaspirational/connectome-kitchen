@@ -17,12 +17,12 @@ import { BindingRecordMismatch, locatorPath, profileOf, readCurrentRelease, read
 import { deployedSecrets, readKitchenSecrets } from './secrets.js';
 import { openTemplateGit } from './template-git.js';
 import { rewriteTemplatePin } from './decl-spans.js';
-import { accepts, askAnswer, chooseBinding, chooseBindingId, defaultFor, field, noteJsonRewrite, offeredToExisting, readDocument, requiredAnswers, setField, type Document } from './install-answers.js';
+import { accepts, askAnswer, chooseBinding, chooseBindingId, defaultFor, field, newChoices, noteJsonRewrite, offeredToExisting, readDocument, requiredAnswers, setField, type Document } from './install-answers.js';
 import { answersFile, collectSecrets, publishNewFile, safeDirectory } from './install.js';
 import { bindCodexLocked, chooseCodexAuth, type LoginChoice } from './login.js';
 import type { BindingSwitch } from './plugin.js';
 import { occupied, requireAncestors } from './state.js';
-import { terminalInputUnavailable, type KitchenUI } from './prompt.js';
+import { briefly, terminalInputUnavailable, type KitchenUI } from './prompt.js';
 
 type Step = 'deployed' | 'fetch' | 'transition' | 'declaration' | 'credentials' | 'login' | 'plan' | 'prepare' | 'verify' | 'start' | 'restore';
 export interface UpdateOptions {
@@ -109,6 +109,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
   let bindingSwitch: BindingSwitch | undefined, previousBinding: string | undefined, targetBinding: string | undefined;
   /** What a new agent has on and this one, which nobody could be asked about, goes on without. */
   const leftOff: string[] = [];
+  let newOnes: string[] = [];
   let cliDiff: string[] = [], cliWarnings: string[] = [];
   let selected: CliFacts | undefined;
   let cliSystemSkips: CliSystemSkips | undefined;
@@ -126,6 +127,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     previous_extends: previous, target_extends: target, original_extends: 'extends' in layer ? layer.extends : null,
     declaration: location, plan_only: options.planOnly, summary,
     ...(leftOff.length && { left_off: leftOff }),
+    ...(newOnes.length && { new_choices: newOnes }),
     ...(cliDiff.length && { cli_diff: cliDiff }), ...(cliWarnings.length && { cli_warnings: cliWarnings }),
     previous_binding: previousBinding ?? null, target_binding: targetBinding ?? null, steps, failed_step: failed,
     activation: activation.state, changed: changes.length > 0, changes,
@@ -184,6 +186,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     let reencoded: string | undefined;
     // The way back to a template from before a setting: the agent goes without it, as it did then.
     const former = sameTemplate ? {} : readStoredTemplate(utf8.decode(deployed.templateBytes)).parameters ?? {};
+    if (!sameTemplate) newOnes = newChoices(former, targetTemplate);
     const dropped = Object.keys(sameTemplate ? {} : layer.settings ?? {})
       .filter(key => Object.hasOwn(former, key) && !Object.hasOwn(targetTemplate.parameters ?? {}, key));
     const withoutDropped = (doc: Document) => {
@@ -231,7 +234,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
         for (const prompt of offered) {
           const given = accepts(prompt, kept[prompt.key], targetTemplate) ? kept[prompt.key] as string : undefined;
           if (given === undefined && !ui?.interview) {
-            leftOff.push(prompt.label);
+            leftOff.push(briefly(prompt.label));
             continue;
           }
           if (given === undefined) {

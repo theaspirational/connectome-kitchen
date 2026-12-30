@@ -38,6 +38,9 @@ export interface KitchenUI {
   spinner(label: string): (ok: boolean) => void;
 }
 
+/** The name in a label such as "Files: a folder of its own", for a line that lists several. */
+export const briefly = (label: string): string => label.split(': ')[0]!;
+
 const aborted = () => new KitchenError('E_ABORTED', 'the interview was cancelled');
 const repaint = '\r\x1b[2K';
 const tint = (color: number, text: string) => '\x1b[' + color + 'm' + text + '\x1b[0m';
@@ -257,18 +260,28 @@ class TerminalInterview implements Interview {
     const cut = (text: string) => text.length > width ? text.slice(0, width - 1) + '…' : text;
     const clear = () => { if (height) process.stderr.write('\x1b[' + height + 'A\r\x1b[J'); };
     const draw = () => {
-      const rows = (whole: boolean) => {
+      const rows = (whole: boolean, from = 0, to = items.length) => {
         const lines = wrap(label, width);
         for (const [i, item] of items.entries()) {
+          if (i < from || i >= to) {
+            if (i === from - 1 || i === to) lines.push(tint(2, i < from ? '  ↑ ' + from + ' more' : '  ↓ ' + (items.length - to) + ' more'));
+            continue;
+          }
           const row = cut((i === focus ? '› ' : '  ') + (ticked ? (ticked[i] ? '[x] ' : '[ ] ') : i + 1 + ') ') + item.label);
           lines.push(i === focus ? tint(36, row) : row);
           if (item.detail && (whole || i === focus)) lines.push(...wrap(item.detail, width - 6).map(line => tint(2, '      ' + line)));
         }
         return [...lines, tint(2, cut(keys))];
       };
-      // What is taller than the terminal cannot be redrawn in place: there only the row it stands on is explained.
+      // What is taller than the terminal cannot be redrawn in place: there only the row it stands on is explained, and where
+      // that is too tall as well, only the rows around it are shown.
+      const room = process.stderr.rows || Infinity, at = Math.max(focus, 0);
       let lines = rows(true);
-      if (lines.length >= (process.stderr.rows || Infinity)) lines = rows(false);
+      if (lines.length >= room) lines = rows(false);
+      for (let shown = items.length - 1; lines.length >= room && shown > 0; shown--) {
+        const from = Math.min(Math.max(0, at - Math.floor(shown / 2)), items.length - shown);
+        lines = rows(false, from, from + shown);
+      }
       clear();
       height = lines.length;
       process.stderr.write(lines.map(line => this.display.label(line) + '\n').join(''));
@@ -314,7 +327,7 @@ class TerminalInterview implements Interview {
 
   async checklist(label: string, items: readonly CheckItem[]): Promise<boolean[]> {
     const ticked = items.map(item => item.checked);
-    const names = () => items.filter((_, i) => ticked[i]).map(item => item.label).join(', ') || 'none';
+    const names = () => items.filter((_, i) => ticked[i]).map(item => briefly(item.label)).join(', ') || 'none';
     if (this.display.rich) {
       await this.menu(label, items, 0, 'Space ticks a box, up and down move, Enter goes on', ticked);
       this.answered(label, names());

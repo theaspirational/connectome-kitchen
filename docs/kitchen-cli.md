@@ -580,7 +580,7 @@ keys are accepted. The resolved form after merging an instance and template must
 | `launch?` | Instance only: `stable` opts this agent in to [the stable launcher](#the-stable-launcher-launch-stable). Absent (the default): the build-bound unit and its local check, unchanged (its rollback stop is proven first: [A first start that failed](#operations)). `install` writes `stable` into its own starter for a prebuilt release whose template sets `install.launch: stable` ([prebuilt-host.md](prebuilt-host.md)) |
 | `build?` | `{network?}`: for prebuilt Host only `none` (default); for Cook, `public` (default) or `none` (isolation policy, not a guarantee of an offline install) |
 | `profile?` | `{id, version}`: one profile, ID is a word and version a positive safe integer |
-| `parameters?` | `{<name>: {kind, default?, connector?, module?}}`; name matches `^[a-z][a-z0-9_]{0,31}$`, kind is `word`, `text`, `title` (a name in any script), `sha256`, `integer`, `port` (1024 to 65535), `optional_id` or `toggle`; default, when supplied, follows that kind. `connector` and `module`: [Template settings](#template-settings) |
+| `parameters?` | `{<name>: {kind, default?, connector?, module?, needs?}}`; name matches `^[a-z][a-z0-9_]{0,31}$`, kind is `word`, `text`, `title` (a name in any script), `sha256`, `integer`, `port` (1024 to 65535), `optional_id` or `toggle`; default, when supplied, follows that kind. `connector`, `module` and `needs`: [Template settings](#template-settings) |
 | `module_secrets?` | Template and standalone: `{webui: {username, password}}`, where `password` is the **name** of the secret that Kitchen makes; see [The agent's Web UI](#the-agents-web-ui) |
 | `pins.node` | `{version, sha256}`: `24.14.0` and digest of the Node **executable**; or the system form `{min_version}`: the Node running connectome-kitchen must be that version or newer (a Cook build also needs a Node its archive reader is verified on, 24.14.0) |
 | `pins.bun` | `{version, input, sha256, url?}`; or the system form `{min_version}`: the machine's Bun, `tools.bun` (by default the first `bun` on PATH, else `/usr/local/bin/bun`, one beside Node, or `~/.bun/bin/bun`), at that version or newer. A prebuilt build copies it and records its digest; Cook runs it in place |
@@ -1083,6 +1083,26 @@ otherwise: `update` asks once at a terminal (`--interactive`), after the
 prompt's help, and keeps the answer in `settings`. Without a terminal it asks
 nothing, leaves it off and says so (`left_off` in the receipt). An update back
 to a template that does not have a setting takes it out of `agent.yaml`.
+
+A box that is off for a new agent too is not asked about at an update. The
+update names what is new there (`new_choices` in the receipt), and the
+installer's questions, gone through again, show all of them.
+
+A label like `Files: a folder of its own` is shown whole in the list, and by the
+part before the colon where several are named in one line. A list that is taller
+than the terminal explains only the row it stands on, and shows only the rows
+around it where even that is too tall.
+
+- `module` names a Host module that has settings of its own in the recipe
+  (`webui`, `workspace`, `fetch`, `retrieval`, `instructions`). Off, the recipe
+  gets `false` in its place and the bindings into it are dropped. A module that
+  is only on or off needs no `module`: a binding with a `map` does it.
+- `needs` names another toggle without which this one does nothing, as the
+  recall of lessons without the lessons. In the installer a tick here ticks that
+  one too and says so. In `agent.yaml` one without the other is refused.
+
+A prebuilt Host takes `modules.workspace` off, or with mounts whose paths are
+absolute: bind them to `paths.data_dir` with a `folder`.
 
 ### The agent's Web UI
 
@@ -1679,7 +1699,7 @@ with Bundle Memory. The older agent and its folder are only read. They are the w
    move is set aside.
 2. **Clone its memory for the older agent to fill:** `git clone ~/connectome/<new>/memory <folder>`. The older agent
    goes on as it is, writes there and commits. Whatever only its old memory, its lessons, its identity files or its
-   workspace holds has to be in there: a Bundle Memory agent has none of these modules.
+   workspace holds has to be in there: none of these is taken along.
 3. **Give the new agent the older one's name in the conversation** (`agent.name` of the old recipe) in its
    `agent.yaml`, under `settings`, where the template has a setting for it (`agent_name`). Without it the agent would
    take its own messages for someone else's. `adopt` compares the two, and says what to write.

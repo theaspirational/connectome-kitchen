@@ -60,7 +60,11 @@ test('a list taller than the terminal explains only its own row, and a password 
     assert.ok(out.includes('ticked [false,false,true]'), out);
     return { out, first: out.slice(0, out.indexOf('Enter goes on')), heights: [...out.matchAll(/\x1b\[(\d+)A/gu)].map(match => Number(match[1])) };
   };
-  const small = run(12), large = run(40);
+  const small = run(12), large = run(40), tiny = run(8);
+  // Not even the bare rows fit: the ones around the row it stands on are shown, and how many there are above and below.
+  assert.ok(tiny.heights.length >= 2 && tiny.heights.every(height => height < 8), String(tiny.heights));
+  assert.ok(tiny.first.includes('› [ ] one') && tiny.first.includes('↓ ') && !tiny.first.includes('three'), tiny.first);
+  assert.ok(tiny.out.includes('↑ ') && tiny.out.includes('› [x] three'), tiny.out);
   assert.ok(small.heights.length >= 2 && small.heights.every(height => height < 12), String(small.heights));
   assert.ok(small.first.includes('about one') && !small.first.includes('about two'));
   assert.ok(['one', 'two', 'three'].every(each => large.first.includes('about ' + each)));

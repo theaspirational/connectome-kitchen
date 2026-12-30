@@ -2,7 +2,7 @@
 import { AmbiguousBinding, filled, modelBindings, selectAgent, validateInstallAnswer, type AgentRoute, type InstanceDeclaration, type InstallPrompt, type TemplateDeclaration } from './decl.js';
 import { accountInfo } from '../io/account.js';
 import { KitchenError } from './errors.js';
-import type { Interview, KitchenUI } from './prompt.js';
+import { briefly, type Interview, type KitchenUI } from './prompt.js';
 import { isJsonDeclaration, parseDeclaration, type Json } from './yaml.js';
 
 export type Document = { [key: string]: Json };
@@ -70,6 +70,11 @@ export const offeredToExisting = (prompt: InstallPrompt, doc: Document, template
   const parameter = settingOf(prompt, template);
   return parameter?.kind === 'toggle' && prompt.default === 'on' && parameter.default === 'off' && field(doc, prompt.key) === undefined;
 };
+
+/** What a template has that the agent's own, with the parameters `former`, had not, and that stays off until somebody turns it on. */
+export const newChoices = (former: Readonly<Record<string, unknown>>, template: TemplateDeclaration): string[] => (template.install?.prompts ?? [])
+  .filter(prompt => isBox(prompt, template) && !Object.hasOwn(former, prompt.key.slice(9)) && settingOf(prompt, template)!.default === 'off' && prompt.default !== 'on')
+  .map(prompt => briefly(prompt.label));
 
 export async function askAnswer(interview: Interview, prompt: InstallPrompt, template: TemplateDeclaration,
   ui: KitchenUI, fallback?: string, turnedOn = false): Promise<string | undefined> {
@@ -182,15 +187,26 @@ export async function askModel(template: TemplateDeclaration, ui: KitchenUI, cur
   }
 }
 
-/** What the agent may use, asked once with a box for each: the connectors, and the settings that are on or off. */
+/**
+ * What the agent may use, asked once with a box for each: the connectors, and the settings that are on or off. One that works
+ * only with another one turns that on with it, and the person is told.
+ */
 export async function askBoxes(interview: Interview, prompts: readonly InstallPrompt[], template: TemplateDeclaration,
-  current: (key: string) => Json | undefined): Promise<Map<string, boolean>> {
+  current: (key: string) => Json | undefined, note: (text: string) => void = () => {}): Promise<Map<string, boolean>> {
   const items = prompts.map(prompt => {
     const value = current(prompt.key) ?? prompt.default;
     const { connector } = settingOf(prompt, template)!;
-    return { label: connector ? connectorName(connector) : prompt.label, checked: value !== undefined && value !== 'off', ...(prompt.help && { detail: prompt.help }) };
+    // A connector's prompt may ask for something of it, as an ID: the box is called after the connector itself.
+    return { label: connector && !prompt.label.startsWith(connectorName(connector) + ': ') ? connectorName(connector) : prompt.label,
+      checked: value !== undefined && value !== 'off', ...(prompt.help && { detail: prompt.help }) };
   });
   const ticked = await interview.checklist('What may the agent use besides this chat and its memory?', items);
+  for (const [i, prompt] of prompts.entries()) {
+    const needs = settingOf(prompt, template)!.needs, at = needs === undefined ? -1 : prompts.findIndex(each => each.key === 'settings.' + needs);
+    if (!ticked[i] || at < 0 || ticked[at]) continue;
+    ticked[at] = true;
+    note(briefly(items[i]!.label) + ' works only with ' + briefly(items[at]!.label) + ', so that is on too.');
+  }
   return new Map(prompts.map((prompt, i) => [prompt.key, ticked[i]!]));
 }
 

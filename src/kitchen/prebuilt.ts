@@ -9,7 +9,7 @@ import { canonicalJson, isObj, sha256, type Obj } from './recipe.js';
 import { openedBytes, RECIPE_LIMIT, RELEASE_RECORD_LIMIT } from './release.js';
 import { occupied, renameNoReplace } from './state.js';
 import { treeDigest, unpack } from './store.js';
-import { parseJson } from './yaml.js';
+import { parseJson, type Json } from './yaml.js';
 import { fdPath, MAC } from '../io/platform.js';
 import type { CliFacts } from './agent-cli.js';
 import { bunVersion, requireSystemBun, systemBunPath, versionAtLeast } from './system-tools.js';
@@ -167,9 +167,11 @@ export function checkPrebuiltRecipe(recipe: Obj) {
     !isObj(e) || e.source !== undefined || e.sourceMeta !== undefined || typeof e.path !== 'string' ||
     !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$/u.test(e.path))))
     throw new KitchenError('E_RECIPE', 'prebuilt extensions require plain entry paths relative to the verified Host app, without source');
-  if (recipe.modules !== undefined && (!isObj(recipe.modules) ||
-      (recipe.modules.workspace !== undefined && typeof recipe.modules.workspace !== 'boolean')))
-    throw new KitchenError('E_RECIPE', 'prebuilt Host supports only default or disabled workspace mounts');
+  // A mount without a path of its own would be made where the Host runs, among its data.
+  const mounted = (workspace: Json | undefined) => workspace === undefined || typeof workspace === 'boolean' ||
+    (isObj(workspace) && Array.isArray(workspace.mounts) && workspace.mounts.every(mount => isObj(mount) && typeof mount.path === 'string' && path.isAbsolute(mount.path)));
+  if (recipe.modules !== undefined && (!isObj(recipe.modules) || !mounted(recipe.modules.workspace)))
+    throw new KitchenError('E_RECIPE', 'prebuilt Host supports only default or disabled workspace mounts, or mounts with absolute paths');
   if (recipe.services !== undefined || recipe.credentialFiles !== undefined || recipe.containerTemplateFiles !== undefined)
     throw new KitchenError('E_RECIPE', 'prebuilt Host requires a runtime-ready recipe without Cook sources or services');
 }
@@ -179,7 +181,7 @@ function artifacts(decl: Declaration, build: string, bytes: Buffer, createdAt: s
   const recipe = JSON.parse(bytes.toString()) as Obj;
   delete recipe.requirements;
   const modules = (recipe.modules ??= {}) as Obj;
-  if (modules.workspace !== false) modules.workspace = { mounts: [
+  if (modules.workspace !== false && !isObj(modules.workspace)) modules.workspace = { mounts: [
     { name: 'input', path: path.join(root, 'workspace/input'), mode: 'read-only' },
     { name: 'products', path: path.join(root, 'workspace/output'), mode: 'read-write' },
   ] };
