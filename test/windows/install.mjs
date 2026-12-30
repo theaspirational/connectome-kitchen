@@ -1,6 +1,6 @@
 // The installation as a person does it, in a real console, against a stand-in model.
 // usage: node install.mjs <folder made by seal.py> <tools with node-pty and @xterm/headless> <powershell.exe or pwsh.exe> <folder for the install>
-// On another system the third word is a script that stands for the installed `kitchen` (a dry run of the questions and the chat).
+// On another system the third word is a script that stands for the installed `connectome` (a dry run of the questions and the chat).
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path';
@@ -28,18 +28,18 @@ let shown;
 async function step(name, run) { const t = Date.now(); let error; try { await run(); } catch (e) { error = e; } if (error && results.length === 0) { console.log(error.stack + '\n' + shown?.all()); process.exit(1); }
   results.push([error ? 'FAIL' : 'ok', name, ((Date.now() - t) / 1000).toFixed(1) + 's']);
   console.log('\n=== ' + results.at(-1).join('  ') + (error ? '\n' + error.stack : '') + '\n' + (shown?.all().split('\n').slice(-45).join('\n') ?? '')); if (error) { try { shown?.p.kill(); } catch {} } }
-const kitchen = (...words) => win ? open(process.env.ComSpec, '/d /s /c ""' + path.join(root, '.program', 'bin', 'kitchen.cmd') + '" ' + words.join(' ') + '"') : open('bash', [shell, ...words]);
+const connectome = (...words) => win ? open(process.env.ComSpec, '/d /s /c ""' + path.join(root, '.program', 'bin', 'connectome.cmd') + '" ' + words.join(' ') + '"') : open('bash', [shell, ...words]);
 const must = (ok, what) => { if (!ok) throw new Error(what); };
 
 await step('one line installs, asks and opens the chat', async () => {
-  const t = Date.now(); shown = win ? open(shell, ['-c', 'irm ' + from + '/install.ps1 | iex']) : kitchen('new');
+  const t = Date.now(); shown = win ? open(shell, ['-c', 'irm ' + from + '/install.ps1 | iex']) : connectome('install');
   await shown.see(/Which model[\s\S]*Number \[1\]:/u, 400_000); console.log('from the line to the first question: ' + ((Date.now() - t) / 1000).toFixed(0) + 's');
   await shown.type('9'); await shown.see(/Type a number from 1/u, 5000); await shown.type('2');
+  await shown.see(/The model \[claude/u, 5000); await shown.type('no such!'); await shown.see(/A model is named like/u, 5000); await shown.type('');
   await shown.see(/Paste the key/u, 5000); await shown.type('nonsense'); await shown.see(/does not look like/u, 5000); await shown.type(KEY);
-  await shown.see(/Its name \[agent\]:/u, 5000); await shown.type('Bad Name'); await shown.see(/Use 1 to 31/u, 5000); await shown.type('');
   await shown.see(/Allow that\?/u, 5000); await shown.type('y'); await shown.see(/agent is ready in/u, 20_000);
   must(!shown.raw().includes('probe-0123'), 'the key was on the screen');
-  if (!win) { await shown.end(5000); shown = kitchen('chat'); }
+  if (!win) { await shown.end(5000); shown = connectome('chat'); }
   await shown.see(/Type a message/u, 60_000);
 });
 await step('it answers, runs a command, and keeps files', async () => {
@@ -49,21 +49,30 @@ await step('it answers, runs a command, and keeps files', async () => {
     await shown.type('CALL powershell--run {"command":"Get-Item C:\\\\no-such-thing"}'); await shown.see(/RESULT exit code 1[\s\S]*no-such-thing/u, 40_000);
     await shown.type('CALL powershell--run {"command":"ping -n 60 127.0.0.1","seconds":3}'); await shown.see(/RESULT ended after 3 seconds/u, 40_000); }
 });
-await step('a second window is refused', async () => { const first = shown, second = kitchen('chat'); shown = second; try { await second.see(/open in another window/u, 15_000); must(await second.end(5000) === 1, 'exit code'); } finally { shown = first; } });
+await step('a second window is refused', async () => { const first = shown, second = connectome('chat'); shown = second; try { await second.see(/open in another window/u, 15_000); must(await second.end(5000) === 1, 'exit code'); } finally { shown = first; } });
 await step('/quit ends it', async () => { await shown.type('/quit'); await shown.see(/agent is closed/u, 20_000); await shown.end(10_000); });
-await step('opened again, it remembers', async () => { shown = kitchen('chat', 'agent'); await shown.see(/Type a message/u, 40_000); await shown.type('word-second'); await shown.see(/HEARD word-first word-second/u, 30_000); });
+await step('opened again, it remembers', async () => { shown = connectome('chat', 'agent'); await shown.see(/Type a message/u, 40_000); await shown.type('word-second'); await shown.see(/HEARD word-first word-second/u, 30_000); });
 await step('Ctrl+C ends it', async () => { shown.p.write('\x03'); await sleep(1500); if (!shown.exit) shown.p.write('\x03'); must(await shown.end(20_000) === 0, 'exit code ' + shown.exit?.exitCode); });
-await step('a window closed on it loses nothing', async () => { shown = kitchen('chat'); await shown.see(/Type a message/u, 40_000); await shown.type('word-third'); await shown.see(/word-second word-third/u, 30_000); shown.p.kill(); await sleep(3000);
-  shown = kitchen('chat'); await shown.see(/Type a message/u, 40_000); await shown.type('word-fourth'); await shown.see(/HEARD word-first word-second word-third word-fourth/u, 30_000); await shown.type('/quit'); await shown.end(20_000); });
+await step('a window closed on it loses nothing', async () => { shown = connectome('chat'); await shown.see(/Type a message/u, 40_000); await shown.type('word-third'); await shown.see(/word-second word-third/u, 30_000); shown.p.kill(); await sleep(3000);
+  shown = connectome('chat'); await shown.see(/Type a message/u, 40_000); await shown.type('word-fourth'); await shown.see(/HEARD word-first word-second word-third word-fourth/u, 30_000); await shown.type('/quit'); await shown.end(20_000); });
 if (win) {
-  await step('update keeps the agent', async () => { shown = kitchen('update'); await shown.see(/Installed\. The command is: kitchen/u, 200_000); must(await shown.end(20_000) === 0, 'exit'); shown = kitchen('list'); await shown.see(/agent {3}claude/u, 10_000); await shown.end(5000); });
-  await step('a changed file is refused', async () => { const bad = path.join(path.dirname(root), 'bad'); fs.cpSync(dist, bad, { recursive: true }); fs.appendFileSync(path.join(bad, 'kitchen.mjs'), '// x');
+  await step('update keeps the agent', async () => { shown = connectome('update'); await shown.see(/Installed\. The command is: connectome/u, 200_000); must(await shown.end(20_000) === 0, 'exit'); shown = connectome('list'); await shown.see(/agent {3}claude/u, 10_000); await shown.end(5000); });
+  await step('a changed file is refused', async () => { const bad = path.join(path.dirname(root), 'bad'); fs.cpSync(dist, bad, { recursive: true }); fs.appendFileSync(path.join(bad, 'connectome.mjs'), '// x');
     fs.writeFileSync(path.join(bad, 'install.ps1'), fs.readFileSync(path.join(bad, 'install.ps1'), 'utf8').replace(/(\$version = ')[^']+/u, '$1changed'));
     const r = spawnSync(shell, ['-NoProfile', '-c', "Get-Content -Raw '" + bad + "\\install.ps1' | iex"], { encoding: 'utf8', env: { ...env, CONNECTOME_FROM: bad, CONNECTOME_ONLY_PROGRAM: '1' } }); shown = null; console.log(r.stdout + r.stderr); must(r.status !== 0 && /is not the file/u.test(r.stdout), 'not refused'); must(!fs.existsSync(path.join(root, '.program/builds/changed')), 'left a build'); });
 }
-await step('delete asks for the name', async () => { shown = kitchen('delete', 'agent'); await shown.see(/Type its name/u, 10_000); await shown.type('agent'); must(await shown.end(20_000) === 0, 'exit'); must(!fs.existsSync(path.join(root, 'agent')), 'still there'); });
+if (win) await step('an agent with ChatGPT: the Codex CLI comes and speaks', async () => {
+  shown = connectome('install', 'second'); await shown.see(/Number \[1\]:/u, 10_000); await shown.type(''); await shown.see(/The model \[gpt/u, 5000); await shown.type(''); await shown.see(/Allow that\?/u, 5000); await shown.type('n');
+  await shown.see(/second is ready in/u, 300_000); must(await shown.end(10_000) === 0, 'exit');
+  const base = path.join(root, '.program', 'codex'), exe = fs.readdirSync(base, { recursive: true }).map(f => path.join(base, f)).find(f => /\\bin\\codex\.exe$/u.test(f)); must(exe, 'no codex.exe');
+  // No sign-in here: only that the program starts on this Windows and answers its first question.
+  const home = path.join(tools, 'codex-home'); fs.mkdirSync(home, { recursive: true });
+  const c = spawn(exe, ['app-server', '--listen', 'stdio://', '-c', 'cli_auth_credentials_store="file"'], { env: { ...env, CODEX_HOME: home }, windowsHide: true }); let said = ''; for (const o of [c.stdout, c.stderr]) o.on('data', d => { said += d; }); c.on('exit', code => { said += ' exit ' + code; });
+  c.stdin.write(JSON.stringify({ id: 1, method: 'initialize', params: { clientInfo: { name: 'probe', title: 'Probe', version: '1' } } }) + '\n'); for (let i = 0; i < 100 && !/"id":1|exit/u.test(said); i++) await sleep(200); c.kill(); console.log(said.slice(0, 400)); must(/"id":1/u.test(said) && !/"error"/u.test(said), 'no answer');
+  shown = connectome('delete', 'second'); await shown.see(/Type its name/u, 10_000); await shown.type('second'); await shown.end(20_000); });
+await step('delete asks for the name', async () => { shown = connectome('delete', 'agent'); await shown.see(/Type its name/u, 10_000); await shown.type('agent'); must(await shown.end(20_000) === 0, 'exit'); must(!fs.existsSync(path.join(root, 'agent')), 'still there'); });
 if (win) await step('uninstall leaves nothing of the program', async () => {
   const user = () => spawnSync('reg', ['query', 'HKCU\\Environment', '/v', 'Path'], { encoding: 'utf8' }).stdout; must(user().includes('.program'), 'was not on the PATH'); console.log(user());
-  shown = kitchen('uninstall'); await shown.see(/Remove it\?/u, 10_000); await shown.type('y'); await shown.end(20_000); for (let i = 0; i < 60 && fs.existsSync(path.join(root, '.program')); i++) await sleep(500);
+  shown = connectome('uninstall'); await shown.see(/Remove it\?/u, 10_000); await shown.type('y'); await shown.end(20_000); for (let i = 0; i < 60 && fs.existsSync(path.join(root, '.program')); i++) await sleep(500);
   must(!fs.existsSync(path.join(root, '.program')), 'the program is still there'); must(!user().includes('.program'), 'still on the PATH: ' + user()); });
 console.log('\n' + results.map(r => r.join('  ')).join('\n')); model.kill(); process.exit(results.some(r => r[0] !== 'ok') ? 1 : 0);

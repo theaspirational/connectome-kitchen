@@ -1,4 +1,4 @@
-# Installs kitchen, which runs Connectome agents, for the person at this Windows computer:
+# Installs connectome, which runs agents, for the person at this Windows computer:
 #   powershell -c "irm <address>/install.ps1 | iex"
 # It needs no administrator, changes no setting of Windows but this account's PATH, starts no service, and puts everything
 # into one folder, connectome in the profile. Run again, it installs the newest version beside the old one and keeps the agents.
@@ -97,30 +97,30 @@ function Install-Connectome {
 
   Write-Host '  4/4 a first start with a stand-in model (Windows looks through the new files now, which can take a minute)'
   $exe = Join-Path $build 'bun.exe'
-  $kitchen = Join-Path $build 'kitchen.mjs'
-  & $exe --no-install --no-env-file "--config=$build\empty.toml" $kitchen check
+  $ours = Join-Path $build 'connectome.mjs'
+  & $exe --no-install --no-env-file "--config=$build\empty.toml" $ours check
   if ($LASTEXITCODE -ne 0) { throw 'The program was installed but does not start, so nothing was switched to it. What it said is above.' }
 
   # One line, read whole before it runs: an update may replace this file while it does. The path is relative, since cmd reads the file
-  # in the computer's own code page and the profile's name can have any letters. 88 is `kitchen uninstall` asking for what the program
+  # in the computer's own code page and the profile's name can have any letters. 88 is `connectome uninstall` asking for what the program
   # cannot do while it runs: `(goto)` ends the batch file, so that cmd does not look for the rest of what it then deletes.
   $of = '%~dp0..\builds\' + $version
-  $line = '@"' + $of + '\bun.exe" --no-install --no-env-file "--config=' + $of + '\empty.toml" "' + $of + '\kitchen.mjs" %* & if not errorlevel 0 (exit /b 1) else if errorlevel 89 (exit /b 1) else if errorlevel 88 ((goto) 2>nul & rmdir /s /q "%~dp0..") else if errorlevel 1 (exit /b 1) else (exit /b 0)'
-  [IO.File]::WriteAllText((Join-Path $bin 'kitchen.cmd'), "$line`r`n", [Text.Encoding]::ASCII)
+  $line = '@"' + $of + '\bun.exe" --no-install --no-env-file "--config=' + $of + '\empty.toml" "' + $of + '\connectome.mjs" %* & if not errorlevel 0 (exit /b 1) else if errorlevel 89 (exit /b 1) else if errorlevel 88 ((goto) 2>nul & rmdir /s /q "%~dp0..") else if errorlevel 1 (exit /b 1) else (exit /b 0)'
+  [IO.File]::WriteAllText((Join-Path $bin 'connectome.cmd'), "$line`r`n", [Text.Encoding]::ASCII)
   Add-ToPath $bin
 
   # The versions before the last one. One that runs keeps its files open and stays until the next time.
   Get-ChildItem -LiteralPath (Join-Path $program 'builds') -Directory | Where-Object { $_.Name -ne $version } | Sort-Object LastWriteTime -Descending | Select-Object -Skip 1 |
     ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
 
-  Write-Host "Installed. The command is: kitchen"
+  Write-Host "Installed. The command is: connectome"
   if ($env:CONNECTOME_ONLY_PROGRAM) { return }
-  $cmd = Join-Path $bin 'kitchen.cmd'
+  $cmd = Join-Path $bin 'connectome.cmd'
   $agents = @(Get-ChildItem -LiteralPath $root -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'agent.yaml') })
   if ($agents.Count -eq 0) {
-    & $cmd new
-    if ($LASTEXITCODE -eq 0) { Write-Host "`nOpening its chat. Next time: kitchen chat`n"; & $cmd chat }
-  } else { Write-Host 'Your agents are as they were. Talk to one: kitchen chat <name>' }
+    & $cmd install
+    if ($LASTEXITCODE -eq 0) { Write-Host "`nOpening its chat. Next time: connectome chat`n"; & $cmd chat }
+  } else { Write-Host 'Your agents are as they were. Talk to one: connectome chat <name>' }
 }
 
 function Test-Checked([string] $name, [string] $file, [string] $hash) {

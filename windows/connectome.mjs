@@ -1,11 +1,11 @@
 /**
- * kitchen on Windows, the small one: makes an agent, opens its chat, updates and removes. Run by the Bun beside it.
+ * The command connectome on Windows, a small one: makes an agent, opens its chat, updates and removes. Run by the Bun beside it.
  *
  * An agent runs while its chat window is open: there is no service. Everything is in one folder of the person's profile, which
  * Windows keeps to them, SYSTEM and the administrators:
  *   connectome\<name>\       agent.yaml, conversation\, files\, secrets\
- *   connectome\.program\     bin\kitchen.cmd, builds\<version>\, codex\<version>\
- * The words are those of kitchen on Linux and macOS.
+ *   connectome\.program\     bin\connectome.cmd, builds\<version>\, codex\<version>\
+ * The words are those of the same command on Linux and macOS.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -38,9 +38,9 @@ const agents = () => fs.readdirSync(ROOT, { withFileTypes: true }).filter(e => e
 
 function pick(name) {
   const all = agents();
-  if (name !== undefined) { if (all.includes(name)) return name; throw new Say('There is no agent "' + name + '".' + (all.length ? ' Agents here: ' + all.join(', ') + '.' : ' Make one with: kitchen new')); }
+  if (name !== undefined) { if (all.includes(name)) return name; throw new Say('There is no agent "' + name + '".' + (all.length ? ' Agents here: ' + all.join(', ') + '.' : ' Make one with: connectome install')); }
   if (all.length === 1) return all[0];
-  throw new Say(all.length ? 'Which agent? Name one of: ' + all.join(', ') + '.' : 'There is no agent yet. Make one with: kitchen new');
+  throw new Say(all.length ? 'Which agent? Name one of: ' + all.join(', ') + '.' : 'There is no agent yet. Make one with: connectome install');
 }
 function settings(name) {
   const file = path.join(ROOT, name, 'agent.yaml');
@@ -130,7 +130,7 @@ async function chat(name) {
   const code = await new Promise((yes, no) => { child.once('error', no); child.once('exit', (status, signal) => yes(status ?? signal)); });
   lock.close();
   if (code !== 0) throw new Say(name + ' ended with ' + code + '. What it wrote about it: ' + path.join(dir, 'conversation', 'tui-error.log'));
-  out(name + ' is closed. Its conversation is kept. Open it again with: kitchen chat ' + name);
+  out(name + ' is closed. Its conversation is kept. Open it again with: connectome chat ' + name);
 }
 
 /* ---- questions ---- */
@@ -158,7 +158,7 @@ async function ask(label, { hidden = false } = {}) {
         if (ch < ' ') continue;
         line += ch; if (raw) process.stdout.write(hidden ? '*' : ch);
       }
-      if (listen.ended) throw new Say('\nThe questions need a terminal. Run kitchen new in a window of its own.');
+      if (listen.ended) throw new Say('\nThe questions need a terminal. Run connectome install in a window of its own.');
       await new Promise(r => { waiting = r; }); waiting = undefined;
     }
   } finally { if (raw) process.stdin.setRawMode(false); process.stdin.pause(); }
@@ -170,17 +170,17 @@ async function choose(label, options) {
 async function yesNo(label) { for (;;) { const a = (await ask(label + ' (y/n)')).toLowerCase(); if (['y', 'yes'].includes(a)) return true; if (['n', 'no'].includes(a)) return false; out('Type y or n.'); } }
 
 async function create(given) {
-  if (given !== undefined) { const wrong = nameProblem(given); if (wrong) throw new Say(given + ': ' + wrong); }
-  out('\nA new agent. Three or four questions; Ctrl+C stops, and nothing is written before the last answer.\n');
+  const name = given ?? ['agent', ...Array.from({ length: 98 }, (_, i) => 'agent-' + (i + 2))].find(n => !nameProblem(n)), wrong = nameProblem(name);
+  if (wrong) throw new Say(name + ': ' + wrong);
+  out('\nA new agent. A few questions; Ctrl+C stops, and nothing is written before the last answer.\n');
   const access = Object.keys(MODELS)[await choose('Which model does it think with?', Object.values(MODELS).map(m => m.title))], way = MODELS[access];
-  let key;
+  let model, key;
+  do model = await ask('The model [' + way.model + ']:') || way.model; while (!/^[\w.:/-]{2,100}$/u.test(model) && !out('A model is named like ' + way.model + '.'));
   if (way.key) for (;;) {
     key = await ask('Paste the key (it shows as stars):', { hidden: true });
     if (/^[\x21-\x7e]{20,}$/u.test(key) && key.startsWith(way.looks)) break;
     out('That does not look like such a key: it starts with ' + way.looks + '.');
   }
-  let name = given;
-  while (name === undefined) { const free = ['agent', ...Array.from({ length: 98 }, (_, i) => 'agent-' + (i + 2))].find(n => !nameProblem(n)); const typed = await ask('Its name [' + free + ']:') || free, wrong = nameProblem(typed); if (wrong) out(wrong); else name = typed; }
   out('\nIt can run PowerShell commands on this computer, as you and without asking each time. That lets it work with your\nfiles and programs, and also lets it change or delete them.');
   const commands = await yesNo('Allow that?');
   // Made beside and renamed: a folder with agent.yaml is always a whole agent.
@@ -188,11 +188,11 @@ async function create(given) {
   try {
     for (const sub of ['conversation', 'files', 'secrets']) fs.mkdirSync(path.join(scratch, sub), { recursive: true });
     if (key) fs.writeFileSync(path.join(scratch, 'secrets', 'model-key.txt'), key + '\n', { mode: 0o600 });
-    fs.writeFileSync(path.join(scratch, 'agent.yaml'), ['# ' + name + ', a Connectome agent. Changes count from the next kitchen chat.', 'access: ' + access, 'model: ' + JSON.stringify(way.model), ...(way.endpoint && process.env.CONNECTOME_ENDPOINT ? ['endpoint: ' + JSON.stringify(process.env.CONNECTOME_ENDPOINT)] : []), '# Whether it may run PowerShell commands on this computer.', 'commands: ' + commands, ''].join('\n'));
+    fs.writeFileSync(path.join(scratch, 'agent.yaml'), ['# ' + name + ', a Connectome agent. Changes count from the next connectome chat.', 'access: ' + access, 'model: ' + JSON.stringify(model), ...(way.endpoint && process.env.CONNECTOME_ENDPOINT ? ['endpoint: ' + JSON.stringify(process.env.CONNECTOME_ENDPOINT)] : []), '# Whether it may run PowerShell commands on this computer.', 'commands: ' + commands, ''].join('\n'));
     renameWhenFree(scratch, dir);
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
   if (!way.key) codex();
-  out('\n' + name + ' is ready in ' + dir + (way.key ? '' : '\nAt the first message it shows a web address and a code: sign in to ChatGPT there.') + '\nTalk to it: kitchen chat ' + name + '      Leave: /quit');
+  out('\n' + name + ' is ready in ' + dir + (way.key ? '' : '\nAt the first message it shows a web address and a code: sign in to ChatGPT there.') + '\nTalk to it: connectome chat ' + name + '      Leave: /quit');
 }
 
 /* ---- the rest ---- */
@@ -218,7 +218,7 @@ function update() {
 }
 
 async function remove(name) {
-  if (name === undefined) throw new Say('Name the agent to delete: kitchen delete <name>');
+  if (name === undefined) throw new Say('Name the agent to delete: connectome delete <name>');
   pick(name);
   const dir = path.join(ROOT, name), lock = await hold(name);
   if (fs.lstatSync(dir).isSymbolicLink()) throw new Say(dir + ' is a link. Remove it yourself.');
@@ -229,7 +229,7 @@ async function remove(name) {
 }
 
 async function uninstall() {
-  if (path.basename(PROGRAM) !== '.program' || !fs.existsSync(path.join(PROGRAM, 'bin', 'kitchen.cmd'))) throw new Say(PROGRAM + ' is not an installation of kitchen.');
+  if (path.basename(PROGRAM) !== '.program' || !fs.existsSync(path.join(PROGRAM, 'bin', 'connectome.cmd'))) throw new Say(PROGRAM + ' is not an installation of connectome.');
   const all = agents();
   out('This removes the program from ' + PROGRAM + ' and from your PATH.' + (all.length ? ' Your agents stay in ' + ROOT + ': ' + all.join(', ') + '.' : ''));
   if (!await yesNo('Remove it?')) throw new Say('Nothing was removed.');
@@ -238,37 +238,37 @@ async function uninstall() {
     + "$q = (($p -split ';') | Where-Object { $_ -and $_ -ne " + quoted(path.join(PROGRAM, 'bin')) + " }) -join ';'; if ($q -ne $p) { $k.SetValue('Path', $q, 'ExpandString') }; $k.Close();"
     + "[Environment]::SetEnvironmentVariable('CONNECTOME_REFRESH', $null, 'User')";
   if (spawnSync(powershell(), ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { stdio: 'ignore', windowsHide: true }).status !== 0) throw new Say('Your PATH could not be changed. Nothing was removed.');
-  out('Removed. New windows no longer know the command kitchen.');
-  // Windows does not delete a program that runs: kitchen.cmd, which started this one, does it after.
+  out('Removed. New windows no longer know the command connectome.');
+  // Windows does not delete a program that runs: connectome.cmd, which started this one, does it after.
   process.exit(88);
 }
 
-const HELP = `kitchen: Connectome agents on this computer. ${build.version}
+const HELP = `connectome: agents on this computer. ${build.version}
 
-  kitchen new [name]       make an agent
-  kitchen chat [name]      talk to it; /quit or closing the window stops it, and its conversation is kept
-  kitchen list             the agents here
-  kitchen update           get the newest version of the program; agents stay as they are
-  kitchen delete <name>    delete an agent with its conversation
-  kitchen uninstall        remove the program, not the agents
-  kitchen version
+  connectome install [name]    make an agent
+  connectome chat [name]       talk to it; /quit or closing the window stops it, and its conversation is kept
+  connectome list              the agents here
+  connectome update            get the newest version of the program; agents stay as they are
+  connectome delete <name>     delete an agent with its conversation
+  connectome uninstall         remove the program, not the agents
+  connectome version
 
 With one agent its name can be left out. Everything is in ${ROOT}`;
 
 async function main([verb = 'help', ...rest]) {
-  if (rest.length > 1 || rest.some(word => word.startsWith('-'))) throw new Say('Too many words. See: kitchen help');
+  if (rest.length > 1 || rest.some(word => word.startsWith('-'))) throw new Say('Too many words. See: connectome help');
   const [name] = rest;
   switch (verb) {
-    case 'new': case 'install': return create(name);
+    case 'install': case 'new': return create(name);
     case 'chat': return chat(pick(name));
-    case 'list': return out(agents().map(n => n + '   ' + settings(n).model).join('\n') || 'No agents yet. Make one with: kitchen new');
+    case 'list': return out(agents().map(n => n + '   ' + settings(n).model).join('\n') || 'No agents yet. Make one with: connectome install');
     case 'update': return update();
     case 'delete': return remove(name);
     case 'uninstall': return uninstall();
     case 'version': case '--version': return out(build.version + ' (Host ' + JSON.parse(fs.readFileSync(path.join(HOST, '../../package.json'), 'utf8')).version + ', Bun ' + Bun.version + ')');
     case 'check': return check();
     case 'help': case '--help': case '-h': return out(HELP);
-    default: throw new Say('There is no "kitchen ' + verb + '" on Windows. See: kitchen help');
+    default: throw new Say('There is no "connectome ' + verb + '" on Windows. See: connectome help');
   }
 }
 if (import.meta.main) main(process.argv.slice(2)).then(() => process.exit(0), error => { process.stderr.write((error instanceof Say ? error.message : error?.stack ?? String(error)) + '\n'); process.exit(1); });
