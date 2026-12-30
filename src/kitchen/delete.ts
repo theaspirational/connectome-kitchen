@@ -14,7 +14,7 @@ import { accountInfo } from '../io/account.js';
 import { loginDomain, MARKER, readJob, readStableUnit } from '../io/launchd.js';
 import { ADMIN_BIN, ADMIN_LIB, MAC } from '../io/platform.js';
 import { CODEX_STATE } from './agent-cli.js';
-import { backupMarker, backupUnits } from './backup.js';
+import { backupMarker, backupUnits, endJob } from './backup.js';
 import { DECL_SCHEMA, TOOL_DEFAULTS } from './decl.js';
 import { KitchenError } from './errors.js';
 import { loadCaller, lockKitchen, type Caller, type OpOptions, type Outcome } from './ops.js';
@@ -152,13 +152,14 @@ function memoryLines(repo: string, home: string, git: string): string[] {
     ...(stashed ? [at + ' has ' + many(stashed, 'stash', 'stashes') + ', which no backup has.'] : []),
     ...(hidden ? [at + ' has ' + many(hidden, 'entry', 'entries') + ' that its .gitignore keeps out of the backup.'] : [])];
   if (!url) return ['There is no backup of ' + at + ' (' + many(all, 'commit') + '). Once it is deleted, nothing brings it back.', ...loose];
-  const said = run('ls-remote', '--quiet', '--', url, 'refs/heads/main'), stays = ' The copy there is not deleted: that repository is yours to keep or to delete.';
+  const said = run('ls-remote', '--quiet', '--', url, 'refs/heads/main', 'refs/heads/memory-*'), stays = ' The copy there is not deleted: that repository is yours to keep or to delete.';
   if (said === null) return ['The backup of ' + at + ' at ' + url + ' did not answer, so it may lack the newest commits.' + stays, ...loose];
-  const sha = /^[0-9a-f]{40,64}(?=\t)/u.exec(said)?.[0], without = sha === undefined ? [] : ['^' + sha];
-  const missing = count(...REFS, ...without), main = count('HEAD', ...without);
+  // Of the memories on branches of their own, one that is newer there than here says nothing of what is missing there.
+  const without = [...said.matchAll(/^([0-9a-f]{40,64})\t(.*)$/gmu)].filter(([, sha, ref]) => ref === 'refs/heads/main' || run('cat-file', '-e', sha + '^{commit}') !== null).map(([, sha]) => '^' + sha);
+  const missing = count(...REFS, ...without), main = count('--branches=main', '--branches=memory-*', ...without), several = !!run('for-each-ref', '--count=1', '--format=x', 'refs/heads/memory-*');
   if (missing === null || main === null) return ['The backup of ' + at + ' at ' + url + ' holds another history than this one, so this one may be in no other place.' + stays, ...loose];
   if (missing) return [many(missing, 'commit') + ' of ' + at + ' ' + (missing === 1 ? 'is' : 'are') + ' not in its backup at ' + url + '.' + (main < missing ? ' ' + many(missing - main, 'of these is', 'of these are') + ' on another branch.' : '')
-    + (main ? ' To send what is on its main branch there first, leave this and run:' : ''), ...(main ? ['  git -C ' + at + ' push origin main'] : []), stays.trim(), ...loose];
+    + (main ? ' To send what is ' + (several ? 'of the memory' : 'on its main branch') + ' there first, leave this and run:' : ''), ...(main ? ['  git -C ' + at + ' push origin main' + (several ? " 'refs/heads/memory-*:refs/heads/memory-*'" : '')] : []), stays.trim(), ...loose];
   return ['The backup of ' + at + ' at ' + url + ' has every commit of it.' + stays, ...loose];
 }
 /** The Git repositories in `dir`, not those within one: a memory is one, whatever else says of it. */
@@ -322,15 +323,6 @@ function endBackup(name: string, home: string, unitDir: string, systemctl: strin
   if (mac && occupied(log)) { fs.unlinkSync(log); changes.push('deleted ' + log); }
 }
 const call = (file: string, args: readonly string[]) => spawnSync(file, args, { encoding: 'utf8', timeout: 90_000, stdio: ['ignore', 'pipe', 'ignore'] });
-/** launchd ends the job before it answers, or a moment after. */
-function endJob(label: string, launchctl: string): void {
-  const at = loginDomain() + '/' + label, loaded = () => readJob(call(launchctl, ['print', at]).stdout ?? '') !== null;
-  call(launchctl, ['bootout', at]);
-  for (let tries = 0; loaded(); tries++) {
-    if (tries > 350) throw new KitchenError('E_UNIT', 'launchd did not end ' + label);
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
-  }
-}
 
 function eraseAgent(plan: AgentPlan, caller: Caller, again: () => AgentPlan, where: Where, alsoStrangers: boolean, changes: string[]): Kept[] {
   const { home, mac } = where;

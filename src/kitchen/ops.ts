@@ -51,7 +51,7 @@ import { git, checkStore, journaledScratch, occupied, prepareState, recoverScrat
 import { credential_shaped } from '../lock.js';
 import { lockFd, lockTool, MAC } from '../io/platform.js';
 import { inspectCommand, loggedIn, unitDirectory } from '../io/launchd.js';
-import { backupChecks } from './backup.js';
+import { backupChecks, renewBackups } from './backup.js';
 import { lostConversation, withLost, type Ran } from './conversation.js';
 import { adoptionPending } from './adopt-record.js';
 import { MAC_TMPDIR } from './process.js';
@@ -1687,6 +1687,7 @@ export async function prepare(ctx: Context, updateLockHeld = false): Promise<Out
       writeBuildRecord(ctx, { schema: 'connectome.kitchen-build/v1', request_id: requestId, requested: decl.build.network, isolated: observed.isolated === observed.adapter, adapter_calls: observed.adapter, made_at: new Date().toISOString() });
       ctx.changes.push('build record ' + requestId);
     }
+    if (applied.status === 0) for (const name of renewBackups(decl)) ctx.changes.push('backup schedule ' + name + ': the memories of other conversation branches go along');
     const core = { externals: externalsReceipt(ctx, external), changed: ctx.changes.length > 0, changes: ctx.changes,
       request_id: requestId, build_dir: prepared?.['build_dir'] ?? null, engine, inputs: inputs.map(inputView), ...(hostGit && { host_git: hostGit }), host,
       ...(Object.keys(clis).length ? { agent_clis: clis } : {}),

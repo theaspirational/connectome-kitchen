@@ -267,6 +267,11 @@ test('it says what is in no backup, and that the backup stays', async () => {
   git(['-C', repo, 'add', '--all']); git(['-C', repo, 'commit', '--quiet', '-m', 'four']); git(['-C', repo, 'push', '--quiet', 'origin', 'main']);
   git(['-C', repo, 'checkout', '--quiet', '-b', 'aside']); commit(repo, 'five'); git(['-C', repo, 'checkout', '--quiet', 'main']);
   assert.match(await said(), /^1 commit of .* is not in its backup at \S+ 1 of these is on another branch\.$/mu);
+  // The memory of a conversation that went back to an earlier message has a branch of its own, which the backup sends too.
+  git(['-C', repo, 'checkout', '--quiet', '-b', 'memory-rollback-at-16-1']); commit(repo, 'back');
+  assert.match(await said(), /^2 commits of .* 1 of these is on another branch\. To send what is of the memory there first[^\n]*\n {2}git -C \S+ push origin main 'refs\/heads\/memory-\*:refs\/heads\/memory-\*'$/mu);
+  git(['-C', repo, 'push', '--quiet', 'origin', 'refs/heads/memory-*:refs/heads/memory-*']); git(['-C', repo, 'checkout', '--quiet', 'main']);
+  assert.match(await said(), /^1 commit of .* is not in its backup at \S+ 1 of these is on another branch\.$/mu);
   for (const each of ['six', 'seven']) { fs.appendFileSync(repo + '/notes/one.md', each); git(['-C', repo, 'stash', '--quiet']); }
   put(repo + '/.git/info/exclude', '*.private\n.okfy-cache\n'); put(repo + '/a.private'); put(repo + '/.okfy-cache/x');
   const loose = await said();
