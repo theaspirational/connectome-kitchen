@@ -14,7 +14,7 @@ echo node_modules >>"$repo/.git/info/exclude"
 kitchen() { git -C "$repo" fetch -q --depth 1 origin "$2"; git -C "$repo" worktree add -q --detach "$1" "$2"; ln -s "$repo/node_modules" "$1/node_modules"; (cd "$1" && bun run build >/dev/null); }
 kitchen "$HOME/kitchen-given" 842833e7d19bb79acffc980b84ec70be2935d607
 # The eighth build of rc.7, with one list of boxes: an agent of it is updated.
-kitchen "$HOME/kitchen-before" 6a757dc
+kitchen "$HOME/kitchen-before" 6a757dcb221721b57f254ff7d551527caa05d165
 git clone -q https://github.com/theaspirational/connectome-bundle-memory-agent-template.git "$HOME/template-before"; git -C "$HOME/template-before" checkout -q 9570ed8f55c9c49ccb9583ac7bc0e17eb180122c
 for each in "$@"; do
   name=${each%%=*} from=${each#*=} given=$HOME/kitchen-given template=$repo/template level=11
