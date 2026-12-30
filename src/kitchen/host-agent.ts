@@ -74,7 +74,7 @@ export function isHostAgent(caller: Caller): boolean {
 export function unfinished(caller: Pick<Caller, 'keep' | 'layer'>): boolean {
   if (occupied(path.join(caller.keep, PENDING))) return true;
   const template = 'extends' in caller.layer ? caller.layer.extends.commit : null, noted = applied(caller.keep);
-  return noted !== null && noted.template !== template;
+  return noted !== null && noted.template !== undefined && noted.template !== template;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -295,24 +295,28 @@ async function switchTo(ctx: Context, version: string): Promise<void> {
   }
 }
 
-/** `template`: the commit of the template that this declaration follows. */
-export interface ApplyOptions { ui: KitchenUI; secrets: ReadonlyMap<string, string>; template: string | null; transport?: Transport }
+/**
+ * `template`: the commit of the template that this declaration follows. `unchanged` throws if anybody has changed the agent since its
+ * settings and keys were read, and `publish` writes its new settings file; both are called while nobody else can change it.
+ */
+export interface ApplyOptions { ui: KitchenUI; secrets: ReadonlyMap<string, string>; template: string | null; unchanged: () => void; publish: () => void; transport?: Transport }
 /** Brings the agent to its declaration: the first time, and at every change. What ran before runs again if it cannot be done. */
 export async function applyHostAgent(ctx: Context, options: ApplyOptions): Promise<Outcome> {
   const { decl, changes } = ctx, { ui, transport = systemTransport } = options, work = workOf(decl), root = rootOf(work), pin = decl.pins.host;
   if (!isNpmHost(pin)) throw new Error('not an npm Host');
   if (!versionAtLeast(pin.version, OLDEST)) throw new KitchenError('E_TEMPLATE', 'the template pins Host ' + pin.version + ', and connectome looks after agents from Host ' + OLDEST + ' on: an older one lacks the service or the switch that this needs');
-  const there = current(work);
-  if (there !== null && there !== pin.version && versionAtLeast(there, pin.version)) throw new KitchenError('E_DECL', 'the agent has Connectome ' + there + ', and this release has the older ' + pin.version + ', which does not read what the newer one writes. To go back to the one it had before: ' + typed(agentCommand('update', path.join(work, 'agent.yaml')) + ' back keep'));
   ensureKeep(ctx);
   const lock = lockKitchen(ctx), ends = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const, noticed = () => { interrupted = true; };
   const goOn = () => { if (interrupted) throw new KitchenError('E_ABORTED', 'it was interrupted'); };
   try {
     const store = own(path.join(decl.paths.root, 'programs')), aside = path.join(store, 'before'), noted = applied(ctx.keep);
     const releaseOf = (version: string) => path.join(root, 'releases', version);
-    const cutOff = takeBack(ctx.keep, work, store, noted);
-    // The person may have gone back to the release before with the Host's own command since: what runs is what the Host says.
-    const was = noted && there !== null && there !== noted.host.version ? { ...noted, host: { version: there, tree: treeOf(releaseOf(there)) } } : noted;
+    options.unchanged();
+    const there = current(work);
+    if (there !== null && there !== pin.version && versionAtLeast(there, pin.version)) throw new KitchenError('E_DECL', 'the agent has Connectome ' + there + ', and this release has the older ' + pin.version + ', which does not read what the newer one writes. To go back to the one it had before: ' + typed(agentCommand('update', path.join(work, 'agent.yaml')) + ' back keep'));
+    // The person may have gone back to the release before with the Host's own command since: what runs is what the Host says. Where a
+    // change was cut off, it is what ran before that, which is put back below once everything new is here.
+    const before = pendingOf(ctx.keep), was = noted && there !== null ? { ...noted, host: before && asideIs(aside, before) ? before.host : there === noted.host.version ? noted.host : { version: there, tree: treeOf(releaseOf(there)) } } : noted;
     const step = async <T>(words: string, run: () => Promise<T>): Promise<T> => {
       goOn();
       const done = ui.spinner(words);
@@ -340,6 +344,7 @@ export async function applyHostAgent(ctx: Context, options: ApplyOptions): Promi
     // Until here nothing of the agent has changed. From here on, whoever interrupts gets what ran before: nothing stops halfway.
     interrupted = false;
     for (const signal of ends) process.on(signal, noticed);
+    const cutOff = takeBack(ctx.keep, work, store);
     if (!was || !occupied(command(work))) {
       await step('Start it', async () => {
         write(work, files);
@@ -353,15 +358,16 @@ export async function applyHostAgent(ctx: Context, options: ApplyOptions): Promi
       });
     } else {
       // What ran before, kept on the disk until what is new runs: a change that is cut off is finished, or taken back, from here.
-      const old = { recipe: read(recipe), env: read(env), keys: new Map([...files.keys.keys()].map(name => [name, read(keyFile(work, name))])) };
+      const old: Before = { host: was.host, recipe: read(recipe), env: read(env), names: [...new Set([...was.names, ...files.names])], keys: [...files.keys.keys()].map(name => [name, read(keyFile(work, name))]) };
       const switched = was.host.version !== pin.version, repacked = !switched && was.host.tree !== pin.tree_sha256;
-      const keep = () => put(path.join(ctx.keep, PENDING), JSON.stringify({ ...old, keys: [...old.keys] } satisfies Before) + '\n');
-      if (switched) await step('Go over to Connectome ' + pin.version, async () => {
+            if (switched) await step('Go over to Connectome ' + pin.version, async () => {
         // It is the running Host that switches.
         if (!running(work, true)) bringUp(ctx);
         if (occupied(fresh)) { fs.rmSync(release, { recursive: true, force: true }); fs.renameSync(fresh, release); }
         const line = (text: string) => text.split('\n').find(each => each.startsWith('npm_config_registry='))!, offer = (text: string) => put(env, read(env).split('\n').map(each => each.startsWith('npm_config_registry=') ? text : each).join('\n')), had = line(read(env));
         offer(line(files.env));
+        // Of the releases that it has, the Host goes over to the newest. One that its person went back from is not to be it.
+        for (const name of list(path.join(root, 'releases'))) if (/^\d/u.test(name) && name !== pin.version && name !== there && versionAtLeast(name, pin.version)) fs.rmSync(releaseOf(name), { recursive: true, force: true });
         try { await switchTo(ctx, pin.version); } catch (error) {
           // The Host goes over to the newest release that it has: one that did not come up is not to stay in the way of the next.
           if (had && error instanceof SwitchError && error.over && current(work) !== pin.version) { offer(had); fs.rmSync(release, { recursive: true, force: true }); }
@@ -374,18 +380,20 @@ export async function applyHostAgent(ctx: Context, options: ApplyOptions): Promi
         // The person's own lines, as they are now: the switch can wait a long time for a turn.
         files = filesFor(ctx, options.secrets, connectors, clis.codex?.path);
         old.env = old.env.split('\n').map(each => each.startsWith('npm_config_registry=') ? line(files.env) : each).join('\n');
+        old.host = record.host;
         changes.push('Host ' + was.host.version + ' to ' + pin.version);
       });
+      if (interrupted && switched) throw new KitchenError('E_CHECK', 'it was interrupted. The agent runs Connectome ' + pin.version + ' now, with its settings and connectors as before');
       const now = { recipe: read(recipe), env: read(env) };
       if (cutOff || repacked || files.recipe !== now.recipe || files.env !== now.env || [...files.keys].some(([name, value]) => read(keyFile(work, name)) !== value) || !running(work, true) || !read(serviceOf(work).file).includes(bunOf(decl)))
         await step('Start it with what is new', async () => {
-          keep();
-          if (repacked) { bringDown(work); fs.rmSync(aside, { recursive: true, force: true }); fs.renameSync(release, aside); fs.renameSync(fresh, release); }
+          put(path.join(ctx.keep, PENDING), JSON.stringify(old) + '\n');
+          if (repacked) { bringDown(work); if (occupied(release)) fs.rmSync(aside, { recursive: true, force: true }); fs.renameSync(release, aside); fs.renameSync(fresh, release); }
           write(work, files);
           try { goOn(); bringUp(ctx); goOn(); } catch (error) {
             const cut = interrupted;
             interrupted = false;
-            write(work, old);
+            restore(work, old);
             if (repacked) { bringDown(work); fs.renameSync(release, fresh); fs.renameSync(aside, release); }
             try { bringUp(ctx); } catch { throw error; }
             fs.rmSync(path.join(ctx.keep, PENDING), { force: true });
@@ -396,6 +404,8 @@ export async function applyHostAgent(ctx: Context, options: ApplyOptions): Promi
         });
     }
     put(recordOf(ctx.keep), JSON.stringify(record) + '\n');
+    let unpublished: unknown;
+    try { options.publish(); } catch (error) { unpublished = error; }
     fs.rmSync(path.join(ctx.keep, PENDING), { force: true });
     // Kitchen's sign that an agent is installed at these paths.
     const sign = path.join(decl.paths.root, 'current');
@@ -403,6 +413,7 @@ export async function applyHostAgent(ctx: Context, options: ApplyOptions): Promi
     // Keys that nothing reads any more, and programs that nothing runs.
     for (const name of list(path.join(work, 'secrets/connectors'))) if (!files.keys.has(name)) fs.rmSync(keyFile(work, name), { force: true });
     for (const name of list(store)) if (path.join(store, name) !== connectors) fs.rmSync(path.join(store, name), { recursive: true, force: true });
+    if (unpublished) throw new KitchenError('E_DECL', 'the agent runs with what is new, but its settings file was changed meanwhile and stays as it is: ' + homely(path.join(work, 'agent.yaml')) + '. Run the install command again to go through its settings');
     return { status: 0, core: { changed: changes.length > 0, changes, host: pin.version } };
   } finally { for (const signal of ends) process.off(signal, noticed); fs.closeSync(lock); }
 }
@@ -414,28 +425,37 @@ function write(work: string, given: { recipe: string; env: string; keys: Readonl
   put(path.join(work, '.env'), given.env);
   put(path.join(work, 'recipe.json'), given.recipe);
 }
-/** What ran before a change that has not ended. */
-interface Before { recipe: string; env: string; keys: [string, string][] }
+/** What ran before a change that has not ended: `names` are the lines of .env that are Kitchen's, before and after it. */
+interface Before { host: { version: string; tree: string }; recipe: string; env: string; names: string[]; keys: [string, string][] }
+/** Puts it back. The person's own lines of .env stay as they are now. */
+function restore(work: string, before: Before): void {
+  const names = new Set(before.names), ours = (line: string) => { const name = /^([A-Za-z_][A-Za-z0-9_]*)=/u.exec(line)?.[1]; return name !== undefined && names.has(name); };
+  const theirs = read(path.join(work, '.env')).split('\n').filter(line => line && line !== NOTE && !ours(line));
+  write(work, { recipe: before.recipe, env: [NOTE, ...before.env.split('\n').filter(ours), ...theirs].join('\n') + '\n', keys: new Map(before.keys) });
+}
 const treeOf = (dir: string): string => occupied(dir) ? treeDigest(dir) : '';
+/** Whether the release that ran before lies aside, whole. */
+const asideIs = (aside: string, { host }: Before): boolean => occupied(aside) && treeOf(aside) === host.tree;
 /**
  * A change that was cut off (a power cut, a kill): what ran before is put back in its place. It says whether there was one. The
  * note of it stays until the agent has started again.
  */
-function takeBack(keep: string, work: string, store: string, noted: Applied | null): boolean {
-  const before = pendingOf(keep), aside = path.join(store, 'before'), version = current(work);
-  if (noted && version !== null && occupied(aside) && treeOf(aside) === noted.host.tree) {
-    const release = path.join(rootOf(work), 'releases', version);
+function takeBack(keep: string, work: string, store: string): boolean {
+  const before = pendingOf(keep), aside = path.join(store, 'before');
+  if (!before) return false;
+  if (asideIs(aside, before)) {
+    const release = path.join(rootOf(work), 'releases', before.host.version);
     bringDown(work);
     fs.rmSync(release, { recursive: true, force: true });
     fs.renameSync(aside, release);
   }
-  if (before) write(work, { ...before, keys: new Map(before.keys) });
-  return before !== null;
+  restore(work, before);
+  return true;
 }
 function pendingOf(keep: string): Before | null {
   const text = read(path.join(keep, PENDING));
   if (!text) return null;
-  try { const before = JSON.parse(text) as Before; if (before.recipe && typeof before.env === 'string' && Array.isArray(before.keys)) return before; } catch { /* below */ }
+  try { const before = JSON.parse(text) as Before; if (before.recipe && typeof before.env === 'string' && Array.isArray(before.keys) && Array.isArray(before.names) && typeof before.host.tree === 'string') return before; } catch { /* below */ }
   throw new KitchenError('E_FAILED', path.join(keep, PENDING) + ' cannot be read. It is what the agent ran with before a change that was cut off. Look at it, and delete it to go on without a way back');
 }
 const list = (dir: string): string[] => { try { return fs.readdirSync(dir); } catch { return []; } };
@@ -452,7 +472,7 @@ export function startHostAgent(caller: Caller): Outcome {
   try {
     if (running(workOf(ctx.decl), true)) return { status: 0, core: { changed: false } };
     keepAfterLogout(caller.changes);
-    takeBack(ctx.keep, workOf(ctx.decl), path.join(ctx.decl.paths.root, 'programs'), applied(ctx.keep));
+    takeBack(ctx.keep, workOf(ctx.decl), path.join(ctx.decl.paths.root, 'programs'));
     bringUp(ctx);
     fs.rmSync(path.join(ctx.keep, PENDING), { force: true });
     return { status: 0, core: { changed: true } };

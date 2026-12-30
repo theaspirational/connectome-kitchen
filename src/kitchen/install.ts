@@ -504,7 +504,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     const resume = failure && snapshot && resumable ? resumeCommand(snapshot.file, args) : undefined;
     if (failure) {
       stopSpinner?.(false);
-      ui.failure(failure.core['error_code'] === 'E_ABORTED' ? 'Stopped, as you asked.' : 'The installation stopped: ' + STEP_WORDS[step] + '.');
+      ui.failure(failure.core['error_code'] === 'E_ABORTED' ? 'Stopped, as you asked.' : args.to !== undefined && step === 'start' ? 'The change stopped.' : 'The installation stopped: ' + STEP_WORDS[step] + '.');
       if (typeof failure.core['msg'] === 'string' && failure.core['error_code'] !== 'E_ABORTED') ui.note('Why: ' + failure.core['msg'] + ' (' + String(failure.core['error_code']) + ')');
       if (typeof failure.core['admin_command'] === 'string') ui.plain(failure.core['admin_command']);
       showInstallCommands(ui, failure.core['install_commands']);
@@ -746,7 +746,8 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     const secretPath = declaration.paths.secrets_file;
     requireAncestors(secretPath, uid, realHost);
     if (secretPath === snapshot.file) throw new KitchenError('E_DECL', 'the secrets file cannot name the declaration');
-    const secrets = await collectSecrets(secretPath, uid, secretNames(declaration), { ...options, ...(npmHost && { known: keptSecrets(declaration) }), multiline: fileSecretNames(declaration), made: madeSecretNames(declaration), rules: secretValueRules(declaration),
+    const known = npmHost ? keptSecrets(declaration) : undefined;
+    const secrets = await collectSecrets(secretPath, uid, secretNames(declaration), { ...options, ...(known && { known }), multiline: fileSecretNames(declaration), made: madeSecretNames(declaration), rules: secretValueRules(declaration),
       running: () => deployedSecrets(declaration.paths.root, uid, directSecretNames(declaration), secretFiles(declaration)) });
     const interactive = questions && !args.yes && args.answers === null;
     if (!interactive || (!resolved.template.install?.remote && declaration.launch !== 'tui' && !resolved.template.install?.chat)) questions?.close();
@@ -848,8 +849,11 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
         }
         step = 'start';
         const given = descriptor ?? new Map(Object.entries('content' in secrets ? JSON.parse(secrets.content) as Record<string, string> : {}));
-        steps.start = await applyHostAgent(ctx, { ui, secrets: given as ReadonlyMap<string, string>, template: 'extends' in current.layer ? current.layer.extends.commit : null, ...(options.fetchSeams?.transport && { transport: options.fetchSeams.transport }) });
-        if (afterwards) publish();
+        steps.start = await applyHostAgent(ctx, { ui, secrets: given as ReadonlyMap<string, string>, template: 'extends' in current.layer ? current.layer.extends.commit : null, publish: () => { if (afterwards) publish(); },
+          unchanged: () => {
+            assertDeclaration(snapshot!);
+            if (afterwards && JSON.stringify([...known!]) !== JSON.stringify([...keptSecrets(declaration)])) throw new KitchenError('E_DECL', 'the agent\'s keys were changed from another terminal meanwhile. Nothing was changed here. Run this again');
+          }, ...(options.fetchSeams?.transport && { transport: options.fetchSeams.transport }) });
       } finally { changes.push(...ctx.changes); }
     } else if (steps.start) {
       const lock = lockKitchen(current);
