@@ -52,7 +52,7 @@ function receipt(result, { op, code, human = true }) {
   assert.equal(r.meta.exit, result.status, label);
   assert.equal(r.core.error_code, code, result.stdout + result.stderr);
   assert.equal(result.status, code ? new KitchenError(code, '').status : 0, label);
-  if (human && op !== null) assert.match(result.stderr, new RegExp('^kitchen ' + op + ': exit ' + result.status + '\\b', 'u'), label);
+  if (human && op !== null) assert.match(result.stderr, new RegExp('^connectome ' + op + ': exit ' + result.status + '\\b', 'u'), label);
   else assert.equal(result.stderr, '', label);
   return r.core;
 }

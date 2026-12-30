@@ -39,7 +39,7 @@ identity and network/isolation rules remain separate.
    own Bun (the one the kitchen launcher names), and copies the machine's Bun
    (`tools.bun`, by default the first `bun` on PATH) into each build, recording its
    version and digest in the build's lock as `runtimeBun`. Both are checked before
-   anything is written. `kitchen install` writes the Bun it found on the PATH it was
+   anything is written. `connectome install` writes the Bun it found on the PATH it was
    started with into the declaration as `tools.bun`, so a later PATH does not move
    the agent to another one. A Host that runs the Codex CLI itself takes the policy
    `agent_clis: {codex: {source: system, min_version: <x.y.z>}}`, and that CLI is
@@ -92,10 +92,10 @@ identity and network/isolation rules remain separate.
 As the agent account, using canonical absolute paths to regular bundle files:
 
 ```sh
-kitchen install --from bundle:main --commit "$A" --bundle /media/a/agent.bundle --dir "$HOME/connectome/my-agent"
+connectome install --from bundle:main --commit "$A" --bundle /media/a/agent.bundle --dir "$HOME/connectome/my-agent"
 decl="$HOME/connectome/my-agent/agent.yaml"
-kitchen update --decl "$decl" --bundle /media/b/agent.bundle --to "$B" --plan-only
-kitchen update --decl "$decl" --bundle /media/b/agent.bundle --to "$B"
+connectome update --decl "$decl" --bundle /media/b/agent.bundle --to "$B" --plan-only
+connectome update --decl "$decl" --bundle /media/b/agent.bundle --to "$B"
 ```
 
 Unattended, add `--answers <file> --yes` to the install (and `--secrets-fd` as
@@ -108,7 +108,7 @@ the reviewed `admin_command` and a resume command that keeps `--bundle` (and
 `--answers`, `--yes`, `--tui` as given). After the administrator installs the
 packages, run that resume command; connectome-kitchen reopens the template from the same media.
 
-For a prewritten instance or to resume, use `kitchen install --decl "$decl"
+For a prewritten instance or to resume, use `connectome install --decl "$decl"
 --bundle /media/a/agent.bundle` (normal answers, confirmation and local secrets
 rules). `fetch --decl` also takes `--bundle`; subsequent prepare and verify do
 not need the media. No HEAD lookup, registry resolution, device login, backup
@@ -144,12 +144,12 @@ How it is applied:
   with `E_STATE_EXISTS` before it writes anything
   ([Install](kitchen-cli.md#install-and-update-a-friends-template)). So the
   default never reaches a deployed agent. Manage that agent with the
-  declaration it was installed with (`kitchen update --decl …`). To move it to
+  declaration it was installed with (`connectome update --decl …`). To move it to
   the stable launcher, follow the stable launcher's rules on opting in.
 - `--tui` still selects the terminal profile. That is a separate foreground
-  lifecycle (no service and no `current`) that `kitchen update` does not cover
+  lifecycle (no service and no `current`) that `connectome update` does not cover
   (`E_NOT_PREPARED`). To update an agent and still chat with it at a terminal,
-  install the stable service without `--tui` and attach with `kitchen chat
+  install the stable service without `--tui` and attach with `connectome chat
   --decl <agent.yaml>`; a template with `install.chat: true` offers this after
   an interactive install ([Terminal chat](kitchen-cli.md#terminal-chat)).
 - `update` does not read `install.launch`. It keeps the instance's `launch`.

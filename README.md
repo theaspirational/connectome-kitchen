@@ -7,14 +7,14 @@ Connectome is Anima Labs' open-source platform for AI agents that carry on over 
 - a **template**, `template.yaml` in a Git repository: what makes this kind of agent, with every version pinned by commit and SHA-256, its recipe, its starting memory, and the questions to ask whoever installs it;
 - an **agent**, `agent.yaml` in a folder of its own: one line that says which template, at which commit, and only what is this agent's own: its name, its model, its settings.
 
-connectome-kitchen is a separate project, not a part of Connectome and not made by Anima Labs. Its command is `kitchen`.
+connectome-kitchen is a separate project, not a part of Connectome and not made by Anima Labs. Its command is `connectome`; `kitchen` is the same command by the name of the project.
 
 ## See it work
 
 [connectome-bundle-memory-agent-template](https://github.com/theaspirational/connectome-bundle-memory-agent-template) is the first template: a personal agent with an experimental memory, which installs with one command on a Mac or on Ubuntu. For any template:
 
 ```sh
-kitchen install --from github.com/OWNER/TEMPLATE
+connectome install --from github.com/OWNER/TEMPLATE
 ```
 
 It asks for a model, a name and what else the template wants to know, builds the agent, checks it and starts it. Everything of the agent is then in one folder:
@@ -30,12 +30,12 @@ It asks for a model, a name and what else the template wants to know, builds the
 ```
 
 ```sh
-kitchen chat mac        # talk to it; /detach leaves it running
-kitchen web mac         # its Web UI, where you turned it on: the address, login and password
-kitchen stop mac        # stop it; its memory and conversation stay
-kitchen start mac       # start it again
-kitchen update mac      # move it to the template's newer release: shows what changes, keeps memory and settings
-kitchen verify mac      # check everything, changing nothing
+connectome chat mac        # talk to it; /detach leaves it running
+connectome web mac         # its Web UI, where you turned it on: the address, login and password
+connectome stop mac        # stop it; its memory and conversation stay
+connectome start mac       # start it again
+connectome update mac      # move it to a newer release: shows what would change, asks, keeps memory and settings
+connectome verify mac      # check everything, changing nothing
 ```
 
 With one agent on the account the name can be left out. An agent whose files are elsewhere is named by its settings: `--decl /full/path/to/agent.yaml`.
@@ -45,18 +45,18 @@ With one agent on the account the name can be left out. An agent whose files are
 - **Start from a template, keep exact pins.** Most agents begin from a shared template repository pinned by commit and SHA-256 digest. You set only your agent's name, account, model, paths, tool locations, Git identity, the settings the template exposes, and agreed digests for edited seed files, while inheriting pinned runtimes and packages. A [template can offer multiple model bindings](docs/kitchen-cli.md#declared-model-bindings): the model you pick selects the provider, credential slots and checks. A permitted binding switch is an explicit, stopped update that preserves the agent's state.
 - **Refuses before writing when inputs do not match.** Every fetched or staged input is verified against its declared SHA-256 digest before anything reads it. Unknown keys, version ranges, unsafe directory permissions, and credential-shaped strings in declarations or recipes are refused before files are created.
 - **Never overwrites existing agent state.** When a template includes initial memory or state, `prepare` creates a fresh copy in a scratch directory, runs the template's checks, and publishes it atomically without replacement (`RENAME_NOREPLACE`). If anything already exists at the target state path outside kitchen's own marker, `prepare` refuses rather than overwriting or silently adopting it.
-- **Verified before every start.** `verify` checks inputs, host prerequisites, the prepared build, agent state, secrets file permissions, and service configuration read-only before the first start. `start` installs a blocking `ExecStartPre=` systemd drop-in (`kitchen verify --local`) and confirms systemd has loaded it before allowing the unit to start, so restarts and reboots run the same local checks.
-- **Private secrets, machine-readable receipts, no npm runtime dependencies.** Secrets live in a `0600` file (or are passed on a file descriptor) and never appear in declarations, command arguments, Git config, or receipts. Every command prints one structured JSON receipt line to `stdout` (with optional `--human` output on `stderr`), keeps numbered `0600` receipts for mutating operations (`kitchen new` writes only the declaration), and uses Bun for atomic filesystem operations.
+- **Verified before every start.** `verify` checks inputs, host prerequisites, the prepared build, agent state, secrets file permissions, and service configuration read-only before the first start. `start` installs a blocking `ExecStartPre=` systemd drop-in (`connectome verify --local`) and confirms systemd has loaded it before allowing the unit to start, so restarts and reboots run the same local checks.
+- **Private secrets, machine-readable receipts, no npm runtime dependencies.** Secrets live in a `0600` file (or are passed on a file descriptor) and never appear in declarations, command arguments, Git config, or receipts. Every command prints one structured JSON receipt line to `stdout` (with optional `--human` output on `stderr`), keeps numbered `0600` receipts for mutating operations (`connectome new` writes only the declaration), and uses Bun for atomic filesystem operations.
 
 ## Step by step
 
-`kitchen install` does all of this in one go. The single steps are for scripts, and for looking at each one.
+`connectome install` does all of this in one go. The single steps are for scripts, and for looking at each one.
 
 The CLI runs on Bun 1.4.4 or newer (with `bun:ffi`) on Linux with glibc; the launcher `kitchen-bootstrap.sh` writes
 names that Bun, and Node is not needed (the Git form runs connectome-kitchen on Node 24.14.0, whose archive reader is verified on Node
 only: bootstrap it with `KITCHEN_NODE`; connectors that declare it run on Node too).
 See [atomic publication](docs/kitchen-cli.md#atomic-publication). For templates that take the machine's own Bun
-and Python, `kitchen install` at a terminal checks them first and offers to install missing or older ones
+and Python, `connectome install` at a terminal checks them first and offers to install missing or older ones
 (official, checksum-verified sources, only after you confirm); see
 [machine prerequisites](docs/kitchen-cli.md#machine-prerequisites-checked-first-offered-for-installation).
 
@@ -67,7 +67,7 @@ For an offline install or update without building the Host, see [prebuilt Host r
 Initialize a new agent declaration from a template repository:
 
 ```sh
-kitchen new my-agent --from github.com/<you>/my-agent-template
+connectome new my-agent --from github.com/<you>/my-agent-template
 ```
 
 This writes a small declaration file (`~/connectome/my-agent/agent.yaml`, or where `--out` says) that extends the template at its exact commit and digest. Edit the few fields specific to your agent—such as its name, account, model, Git identity (if the template uses Git-backed state), and the path to your secrets file.
@@ -76,7 +76,7 @@ This writes a small declaration file (`~/connectome/my-agent/agent.yaml`, or whe
 
 Anthropic and OpenAI Responses templates need only their declared provider
 credentials. A ChatGPT subscription (`openai-codex`) instead takes a private
-per-agent login, which `kitchen install` makes with a code that you type in your
+per-agent login, which `connectome install` makes with a code that you type in your
 browser. See [Agent CLIs and Codex login](docs/kitchen-cli.md#agent-clis-and-codex-login).
 
 Create your private secrets file (`0600`, inside a `0700` directory) with the secret names the template declares:
@@ -94,32 +94,32 @@ Secrets never go into `agent.yaml`, command-line arguments, or Git repositories.
 Run the lifecycle for your agent, by the name of its folder or with `--decl /full/path/to/agent.yaml`:
 
 ```sh
-# Fetch pinned inputs into inputs.dir and verify SHA256SUMS (with `kitchen new`, the only steps that use the network, unless `build.network` is `public`, the default, which lets `prepare` reach package registries; `build.network: none` isolates the build)
-kitchen fetch my-agent --human
+# Fetch pinned inputs into inputs.dir and verify SHA256SUMS (with `connectome new`, the only steps that use the network, unless `build.network` is `public`, the default, which lets `prepare` reach package registries; `build.network: none` isolates the build)
+connectome fetch my-agent --human
 
 # Preview the build id, inputs, host checks, and state plan (writes nothing)
-kitchen plan my-agent --human
+connectome plan my-agent --human
 
 # Create fresh initial state (when absent) and prepare the pinned build
-kitchen prepare my-agent --human
+connectome prepare my-agent --human
 
 # Run all pre-start checks read-only (exit 0 when green, exit 3 when any check fails)
-kitchen verify my-agent --human
+connectome verify my-agent --human
 
 # Install the systemd user unit and blocking ExecStartPre check, then start the agent
-kitchen start my-agent --human
+connectome start my-agent --human
 ```
 
-You can also supply secrets over a file descriptor at activation time (`kitchen start my-agent --secrets-fd 0`).
+You can also supply secrets over a file descriptor at activation time (`connectome start my-agent --secrets-fd 0`).
 
 ### 4. Inspect or retire the agent
 
 ```sh
 # Inspect the deployed build, pins, unit state, and (when stopped) agent state snapshot
-kitchen readback my-agent --human
+connectome readback my-agent --human
 
 # Stop the unit and remove managed unit files and active pointer (keeps builds, secrets, and state)
-kitchen stop my-agent --human
+connectome stop my-agent --human
 ```
 
 ## Extending a template
@@ -146,7 +146,7 @@ agent:
 ```
 
 Instead of a bundle, `pins.host` may name an exact commit of an HTTPS Git repository and that commit's tree:
-`host: {git: https://<host>/<org>/connectome-host.git, commit: <40-hex commit>, tree: <40-hex tree>}`. `kitchen fetch`
+`host: {git: https://<host>/<org>/connectome-host.git, commit: <40-hex commit>, tree: <40-hex tree>}`. `connectome fetch`
 and `prepare` fetch that commit into a private repository of the agent and check its tree before Cook uses it; `plan`
 only states what it expects. See [Host from Git](docs/kitchen-cli.md#host-from-git-pinshostgit) for its limits.
 
@@ -187,7 +187,7 @@ To share a reusable agent setup, publish a Git repository containing:
 2. The agent's recipe and any optional initial state seed (such as a Git bundle for starting memory or workspace files) referenced by digest.
 3. Any template-specific pre-start checks and readback rules your agent type expects.
 
-Downstream users point `kitchen new <name> --from <your-template-repo>` at your repository and inherit the whole pinned stack without duplicating it.
+Downstream users point `connectome new <name> --from <your-template-repo>` at your repository and inherit the whole pinned stack without duplicating it.
 
 For the full standalone declaration schema, recipe rules, exit codes, and error codes—including writing a complete declaration by hand without a template—see [docs/kitchen-cli.md](docs/kitchen-cli.md).
 

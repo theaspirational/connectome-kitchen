@@ -1,5 +1,5 @@
 /** Shared collection/validation for install and update. Only closed prompt keys reach the editor. */
-import { AmbiguousBinding, filled, modelBindings, selectAgent, validateInstallAnswer, type AgentRoute, type InstanceDeclaration, type InstallPrompt, type TemplateDeclaration } from './decl.js';
+import { AmbiguousBinding, filled, limitOf, matchesModel, modelBindings, selectAgent, validateInstallAnswer, type AgentRoute, type InstanceDeclaration, type InstallPrompt, type TemplateDeclaration } from './decl.js';
 import { accountInfo } from '../io/account.js';
 import { KitchenError } from './errors.js';
 import { briefly, type Interview, type KitchenUI } from './prompt.js';
@@ -59,6 +59,98 @@ export function offeredFor(prompt: InstallPrompt, doc: Document, now: Document, 
   return own ?? (without !== undefined && accepts(prompt, without, template) ? without : usual);
 }
 
+/** What the provider takes in one request for the model of `doc`, in tokens, where the template knows; of several routes that fit, the least. */
+export function modelLimit(doc: Document, template: TemplateDeclaration): number | undefined {
+  const model = field(doc, 'agent.model') ?? template.agent.model, binding = field(doc, 'agent.binding');
+  const known = typeof model !== 'string' ? [] : Object.entries(modelBindings(template) ?? {})
+    .filter(([id, route]) => (binding === undefined || binding === id) && route.models.some(each => matchesModel(each, model)))
+    .flatMap(([, route]) => limitOf(route.limits, model) ?? []);
+  return known.length ? Math.min(...known) : undefined;
+}
+
+/** What to say of the model where its limit bounds an answer. */
+export function limitWords(prompt: InstallPrompt, doc: Document, template: TemplateDeclaration): string | undefined {
+  if (!prompt.validation?.model) return undefined;
+  const model = String(field(doc, 'agent.model') ?? template.agent.model), takes = modelLimit(doc, template);
+  if (settingOf(prompt, template)?.kind !== 'integer') return takes === undefined ? 'How much ' + model + ' takes in one request is not known here, so even with a yes it does not go past the hard limit.' : undefined;
+  return takes === undefined ? 'How much ' + model + ' takes in one request is not known here, so stay under what its provider says.'
+    : model + ' takes ' + takes + ' tokens in one request at most.';
+}
+
+/** Said where the hard limit in agent.yaml is over what the model takes: the Host then lowers both limits, and the file stays as it is. */
+export function overModelLimit(doc: Document, template: TemplateDeclaration): string | undefined {
+  const prompt = template.install?.prompts.find(each => each.validation?.model), key = prompt?.key.slice(9), takes = modelLimit(doc, template);
+  const own = key === undefined ? undefined : field(doc, 'settings.' + key) ?? template.parameters?.[key]?.default;
+  return takes === undefined || own === undefined || Number(own) <= takes ? undefined
+    : String(field(doc, 'agent.model') ?? template.agent.model) + ' takes ' + takes + ' tokens in one request at most, so that is the hard limit in place of ' + String(own) + ', and the soft limit is lower in proportion.';
+}
+
+/**
+ * A question about a number of tokens with the bounds that hold for this agent now: the limit of its model, and the setting that it has
+ * to stay under (`now` holds the answers given so far). Its default follows them.
+ */
+export function boundedFor(prompt: InstallPrompt, now: Document, template: TemplateDeclaration): InstallPrompt {
+  const { model, below, max, min = 1 } = prompt.validation ?? {};
+  if (!model && !below || settingOf(prompt, template)?.kind !== 'integer') return prompt;
+  const takes = modelLimit(now, template) ?? Infinity;
+  // The setting above it counts for no more than the model takes, where it is bounded by that itself.
+  const over = below && Math.min(Number(field(now, 'settings.' + below.setting) ?? template.parameters?.[below.setting]?.default),
+    template.install?.prompts.find(each => each.key === 'settings.' + below.setting)?.validation?.model ? takes : Infinity);
+  const most = Math.max(min, Math.min(max ?? Infinity, model ? takes : Infinity, over ? over - below!.by : Infinity));
+  if (!Number.isFinite(most)) return prompt;
+  const usual = Math.min(Number(prompt.default ?? most), most, over ? Math.floor(over * below!.start / 100_000) * 1000 : Infinity);
+  return { ...prompt, validation: { ...prompt.validation, max: most }, ...(prompt.default !== undefined && { default: String(Math.max(usual, min)) }) };
+}
+
+/** An answer of before that only the bounds of now (`bounded`) refuse, as the nearest one that they take. */
+export const fitted = (prompt: InstallPrompt, bounded: InstallPrompt, value: Json | undefined, template: TemplateDeclaration): Json | undefined =>
+  accepts(prompt, value, template) && !accepts(bounded, value, template) && Number(value) > (bounded.validation?.max ?? Infinity) ? String(bounded.validation!.max) : value;
+
+/** What an agent has in agent.yaml (`layer`), in the release that runs (`deployed`), and that release's settings; nothing of the last two where none ran yet. */
+export interface FormerSettings {
+  layer: Readonly<Record<string, string>>;
+  parameters?: TemplateDeclaration['parameters'];
+  deployed?: Readonly<Record<string, string>>;
+  /** agent.yaml follows another template than the release that runs, as an update that was cut off leaves it: the target's, or a third one's. */
+  ahead?: 'target' | 'other';
+  /** The target is the template of the release that runs. */
+  same?: boolean;
+  /** The settings of the builds that the agent still has. */
+  earlier?: () => Iterable<Readonly<Record<string, string>>>;
+}
+
+/**
+ * The settings that settings of the target template take the place of (a parameter's `from`), as the agent had them, and on the way
+ * back the number that such a setting was made of. One that agent.yaml has already is never written over. Where an update was cut
+ * off and the target is what runs, the agent has again what it runs with.
+ */
+export function carriedSettings({ layer, parameters: former = {}, deployed = {}, ahead, same, earlier = () => [] }: FormerSettings, target: TemplateDeclaration['parameters'] = {}): Map<string, string> {
+  const carried = new Map<string, string>(), has = (of: object, key: string) => Object.hasOwn(of, key);
+  if (same) return new Map(ahead === 'other' ? Object.entries(deployed).filter(([key]) => !has(layer, key)) : []);
+  // What agent.yaml says, and the default of the release that runs, unless agent.yaml is the target's already and so says all.
+  const had = (key: string) => layer[key] ?? (ahead === 'target' ? undefined : former[key]?.default);
+  for (const [key, { from }] of Object.entries(target)) {
+    if (!from || has(target, from.setting) || has(layer, key)) continue;
+    const value = has(former, key) ? undefined : had(from.setting);
+    if (value === undefined) continue;
+    // Another answer that the person gave to a build that the agent has gone back from stands.
+    const said = from.answer === undefined ? undefined : [...earlier()].map(each => each[key]).find(each => each !== undefined && each !== from.answer);
+    carried.set(key, said ?? from.answer ?? String(Math.floor(Number(value) * from.percent! / 100)));
+  }
+  for (const [key, { from }] of Object.entries(former)) {
+    if (from?.percent !== 100 || has(target, key) || !has(target, from.setting) || has(former, from.setting) || has(layer, from.setting)) continue;
+    const value = had(key);
+    if (value !== undefined && value !== target[from.setting]!.default) carried.set(from.setting, value);
+  }
+  return carried;
+}
+
+/** The settings in agent.yaml that the target template has not: they leave it. One that nothing here knows stays, for the check to name. */
+export const droppedSettings = ({ layer, parameters: former = {}, ahead, same }: FormerSettings, target: TemplateDeclaration['parameters'] = {}): string[] => {
+  const replaced = new Set(Object.values(target).map(each => each.from?.setting));
+  return Object.keys(layer).filter(key => !Object.hasOwn(target, key) && (Object.hasOwn(former, key) || replaced.has(key) || (same && ahead === 'other')));
+};
+
 const settingOf = (prompt: InstallPrompt, template: TemplateDeclaration) => prompt.key.startsWith('settings.') ? template.parameters?.[prompt.key.slice(9)] : undefined;
 /** Asked on the one list of boxes: what the agent may use, a connector or something else that is on or off. */
 export const isBox = (prompt: InstallPrompt, template: TemplateDeclaration): boolean => {
@@ -77,8 +169,9 @@ export const newChoices = (former: Readonly<Record<string, unknown>>, template: 
   .map(prompt => briefly(boxLabel(prompt, template)));
 
 export async function askAnswer(interview: Interview, prompt: InstallPrompt, template: TemplateDeclaration,
-  ui: KitchenUI, fallback?: string, turnedOn = false): Promise<string | undefined> {
+  ui: KitchenUI, fallback?: string, turnedOn = false, limit?: string): Promise<string | undefined> {
   if (prompt.help && !turnedOn) ui.note(prompt.help);
+  if (limit) ui.note(limit);
   const param = prompt.key.startsWith('settings.') && template.parameters?.[prompt.key.slice(9)];
   if (param && param.connector && param.kind === 'optional_id' && !turnedOn && (!fallback || fallback === 'off')) {
     if (!await interview.confirm('Turn on ' + connectorName(param.connector) + '?')) return 'off';
@@ -160,7 +253,7 @@ export function secretLabel(name: string): string {
 export async function askModel(template: TemplateDeclaration, ui: KitchenUI, current?: string, binding?: string, fixed = false): Promise<{ model: string; binding?: string }> {
   const table = modelBindings(template)!, interview = ui.interview!;
   const offers = (id: string, model: string | undefined) => model !== undefined && table[id]!.models.some(m => m.endsWith('*') ? model.startsWith(m.slice(0, -1)) : m === model);
-  // `fixed`: an agent that runs keeps its route here (`kitchen update --model` changes it).
+  // `fixed`: an agent that runs keeps its route here (`connectome update --model` changes it).
   const ids = fixed && binding !== undefined && Object.hasOwn(table, binding) ? [binding] : Object.keys(table), wanted = current ?? template.agent.model;
   let id = ids[0]!;
   if (ids.length > 1) {

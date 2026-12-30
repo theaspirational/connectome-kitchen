@@ -182,6 +182,27 @@ test('the Git form: KITCHEN_NODE writes a launcher that runs Kitchen on that Nod
   refused(fixture('git-form-relative').invoke(undefined, { KITCHEN_NODE: 'bin/node' }), /KITCHEN_NODE must be an absolute path/u);
 });
 
+test('offline bootstrap: the same command is there as connectome, also for an installation of before, and never over another program', () => {
+  const w = fixture('named'), named = path.join(path.dirname(w.launcher), 'connectome');
+  assert.equal(w.invoke().status, 0);
+  assert.equal(fs.readlinkSync(named), 'kitchen');
+  assert.match(spawnSync(named, ['help'], { encoding: 'utf8', env: w.env }).stdout, /connectome chat AGENT/u);
+  fs.rmSync(named);
+  assert.equal(w.invoke().status, 0, 'one that had only kitchen');
+  assert.equal(fs.readlinkSync(named), 'kitchen');
+  for (const [label, make, same] of [['file', at => fs.writeFileSync(at, 'theirs\n'), at => fs.readFileSync(at, 'utf8') === 'theirs\n'],
+    ['link', at => fs.symlinkSync('/opt/elsewhere/connectome', at), at => fs.readlinkSync(at) === '/opt/elsewhere/connectome'],
+    ['folder', at => fs.mkdirSync(at), at => fs.readdirSync(at).length === 0]]) {
+    const v = fixture('named-' + label), at = path.join(path.dirname(v.launcher), 'connectome');
+    fs.mkdirSync(path.dirname(at), { recursive: true });
+    make(at);
+    const result = v.invoke();
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.stdout.startsWith('command: ' + v.launcher + ', because ' + at + ' is another program and stays\n'), result.stdout);
+    assert.ok(same(at) && fs.existsSync(v.launcher), label);
+  }
+});
+
 test('offline bootstrap refuses a foreign launcher, preserving it and publishing no objects', () => {
   const w = fixture('foreign');
   fs.mkdirSync(path.dirname(w.launcher), { recursive: true });

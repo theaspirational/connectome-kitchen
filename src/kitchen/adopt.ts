@@ -1,5 +1,5 @@
 /**
- * `kitchen adopt`: a new agent goes on with the conversation of an older one, whose memory was of another kind (another
+ * `connectome adopt`: a new agent goes on with the conversation of an older one, whose memory was of another kind (another
  * strategy's), over a memory that the older agent filled beforehand.
  *
  * The older agent and its folder are only read, and stay the way back. What is taken: the store of its active session,

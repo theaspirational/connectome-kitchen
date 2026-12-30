@@ -7,27 +7,28 @@ const record = (value: unknown): Record<string, unknown> => value !== null && ty
 const text = (value: unknown): string | undefined => typeof value === 'string' && value ? value : undefined;
 
 export const HELP = [
-  'kitchen is the command of connectome-kitchen, which installs, runs, updates and removes Connectome agents.',
+  'connectome installs, runs, updates and removes the Connectome agents of this account. (It is the command of',
+  'connectome-kitchen, and kitchen is the same command.)',
   '',
   'AGENT is the name of its folder in ~/connectome. Leave it out when there is only one agent. For an agent that',
   'is elsewhere, name its settings file instead: --decl /full/path/to/agent.yaml',
   '',
-  '  kitchen chat AGENT       talk to the agent; /detach leaves it running',
-  '  kitchen web AGENT        open its Web UI, and show the login and password',
-  '  kitchen stop AGENT       stop it; its memory and conversation stay (remove is the same)',
-  '  kitchen start AGENT      start it again',
-  '  kitchen readback AGENT   show what is installed and whether it runs',
-  '  kitchen verify AGENT     check everything, changing nothing',
-  '  kitchen update AGENT     move it to another release (--plan-only: only show what changes)',
-  '  kitchen remote AGENT     back up its memory to a private Git repository',
-  '  kitchen login AGENT      sign in again with a ChatGPT subscription',
-  '  kitchen adopt AGENT --data FOLDER --memory FOLDER',
-  '                           go on with the conversation of an older agent, over the memory it filled',
+  '  connectome chat AGENT       talk to the agent; /detach leaves it running',
+  '  connectome web AGENT        open its Web UI, and show the login and password',
+  '  connectome stop AGENT       stop it; its memory and conversation stay (remove is the same)',
+  '  connectome start AGENT      start it again',
+  '  connectome update AGENT     look for a newer release; shows what would change, and asks',
+  '  connectome readback AGENT   show what is installed and whether it runs',
+  '  connectome verify AGENT     check everything, changing nothing',
+  '  connectome remote AGENT     back up its memory to a private Git repository',
+  '  connectome login AGENT      sign in again with a ChatGPT subscription',
+  '  connectome adopt AGENT --data FOLDER --memory FOLDER',
+  '                              go on with the conversation of an older agent, over the memory it filled',
   '',
-  '  kitchen delete AGENT     delete it with its memory and conversation; shows what goes, and asks',
-  '  kitchen uninstall        delete every agent of this account, connectome-kitchen and Connectome',
+  '  connectome delete AGENT     delete it with its memory and conversation; shows what goes, and asks',
+  '  connectome uninstall        delete every agent of this account, connectome-kitchen and Connectome',
   '',
-  '  kitchen install --from github.com/OWNER/TEMPLATE    set up a new agent from a template',
+  '  connectome install --from github.com/OWNER/TEMPLATE    set up a new agent from a template',
   '',
   'Also: new, fetch, plan, prepare, prerequisites, version. Everything, with the JSON receipts for scripts:',
   'https://github.com/theaspirational/connectome-kitchen/blob/main/docs/kitchen-cli.md',
@@ -64,12 +65,12 @@ export function humanOutcome(op: string | undefined, outcome: Outcome, decl: str
     const why = red.length && core['error_code'] === 'E_CHECK' ? red.length + ' of ' + checks.length + ' checks did not pass' : text(core['msg']);
     if (core['msg'] === '--decl is required') {
       const names = [...agents().keys()];
-      return names.length ? ['Which agent? On this account:', ...names.map(name => '  ' + typed('kitchen ' + (op ?? 'chat') + ' ' + name))]
-        : ['Which agent? Name its settings file:', '  ' + typed('kitchen ' + (op ?? 'chat') + ' --decl /full/path/to/agent.yaml')];
+      return names.length ? ['Which agent? On this account:', ...names.map(name => '  ' + typed('connectome ' + (op ?? 'chat') + ' ' + name))]
+        : ['Which agent? Name its settings file:', '  ' + typed('connectome ' + (op ?? 'chat') + ' --decl /full/path/to/agent.yaml')];
     }
     lines.push('Could not ' + (DOING[op ?? ''] ?? 'do that') + '.', ...(why ? ['Why: ' + why + (text(core['error_code']) ? ' (' + String(core['error_code']) + ')' : '')] : []));
     for (const check of red) lines.push('  ✖ ' + check.name + ': ' + check.detail);
-    if (op === undefined) next('What it can do:', 'kitchen help');
+    if (op === undefined) next('What it can do:', 'connectome help');
     return lines;
   }
   if (op === 'version') return ['connectome-kitchen ' + String(core['version'])];
@@ -99,13 +100,19 @@ export function humanOutcome(op: string | undefined, outcome: Outcome, decl: str
       if (text(key)) lines.push('  ' + what + ': ' + String(key));
     if (file) next('Start it again:', agentCommand('start', file));
   } else if (op === 'verify') lines.push('All ' + checks.length + ' checks passed.');
-  else if (op === 'update') {
+  else if (op === 'update' && core['release']) { // the installer of that release has said it, where it ran
+    if (core['newest'] === true) lines.push('There is nothing to update: ' + (core['runs'] === core['release'] ? 'the agent runs ' + String(core['release']) + ', the newest release.'
+      : 'the agent runs ' + String(core['runs']) + ', and the newest release is ' + String(core['release']) + '.'));
+  } else if (op === 'update') {
     const parts = updated(core);
     if (core['plan_only'] === true) lines.push(parts.length ? 'The update would change:' : 'The update would change nothing that the agent runs on.', ...parts, 'Nothing has been changed yet. Its settings, memory and conversation stay as they are.');
     else if (core['changed'] === true) lines.push('The agent is updated' + (parts.length ? ':' : '.'), ...parts);
     else lines.push('There was nothing to change.');
     for (const what of Array.isArray(core['left_off']) ? core['left_off'] as string[] : [])
       lines.push('New, and off for this agent: ' + what + '. An update does not turn it on by itself. To turn it on, go through the questions of the installation again.');
+    const kept = Array.isArray(core['kept']) ? core['kept'] as string[] : [];
+    if (kept.length) lines.push('Taken over from its earlier settings, which have other names now: ' + kept.join(', ') + '. To change them, go through the questions of the installation again.');
+    if (typeof core['lowered'] === 'string') lines.push(core['lowered']);
     const choices = Array.isArray(core['new_choices']) ? core['new_choices'] as string[] : [];
     if (choices.length) lines.push('New for the agent, and off until you turn them on: ' + choices.join(', ') + '. To choose, run the install command again and say yes when it offers to go through its questions: they say what each one does.');
   }

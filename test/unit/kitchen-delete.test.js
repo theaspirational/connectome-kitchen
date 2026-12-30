@@ -28,7 +28,7 @@ function screen(answers = {}) {
 }
 const run = (go, ...args) => go(...args).then(outcome => ({ outcome }), error => ({ error }));
 
-/** A home with agents as `kitchen install` lays them out; no service was ever there. */
+/** A home with agents as `connectome install` lays them out; no service was ever there. */
 function home(label, names = ['test']) {
   const made = homeOf(label, names); fs.mkdirSync(made.at('connectome'), { recursive: true, mode: 0o700 }); return made;
 }
@@ -301,6 +301,7 @@ function bootstrap(w) {
   put(launcher, '#!/bin/sh\n', 0o755);
   put(w.at('.local/share/connectome/.kitchen/launcher.json'), JSON.stringify({ path: launcher, sha256: createHash('sha256').update('#!/bin/sh\n').digest('hex') }));
   put(w.at('.local/share/connectome/.kitchen/kitchen/one/kitchen.mjs'));
+  if (!has(w.at('.local/bin/connectome'))) fs.symlinkSync('kitchen', w.at('.local/bin/connectome'));
 }
 const orphan = (w, name) => put(w.at('.config/systemd/user/connectome-' + name + '.service'), unitText(w.at('connectome', name, 'system/program', name, 'launch'), ['--headless']), 0o644);
 
@@ -378,6 +379,14 @@ test('uninstall: a file of somebody else keeps its place, and the settings that 
   const hidden = home('uninstall-hidden'); put(hidden.at('elsewhere/program/x/launch'));
   put(hidden.at('.config/systemd/user/connectome-x.service'), unitText(hidden.at('elsewhere/program/x/launch'), ['--headless']), 0o644);
   assert.match((await all(hidden, screen({ type: 'uninstall' }))).error?.detail ?? '', /there is another agent, whose program is in .*elsewhere\/program\/x/u);
+});
+
+test('uninstall: a connectome command that connectome-kitchen did not put there stays', async () => {
+  const w = home('uninstall-named', []), theirs = w.at('.local/bin/connectome');
+  put(theirs, '#!/bin/sh\n', 0o755);
+  bootstrap(w);
+  assert.equal((await all(w, screen({ type: 'uninstall' }))).outcome?.status, 0);
+  assert.deepEqual(fs.readdirSync(w.at('.local/bin')), ['connectome']);
 });
 
 test('uninstall: what the accounts of the computer share', async () => {

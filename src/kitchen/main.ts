@@ -34,7 +34,8 @@ import { openKitchenUI, type KitchenUI } from './prompt.js';
 import { launchCheck, launcherEnvironment } from './launch-check.js';
 import { ensurePrerequisites, showInstallCommands, type Need } from './prerequisites.js';
 import { HELP, humanOutcome } from './human.js';
-import { agentCommand, agents, linkAgent, typed } from './typed.js';
+import { agentCommand, agents, linkAgent, named, typed } from './typed.js';
+import { updateToNewest, type NewestSeams } from './newest.js';
 
 export { CLI_CONTRACT };
 
@@ -44,6 +45,22 @@ function parseSecretFd(word: string | undefined): number {
   if (word === undefined || !/^\d+$/u.test(word)) throw new KitchenError('E_SECRETS', 'descriptor');
   return Number(word);
 }
+
+/**
+ * Words of the `connectome` command of Anima Labs' own installation (connectome-host, src/cli/connectome.ts), which that
+ * project's documents tell agents to type, and what does the same here. They do nothing here but say it.
+ */
+const HOST_WORDS: Record<string, string> = {
+  setup: 'The install command of a release sets up an agent, and connectome install --from github.com/OWNER/TEMPLATE one from a template',
+  service: 'connectome start AGENT and connectome stop AGENT, and connectome readback AGENT shows whether it runs',
+  doctor: 'connectome verify AGENT checks everything and changes nothing', send: 'connectome chat AGENT talks to the agent',
+  shell: 'Shell is a choice of the agent. To turn it on, run the install command again and go through its questions',
+  backup: 'connectome remote AGENT backs up its memory. For a copy of everything, connectome stop AGENT and copy its folder',
+  restore: 'connectome stop AGENT, and put the copy of its folder back in its place',
+  quarantine: 'There is nothing like it. connectome verify AGENT says what is wrong with the agent',
+  'stop-if-idle': 'connectome stop AGENT', restart: 'connectome stop AGENT, then connectome start AGENT', status: 'connectome readback AGENT',
+};
+const HOST_UPDATE = new Set(['check', 'install', 'restart', 'back']);
 
 function parse(argv: readonly string[]): Args {
   // stop is remove by the name of what a person wants: the service goes, and start brings the agent back.
@@ -80,6 +97,7 @@ function parse(argv: readonly string[]): Args {
     if (!need.node && !need.bun && !need.python && !need.codex) throw new KitchenError('E_CONTRACT', 'prerequisites needs at least one tool');
     return { op, need, ...(yes && { yes }), decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
   }
+  if (op !== undefined && Object.hasOwn(HOST_WORDS, op)) throw new KitchenError('E_CONTRACT', op + ' is no command here; it is one of an installation of Connectome that Anima Labs\' own installer made. This one is of connectome-kitchen. Here: ' + HOST_WORDS[op] + '. Nothing was changed');
   if (op !== 'new' && op !== 'install' && op !== 'login' && op !== 'remote' && op !== 'chat' && op !== 'web' && op !== 'adopt' && op !== 'delete' && !OPS.includes(op as Op)) throw new KitchenError('E_CONTRACT', 'the first word must be one of new, install, login, remote, chat, web, adopt, delete, uninstall, prerequisites, ' + OPS.join(', ') + ', version, or help');
   const args: Args = { op: op as Op | 'new' | 'install' | 'login' | 'remote' | 'chat' | 'web' | 'adopt' | 'delete', decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
   if (op === 'install') {
@@ -127,9 +145,10 @@ function parse(argv: readonly string[]): Args {
     args.newArgs = { name, source, commit, out, ...(model !== undefined && { model }) };
     return args;
   }
-  // `kitchen chat mac` is the agent in ~/connectome/mac.
+  // `connectome chat mac` is the agent in ~/connectome/mac.
   if (rest[0] !== undefined && /^[a-z0-9][a-z0-9-]*$/u.test(rest[0]) && !rest.includes('--decl')) {
     const name = rest.shift()!, found = agents(), file = found.get(name);
+    if (file === undefined && op === 'update' && HOST_UPDATE.has(name)) throw new KitchenError('E_CONTRACT', 'update ' + name + ' belongs to an installation of Connectome that Anima Labs\' own installer made. Here connectome update AGENT looks for a newer release, shows what would change, and asks. Nothing was changed');
     if (file === undefined) throw new KitchenError('E_CONTRACT', 'there is no agent called ' + name + ' in ~/connectome' +
       (found.size ? '. There is ' + [...found.keys()].join(', ') : '; for one elsewhere, give --decl with the full path of its agent.yaml'));
     args.decl = file;
@@ -212,12 +231,13 @@ export interface MainOptions {
   updateCheckpoint?: NonNullable<UpdateOptions['checkpoint']>;
   hostGitSeams?: NonNullable<Context['hostGitSeams']>;
   deleteSeams?: DeleteSeams;
+  newestSeams?: NewestSeams;
 }
 
 export async function main(argv: readonly string[], options: MainOptions = {}): Promise<number> {
   let terminal: number | undefined;
   try {
-    if ((argv[0] === 'chat' || argv[0] === 'install') && isatty(0) && isatty(1) && isatty(2)) {
+    if ((argv[0] === 'chat' || argv[0] === 'install' || argv[0] === 'update') && isatty(0) && isatty(1) && isatty(2)) {
       try { terminal = fs.openSync(terminalPath(0), fs.constants.O_RDONLY | fs.constants.O_NOCTTY); }
       catch { /* install can still complete without starting chat */ }
     }
@@ -290,7 +310,10 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
     else if (args.op === 'update') {
       const original = snapshotDeclaration(args.decl!);
       caller = callerFromBytes(original.bytes, withScrubber);
-      outcome = await update(caller, original, { to: args.to ?? null, ...(args.bundle && { bundle: args.bundle }), planOnly: args.planOnly === true, ...(args.answers !== undefined && { answers: args.answers }), ...(args.model !== undefined && { model: args.model }), ...(args.binding !== undefined && { binding: args.binding }),
+      // Its template is in the archive of a release, which only the installer of that release brings.
+      const from = 'extends' in caller.layer ? caller.layer.extends : null, plain = args.bundle === undefined && args.to === undefined && args.model === undefined && args.binding === undefined && args.answers === undefined && !args.planOnly && descriptor === undefined;
+      if (plain && from?.source.startsWith('bundle:')) outcome = updateToNewest(args.decl!, caller.layer.paths.root, from.commit, caller.layer.launch === 'tui', terminal, term, options.newestSeams);
+      else outcome = await update(caller, original, { to: args.to ?? null, ...(args.bundle && { bundle: args.bundle }), planOnly: args.planOnly === true, ...(args.answers !== undefined && { answers: args.answers }), ...(args.model !== undefined && { model: args.model }), ...(args.binding !== undefined && { binding: args.binding }),
         ...(ui && { ui }),
         ...(descriptor === undefined ? {} : { descriptor }),
         ...(options.fetchSeams ? { fetchSeams: options.fetchSeams } : {}),
@@ -300,7 +323,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
       if (args.localOnly) outcome = verifyLocal(locatorPath(caller.keep), caller.host, scrubber);
       else if (args.op === 'readback') outcome = await readback(caller);
       else if (args.op === 'chat') {
-        if (terminal === undefined) throw new KitchenError('E_CONTRACT', 'kitchen chat needs an interactive terminal');
+        if (terminal === undefined) throw new KitchenError('E_CONTRACT', 'connectome chat needs an interactive terminal');
         ctx = resolveCaller(caller);
         const service = ctx.decl.launch !== 'tui';
         process.stderr.write(service ? '\nOpening the chat. /detach leaves it, and the agent keeps running.\n\n' : '\nOpening the chat. /quit ends it, and the agent with it.\n\n');
@@ -331,7 +354,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
   if (args?.op === 'fetch') Object.assign(outcome.core, { template: fetchFacts.template, scratch_not_owned: fetchFacts.scratch_not_owned });
   const render = (): string => {
     const digest = outcome.meta?.['decl_sha256'];
-    const line = receiptLine(args?.op ?? null, caller?.declSha256 ?? (typeof digest === 'string' ? digest : null), outcome);
+    const line = named(receiptLine(args?.op ?? null, caller?.declSha256 ?? (typeof digest === 'string' ? digest : null), outcome));
     if (!scrubber.unsafe(line)) return line;
     const original = outcome.core['error_code'];
     const code = typeof original === 'string' && (Object.hasOwn(KITCHEN_CODES, original) || Object.hasOwn(MESSAGES, original)) ? original : 'E_FAILED';
@@ -386,17 +409,17 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
   // A person at a terminal reads words; a pipe or a file gets the receipt.
   const person = isatty(1) && isatty(2);
   if (!person) process.stdout.write(line);
-  else if (args?.op === 'help' || argv.length === 0) for (const text of HELP) process.stdout.write(text + '\n');
+  else if (args?.op === 'help' || argv.length === 0) for (const text of HELP) process.stdout.write(named(text) + '\n');
   // install, remote and prerequisites have said it all while they ran, once their screens were open.
   else if (!(ui && (args?.op === 'install' || (args?.op === 'uninstall' && outcome.core['admin_command']) || (outcome.status === 0 && (args?.op === 'remote' || (args?.op === 'web' && ui.credentials) || args?.op === 'prerequisites' || ((args?.op === 'delete' || args?.op === 'uninstall') && !args.planOnly))))) && !args?.human)
-    for (const raw of humanOutcome(args?.op ?? argv[0], outcome, args?.decl ?? null)) {
+    for (const raw of humanOutcome(args?.op ?? argv[0], outcome, args?.decl ?? null).map(named)) {
       const printable = raw.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '?');
       if (!scrubber.unsafe(raw) && !scrubber.unsafe(printable)) process.stdout.write(printable + '\n');
     }
   if (args?.human) {
     const core = outcome.core as Record<string, unknown>;
     const checks = Array.isArray(core['checks']) ? core['checks'] as { name: string; ok: boolean; detail: string }[] : [];
-    const lines = [`kitchen ${args.op}: exit ${outcome.status}${core['error_code'] ? ' ' + String(core['error_code']) + ': ' + String(core['msg']) : ''}`,
+    const lines = [`connectome ${args.op}: exit ${outcome.status}${core['error_code'] ? ' ' + String(core['error_code']) + ': ' + String(core['msg']) : ''}`,
       ...checks.map(check => `  [${check.ok ? ' ok ' : 'FAIL'}] ${check.name}: ${check.detail}`)];
     if (args.op === 'fetch' && typeof core['admin_command'] === 'string') lines.push('  Review the shared packages before installing.', core['admin_command']);
     if (args.op === 'new' && core['template'] && !core['error_code']) {
@@ -418,7 +441,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
       for (const [key, difference] of Object.entries(core['summary'] ?? {}))
         lines.push('  ' + key + ': ' + JSON.stringify(difference));
     }
-    for (const raw of lines) {
+    for (const raw of lines.map(named)) {
       const printable = raw.replace(/[^ -~→]/gu, '?');
       if (!scrubber.unsafe(raw) && !scrubber.unsafe(printable)) process.stderr.write(printable + '\n');
     }

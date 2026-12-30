@@ -146,7 +146,7 @@ export function declarationFailure(error: unknown, utf8: string, extra: Record<s
 }
 
 /**
- * Locate the agent without needing the template object. Deployed-only paths can stop here. `retiring` (`kitchen remove`
+ * Locate the agent without needing the template object. Deployed-only paths can stop here. `retiring` (`connectome remove`
  * only) reads a declaration that names a stable-unit unset name, so a deployment that already holds one can be retired.
  */
 export function loadCaller(declPath: string, options: OpOptions = {}, retiring = false): Caller {
@@ -1086,7 +1086,7 @@ const stableFiles = (decl: Declaration, unit: string) => {
 };
 /** What `start` alone repairs: the stable unit is exactly the one an earlier Kitchen release wrote, without UnsetEnvironment=. */
 export const FORMER_UNIT_DETAIL = 'the stable unit is the one an earlier connectome-kitchen release wrote, without UnsetEnvironment= (the manager\'s environment still '
-  + 'reaches the launcher, run.sh and the Host): run kitchen start, which rewrites it, reloads and restarts the service; '
+  + 'reaches the launcher, run.sh and the Host): run connectome start, which rewrites it, reloads and restarts the service; '
   + 'update and verify do not rewrite it, and remove retires it as it is';
 /** A stable agent whose unit file is exactly the former text (no UnsetEnvironment=), owned by this account. */
 export function formerStableUnit(decl: Declaration, unit: string, uid: number): boolean {
@@ -1212,7 +1212,7 @@ const SYSTEMD_WORD = /^\/[A-Za-z0-9_./:@+-]+$/u;
 
 /**
  * On every start of the unit, by kitchen or by the service manager itself (a restart on failure, a boot, an operator's
- * `systemctl --user restart`), kitchen's local checks run before the Host: `ExecStartPre=` runs `kitchen verify --local`
+ * `systemctl --user restart`), kitchen's local checks run before the Host: `ExecStartPre=` runs `connectome verify --local`
  * (no build, no engine plan, no Review, no model call), and a red check fails the start. It is kitchen's own drop-in
  * beside the engine's `90-connectome-env.conf`; the drop-in is not an engine-managed artifact.
  */
@@ -1331,12 +1331,12 @@ function localCheckReport(ctx: Context): Check {
   if (!localCheckOnDisk(ctx)) {
     const state = (() => { try { return dropinState(ctx).kind; } catch { return 'unmanaged'; } })();
     return { name, ok: false, detail: state === 'unmanaged' ? 'something kitchen did not write is at the local check\'s drop-in path: start refuses to replace it'
-      : state === 'ours-other' ? 'the local check\'s drop-in is one kitchen published earlier, for another kitchen install, Node or root: kitchen does not replace it; update it as docs/kitchen-cli.md says ("Updating the local check")'
+      : state === 'ours-other' ? 'the local check\'s drop-in is one kitchen published earlier, for another installation of connectome-kitchen, Node or root: kitchen does not replace it; update it as docs/kitchen-cli.md says ("Updating the local check")'
         : !locatorMatches(ctx.keep, ctx.decl, ctx.uid) ? 'the deployed unit\'s local check has no matching locator: start refuses rather than recreating it'
           : 'the drop-in for the unit\'s local check is missing' };
   }
   const uptake = localCheckLoaded(ctx);
-  return { name, ok: uptake.loaded, detail: uptake.loaded ? 'the unit runs kitchen verify --local for this declaration before the Host on every start; ' + uptake.detail
+  return { name, ok: uptake.loaded, detail: uptake.loaded ? 'the unit runs connectome verify --local for this declaration before the Host on every start; ' + uptake.detail
     : 'on disk, and not taken up: ' + uptake.detail + '; start reloads it' };
 }
 
@@ -1353,7 +1353,7 @@ function installLocalCheck(ctx: Context, { upgrade, stopped }: { upgrade: boolea
   if (before.kind === 'unmanaged')
     throw new KitchenError('E_UNIT_CONFLICT', 'something kitchen did not write is at the drop-in path of the local check (' + LOCAL_CHECK_DROPIN + '): it is not replaced; nothing was written');
   if (before.kind === 'ours-other')
-    throw new KitchenError('E_UNIT_CONFLICT', 'the drop-in of the local check (' + LOCAL_CHECK_DROPIN + ') is a body kitchen published earlier, not the one it would write now (the kitchen install, Node or the root moved): kitchen does not replace it; nothing was written. Update it as docs/kitchen-cli.md says ("Updating the local check")');
+    throw new KitchenError('E_UNIT_CONFLICT', 'the drop-in of the local check (' + LOCAL_CHECK_DROPIN + ') is a body kitchen published earlier, not the one it would write now (the installation of connectome-kitchen, Node or the root moved): kitchen does not replace it; nothing was written. Update it as docs/kitchen-cli.md says ("Updating the local check")');
   if (upgrade) {
     // Only the operator can move an earlier drop-in aside. Never adopt a file or
     // recreate the locator during an upgrade, even if the unit is stopped.
@@ -1787,7 +1787,7 @@ function packageCheck(tree: string): Check {
   const name = 'package.' + tree;
   try {
     const ok = installed(tree);
-    return { name, ok, detail: ok ? 'verified the entire shared package' : 'shared package missing, run kitchen fetch' };
+    return { name, ok, detail: ok ? 'verified the entire shared package' : 'shared package missing, run connectome fetch' };
   } catch (error) {
     if (!(error instanceof KitchenError)) throw error;
     return { name, ok: false, detail: error.detail };
@@ -2098,7 +2098,7 @@ export interface UpdateActivation { state: 'not_started' | 'uncertain' | 'active
 
 /** Binds the values once, then verifies and activates the prepared release under the kitchen lock. */
 export async function start(ctx: Context, descriptor?: ReadonlyMap<string, unknown>, update?: UpdateActivation): Promise<Outcome> {
-  if (ctx.decl.launch === 'tui') throw new KitchenError('E_CONTRACT', 'use kitchen chat for a TUI agent');
+  if (ctx.decl.launch === 'tui') throw new KitchenError('E_CONTRACT', 'use connectome chat for a TUI agent');
   if (!occupied(ctx.keep) && !occupied(ctx.decl.paths.secrets_file) && descriptor === undefined && !secretNames(ctx.decl).length)
     throw new KitchenError('E_NOT_PREPARED', 'nothing is prepared under the root: run prepare first');
   const source = secretsFile(ctx);
@@ -2115,8 +2115,8 @@ export async function start(ctx: Context, descriptor?: ReadonlyMap<string, unkno
   try {
     if (!ctx.bindingSwitch) preventDirectSwitch(ctx);
     if (occupied(path.join(ctx.keep, 'retire.json')) || occupied(path.join(ctx.keep, 'retire-step')))
-      throw new KitchenError('E_UNIT_CONFLICT', 'retirement is pending: finish kitchen remove before starting');
-    if (adoptionPending(ctx.keep)) throw new KitchenError('E_ADOPT', 'an adoption was cut in the middle: run the same kitchen adopt again before starting');
+      throw new KitchenError('E_UNIT_CONFLICT', 'retirement is pending: finish connectome remove before starting');
+    if (adoptionPending(ctx.keep)) throw new KitchenError('E_ADOPT', 'an adoption was cut in the middle: run the same connectome adopt again before starting');
     ctx.bindingSwitch?.recheck();
     // Verification records the source that supplied the validated map, without reopening it.
     const v = await verification(ctx, delivery, log);
@@ -2879,7 +2879,7 @@ async function startOrSayWhy(ctx: Context, descriptor?: ReadonlyMap<string, unkn
       // newer one came with another agent of this account): prepare writes this one's, and builds nothing.
       if (!(error instanceof KitchenError) || error.extra['built'] !== true) throw error;
       if (ran !== false && !isStopped(unitState(ctx)))
-        throw new KitchenError(error.code, 'the agent runs as another connectome-kitchen prepared it, and goes on running. For this one to take it over, run kitchen stop and then kitchen start', error.extra);
+        throw new KitchenError(error.code, 'the agent runs as another connectome-kitchen prepared it, and goes on running. For this one to take it over, run connectome stop and then connectome start', error.extra);
       const prepared = await prepare(ctx);
       if (prepared.status !== 0) return prepared;
       outcome = await start(ctx, descriptor);
@@ -2939,7 +2939,7 @@ export async function chat(ctx: Context, terminal: number, term: string, descrip
       DATA_DIR: decl.paths.data_dir, TERM: term, LANG: 'C.UTF-8', ...(MAC && { TMPDIR: MAC_TMPDIR }) };
     if (offersCodexLogin(decl)) {
       if (!occupied(path.join(codexHome(decl), 'auth.json')))
-        throw new KitchenError('E_SECRETS', 'sign the agent in to ChatGPT with kitchen login before chat');
+        throw new KitchenError('E_SECRETS', 'sign the agent in to ChatGPT with connectome login before chat');
       env.CODEX_HOME = codexHome(decl);
       if (ctx.agentClis?.codex) env.CODEX_BINARY = ctx.agentClis.codex.path;
     }

@@ -11,7 +11,7 @@ import { deployedSecrets, SecretScrubber } from '../../dist/kitchen/secrets.js';
 import { collectSecrets } from '../../dist/kitchen/install.js';
 import { humanOutcome } from '../../dist/kitchen/human.js';
 import { forgetSupersededSecrets } from '../../dist/kitchen/owned-build.js';
-import { askBoxes, defaultFor, isBox, newChoices, offeredFor, offeredToExisting } from '../../dist/kitchen/install-answers.js';
+import { askAnswer, askBoxes, boundedFor, carriedSettings, droppedSettings, fitted, defaultFor, isBox, limitWords, modelLimit, newChoices, offeredFor, offeredToExisting, overModelLimit } from '../../dist/kitchen/install-answers.js';
 
 const hash = 'a'.repeat(64), commit = 'b'.repeat(40);
 const pin = { input: 'example', sha256: hash };
@@ -219,6 +219,84 @@ test('a setting that is on or off is a box beside the connectors, and an agent f
   const offered = settings => prompts.filter(prompt => offeredToExisting(prompt, { settings }, template)).map(prompt => prompt.key);
   assert.deepEqual([offered({ shell: 'on' }), offered({ manage: 'off' }), offered({ manage: 'on' })], [['settings.manage'], [], []]);
   assert.match(humanOutcome('update', { status: 0, core: { changed: true, left_off: ['Its own settings'] } }, null).join('\n'), /New, and off for this agent: Its own settings\. .* go through the questions/u);
+});
+
+/** A template sized by two limits, with what its models take, as one that came after `context_max`. */
+const limitedTemplate = () => {
+  const number = (label, value, validation) => ({ label, help: 'What it means', default: value, validation });
+  return validateTemplateDeclaration({ ...manifest(), agent: { recipe: manifest().agent.recipe, model: 'big-1', model_bindings: { route: { provider: 'openai-codex', secrets: [],
+    models: ['big-1', 'small-1', 'big-*'], limits: { 'big-1': 872000, 'small-1': 272000, 'big-2*': 400000, 'big-2-mini': 200000 } } } },
+  parameters: { soft: { kind: 'integer', default: '160000', from: { setting: 'context_max', percent: 60 } }, hard: { kind: 'integer', default: '272000', from: { setting: 'context_max', percent: 100 } },
+    pass: { kind: 'word', default: 'no', from: { setting: 'context_max', answer: 'yes' } } },
+  install: { prompts: { 'settings.hard': number('Hard limit', '272000', { min: 55000, max: 1000000, model: true }),
+    'settings.soft': number('Soft limit', '160000', { min: 10000, max: 500000, below: { setting: 'hard', by: 45000, start: 60 } }),
+    'settings.pass': { label: 'May it pass it?', default: 'no', choices: ['no', 'yes'], alone: true } } } });
+};
+
+test('the two limits of a conversation: bounded by the model and by each other, and a new answer starts at a share', async () => {
+  const template = limitedTemplate(), [hard, soft, pass] = template.install.prompts;
+  assert.equal(pass.alone, true);
+  const limit = model => modelLimit({ agent: { model } }, template);
+  assert.deepEqual(['big-1', 'small-1', 'big-2-pro', 'big-2-mini', 'big-9'].map(limit), [872000, 272000, 400000, 200000, undefined]);
+  const bounds = (prompt, model, settings = {}) => { const { validation, default: value } = boundedFor(prompt, { agent: { model }, settings }, template); return [validation.max, value]; };
+  assert.deepEqual([bounds(hard, 'big-1'), bounds(hard, 'big-2-mini'), bounds(hard, 'big-9')], [[872000, '272000'], [200000, '200000'], [1000000, '272000']]);
+  assert.deepEqual([bounds(soft, 'big-1'), bounds(soft, 'big-1', { hard: '200000' }), bounds(soft, 'big-1', { hard: '900000' }), bounds(soft, 'big-1', { hard: '55000' })],
+    [[227000, '160000'], [155000, '120000'], [500000, '160000'], [10000, '10000']]);
+  // A number that is out of bounds is asked again with the bound, and the model's own limit is said first.
+  const said = [], replies = ['300000', '200000'], now = { agent: { model: 'big-2-mini' } }, asked = boundedFor(hard, now, template);
+  const ui = { note: text => said.push(text) }, interview = { text: async () => replies.shift() };
+  assert.equal(await askAnswer(interview, asked, template, ui, undefined, false, limitWords(asked, now, template)), '200000');
+  assert.deepEqual(said, ['What it means', 'big-2-mini takes 200000 tokens in one request at most.', '300000 is too large: the largest that works is 200000. 200000 is a good start.']);
+  assert.match(limitWords(hard, { agent: { model: 'big-9' } }, template), /not known here, so stay under what its provider says/u);
+  assert.equal(limitWords(soft, now, template), undefined);
+  assert.match(limitWords({ ...pass, validation: { model: true } }, { agent: { model: 'big-9' } }, template), /even with a yes it does not/u);
+  assert.equal(limitWords({ ...pass, validation: { model: true } }, now, template), undefined);
+  // The soft one stays under what the model leaves of the hard one, and no bound falls below the smallest answer.
+  assert.deepEqual([bounds(soft, 'big-2-mini', { hard: '272000' })[0], bounds(soft, 'big-1', { hard: '50000' })[0]], [155000, 10000]);
+  // An own answer that only those bounds refuse is offered as the nearest that fits.
+  const fit = (prompt, value) => fitted(prompt, boundedFor(prompt, now, template), value, template);
+  assert.deepEqual(['272000', '100000', '1200000', '5', 'x', undefined].map(value => fit(hard, value)), ['200000', '100000', '1200000', '5', 'x', undefined]);
+  // The file may say more than the model takes, as after a change of the model: that is said, and the file keeps it.
+  assert.match(overModelLimit({ ...now, settings: { hard: '272000' } }, template), /big-2-mini takes 200000 .* in place of 272000/u);
+  assert.equal(overModelLimit({ agent: { model: 'big-1' }, settings: { hard: '272000' } }, template), undefined);
+  assert.equal(overModelLimit({ agent: { model: 'big-9' }, settings: { hard: '900000' } }, template), undefined);
+});
+
+test('an agent from before the two limits has them as shares of its old size, and gets the size back on the way back', () => {
+  const now = limitedTemplate().parameters, before = { context_max: { kind: 'integer', default: '160000' }, max_stream: { kind: 'integer', default: '150000' } };
+  const carried = (layer, parameters, target, more) => Object.fromEntries(carriedSettings({ layer, parameters, ...more }, target));
+  assert.deepEqual(carried({ context_max: '200000' }, before, now), { soft: '120000', hard: '200000', pass: 'yes' });
+  assert.deepEqual(carried({}, before, now), { soft: '96000', hard: '160000', pass: 'yes' });
+  assert.deepEqual(carried({ soft: '100000', hard: '300000', pass: 'no' }, now, before), { context_max: '300000' });
+  assert.deepEqual([carried({ hard: '300000' }, now, now), carried({}, {}, now), carried({ context_max: '1' }, undefined, undefined), carried({ hard: '160000' }, now, before)], [{}, {}, {}, {}]);
+  // An update that was cut off has written agent.yaml already: nothing in it is written over, and nothing is made up for it.
+  const mine = { soft: '100000', hard: '300000', pass: 'no' };
+  for (const ahead of ['target', 'other']) assert.deepEqual(carried(mine, before, now, { ahead }), {});
+  assert.deepEqual(carried({}, before, now, { ahead: 'target' }), {});
+  // Cut off on the way back, and forward again: what the agent that runs has, the "no" too.
+  assert.deepEqual(carried({ context_max: '300000' }, now, now, { ahead: 'other', deployed: mine, same: true }), mine);
+  // Cut off on the way forward, and back.
+  assert.deepEqual(carried(mine, before, before, { ahead: 'other', deployed: { context_max: '200000' }, same: true }), { context_max: '200000' });
+  assert.deepEqual(droppedSettings({ layer: mine, parameters: before, ahead: 'other', same: true }, before), ['soft', 'hard', 'pass']);
+  assert.deepEqual(carried({ hard: '1' }, now, now, { deployed: mine, same: true }), {});
+  // A "no" of before stands when the agent comes back, and what it answered otherwise too.
+  assert.equal(carried({}, before, now, { earlier: () => [{}, { pass: 'yes' }, { pass: 'no' }] }).pass, 'no');
+  assert.deepEqual([droppedSettings({ layer: { context_max: '1', max_stream: '2', mine: '3' }, parameters: before }, now), droppedSettings({ layer: { context_max: '1', max_stream: '2' } }, now)], [['context_max', 'max_stream'], ['context_max']]);
+});
+
+test('what the two limits are made of is read strictly', () => {
+  const read = change => validateTemplateDeclaration({ ...manifest(), ...change });
+  const parameter = from => read({ parameters: { hard: { kind: 'integer', from }, word: { kind: 'word' } } });
+  assert.deepEqual(parameter({ setting: 'old', percent: 60 }).parameters.hard.from, { setting: 'old', percent: 60 });
+  for (const from of [{ setting: 'old' }, { setting: 'old', percent: 60, answer: '1' }, { setting: 'old', percent: 0 }, { setting: 'old', percent: 101 }, { setting: 'old', answer: 'yes' }, { percent: 5 }])
+    assert.throws(() => parameter(from), JSON.stringify(from));
+  assert.throws(() => read({ parameters: { word: { kind: 'word', from: { setting: 'old', percent: 60 } } } }), /belongs to an integer/u);
+  const prompt = validation => read({ parameters: { hard: { kind: 'integer' }, soft: { kind: 'integer' }, word: { kind: 'word' } }, install: { prompts: { 'settings.soft': { label: 'Q', validation } } } });
+  for (const validation of [{ model: false }, { below: { setting: 'word', by: 1, start: 60 } }, { below: { setting: 'none', by: 1, start: 60 } }, { below: { setting: 'hard', by: 1, start: 101 } }, { below: { setting: 'hard', by: 1 } }])
+    assert.throws(() => prompt(validation), JSON.stringify(validation));
+  const route = limits => read({ agent: { recipe: manifest().agent.recipe, model_bindings: { route: { provider: 'openai-codex', secrets: [], models: ['big-*', 'one'], limits } } } });
+  assert.equal(route({ 'big-1': 5, 'one': 6 }).agent.model_bindings.route.limits.one, 6);
+  for (const limits of [{ other: 5 }, { one: 0 }, { one: '5' }, { one: 1.5 }]) assert.throws(() => route(limits), JSON.stringify(limits));
 });
 
 test('a tool that works only with another one brings it along, and an update names what is new without turning it on', async () => {

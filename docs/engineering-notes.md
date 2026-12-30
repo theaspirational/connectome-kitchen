@@ -107,7 +107,7 @@ The tracked `scripts/` tools, by purpose:
   (both wait for the words of the interview before rc.6 and for the sign-in of the Codex CLI, so they need a change before they run again;
   `test/unit/kitchen-chatgpt-login.test.js` and `test/unit/kitchen-chatgpt-update.test.js` hold what is there now),
   `scripts/kitchen-host-git-e2e.mjs` (the Git-form Host on a disposable stand).
-- `scripts/build-release.mjs` makes a release of this checkout for macOS (Apple silicon) or Ubuntu from an unpacked
+- `scripts/build-release.mjs` (with `scripts/release-template.mjs`) makes a release of this checkout for macOS (Apple silicon) or Ubuntu from an unpacked
   Linux one: the Host, its stack and OKFy from checkouts of their commits, the recipe and the questions from the template's
   repository, Kitchen and its plugin from this one, and for macOS the platform binaries of the same versions. `connectors/`: the launchers it puts into the Shell
   and Telegram packages, which are the same bytes on both systems. What ships beside them:

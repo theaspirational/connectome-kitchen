@@ -121,7 +121,7 @@ async function ready(ctx: Context, file: string, decl: Declaration, page: NonNul
 }
 
 /**
- * `kitchen web` for the agent of the settings file `file`, and the end of an installation: the address, the user name and the password, once the page has answered to
+ * `connectome web` for the agent of the settings file `file`, and the end of an installation: the address, the user name and the password, once the page has answered to
  * them. The password goes to the terminal alone: no receipt, log or other output has it.
  */
 export async function showWeb(ctx: Context, file: string, ui: KitchenUI, seams: WebSeams = {}): Promise<Outcome> {

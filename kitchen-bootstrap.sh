@@ -218,5 +218,10 @@ case $launcher_action in
     link_new "$launcher_tmp" "$launcher" || die 'launcher appeared before publication'
     publish_new "$scratch/launcher.json" "$record" ;;
 esac
+# The same command by the name that people know: a link beside it, so that it follows every later release. Whatever else has
+# that name there stays, as the command of an installation of Anima Labs' own, and then the name is only `kitchen`.
+named=$bindir/connectome
+present "$named" || ln -s kitchen "$named" 2>/dev/null || :
+[ "$(readlink "$named" 2>/dev/null)" = kitchen ] || printf 'command: %s, because %s is another program and stays\n' "$launcher" "$named"
 if [ -n "$node" ]; then printf 'node: %s (Node %s, for the Git form)\n' "$node" "$node_version"
 else printf 'bun: %s (Bun %s)\n' "$bun" "$bun_version"; fi

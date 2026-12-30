@@ -18,7 +18,7 @@ import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclara
   type DeclarationSnapshot } from './decl-edit.js';
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
-import { accepts, askAnswer, askBoxes, askModel, chooseBinding, field, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, isBox, whyNot, type Document } from './install-answers.js';
+import { accepts, askAnswer, askBoxes, askModel, boundedFor, carriedSettings, chooseBinding, droppedSettings, field, fitted, limitWords, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, isBox, whyNot, type Document } from './install-answers.js';
 import { readBoundedFd, templateView } from './inputs.js';
 import { remote } from './remote.js';
 import { resolveTemplate, scatteredStarter, starterInstance, TOFU } from './new.js';
@@ -160,7 +160,7 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
   const root = field(doc, 'paths.root'), deployed = typeof root !== 'string' || occupied(path.join(root, 'current'));
   const usual = (prompt: InstallPrompt) => offeredFor(prompt, doc, result, template, starter, deployed);
   const settings = prompts.filter(prompt => /^(?:settings|git)\./u.test(prompt.key) && !boxes.includes(prompt) &&
-    parameter(prompt)?.kind !== 'title' && prompt.validation?.min === undefined && accepts(prompt, usual(prompt), template));
+    parameter(prompt)?.kind !== 'title' && prompt.validation?.min === undefined && !prompt.alone && accepts(prompt, usual(prompt), template));
   let on: Map<string, boolean> | undefined, keep: boolean | undefined;
   // The agent is called what the person types (`title`, where the template has such a setting); the name of its folder
   // and service is made from that, and an agent that has one already keeps it.
@@ -175,9 +175,10 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
       ui.note(whyNot(prompt, text, template));
     }
   };
-  for (const prompt of prompts) {
-    const key = prompt.key;
-    const current = field(doc, key);
+  for (const each of prompts) {
+    const prompt = boundedFor(each, result, template);
+    const key = prompt.key, had = field(doc, key), current = ask ? fitted(each, prompt, had, template) : had;
+    if (typeof current === 'string' && current !== had) setField(doc, key, current);
     const accepted = accepts(prompt, current, template) ? current : undefined;
     // On resume a blank optional answer must not replace a hand-set value
     // with the author's default merely because it violates the prompt.
@@ -212,16 +213,16 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
         keep = await ask.confirm('Keep these settings?', true);
       }
       value = keep ? usual(prompt) : await askAnswer(ask, prompt, template, ui, fallback);
-    } else if (ask) value = await askAnswer(ask, prompt, template, ui, fallback);
+    } else if (ask) value = await askAnswer(ask, prompt, template, ui, fallback, false, limitWords(prompt, result, template));
     else value = fallback;
     if (value !== undefined) {
       setField(result, key, value);
       // Pressing Return on a derived path keeps it derived if home/name changes.
-      if (Object.hasOwn(answers, key) || value !== current || (starter && prompt.default !== undefined)) explicit.add(key);
+      if (Object.hasOwn(answers, key) || value !== had || (starter && prompt.default !== undefined)) explicit.add(key);
     } else if (keepOnSkip) {
       explicit.add(key); // Do not re-derive this path after a home/name change.
       retained.push(key);
-      ui.note('Keeping existing value for ' + key + ': it does not meet the optional prompt validation.');
+      ui.note(prompt.label + ': ' + String(current) + ' stays, though the installer would not take it as an answer.');
     } else if (current !== undefined) {
       // Do not carry a value that failed current prompt validation when an
       // optional prompt is skipped. Existing mandatory fields still go through
@@ -387,7 +388,7 @@ export function publishNewFile(file: string, content: string, prefix: string, bu
 function deployedRootRefusal(root: string): KitchenError {
   return new KitchenError('E_STATE_EXISTS', 'an agent is already deployed at ' + root + ' (its current release is present). ' +
     'A new install does not take over or start an existing agent, and wrote nothing. Use the declaration that agent was installed with: ' +
-    'kitchen update --decl /full/path/to/its/agent.yaml (or start, readback or chat with that --decl). ' +
+    'connectome update --decl /full/path/to/its/agent.yaml (or start, readback or chat with that --decl). ' +
     'To install a separate agent, answer with another agent name, or another paths.base where the starter prompts for it; the root is derived from them.');
 }
 const quote = (word: string) => "'" + word.replaceAll("'", "'\\''") + "'";
@@ -417,7 +418,7 @@ function showFolder(ui: KitchenUI, called: string, { paths, inputs: { dir: input
   ui.plain('');
 }
 function resumeCommand(file: string, args: InstallArgs): string {
-  return 'kitchen install --decl ' + quote(file) + (args.bundle ? ' --bundle ' + quote(args.bundle) : '') + (args.answers === null ? '' : ' --answers ' + quote(path.resolve(args.answers))) +
+  return 'connectome install --decl ' + quote(file) + (args.bundle ? ' --bundle ' + quote(args.bundle) : '') + (args.answers === null ? '' : ' --answers ' + quote(path.resolve(args.answers))) +
     (args.secretsFd === null ? '' : ' --secrets-fd ' + args.secretsFd) + (args.yes ? ' --yes' : args.acceptPin ? ' --accept-pin' : '') + (args.tui ? ' --tui' : '');
 }
 
@@ -477,6 +478,13 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       resolved = await resolveTemplate(pin.source, pin.commit, uid, options.fetchSeams, args.bundle);
       if (resolved.ref.sha256 !== pin.sha256 || resolved.ref.commit !== pin.commit)
         throw new KitchenError('E_INPUT_DIGEST', 'the pinned template no longer matches the declaration');
+      // An agent that was never started, set up with an earlier release: install.sh puts this release's template under its answers.
+      const layer = { ...doc.settings as Record<string, string> | undefined }, carried = carriedSettings({ layer }, resolved.template.parameters);
+      if (carried.size) {
+        for (const [key, value] of carried) if (resolved.template.parameters![key]!.from!.percent) layer[key] = value;
+        for (const key of droppedSettings({ layer }, resolved.template.parameters)) delete layer[key];
+        doc.settings = layer;
+      }
     } else {
       // The agent's folder: --dir, or ~/connectome/<name> once the name is known.
       if (args.dir !== null) {
@@ -557,7 +565,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       resumable = false;
       throw new KitchenError('E_STATE_EXISTS', 'this account already has an agent called ' + instance.name + ': its service is ' + unit + '. ' +
         'A new install does not take over an existing agent, and wrote nothing. To change or update that one, use its own settings file: ' +
-        'kitchen update --decl /full/path/to/its/agent.yaml. To set up a separate agent, answer with another name. ' +
+        'connectome update --decl /full/path/to/its/agent.yaml. To set up a separate agent, answer with another name. ' +
         'If its folder is deleted already, end the service first (' + (MAC ? 'launchctl bootout gui/$(id -u)/' + unitName(instance).replace(/\.service$/u, '') : 'systemctl --user disable --now ' + unitName(instance)) + ') and delete that file.');
     }
     let route = await resolveCandidateAgent(instance);
@@ -775,7 +783,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     const result = report();
     if (declaration.launch === 'tui' || resolved.template.install?.chat) {
       const command = agentCommand('chat', snapshot.file);
-      result.core['chat_command'] = 'kitchen chat --decl ' + quote(snapshot.file); // for scripts: whole, whatever else is installed
+      result.core['chat_command'] = 'connectome chat --decl ' + quote(snapshot.file); // for scripts: whole, whatever else is installed
       later.unshift(['Talk to it:', command]);
       if (declaration.launch !== 'tui') later.splice(1, 0, ['Stop it (its memory and conversation stay):', agentCommand('stop', snapshot.file)]);
       commands();
