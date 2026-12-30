@@ -129,7 +129,7 @@ installer "$b" plan.log 'Number [1]' '' 'Continue?' y 'Turn it on for this agent
 strip plan.log 12
 [ "$(main_pid)" = "$third" ] || fail 'a plan touched the running agent'
 was=$a/release
-bn=/opt/connectome/releases/$(basename "$b")/connectome-agent
+bn=/opt/connectome/releases/v0.1.0-rc.7/connectome-agent
 to=(--bundle "$bn/agent.bundle" --to "$(cat "$bn/COMMIT")")
 now() { echo "release $(release), was $old; Host $(main_pid); $(hosts) Hosts"; }
 cut_when() { # <condition>: an update that is killed, with everything it started, once the condition holds
