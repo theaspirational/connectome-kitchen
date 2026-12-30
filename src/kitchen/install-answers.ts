@@ -140,7 +140,8 @@ export function carriedSettings({ layer, parameters: former = {}, deployed = {},
   for (const [key, { from }] of Object.entries(former)) {
     if (from?.percent !== 100 || has(target, key) || !has(target, from.setting) || has(former, from.setting) || has(layer, from.setting)) continue;
     const value = had(key);
-    if (value !== undefined && value !== target[from.setting]!.default) carried.set(from.setting, value);
+    // The default says nothing new, unless a build that the agent still has said it too: then the way back is to that very build.
+    if (value !== undefined && (value !== target[from.setting]!.default || [...earlier()].some(each => each[from.setting] === value))) carried.set(from.setting, value);
   }
   return carried;
 }

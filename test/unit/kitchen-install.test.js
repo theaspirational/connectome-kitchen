@@ -269,6 +269,9 @@ test('an agent from before the two limits has them as shares of its old size, an
   assert.deepEqual(carried({}, before, now), { soft: '96000', hard: '160000', pass: 'yes' });
   assert.deepEqual(carried({ soft: '100000', hard: '300000', pass: 'no' }, now, before), { context_max: '300000' });
   assert.deepEqual([carried({ hard: '300000' }, now, now), carried({}, {}, now), carried({ context_max: '1' }, undefined, undefined), carried({ hard: '160000' }, now, before)], [{}, {}, {}, {}]);
+  // The default of before is written again where a build that the agent still has was made with it: that very build is the way back.
+  assert.deepEqual(carried({ hard: '160000' }, now, before, { earlier: () => [{ hard: '160000' }, { context_max: '160000' }] }), { context_max: '160000' });
+  assert.deepEqual(carried({ hard: '160000' }, now, before, { earlier: () => [{ hard: '160000' }, { context_max: '200000' }] }), {});
   // An update that was cut off has written agent.yaml already: nothing in it is written over, and nothing is made up for it.
   const mine = { soft: '100000', hard: '300000', pass: 'no' };
   for (const ahead of ['target', 'other']) assert.deepEqual(carried(mine, before, now, { ahead }), {});
