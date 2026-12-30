@@ -93,7 +93,7 @@ export async function deviceCode(ctx: Context, ui: KitchenUI): Promise<void> {
 function confirmStatus(ctx: Context): void {
   checkCodexHome(ctx.decl, ctx.uid);
   const bytes = chatGptAuth(authFile(ctx.decl), ctx.uid);
-  if (!bytes) throw authError('the agent is not signed in to ChatGPT; run kitchen login before starting it');
+  if (!bytes) throw authError('the agent is not signed in to ChatGPT; run connectome login before starting it');
   bytes.fill(0);
 }
 
@@ -110,7 +110,7 @@ export async function bindCodex(ctx: Context, clis: CliFacts, ui: KitchenUI, cho
 export async function bindCodexLocked(ctx: Context, clis: CliFacts, ui: KitchenUI, choice?: LoginChoice): Promise<Outcome> {
   const { decl } = ctx;
   if (occupied(path.join(ctx.keep, 'retire.json')) || occupied(path.join(ctx.keep, 'retire-step')))
-    throw new KitchenError('E_UNIT_CONFLICT', 'retirement is pending; finish kitchen remove before login');
+    throw new KitchenError('E_UNIT_CONFLICT', 'retirement is pending; finish connectome remove before login');
   if (cliChecks(decl, clis, ctx.uid).some(check => !check.ok))
     throw authError('the place of the sign-in, or the Codex CLI that this release runs, is no longer usable; run verify');
   if (choice) {

@@ -20,7 +20,7 @@
  * - shell.gz, telegram.gz: JavaScript on Bun, one package for both systems, with the launchers of connectors/; --telegram
  *   takes a built checkout of telegram-bot-mcpl (dist/) in place of the program in the package;
  * - template.yaml: the packages' digests, a route to Claude by an API key (claude-api), and the next profile version, which
- *   lets `kitchen update` move an agent of the source release to this one;
+ *   lets `connectome update` move an agent of the source release to this one;
  * - Kitchen, its Bundle Memory plugin and the package helper from this checkout.
  */
 import fs from 'node:fs';

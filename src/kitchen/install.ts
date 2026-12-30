@@ -388,7 +388,7 @@ export function publishNewFile(file: string, content: string, prefix: string, bu
 function deployedRootRefusal(root: string): KitchenError {
   return new KitchenError('E_STATE_EXISTS', 'an agent is already deployed at ' + root + ' (its current release is present). ' +
     'A new install does not take over or start an existing agent, and wrote nothing. Use the declaration that agent was installed with: ' +
-    'kitchen update --decl /full/path/to/its/agent.yaml (or start, readback or chat with that --decl). ' +
+    'connectome update --decl /full/path/to/its/agent.yaml (or start, readback or chat with that --decl). ' +
     'To install a separate agent, answer with another agent name, or another paths.base where the starter prompts for it; the root is derived from them.');
 }
 const quote = (word: string) => "'" + word.replaceAll("'", "'\\''") + "'";
@@ -418,7 +418,7 @@ function showFolder(ui: KitchenUI, called: string, { paths, inputs: { dir: input
   ui.plain('');
 }
 function resumeCommand(file: string, args: InstallArgs): string {
-  return 'kitchen install --decl ' + quote(file) + (args.bundle ? ' --bundle ' + quote(args.bundle) : '') + (args.answers === null ? '' : ' --answers ' + quote(path.resolve(args.answers))) +
+  return 'connectome install --decl ' + quote(file) + (args.bundle ? ' --bundle ' + quote(args.bundle) : '') + (args.answers === null ? '' : ' --answers ' + quote(path.resolve(args.answers))) +
     (args.secretsFd === null ? '' : ' --secrets-fd ' + args.secretsFd) + (args.yes ? ' --yes' : args.acceptPin ? ' --accept-pin' : '') + (args.tui ? ' --tui' : '');
 }
 
@@ -565,7 +565,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       resumable = false;
       throw new KitchenError('E_STATE_EXISTS', 'this account already has an agent called ' + instance.name + ': its service is ' + unit + '. ' +
         'A new install does not take over an existing agent, and wrote nothing. To change or update that one, use its own settings file: ' +
-        'kitchen update --decl /full/path/to/its/agent.yaml. To set up a separate agent, answer with another name. ' +
+        'connectome update --decl /full/path/to/its/agent.yaml. To set up a separate agent, answer with another name. ' +
         'If its folder is deleted already, end the service first (' + (MAC ? 'launchctl bootout gui/$(id -u)/' + unitName(instance).replace(/\.service$/u, '') : 'systemctl --user disable --now ' + unitName(instance)) + ') and delete that file.');
     }
     let route = await resolveCandidateAgent(instance);
@@ -783,7 +783,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     const result = report();
     if (declaration.launch === 'tui' || resolved.template.install?.chat) {
       const command = agentCommand('chat', snapshot.file);
-      result.core['chat_command'] = 'kitchen chat --decl ' + quote(snapshot.file); // for scripts: whole, whatever else is installed
+      result.core['chat_command'] = 'connectome chat --decl ' + quote(snapshot.file); // for scripts: whole, whatever else is installed
       later.unshift(['Talk to it:', command]);
       if (declaration.launch !== 'tui') later.splice(1, 0, ['Stop it (its memory and conversation stay):', agentCommand('stop', snapshot.file)]);
       commands();

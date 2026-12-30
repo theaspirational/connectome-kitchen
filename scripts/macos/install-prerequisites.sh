@@ -4,7 +4,7 @@
 # libexec/. Nothing is added to PATH, no existing Bun or Python is touched. To undo it: sudo rm -rf /opt/connectome
 #
 # Bun comes from its official GitHub release, checked against that release's SHASUMS256.txt. Python is checked for and
-# offered by Kitchen itself (kitchen prerequisites), which shows the commands and asks before it runs them.
+# offered by Kitchen itself (connectome prerequisites), which shows the commands and asks before it runs them.
 #   sudo sh install-prerequisites.sh [--yes]
 #     --yes: install what is missing without asking (install.sh has asked)
 set -eu

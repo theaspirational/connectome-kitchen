@@ -104,7 +104,7 @@ export function verifyRuntime(key: string, pin: OkfyInitPin, host: Host): Runtim
     if (spec === null) refuse('the runtime has no python/venv.json: it is not a package for the machine\'s Python');
     let venvRoot: string;
     try { venvRoot = check_external_command(name, pin.venv, true, null, host); } catch {
-      return refuse('the venv ' + pin.venv + ' is missing, or it or an ancestor is not root-maintained or not accessible: run kitchen fetch and its admin_command');
+      return refuse('the venv ' + pin.venv + ' is missing, or it or an ancestor is not root-maintained or not accessible: run connectome fetch and its admin_command');
     }
     if (venvRoot !== pin.venv) refuse('the venv path must be a real directory with no link in it');
     let venv: VenvFacts;

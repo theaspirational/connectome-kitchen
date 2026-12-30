@@ -247,7 +247,7 @@ test('packaged CLI: the shared-package pause of a bundle install prints a resume
   assert.equal(stopped.error_code, 'E_HOST_PREREQ');
   assert.equal(stopped.failed_step, 'packages');
   assert.match(stopped.admin_command, /kitchen-store install/u);
-  assert.equal(stopped.resume, 'kitchen install --decl ' + quote(decl) + ' --bundle ' + quote(first.file) + ' --answers ' + quote(answers) + ' --yes');
+  assert.equal(stopped.resume, 'connectome install --decl ' + quote(decl) + ' --bundle ' + quote(first.file) + ' --answers ' + quote(answers) + ' --yes');
   assert.equal(JSON.parse(fs.readFileSync(decl)).launch, 'stable');
   // The printed resume, word for word: the media are needed again (the template is reopened from them).
   const resume = ['install', '--decl', decl, '--bundle', first.file, '--answers', answers, '--yes'];

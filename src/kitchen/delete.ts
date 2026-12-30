@@ -1,5 +1,5 @@
 /**
- * `kitchen delete AGENT` and `kitchen uninstall`. Both first show every path that goes, what stays and why, and what of a
+ * `connectome delete AGENT` and `connectome uninstall`. Both first show every path that goes, what stays and why, and what of a
  * memory is in no backup; then they ask, at a terminal only. What goes is what an agent's declaration names and Kitchen's
  * marks prove, never a guess: anything else in the agent's folder is shown by name and goes only on a second yes.
  *
@@ -23,7 +23,7 @@ import { APP_ID, appInfo } from './prebuilt.js';
 import type { KitchenUI } from './prompt.js';
 import { remove } from './retire.js';
 import { occupied } from './state.js';
-import { agentCommand, agents, homely } from './typed.js';
+import { agentCommand, agents, homely, ownName } from './typed.js';
 
 /** `link`: only the link goes, and what it leads to stays. */
 export interface Part { path: string; what: string; files: number; bytes: number; link?: string }
@@ -460,16 +460,16 @@ export async function deleteAgent(decl: string, options: OpOptions, ui: KitchenU
     return found;
   }, plan = survey();
   if (planOnly) return { status: 0, core: { changed: false, plan_only: true, agents: [agentView(plan)] } };
-  if (!ui.interview) throw new KitchenError('E_CONTRACT', 'kitchen delete' + TERMINAL);
+  if (!ui.interview) throw new KitchenError('E_CONTRACT', 'connectome delete' + TERMINAL);
   showAgent(ui, plan);
-  const also = await agree(ui, 'kitchen delete', plan.name, plan.strangers.length);
+  const also = await agree(ui, 'connectome delete', plan.name, plan.strangers.length);
   const done = ui.spinner('Delete ' + plan.name);
   let stays: Kept[];
   try { stays = eraseAgent(plan, caller, () => survey(true), where, also, changes); done(true); } catch (error) { done(false); throw error; }
   if (plan.strangers.length && !also) showStays(ui, stays.slice(-1));
   ui.plain(plan.name + ' is deleted.' + (others.length ? ' ' + (others.length === 1 ? 'The agent ' + others[0]!.name + ' stays' : 'The other agents stay') + ' as ' + (others.length === 1 ? 'it was.' : 'they were.')
     : ' connectome-kitchen and Connectome stay, for the next agent. To remove them too:'));
-  if (!others.length) ui.plain('  kitchen uninstall');
+  if (!others.length) ui.plain('  connectome uninstall');
   return { status: 0, core: { changed: true, deleted: plan.name, changes, stays } };
 }
 
@@ -509,7 +509,7 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
   const cannot = (what: string) => { throw new KitchenError('E_DECL', what + '. Nothing was deleted'); };
   if (hidden.length) {
     const { root, unit } = hidden[0]!;
-    cannot('there is another agent, whose program is in ' + root + '. Delete it first: kitchen delete --decl /full/path/to/its/agent.yaml. If that file is gone, end its service instead (' +
+    cannot('there is another agent, whose program is in ' + root + '. Delete it first: connectome delete --decl /full/path/to/its/agent.yaml. If that file is gone, end its service instead (' +
       (mac ? 'launchctl bootout gui/$(id -u)/' + unit.replace(/\.service$/u, '') : 'systemctl --user disable --now ' + unit) + '), delete ' + path.join(unitDir, unit) + ', copy what you want to keep of its memory and conversation and delete the rest yourself, and run this again');
   }
   for (const [name, file] of found) {
@@ -567,10 +567,11 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
     if (to === null || (isDir(to) && !list(to).length)) { add(file, 'left over'); if (to !== null && to !== file) add(to, 'left over'); }
   }
   const own: Part[] = [], launcher = at('.local/bin/kitchen'), record = path.join(share, '.kitchen/launcher.json');
+  if (ownName(path.dirname(launcher))) own.push(part(at('.local/bin/connectome'), 'the connectome command')); // first: it leads to the next
   if (occupied(launcher)) {
     let ours = false;
     try { ours = fs.lstatSync(launcher).isFile() && JSON.parse(fs.readFileSync(record, 'utf8')).sha256 === createHash('sha256').update(fs.readFileSync(launcher)).digest('hex'); } catch { /* not ours */ }
-    if (ours) own.push(part(launcher, 'the kitchen command')); else stays.push({ path: launcher, why: 'connectome-kitchen did not write it as it is' });
+    if (ours) own.push(part(launcher, 'the same command by its other name')); else stays.push({ path: launcher, why: 'connectome-kitchen did not write it as it is' });
   }
   if (there(path.join(share, '.kitchen'))) own.push(part(path.join(share, '.kitchen'), 'connectome-kitchen'));
 
@@ -587,7 +588,7 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
     notes.push('What the services wrote to the system journal goes when the journal is rotated.');
   }
   // One installed with --dir before rc.7 may have no link in ~/connectome.
-  notes.push('An agent in a folder of its own choice (--dir) that is stopped, or runs only in its terminal, is in this list only if its folder is directly in ~, or ~/connectome has a link to it. Delete such a one first: kitchen delete --decl /full/path/to/its/agent.yaml');
+  notes.push('An agent in a folder of its own choice (--dir) that is stopped, or runs only in its terminal, is in this list only if its folder is directly in ~, or ~/connectome has a link to it. Delete such a one first: connectome delete --decl /full/path/to/its/agent.yaml');
   const memory = parts.filter(each => inside(each.path, share) || each.path.includes('/connectome')).flatMap(each => reposIn(each.path)).flatMap(repo => memoryLines(repo, home, TOOL_DEFAULTS.git));
   for (const name of backups) ownBackup(name, home, unitDir, mac);
   refuseMounts([...parts, ...own]);
@@ -597,7 +598,7 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
     at('.local/bin'), at('.local/share'), at('.local/state'), at('.local'), at('.config')];
   const plan: UninstallPlan = { agents: plans, orphans, parts: [...parts, ...own], memory, stays, empty, machine: using ? [] : machine, notes };
   if (planOnly) return { status: 0, core: { changed: false, plan_only: true, agents: plans.map(agentView), deletes: plan.parts, services: orphans, backup_schedules: backups, memory, machine: plan.machine, ...(mac && { privacy: true }), stays, notes } };
-  if (!ui.interview) throw new KitchenError('E_CONTRACT', 'kitchen uninstall' + TERMINAL);
+  if (!ui.interview) throw new KitchenError('E_CONTRACT', 'connectome uninstall' + TERMINAL);
 
   for (const each of plans) { showAgent(ui, each); ui.plain(''); }
   ui.section('connectome-kitchen and Connectome');
@@ -611,7 +612,7 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
   showStays(ui, [...stays, ...(using ? machine.map(file => ({ path: file, why: 'an agent of another account of this computer is running on it' })) : [])]);
   if (plan.machine.length) ui.plain('If another account of this computer has an agent, ' + plan.machine[0] + ' stays for it.');
   for (const line of notes) ui.plain(line);
-  const also = await agree(ui, 'kitchen uninstall', 'uninstall', plans.reduce((sum, each) => sum + each.strangers.length, 0));
+  const also = await agree(ui, 'connectome uninstall', 'uninstall', plans.reduce((sum, each) => sum + each.strangers.length, 0));
 
   const left = [...stays];
   // First: macOS knows an application's answers by the application, which goes with its agent.

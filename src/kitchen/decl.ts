@@ -90,7 +90,7 @@ const RESERVED_SECRET = new Set([
  * The names the stable unit unsets (UnsetEnvironment=): secrets.env is sourced with `set -a` after systemd's filter, so
  * a secret under one of them would give it back to the launcher, run.sh's bash and the Host. Reserved for
  * activation only: a declaration an earlier Kitchen release accepted with one is still read to retire its deployment
- * (`kitchen remove`, `readCallerDeclaration(text, { retiring: true })`); every other op refuses it (E_DECL), and the
+ * (`connectome remove`, `readCallerDeclaration(text, { retiring: true })`); every other op refuses it (E_DECL), and the
  * engine refuses it under stable_launch before secrets.env.
  */
 const UNSET_RESERVED: ReadonlySet<string> = new Set(UNSET_NAMES);
@@ -707,7 +707,7 @@ export function routeAddress(value: string): boolean {
 export const headerCarries = (value: string): boolean => /^[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?$/u.test(value);
 /**
  * Per bound name, what Kitchen checks of its value beyond usability, at plan/prepare/start and in the installed
- * environment check (`kitchen verify --local`, which every unit start runs before the Host): on the Gate route beside
+ * environment check (`connectome verify --local`, which every unit start runs before the Host): on the Gate route beside
  * connector secrets, each Gate input is present as the pinned Host reads it, so the Host never falls back to local Codex,
  * and the base URL is a route address; and each connector token is one a header carries.
  */

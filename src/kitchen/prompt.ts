@@ -6,6 +6,7 @@ import { Writable } from 'node:stream';
 import { isatty, ReadStream } from 'node:tty';
 import { stripVTControlCharacters } from 'node:util';
 import { KitchenError } from './errors.js';
+import { named } from './typed.js';
 import type { SecretScrubber } from './secrets.js';
 
 export interface CheckItem { label: string; detail?: string; checked: boolean }
@@ -78,6 +79,7 @@ class Display implements KitchenUI {
     return text.length > width ? text : this.label(text);
   }
   private emit(text: string, decorate: (safe: string) => string): void {
+    text = named(text);
     const safe = text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '?');
     if (this.scrubber.unsafe(text) || this.scrubber.unsafe(safe)) return;
     const out = decorate(safe);

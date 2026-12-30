@@ -147,7 +147,7 @@ test('2k an absent fresh declaration leaves no deployment root and can copy a re
   const result = kitchen(w, node, ['remove', '--decl', w.decl, '--receipt', receipt, '--human'], { driver });
   assert.equal(core(result).classification, 'absent');
   assert.deepEqual(result.receipt, json(receipt));
-  assert.match(result.stderr, /kitchen remove: exit 0/u);
+  assert.match(result.stderr, /connectome remove: exit 0/u);
   assert.equal(exists(w.root), false);
 });
 
@@ -574,7 +574,7 @@ test('2m F3: a torn initial journal is named, kept, and has an explicit manual r
   assert.equal(result.classification, 'partial');
   assert.deepEqual(result.remaining, [journal]);
   assert.ok(result.recovery.includes(journal) && result.recovery.includes(keep(w, 'retire-step')));
-  assert.match(result.recovery, /no retirement effects occurred.*move it aside and retry kitchen remove/u);
+  assert.match(result.recovery, /no retirement effects occurred.*move it aside and retry connectome remove/u);
   assert.equal(show(w, 'ActiveState'), 'active');
 });
 
