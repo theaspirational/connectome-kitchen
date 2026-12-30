@@ -169,8 +169,10 @@ function bringDown(work: string): void {
     call('/bin/launchctl', ['disable', target]);
     call('/bin/launchctl', ['bootout', target], '/', 120_000);
   } else call('/usr/bin/systemctl', ['--user', 'disable', '--now', name], '/', 120_000);
-  for (let n = 0; n < 100 && running(work); n++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
-  if (running(work)) throw new KitchenError('E_UNIT', 'the service ' + name + ' did not stop');
+  // launchd answers while the Host still writes its last words down: gone is when there is no process.
+  const there = () => running(work) || mainPid(work) !== null;
+  for (let n = 0; n < 100 && there(); n++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+  if (there()) throw new KitchenError('E_UNIT', 'the service ' + name + ' did not stop');
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
