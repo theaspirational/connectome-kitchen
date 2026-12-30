@@ -9,7 +9,21 @@ import { KitchenError } from './errors.js';
 import { named } from './typed.js';
 import type { SecretScrubber } from './secrets.js';
 
-export interface CheckItem { label: string; detail?: string; checked: boolean }
+export interface CheckItem {
+  label: string;
+  detail?: string;
+  checked: boolean;
+  /** The box of the same list without which this one does nothing: while that is empty, this one cannot be ticked. */
+  needs?: number;
+}
+/** Whether a box waits for another one. */
+const locked = (items: readonly CheckItem[], ticked: readonly boolean[], i: number): boolean => items[i]!.needs !== undefined && !ticked[items[i]!.needs];
+/** Ticks or empties a box; one that waits for another stays as it is, and what works only with an emptied one goes with it. */
+function toggle(items: readonly CheckItem[], ticked: boolean[], i: number): void {
+  if (locked(items, ticked, i)) return;
+  ticked[i] = !ticked[i];
+  for (const at of items.keys()) if (locked(items, ticked, at)) ticked[at] = false;
+}
 
 export interface Interview {
   text(label: string, fallback?: string): Promise<string | undefined>;
@@ -252,14 +266,15 @@ class TerminalInterview implements Interview {
 
   /**
    * A list that is redrawn in place: arrows move, or a number where there is nothing to tick, Space ticks where `ticked` is given, Enter ends it. The
-   * list is then taken off the screen. Returns the row it stood on (-1: none yet) and the number typed.
+   * list is then taken off the screen. A box that waits for another one is dim, says for which, and Space leaves it empty.
+   * Returns the row it stood on (-1: none yet) and the number typed.
    */
   private async menu(label: string, items: readonly CheckItem[], focus: number, keys: string, ticked?: boolean[]): Promise<{ focus: number; typed: string }> {
     const { scrubber } = this.display, width = columns() - 4;
     if (scrubber.unsafe([label, ...items.flatMap(item => [item.label, item.detail ?? ''])].join('\n')))
       throw new KitchenError('E_DECL', 'the question cannot be displayed safely');
     let typed = '', height = 0;
-    const cut = (text: string) => text.length > width ? text.slice(0, width - 1) + '…' : text;
+    const cut = (text: string, end = '') => (text + end).length > width ? (text.slice(0, Math.max(0, width - 1 - end.length)) + '…' + end).slice(0, width) : text + end;
     const clear = () => { if (height) process.stderr.write('\x1b[' + height + 'A\r\x1b[J'); };
     const draw = () => {
       const rows = (whole: boolean, from = 0, to = items.length, most = Infinity) => {
@@ -269,10 +284,13 @@ class TerminalInterview implements Interview {
             if (i === from - 1 || i === to) lines.push(tint(2, i < from ? '  ↑ ' + from + ' more' : '  ↓ ' + (items.length - to) + ' more'));
             continue;
           }
-          const row = cut((i === focus ? '› ' : '  ') + (ticked ? (ticked[i] ? '[x] ' : '[ ] ') : i + 1 + ') ') + item.label);
-          lines.push(i === focus ? tint(36, row) : row);
-          if (!item.detail || !(whole || i === focus)) continue;
-          const detail = wrap(item.detail, width - 6), kept = detail.slice(0, most);
+          const waits = ticked && locked(items, ticked, i) ? briefly(items[item.needs!]!.label) : undefined;
+          // What it waits for stays readable where the row is too long.
+          const row = cut((i === focus ? '› ' : '  ') + (ticked ? (ticked[i] ? '[x] ' : '[ ] ') : i + 1 + ') ') + item.label, waits ? ' (needs ' + waits + ')' : '');
+          lines.push(i === focus ? tint(36, row) : waits ? tint(2, row) : row);
+          const about = [...(waits && i === focus ? ['Tick ' + waits + ' first.'] : []), ...(item.detail ? [item.detail] : [])].join(' ');
+          if (!about || !(whole || i === focus)) continue;
+          const detail = wrap(about, width - 6), kept = detail.slice(0, most);
           if (kept.length && kept.length < detail.length) kept.push(kept.pop()!.slice(0, width - 7) + '…');
           lines.push(...kept.map(line => tint(2, '      ' + line)));
         }
@@ -299,7 +317,7 @@ class TerminalInterview implements Interview {
       if (name === 'up' || name === 'down') {
         typed = '';
         focus = focus < 0 ? (name === 'up' ? items.length - 1 : 0) : (focus + items.length + (name === 'up' ? -1 : 1)) % items.length;
-      } else if (input === ' ' && ticked) ticked[focus] = !ticked[focus];
+      } else if (input === ' ' && ticked) toggle(items, ticked, focus);
       else if (name === 'backspace') typed = typed.slice(0, -1);
       else if (/^[0-9]$/u.test(input) && !ticked) { // boxes have no numbers
         typed += input;
@@ -332,7 +350,7 @@ class TerminalInterview implements Interview {
   }
 
   async checklist(label: string, items: readonly CheckItem[]): Promise<boolean[]> {
-    const ticked = items.map(item => item.checked);
+    const ticked = items.map(item => item.checked && (item.needs === undefined || items[item.needs]!.checked));
     const names = () => items.filter((_, i) => ticked[i]).map(item => briefly(item.label)).join(', ') || 'none';
     if (this.display.rich) {
       await this.menu(label, items, 0, 'Space ticks a box, up and down move, Enter goes on', ticked);
@@ -341,7 +359,7 @@ class TerminalInterview implements Interview {
     }
     this.display.note(label);
     for (const [i, item] of items.entries()) {
-      this.display.note('  ' + (i + 1) + ') [' + (item.checked ? 'x' : ' ') + '] ' + item.label);
+      this.display.note('  ' + (i + 1) + ') [' + (ticked[i] ? 'x' : ' ') + '] ' + item.label + (item.needs === undefined ? '' : ' (needs ' + (item.needs + 1) + ')'));
       if (item.detail) this.display.note(item.detail);
     }
     for (;;) {
@@ -349,8 +367,9 @@ class TerminalInterview implements Interview {
       if (value === '') return ticked;
       for (const word of value.split(/[\s,]+/u)) {
         const i = Number(word) - 1;
-        if (i in ticked) ticked[i] = !ticked[i];
-        else this.display.note('There is no ' + word + '.');
+        if (!(i in ticked)) this.display.note('There is no ' + word + '.');
+        else if (locked(items, ticked, i)) this.display.note(briefly(items[i]!.label) + ' works only with ' + briefly(items[items[i]!.needs!]!.label) + ': turn that on first, with ' + (items[i]!.needs! + 1) + '.');
+        else toggle(items, ticked, i);
       }
     }
   }

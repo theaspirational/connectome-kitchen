@@ -1092,17 +1092,23 @@ ordinary connector entry, launcher bindings and secrets from the resolved
 profile. Quote setting values such as "off" in YAML.
 
 A `toggle` without a `connector` is a setting that is on or off. The installer
-shows it on the same list of boxes as the connectors, under its own label. Where
-such a prompt has `default: on` and the parameter `default: off`, a new agent
-has it on, and an agent from before it has it off until its person says
-otherwise: `update` asks once at a terminal (`--interactive`), after the
-prompt's help, and keeps the answer in `settings`. Without a terminal it asks
-nothing, leaves it off and says so (`left_off` in the receipt). An update back
-to a template that does not have a setting takes it out of `agent.yaml`.
+shows it as a box, as it does the connectors, under its own label. There are two
+lists of boxes, in the order of their first prompts: a prompt with
+`menu: connectors` is on the one of the connectors, every other on that of the
+tools. The value of `default` on the prompt is what a new agent is offered: `on`
+shows the box ticked. The `default` of the parameter is what an agent has that
+nobody asked: one from before the setting, also where it is stopped or its
+installation was cut off, and a new one installed with `--answers`, for which the
+file ticks what it names.
 
-A box that is off for a new agent too is not asked about at an update. The
-update names what is new there (`new_choices` in the receipt), and the
-installer's questions, gone through again, show all of them.
+An update turns no box on by itself. It names what is new and off
+(`new_choices` in the receipt), and the installer's questions, gone through
+again, show all of them. Where a prompt has `askOnUpdate: true` and
+`default: on`, and the parameter `default: off`, `update` asks an agent from
+before it once at a terminal (`--interactive`), after the prompt's help, and
+keeps the answer in `settings`. Without a terminal it asks nothing, leaves it
+off and says so (`left_off` in the receipt). An update back to a template that
+does not have a setting takes it out of `agent.yaml`.
 
 A setting may take the place of one that an earlier template had. Its `from`
 says which one, and what an agent with that one gets here:
@@ -1163,8 +1169,9 @@ around it where even that is too tall.
   gets `false` in its place and the bindings into it are dropped. A module that
   is only on or off needs no `module`: a binding with a `map` does it.
 - `needs` names another toggle without which this one does nothing, as the
-  recall of lessons without the lessons. In the installer a tick here ticks that
-  one too and says so. In `agent.yaml` one without the other is refused.
+  recall of lessons without the lessons. Both have to be on one list of the
+  installer. There this box is dim and cannot be ticked until that one is, and
+  goes off with it. In `agent.yaml` one without the other is refused.
 
 A prebuilt Host takes `modules.workspace` off, or with mounts whose paths are
 absolute: bind them to `paths.data_dir` with a `folder`.

@@ -997,6 +997,10 @@ export interface InstallPrompt {
   required: boolean;
   /** Asked by itself, not in one question with the settings that have a good answer already. */
   alone?: true;
+  /** The list that a box is on; without it, that of the tools. */
+  menu?: 'connectors' | 'tools';
+  /** A box that a new agent has ticked: an agent from before it is asked about it once, at its update. Any other new box is only named there. */
+  askOnUpdate?: true;
   /**
    * `min` and `max` bound a whole number. When it is asked, so do the limit of the chosen model (`model`), and another setting that it
    * has to stay under by some tokens (`below`), of which a new answer starts at a share. `model` on another kind of setting says only
@@ -1064,6 +1068,8 @@ export function validateInstallAnswer(prompt: InstallPrompt, value: Json | undef
   return promptDecoder(key, template)!(answer, key);
 }
 
+const promptMenu = (value: Json, at: string) => choices(value, at, ['connectors', 'tools'] as const);
+
 function installRecord(value: Json, at: string, template: ReturnType<typeof templateFields>) {
   const record = closed(value, at, ['prompts'], ['remote', 'launch', 'chat']);
   const launch = optional(record.launch, 'install.launch', (v, k) => choices(v, k, ['tui', 'stable']));
@@ -1075,8 +1081,18 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
   return { ...(record.chat === true && { chat: true }), ...(launch && { launch }), ...(remote && { remote }), prompts: prompts.map(([key, entry]): InstallPrompt => {
     const pointer = member('install.prompts', key);
     if (!promptDecoder(key, template)) throw new DeclError('install.prompts', 'target is not a promptable instance key');
-    const p = closed(entry, pointer, ['label'], ['help', 'default', 'choices', 'validation', 'required', 'alone']);
+    const p = closed(entry, pointer, ['label'], ['help', 'default', 'choices', 'validation', 'required', 'alone', 'menu', 'askOnUpdate']);
     if (p.alone !== undefined && p.alone !== true) throw new DeclError(join(pointer, 'alone'), 'must be true');
+    if (p.askOnUpdate !== undefined && p.askOnUpdate !== true) throw new DeclError(join(pointer, 'askOnUpdate'), 'must be true');
+    const parameter = key.startsWith('settings.') ? template.parameters?.[key.slice(9)] : undefined;
+    const menu = optional(p.menu, join(pointer, 'menu'), promptMenu);
+    if (menu && parameter?.kind !== 'toggle' && !(parameter?.kind === 'optional_id' && parameter.connector)) throw new DeclError(join(pointer, 'menu'), 'belongs to something that is on or off');
+    if (p.askOnUpdate && parameter?.kind !== 'toggle') throw new DeclError(join(pointer, 'askOnUpdate'), 'belongs to a toggle');
+    // A box waits for the one it needs, so both are on one list.
+    if (parameter?.needs) {
+      const other = mapping(record.prompts, 'install.prompts')['settings.' + parameter.needs];
+      if (!other || (mapping(other, pointer).menu ?? 'tools') !== (menu ?? 'tools')) throw new DeclError(pointer, 'what it needs, ' + parameter.needs + ', must be asked on the same list');
+    }
     const label = plainPromptText(p.label, join(pointer, 'label'), 120);
     const help = optional(p.help, join(pointer, 'help'), (v, k) => plainPromptText(v, k, 400));
     if (p.required !== undefined && typeof p.required !== 'boolean')
@@ -1119,7 +1135,7 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
     const choices = optional(p.choices, join(pointer, 'choices'), options);
     if (promptTool(key) && (p.default !== undefined || choices || validation?.enum))
       throw new DeclError(pointer, 'tool paths must be entered explicitly, without default, choices or enum');
-    const prompt: InstallPrompt = { key, label, required: p.required === true, ...(p.alone === true && { alone: true }), ...(help && { help }),
+    const prompt: InstallPrompt = { key, label, required: p.required === true, ...(p.alone === true && { alone: true }), ...(menu && { menu }), ...(p.askOnUpdate === true && { askOnUpdate: true }), ...(help && { help }),
       ...(validation && { validation }), ...(choices && { choices }) };
     const check = (value: Json, at: string, rule: InstallPrompt) => {
       try { return validateInstallAnswer(rule, value, template); }
