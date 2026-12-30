@@ -30,7 +30,9 @@
 # same name (`<state>/elsewhere/<unit>`), as a unit of higher priority would be (stable launcher: no stop without proof).
 # A file `UNIT.moments`, of lines `<ActiveState> <SubState>`, is what each `show` finds, one line after the other, the last one staying: a
 # unit that the manager starts by itself, `activating auto-restart` (it waits for its next run) or `activating condition` (its check
-# runs), both without a main process, until it is `active running` again. A start, restart or stop ends that.
+# runs), both without a main process, until it is `active running` again. A start, restart or stop ends that. With a file `UNIT.comes`
+# the run that the manager brings gets there first, and runs the check, when a restart finds the unit still so. `fail-stop` (removed
+# when used) makes one stop fail.
 # The processes get what a user manager gives a
 # unit: HOME, USER, LOGNAME, PATH, XDG_RUNTIME_DIR. Every call is appended to the calls log.
 set -eu
@@ -111,7 +113,8 @@ case "$verb" in
     for known in "$loaded"/*; do [ -d "$known" ] || continue; case "$known" in *.new) continue ;; esac; load "$(basename "$known")"; done
     exit 0 ;;
   restart|start)
-    me=$(id -un)
+    me=$(id -un) comes=no
+    [ "$(state_of "$unit")" != activating ] || [ ! -e "$state_dir/$unit.comes" ] || comes=yes
     rm -f "$state_dir/$unit.moments" "$state_dir/$unit.sub"
     [ -d "$loaded/$unit" ] || load "$unit"
     if [ -e "$state_dir/fail-start" ]; then echo failed >"$state_dir/$unit.state"; exit 1; fi
@@ -131,6 +134,10 @@ case "$verb" in
     done
     if [ "$observe" = yes ]; then export KITCHEN_FIXTURE_PRESTART="$state_dir/prestart.jsonl"; fi
     run_unit() { USER="$me" LOGNAME="$me" "$node" "$unit_child" "$env_file" "$@" >>"$state_dir/$unit.journal" 2>&1; }
+    if [ $comes = yes ]; then # the manager's own run is quicker: its check runs, and is then cut off by this start
+      # shellcheck disable=SC2046
+      run_unit $(sed -n 's/^ExecCondition=//p' "$loaded/$unit/unit") || true
+    fi
     pre=$(loaded_pre "$unit")
     # Double quotes around a plain word are systemd's quoting (Cook's unit quotes run.sh's path): dropped, as systemd does.
     exec_start=$(sed -n 's/^ExecStart=//p' "$loaded/$unit/unit" 2>/dev/null | head -n 1 | tr -d '"')
@@ -184,6 +191,7 @@ case "$verb" in
     if [ "$(state_of "$unit")" = failed ]; then echo inactive >"$state_dir/$unit.state"; fi
     exit 0 ;;
   stop)
+    if [ -e "$state_dir/fail-stop" ]; then rm "$state_dir/fail-stop"; exit 1; fi
     rm -f "$state_dir/$unit.moments" "$state_dir/$unit.sub"
     pidfile=$state_dir/$unit.pid
     if [ -s "$pidfile" ]; then

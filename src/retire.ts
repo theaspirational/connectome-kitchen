@@ -117,7 +117,7 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
     const dir = path.dirname(fragment), build = path.basename(dir) === 'managed-units' ? path.dirname(dir) : dir;
     return path.basename(fragment) !== unit || !buildOK(build);
   };
-  let journal: Journal | undefined;
+  let journal: Journal | undefined, resuming = false;
 
   const validate = (j: Journal): void => {
     if (!ownKeys(j, ['version', 'unit', 'build', 'manager', 'engine', 'kitchen']) || j.version !== 1 || j.unit !== unit ||
@@ -193,9 +193,9 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
           ? onDisk(file) && dep._matches(file, pyRecord(j.engine.find(e => e.path === file)!))
           : onDisk(file) && matchesKitchen(file, j.kitchen.find(e => e.path === file))))
       return conflict('cannot prove the manager has loaded just the verified unit and drop-ins; no stop sent');
-    // Between two runs there is no invocation that another one could be taken for: what the manager has loaded is this unit, and
-    // the run that came up meanwhile is that unit's next.
-    const coming = stableJournal(j) && running(v) && running(j.manager) && (isComing(v) || isComing(j.manager));
+    // Between two runs nothing runs that could be somebody else's: the manager only waits to start this very unit. The run that
+    // comes up right after that look is that unit's next; a journal of an earlier attempt says nothing about a run of today.
+    const coming = stableJournal(j) && running(v) && running(j.manager) && (isComing(v) || (isComing(j.manager) && !resuming));
     if (!isStopped(v) && !coming && !(running(v) && running(j.manager) && processIdentity(v) &&
         v.InvocationID === j.manager.InvocationID && v.MainPID === j.manager.MainPID)) {
       return conflict('cannot prove the running invocation is still the one approved by preflight; no stop sent');
@@ -214,7 +214,7 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
   try {
     for (const file of [journalFile, stepFile]) dep._safe_parent(file);
     if (kitchen && JSON.stringify(kitchen.paths) !== JSON.stringify(kitchenPaths)) return conflict('incorrect local check artifact scope');
-    const resuming = onDisk(journalFile);
+    resuming = onDisk(journalFile);
     let step: Step | null = null;
     if (resuming) {
       facts.classification = 'partial';

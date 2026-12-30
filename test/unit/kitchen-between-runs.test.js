@@ -30,15 +30,37 @@ const next = w => {
   return expect(launch(w, ['prepare'])).build_dir;
 };
 
-for (const [name, moments] of Object.entries({ 'waits for its next run': [WAITS], 'runs its check': [CHECKS], 'goes from one to the next meanwhile': [WAITS, CHECKS, RUNS, WAITS], 'ends meanwhile': [RUNS, WAITS] }))
+for (const [name, moments] of Object.entries({ 'waits for its next run': [WAITS], 'runs its check': [CHECKS], 'goes from one to the next meanwhile': [WAITS, CHECKS, RUNS, WAITS], 'ends meanwhile': [RUNS, RUNS, RUNS, WAITS] }))
   test('an update goes through while the agent ' + name, () => {
     const w = agent('update-' + name.replaceAll(' ', '-')), B = next(w), before = count(w);
     finds(w, ...moments);
     const core = expect(launch(w, ['start']));
     assert.equal(core.activation, 'upgrade');
     assert.equal(current(w), B);
-    assert.deepEqual(verbs(w, before), ['restart']);
+    assert.equal(verbs(w, before).at(-1), 'restart');
   });
+
+test('the run that the manager brings by itself cannot take the start of the new release', () => {
+  const w = agent('update-raced'), B = next(w), before = count(w);
+  finds(w, WAITS);
+  // If the unit still waits when the restart is asked for, its own run comes first and runs the check once.
+  fs.writeFileSync(fake(w, w.unit + '.comes'), '');
+  expect(launch(w, ['start']));
+  assert.equal(current(w), B);
+  assert.deepEqual(verbs(w, before), ['stop', 'restart']);
+});
+
+test('a stop that failed between two runs gives no right to stop a later run', () => {
+  const w = agent('stop-resumed'), before = count(w);
+  finds(w, WAITS);
+  fs.writeFileSync(fake(w, 'fail-stop'), '');
+  assert.equal(launch(w, ['remove']).status, 1);
+  finds(w, RUNS);
+  expect(launch(w, ['remove']), 1, 'E_UNIT_CONFLICT');
+  finds(w, WAITS);
+  expect(launch(w, ['remove']));
+  assert.deepEqual(verbs(w, before), ['stop', 'stop']);
+});
 
 test('an update still refuses an agent that is being stopped, and changes nothing', () => {
   const w = agent('update-stopping'), A = current(w); next(w);

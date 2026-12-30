@@ -2340,6 +2340,10 @@ function startVerified(ctx: Context, v: Verified, externals: Record<string, unkn
         refuseUnit(error.detail);
       }
     }
+    // The run that the manager is bringing by itself would take the admission meant for the new release's start. It is ended
+    // here: from now on only the engine starts the unit.
+    if (stable && upgrade && !stopped && isComing(activationView() ?? {}) && guard(ctx, mode, 'stop', ctx.unit).status !== 0)
+      refuseUnit('the unit is starting by itself and could not be stopped before the update');
   };
   const body = engineRequest(ctx, v.recipe!, mode, path.join(ctx.keep, 'systemctl-calls.log'));
   body.set('phase', 'activate');

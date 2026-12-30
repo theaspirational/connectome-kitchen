@@ -57,7 +57,8 @@ function world(job) {
   assert.equal(call('daemon-reload').status, 0);
   put(job);
   const show = () => Object.fromEntries(call('show', '-p', 'ActiveState,SubState,MainPID', unit).out.split('\n').map(line => line.split('=')));
-  return { call, show, left: () => JSON.parse(fs.readFileSync(path.join(here, 'job.json'), 'utf8')).now, calls: () => fs.readFileSync(path.join(here, 'calls'), 'utf8').split('\n').filter(Boolean) };
+  const gone = () => { fs.unlinkSync(path.join(units, 'default.target.wants', unit)); fs.unlinkSync(path.join(units, unit)); };
+  return { call, show, gone, left: () => JSON.parse(fs.readFileSync(path.join(here, 'job.json'), 'utf8')).now, calls: () => fs.readFileSync(path.join(here, 'calls'), 'utf8').split('\n').filter(Boolean) };
 }
 const processes = [];
 test.after(() => { for (const pid of processes) { try { process.kill(pid, 'SIGKILL'); } catch { /* ended */ } } });
@@ -89,6 +90,16 @@ test('a job between two runs is starting again by itself, neither running nor st
   const w = world({ now: [{ state: 'spawn scheduled', end: '9', runs: 3 }] });
   assert.deepEqual(w.show(), { ActiveState: 'activating', SubState: 'auto-restart', MainPID: '0' });
   assert.equal(w.call('is-active', '--quiet', unit).status, 3);
+});
+
+test('a unit that is gone is forgotten once its job has ended, and not while it runs', () => {
+  for (const [name, now, status] of [['refused by its check', { state: 'not running', end: '0' }, 'not-found'], ['running', { state: 'running', pid: alive(), line: 'bun /r/app/src/index.ts' }, 'loaded']]) {
+    const w = world({ now: [now] });
+    w.gone();
+    assert.equal(w.call('daemon-reload').status, 0, name);
+    assert.equal(w.call('show', '-p', 'LoadState', '--value', unit).out, status, name);
+    assert.equal(w.left() === null, status === 'not-found', name);
+  }
 });
 
 test('stop and restart take a job in every one of its states', () => {
