@@ -11,7 +11,7 @@ import { deployedSecrets, SecretScrubber } from '../../dist/kitchen/secrets.js';
 import { collectSecrets } from '../../dist/kitchen/install.js';
 import { humanOutcome } from '../../dist/kitchen/human.js';
 import { forgetSupersededSecrets } from '../../dist/kitchen/owned-build.js';
-import { askAnswer, askBoxes, boundedFor, carriedSettings, defaultFor, isBox, limitWords, modelLimit, newChoices, offeredFor, offeredToExisting, overModelLimit } from '../../dist/kitchen/install-answers.js';
+import { askAnswer, askBoxes, boundedFor, carriedSettings, droppedSettings, fitted, defaultFor, isBox, limitWords, modelLimit, newChoices, offeredFor, offeredToExisting, overModelLimit } from '../../dist/kitchen/install-answers.js';
 
 const hash = 'a'.repeat(64), commit = 'b'.repeat(40);
 const pin = { input: 'example', sha256: hash };
@@ -249,6 +249,13 @@ test('the two limits of a conversation: bounded by the model and by each other, 
   assert.deepEqual(said, ['What it means', 'big-2-mini takes 200000 tokens in one request at most.', '300000 is too large: the largest that works is 200000. 200000 is a good start.']);
   assert.match(limitWords(hard, { agent: { model: 'big-9' } }, template), /not known here, so stay under what its provider says/u);
   assert.equal(limitWords(soft, now, template), undefined);
+  assert.match(limitWords({ ...pass, validation: { model: true } }, { agent: { model: 'big-9' } }, template), /even a yes hardly ever/u);
+  assert.equal(limitWords({ ...pass, validation: { model: true } }, now, template), undefined);
+  // The soft one stays under what the model leaves of the hard one, and no bound falls below the smallest answer.
+  assert.deepEqual([bounds(soft, 'big-2-mini', { hard: '272000' })[0], bounds(soft, 'big-1', { hard: '50000' })[0]], [155000, 10000]);
+  // An own answer that only those bounds refuse is offered as the nearest that fits.
+  const fit = (prompt, value) => fitted(prompt, boundedFor(prompt, now, template), value, template);
+  assert.deepEqual(['272000', '100000', '1200000', '5', 'x', undefined].map(value => fit(hard, value)), ['200000', '100000', '1200000', '5', 'x', undefined]);
   // The file may say more than the model takes, as after a change of the model: that is said, and the file keeps it.
   assert.match(overModelLimit({ ...now, settings: { hard: '272000' } }, template), /big-2-mini takes 200000 .* in place of 272000/u);
   assert.equal(overModelLimit({ agent: { model: 'big-1' }, settings: { hard: '272000' } }, template), undefined);
@@ -257,10 +264,18 @@ test('the two limits of a conversation: bounded by the model and by each other, 
 
 test('an agent from before the two limits has them as shares of its old size, and gets the size back on the way back', () => {
   const now = limitedTemplate().parameters, before = { context_max: { kind: 'integer', default: '160000' }, max_stream: { kind: 'integer', default: '150000' } };
-  assert.deepEqual(Object.fromEntries(carriedSettings({ context_max: '200000' }, before, now)), { soft: '120000', hard: '200000', pass: 'yes' });
-  assert.deepEqual(Object.fromEntries(carriedSettings({}, before, now)), { soft: '96000', hard: '160000', pass: 'yes' });
-  assert.deepEqual(Object.fromEntries(carriedSettings({ soft: '100000', hard: '300000', pass: 'no' }, now, before)), { context_max: '300000' });
-  assert.deepEqual([carriedSettings({ hard: '300000' }, now, now).size, carriedSettings({}, {}, now).size, carriedSettings({ context_max: '1' }, undefined, undefined).size], [0, 0, 0]);
+  const carried = (layer, parameters, target, more) => Object.fromEntries(carriedSettings({ layer, parameters, ...more }, target));
+  assert.deepEqual(carried({ context_max: '200000' }, before, now), { soft: '120000', hard: '200000', pass: 'yes' });
+  assert.deepEqual(carried({}, before, now), { soft: '96000', hard: '160000', pass: 'yes' });
+  assert.deepEqual(carried({ soft: '100000', hard: '300000', pass: 'no' }, now, before), { context_max: '300000' });
+  assert.deepEqual([carried({ hard: '300000' }, now, now), carried({}, {}, now), carried({ context_max: '1' }, undefined, undefined), carried({ hard: '160000' }, now, before)], [{}, {}, {}, {}]);
+  // An update that was cut off has written agent.yaml already: nothing in it is written over, and nothing is made up for it.
+  const mine = { soft: '100000', hard: '300000', pass: 'no' };
+  for (const ahead of ['target', 'other']) assert.deepEqual(carried(mine, before, now, { ahead }), {});
+  assert.deepEqual(carried({}, before, now, { ahead: 'target' }), {});
+  // Cut off on the way back, and forward again: what the agent that runs has, the "no" too.
+  assert.deepEqual(carried({ context_max: '300000' }, now, now, { ahead: 'other', deployed: mine }), mine);
+  assert.deepEqual([droppedSettings({ layer: { context_max: '1', max_stream: '2', mine: '3' }, parameters: before }, now), droppedSettings({ layer: { context_max: '1', max_stream: '2' } }, now)], [['context_max', 'max_stream'], ['context_max']]);
 });
 
 test('what the two limits are made of is read strictly', () => {

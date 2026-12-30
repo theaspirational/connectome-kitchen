@@ -999,7 +999,8 @@ export interface InstallPrompt {
   alone?: true;
   /**
    * `min` and `max` bound a whole number. When it is asked, so do the limit of the chosen model (`model`), and another setting that it
-   * has to stay under by some tokens (`below`), of which a new answer starts at a share.
+   * has to stay under by some tokens (`below`), of which a new answer starts at a share. `model` on another kind of setting says only
+   * that the answer hangs on that limit, for the person to know where the template does not know it.
    */
   validation?: { enum?: readonly string[]; pattern?: RegExp; minLength?: number; maxLength?: number; min?: number; max?: number;
     model?: true; below?: { setting: string; by: number; start: number } };
@@ -1104,7 +1105,7 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
         if (start > 100) throw new DeclError(join(at, 'start'), 'a percent is a whole number from 1 to 100');
         return { setting, by: whole(b.by!, join(at, 'by')), start };
       });
-      if ((min !== undefined || max !== undefined || r.model || below) && template.parameters?.[key.slice(9)]?.kind !== 'integer') throw new DeclError(k, 'min and max belong to an integer setting');
+      if ((min !== undefined || max !== undefined || below) && template.parameters?.[key.slice(9)]?.kind !== 'integer') throw new DeclError(k, 'min and max belong to an integer setting');
       if ((min ?? 1) > (max ?? Infinity)) throw new DeclError(k, 'min exceeds max');
       const values = optional(r.enum, join(k, 'enum'), options);
       const pattern = optional(r.pattern, join(k, 'pattern'), promptPattern);

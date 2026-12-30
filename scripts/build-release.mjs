@@ -32,6 +32,7 @@ import { parseArgs } from 'node:util';
 import { pack, treeDigest, unpack } from '../dist/kitchen/store.js';
 import { zipMember } from '../dist/kitchen/prerequisites.js';
 import { parseVenvSpec } from '../dist/kitchen/python-venv.js';
+import { followRepository } from './release-template.mjs';
 
 const { values: options, positionals: [platform, ...given] } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['template', 'host', 'agent-framework', 'context-manager', 'okfy', 'telegram', 'release', 'profile-step'].map(name => [name, { type: 'string' }])) });
 const [source, out] = given.map(word => path.resolve(word)), mac = platform === 'macos-arm64';
@@ -299,22 +300,12 @@ for (const route of Object.values(next.agent.model_bindings)) {
   fs.writeFileSync(path.join(media, route.plugin.input), plugin);
   route.plugin.sha256 = sha256(plugin);
 }
-// The settings and the slots of the recipe that they fill, as the template's own repository has them.
+// The settings, the slots of the recipe that they fill, and what the models take, as the template's own repository has them.
 const kept = JSON.parse(fs.readFileSync(path.join(options.template, 'template.yaml'), 'utf8'));
-Object.assign(next.parameters, kept.parameters);
-next.agent.bindings = kept.agent.bindings;
-if (kept.module_secrets) next.module_secrets = kept.module_secrets; else delete next.module_secrets;
-for (const [id, route] of Object.entries(next.agent.model_bindings)) {
-  const from = kept.agent.model_bindings[id === 'claude-api' ? 'claude' : id];
-  must(from, 'the template repository has no route ' + id);
-  route.bindings = from.bindings;
-  // An earlier release's Host ran the Codex CLI; whether this one does, the template says.
-  if (from.agent_clis) route.agent_clis = from.agent_clis; else delete route.agent_clis;
-}
 // The questions, in the words of the template's own repository, and what the person's answer to the first one is put into.
 const setup = JSON.parse(fs.readFileSync(path.join(options.template, 'setup.json'), 'utf8')), { state: noted, ...firstNote } = setup.first_note;
+followRepository(next, kept, setup);
 next.install = setup.install;
-Object.assign(next.parameters, setup.parameters);
 next.state[noted].first_note = firstNote;
 // What a new agent knows on its first day, from the template's repository too. An agent that is there keeps its memory: an update never writes into it.
 for (const [key, { seed }] of Object.entries(kept.state)) {

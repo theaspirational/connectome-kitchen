@@ -1101,10 +1101,12 @@ parameters:
 - `percent` is a share of the old number, the agent's own or the old template's
   default. An update writes it into `agent.yaml`. A share of 100 is the number
   itself, which goes back under its old name in an update back to a template
-  that has that one.
+  that has that one, where it differs from the default there. A value that
+  `agent.yaml` has already is never written over, so an update that was cut off
+  can run again.
 - `answer` is what the agent did without anybody having been asked. An update at
   a terminal asks whether it may go on, starting at that answer. Without a
-  terminal it goes on, and the receipt says so (`kept`).
+  terminal it goes on. The receipt names all that was taken over (`kept`).
 
 ### What a model takes
 
@@ -1127,8 +1129,10 @@ The question of an integer setting can go by it, and by another setting:
   that many tokens under the other setting, whose question comes before this one.
   Its default is no more than `start` percent of the other one's answer.
 
-These two hold where a question is asked. A number that is in `agent.yaml` already
-stays: where the model takes less than the hard limit there, as after a change of
+These two hold where a question is asked, and one that `agent.yaml` has over them
+is offered as the largest that fits. `model: true` on a setting that is no integer
+only has the installer say so where the template does not know what the model takes.
+Where nothing is asked, a number that is in `agent.yaml` already stays: where the model takes less than the hard limit there, as after a change of
 the model, the update says so (`lowered` in the receipt), and the Host goes by
 what the model takes. `alone: true` on a prompt asks it by itself, and not in the
 one question about the settings that have a good answer already.

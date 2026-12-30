@@ -72,6 +72,7 @@ export function modelLimit(doc: Document, template: TemplateDeclaration): number
 export function limitWords(prompt: InstallPrompt, doc: Document, template: TemplateDeclaration): string | undefined {
   if (!prompt.validation?.model) return undefined;
   const model = String(field(doc, 'agent.model') ?? template.agent.model), takes = modelLimit(doc, template);
+  if (settingOf(prompt, template)?.kind !== 'integer') return takes === undefined ? 'How much ' + model + ' takes in one request is not known here, so even a yes hardly ever lets it past the hard limit.' : undefined;
   return takes === undefined ? 'How much ' + model + ' takes in one request is not known here, so stay under what its provider says.'
     : model + ' takes ' + takes + ' tokens in one request at most.';
 }
@@ -89,32 +90,62 @@ export function overModelLimit(doc: Document, template: TemplateDeclaration): st
  * to stay under (`now` holds the answers given so far). Its default follows them.
  */
 export function boundedFor(prompt: InstallPrompt, now: Document, template: TemplateDeclaration): InstallPrompt {
-  const { model, below, max, min } = prompt.validation ?? {}, takes = model && modelLimit(now, template);
-  const over = below && Number(field(now, 'settings.' + below.setting) ?? template.parameters?.[below.setting]?.default);
-  const most = Math.min(max ?? Infinity, takes ?? Infinity, over ? over - below!.by : Infinity);
+  const { model, below, max, min = 1 } = prompt.validation ?? {};
+  if (!model && !below || settingOf(prompt, template)?.kind !== 'integer') return prompt;
+  const takes = modelLimit(now, template) ?? Infinity;
+  // The setting above it counts for no more than the model takes, where it is bounded by that itself.
+  const over = below && Math.min(Number(field(now, 'settings.' + below.setting) ?? template.parameters?.[below.setting]?.default),
+    template.install?.prompts.find(each => each.key === 'settings.' + below.setting)?.validation?.model ? takes : Infinity);
+  const most = Math.max(min, Math.min(max ?? Infinity, model ? takes : Infinity, over ? over - below!.by : Infinity));
   if (!Number.isFinite(most)) return prompt;
   const usual = Math.min(Number(prompt.default ?? most), most, over ? Math.floor(over * below!.start / 100_000) * 1000 : Infinity);
-  return { ...prompt, validation: { ...prompt.validation, max: most }, ...(prompt.default !== undefined && { default: String(Math.max(usual, min ?? 1)) }) };
+  return { ...prompt, validation: { ...prompt.validation, max: most }, ...(prompt.default !== undefined && { default: String(Math.max(usual, min)) }) };
+}
+
+/** An answer of before that only the bounds of now (`bounded`) refuse, as the nearest one that they take. */
+export const fitted = (prompt: InstallPrompt, bounded: InstallPrompt, value: Json | undefined, template: TemplateDeclaration): Json | undefined =>
+  accepts(prompt, value, template) && !accepts(bounded, value, template) && Number(value) > (bounded.validation?.max ?? Infinity) ? String(bounded.validation!.max) : value;
+
+/** What an agent has in agent.yaml (`layer`), in the release that runs (`deployed`), and that release's settings; nothing of the last two where none ran yet. */
+export interface FormerSettings {
+  layer: Readonly<Record<string, string>>;
+  parameters?: TemplateDeclaration['parameters'];
+  deployed?: Readonly<Record<string, string>>;
+  /** agent.yaml follows another template than the release that runs, as an update that was cut off leaves it: the target's, or a third one's. */
+  ahead?: 'target' | 'other';
 }
 
 /**
- * The settings in `from` that settings of the target template take the place of, as an agent with `settings` had them (a parameter's
- * `from`), and on the way back the number that such a setting was made of.
+ * The settings that settings of the target template take the place of (a parameter's `from`), as the agent had them, and on the way
+ * back the number that such a setting was made of. One that agent.yaml has already is never written over.
  */
-export function carriedSettings(settings: Readonly<Record<string, string>>, former: TemplateDeclaration['parameters'], target: TemplateDeclaration['parameters']): Map<string, string> {
-  const carried = new Map<string, string>(), had = (key: string) => settings[key] ?? former?.[key]?.default;
-  for (const [key, { from }] of Object.entries(target ?? {})) {
-    if (!from || Object.hasOwn(former ?? {}, key) || Object.hasOwn(target!, from.setting)) continue;
+export function carriedSettings({ layer, parameters: former = {}, deployed = {}, ahead }: FormerSettings, target: TemplateDeclaration['parameters'] = {}): Map<string, string> {
+  const carried = new Map<string, string>(), has = (of: object, key: string) => Object.hasOwn(of, key);
+  // What agent.yaml says, and the default of the release that runs, unless agent.yaml is the target's already and so says all.
+  const had = (key: string) => layer[key] ?? (ahead === 'target' ? undefined : former[key]?.default);
+  for (const [key, { from }] of Object.entries(target)) {
+    if (!from || has(target, from.setting) || has(layer, key)) continue;
+    if (has(former, key)) {
+      // The way back was cut off: what the release that runs has.
+      if (ahead === 'other' && deployed[key] !== undefined) carried.set(key, deployed[key]);
+      continue;
+    }
     const value = had(from.setting);
     if (value !== undefined) carried.set(key, from.answer ?? String(Math.floor(Number(value) * from.percent! / 100)));
   }
-  for (const [key, { from }] of Object.entries(former ?? {})) {
-    if (from?.percent !== 100 || Object.hasOwn(target ?? {}, key) || !Object.hasOwn(target ?? {}, from.setting) || Object.hasOwn(former!, from.setting)) continue;
+  for (const [key, { from }] of Object.entries(former)) {
+    if (from?.percent !== 100 || has(target, key) || !has(target, from.setting) || has(former, from.setting) || has(layer, from.setting)) continue;
     const value = had(key);
-    if (value !== undefined) carried.set(from.setting, value);
+    if (value !== undefined && value !== target[from.setting]!.default) carried.set(from.setting, value);
   }
   return carried;
 }
+
+/** The settings in agent.yaml that the target template has not: they leave it. One that nothing here knows stays, for the check to name. */
+export const droppedSettings = ({ layer, parameters: former = {} }: FormerSettings, target: TemplateDeclaration['parameters'] = {}): string[] => {
+  const replaced = new Set(Object.values(target).map(each => each.from?.setting));
+  return Object.keys(layer).filter(key => !Object.hasOwn(target, key) && (Object.hasOwn(former, key) || replaced.has(key)));
+};
 
 const settingOf = (prompt: InstallPrompt, template: TemplateDeclaration) => prompt.key.startsWith('settings.') ? template.parameters?.[prompt.key.slice(9)] : undefined;
 /** Asked on the one list of boxes: what the agent may use, a connector or something else that is on or off. */

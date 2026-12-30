@@ -455,10 +455,10 @@ test('an agent sized by one number gets the two limits out of it, may still pass
   assert.equal(settings(), undefined);
   // Nobody to ask: it goes on as it was, and that is said.
   const done = result(invoke(w, 'update', ['--to', after.commit]), 'update');
-  assert.deepEqual(done.kept, [question + ' yes']);
+  assert.deepEqual(done.kept, ['Hard limit: 160000', 'Soft limit: 96000', question + ' yes']);
   assert.deepEqual([settings(), recipeNow()], [{ soft: '96000', hard: '160000', pass: 'yes' }, [96000, 160000, true, null]]);
   result(invoke(w, 'update', ['--to', before.commit]), 'update');
-  assert.deepEqual(settings(), { context_max: '160000' });
+  assert.equal(settings(), undefined); // The size that the older template gives by itself.
   // At a terminal it is a question, with what it means, that starts at what the agent does now.
   const log = path.join(w.scratch, 'terminal.log');
   const asked = kitchen(w, node, ['update', '--decl', w.decl, '--to', after.commit, '--interactive'], { driver,
@@ -468,4 +468,19 @@ test('an agent sized by one number gets the two limits out of it, may still pass
   assert.deepEqual([settings(), recipeNow()], [{ soft: '96000', hard: '160000', pass: 'no' }, [96000, 160000, false, null]]);
   // Later updates ask nothing more.
   assert.equal(result(invoke(w, 'update', ['--to', after.commit]), 'update').kept, undefined);
+  // An update that was cut off left agent.yaml at the target, and the agent at the old release: the person's numbers and "no" stay.
+  const file = settings => { const doc = parseDeclaration(read(w.decl)); return JSON.stringify({ ...doc, settings }, null, 2) + '\n'; };
+  const mine = file({ soft: '80000', hard: '200000', pass: 'no' });
+  fs.writeFileSync(w.decl, mine);
+  for (const op of ['plan', 'prepare', 'verify', 'start']) result(invoke(w, op), op);
+  result(invoke(w, 'update', ['--to', before.commit]), 'update');
+  assert.deepEqual(settings(), { context_max: '200000' });
+  const old = fs.readFileSync(w.decl);
+  fs.writeFileSync(w.decl, mine);
+  assert.equal(result(invoke(w, 'update', ['--to', after.commit]), 'update').kept, undefined);
+  assert.deepEqual([settings(), recipeNow()], [{ soft: '80000', hard: '200000', pass: 'no' }, [80000, 200000, false, null]]);
+  // Cut off on the way back, and forward again.
+  fs.writeFileSync(w.decl, old);
+  result(invoke(w, 'update', ['--to', after.commit]), 'update');
+  assert.deepEqual([settings(), recipeNow()], [{ soft: '80000', hard: '200000', pass: 'no' }, [80000, 200000, false, null]]);
 });

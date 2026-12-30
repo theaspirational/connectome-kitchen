@@ -18,7 +18,7 @@ import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclara
   type DeclarationSnapshot } from './decl-edit.js';
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
-import { accepts, askAnswer, askBoxes, askModel, boundedFor, chooseBinding, field, limitWords, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, isBox, whyNot, type Document } from './install-answers.js';
+import { accepts, askAnswer, askBoxes, askModel, boundedFor, carriedSettings, chooseBinding, droppedSettings, field, fitted, limitWords, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, isBox, whyNot, type Document } from './install-answers.js';
 import { readBoundedFd, templateView } from './inputs.js';
 import { remote } from './remote.js';
 import { resolveTemplate, scatteredStarter, starterInstance, TOFU } from './new.js';
@@ -177,8 +177,8 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
   };
   for (const each of prompts) {
     const prompt = boundedFor(each, result, template);
-    const key = prompt.key;
-    const current = field(doc, key);
+    const key = prompt.key, had = field(doc, key), current = fitted(each, prompt, had, template);
+    if (typeof current === 'string' && current !== had) setField(doc, key, current);
     const accepted = accepts(prompt, current, template) ? current : undefined;
     // On resume a blank optional answer must not replace a hand-set value
     // with the author's default merely because it violates the prompt.
@@ -218,11 +218,11 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
     if (value !== undefined) {
       setField(result, key, value);
       // Pressing Return on a derived path keeps it derived if home/name changes.
-      if (Object.hasOwn(answers, key) || value !== current || (starter && prompt.default !== undefined)) explicit.add(key);
+      if (Object.hasOwn(answers, key) || value !== had || (starter && prompt.default !== undefined)) explicit.add(key);
     } else if (keepOnSkip) {
       explicit.add(key); // Do not re-derive this path after a home/name change.
       retained.push(key);
-      ui.note('Keeping existing value for ' + key + ': it does not meet the optional prompt validation.');
+      ui.note(prompt.label + ': ' + String(current) + ' stays, though the installer would not take it as an answer.');
     } else if (current !== undefined) {
       // Do not carry a value that failed current prompt validation when an
       // optional prompt is skipped. Existing mandatory fields still go through
@@ -478,6 +478,13 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       resolved = await resolveTemplate(pin.source, pin.commit, uid, options.fetchSeams, args.bundle);
       if (resolved.ref.sha256 !== pin.sha256 || resolved.ref.commit !== pin.commit)
         throw new KitchenError('E_INPUT_DIGEST', 'the pinned template no longer matches the declaration');
+      // An agent that was never started, set up with an earlier release: install.sh puts this release's template under its answers.
+      const layer = { ...doc.settings as Record<string, string> | undefined }, carried = carriedSettings({ layer }, resolved.template.parameters);
+      if (carried.size) {
+        for (const [key, value] of carried) if (resolved.template.parameters![key]!.from!.percent) layer[key] = value;
+        for (const key of droppedSettings({ layer }, resolved.template.parameters)) delete layer[key];
+        doc.settings = layer;
+      }
     } else {
       // The agent's folder: --dir, or ~/connectome/<name> once the name is known.
       if (args.dir !== null) {

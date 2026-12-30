@@ -4,7 +4,7 @@ import path from 'node:path';
 import { realHost } from '../io/host.js';
 import { cliChecks, codexHome, systemCli, type CliFacts, type CliSystemSkips } from './agent-cli.js';
 import { frozenPins, resolveLatest, trackingNames } from './cli-pins.js';
-import { AmbiguousBinding, CLI_NAMES, chosenBinding, fileSecretNames, secretValueRules, implicitBinding, madeSecretNames, matchesModel, modelBindings, offersCodexLogin, readStoredTemplate, readTemplateDeclaration, resolveDeclarations, secretNames, selectAgent, validateInstanceDeclaration, type Declaration, type InstallPrompt, type TemplateReference } from './decl.js';
+import { AmbiguousBinding, CLI_NAMES, chosenBinding, fileSecretNames, secretValueRules, implicitBinding, madeSecretNames, matchesModel, modelBindings, offersCodexLogin, readStoredTemplate, readTemplateDeclaration, resolveDeclarations, secretNames, selectAgent, validateInstanceDeclaration, type Declaration, type TemplateReference } from './decl.js';
 import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclarationDirectory, type DeclarationSnapshot } from './decl-edit.js';
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
@@ -17,7 +17,7 @@ import { BindingRecordMismatch, locatorPath, profileOf, readCurrentRelease, read
 import { deployedSecrets, readKitchenSecrets } from './secrets.js';
 import { openTemplateGit } from './template-git.js';
 import { rewriteTemplatePin } from './decl-spans.js';
-import { accepts, askAnswer, carriedSettings, chooseBinding, chooseBindingId, defaultFor, field, newChoices, noteJsonRewrite, offeredToExisting, overModelLimit, readDocument, requiredAnswers, setField, type Document } from './install-answers.js';
+import { accepts, askAnswer, carriedSettings, chooseBinding, chooseBindingId, defaultFor, droppedSettings, field, newChoices, noteJsonRewrite, offeredToExisting, overModelLimit, readDocument, requiredAnswers, setField, type Document } from './install-answers.js';
 import { answersFile, collectSecrets, publishNewFile, safeDirectory } from './install.js';
 import { bindCodexLocked, chooseCodexAuth, type LoginChoice } from './login.js';
 import type { BindingSwitch } from './plugin.js';
@@ -109,8 +109,8 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
   let bindingSwitch: BindingSwitch | undefined, previousBinding: string | undefined, targetBinding: string | undefined;
   /** What a new agent has on and this one, which nobody could be asked about, goes on without. */
   const leftOff: string[] = [];
-  /** What the agent did without being asked, and goes on doing: answers that settings of the new template stand for. */
-  const goingOn: string[] = [];
+  /** What the agent had as other settings of its earlier template, in the words of the questions about it now. */
+  let goingOn: string[] = [];
   let lowered: string | undefined;
   let newOnes: string[] = [];
   let cliDiff: string[] = [], cliWarnings: string[] = [];
@@ -188,12 +188,12 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     const answered = new Map<string, string>();
     let reencoded: string | undefined;
     // The way back to a template from before a setting: the agent goes without it, as it did then.
-    const former = sameTemplate ? {} : readStoredTemplate(utf8.decode(deployed.templateBytes)).parameters ?? {};
+    const former = readStoredTemplate(utf8.decode(deployed.templateBytes)).parameters ?? {};
     if (!sameTemplate) newOnes = newChoices(former, targetTemplate);
-    const dropped = Object.keys(sameTemplate ? {} : layer.settings ?? {})
-      .filter(key => Object.hasOwn(former, key) && !Object.hasOwn(targetTemplate.parameters ?? {}, key));
-    // Settings that took the place of others: the agent has in them what it had.
-    const carried = sameTemplate ? new Map<string, string>() : carriedSettings(layer.settings ?? {}, former, targetTemplate.parameters);
+    // Settings that took the place of others: the agent has in them what it had. An update that was cut off may have written them already.
+    const had = { layer: layer.settings ?? {}, parameters: former, deployed: deployed.decl.settings ?? {},
+      ...(!sameRef(layer.extends, previous) && { ahead: sameRef(layer.extends, target) ? 'target' as const : 'other' as const }) };
+    const carried = carriedSettings(had, targetTemplate.parameters), dropped = droppedSettings(had, targetTemplate.parameters);
     const resettled = (doc: Document) => {
       const settings = (doc.settings ??= {}) as { [key: string]: string };
       for (const key of dropped) delete settings[key];
@@ -205,25 +205,24 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
       resettled(raw);
       reencoded = JSON.stringify(raw, null, 2) + '\n';
       if (dropped.length) options.ui?.note('That template has no such setting, so it leaves agent.yaml: ' + dropped.join(', '));
-      if (carried.size) options.ui?.note('In agent.yaml in its place: ' + [...carried].map(([key, value]) => key + ' ' + value).join(', '));
     }
     if (!sameTemplate && targetTemplate.install) {
       step = 'declaration';
       const raw = readDocument(reencoded === undefined ? original.bytes : Buffer.from(reencoded));
       if (options.model !== undefined) setField(raw, 'agent.model', options.model);
       // Asked once, and never needed: a new agent has this on, and this one, which has no answer to it, would go on without.
+      const offered = targetTemplate.install.prompts.filter(prompt => !prompt.required && offeredToExisting(prompt, raw, targetTemplate));
       // So is what the agent has done so far without anybody having been asked: whether it may go on doing it.
-      const standing = (prompt: InstallPrompt) => carried.has(prompt.key.slice(9)) && targetTemplate.parameters![prompt.key.slice(9)]!.from?.answer !== undefined;
-      const offered = targetTemplate.install.prompts.filter(prompt => !prompt.required && (offeredToExisting(prompt, raw, targetTemplate) || standing(prompt)));
+      const standing = targetTemplate.install.prompts.filter(prompt => !prompt.required && carried.has(prompt.key.slice(9)) && targetTemplate.parameters![prompt.key.slice(9)]!.from?.answer !== undefined);
       const missing = targetTemplate.install.prompts.filter(prompt => prompt.required && !accepts(prompt, field(raw, prompt.key), targetTemplate));
-      if (missing.length || offered.length) {
+      if (missing.length || offered.length || standing.length) {
         // A live update must keep the unit, paths, and child executables of
         // the installed instance. An upgrade is not a placement migration.
         const editable = (key: string) => key === 'agent.model' || key.startsWith('git.') || key.startsWith('settings.');
         const { ui } = options;
         if (missing.some(prompt => !editable(prompt.key))) throw requiredAnswers(missing.map(p => p.key));
         const kept = options.answers !== undefined && occupied(options.answers) ? answersFile(options.answers) : {};
-        if (Object.keys(kept).some(key => ![...missing, ...offered].some(prompt => prompt.key === key)))
+        if (Object.keys(kept).some(key => ![...missing, ...offered, ...standing].some(prompt => prompt.key === key)))
           throw new KitchenError('E_DECL', '--answers contains a key that this update does not ask for');
         const open = missing.filter(prompt => !accepts(prompt, kept[prompt.key], targetTemplate));
         if (open.length) {
@@ -243,16 +242,27 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
         for (const prompt of offered) {
           const given = accepts(prompt, kept[prompt.key], targetTemplate) ? kept[prompt.key] as string : undefined;
           if (given === undefined && !ui?.interview) {
-            if (standing(prompt)) goingOn.push(briefly(prompt.label) + ' ' + carried.get(prompt.key.slice(9)));
-            else leftOff.push(briefly(prompt.label));
+            leftOff.push(briefly(prompt.label));
             continue;
           }
           if (given === undefined) {
             ui!.section('New: ' + prompt.label);
-            if (prompt.help && !standing(prompt)) ui!.note(prompt.help);
+            if (prompt.help) ui!.note(prompt.help);
             asked = true;
           }
-          const answer = given ?? (standing(prompt) ? await askAnswer(ui!.interview!, { ...prompt, required: true }, targetTemplate, ui!, carried.get(prompt.key.slice(9))) as string : await ui!.interview!.confirm('Turn it on for this agent?', true) ? 'on' : 'off');
+          const answer = given ?? (await ui!.interview!.confirm('Turn it on for this agent?', true) ? 'on' : 'off');
+          answered.set(prompt.key, answer);
+          setField(raw, prompt.key, answer);
+        }
+        for (const prompt of standing) {
+          let answer = accepts(prompt, kept[prompt.key], targetTemplate) ? kept[prompt.key] as string : undefined;
+          if (answer === undefined && !ui?.interview) continue;
+          if (answer === undefined) {
+            ui!.section('Now a choice of yours');
+            const before = carried.get(prompt.key.slice(9))!;
+            answer = await askAnswer(ui!.interview!, { ...prompt, required: true }, targetTemplate, ui!, before, false, 'So far it did: ' + before + '.') as string;
+            asked = true;
+          }
           answered.set(prompt.key, answer);
           setField(raw, prompt.key, answer);
         }
@@ -264,6 +274,8 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     const expected = { ...structuredClone(layer), extends: target };
     if (dropped.length || carried.size) resettled(expected as unknown as Document);
     for (const [key, value] of answered) setField(expected, key, value);
+    if (!sameTemplate) goingOn = (targetTemplate.install?.prompts ?? []).filter(prompt => carried.has(prompt.key.slice(9)))
+      .map(prompt => briefly(prompt.label) + (/[?:]$/u.test(briefly(prompt.label)) ? ' ' : ': ') + String(field(expected as unknown as Document, prompt.key)));
     const table = modelBindings(targetTemplate);
     const explicit = table !== undefined;
     const wasExplicit = !implicitBinding(previousBinding);

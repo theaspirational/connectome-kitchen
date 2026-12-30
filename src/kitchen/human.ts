@@ -106,8 +106,8 @@ export function humanOutcome(op: string | undefined, outcome: Outcome, decl: str
     else lines.push('There was nothing to change.');
     for (const what of Array.isArray(core['left_off']) ? core['left_off'] as string[] : [])
       lines.push('New, and off for this agent: ' + what + '. An update does not turn it on by itself. To turn it on, go through the questions of the installation again.');
-    for (const what of Array.isArray(core['kept']) ? core['kept'] as string[] : [])
-      lines.push('As before, and now a setting that you can change: ' + what + '. To change it, go through the questions of the installation again.');
+    const kept = Array.isArray(core['kept']) ? core['kept'] as string[] : [];
+    if (kept.length) lines.push('Taken over from its earlier settings, which have other names now: ' + kept.join(', ') + '. To change them, go through the questions of the installation again.');
     if (typeof core['lowered'] === 'string') lines.push(core['lowered']);
     const choices = Array.isArray(core['new_choices']) ? core['new_choices'] as string[] : [];
     if (choices.length) lines.push('New for the agent, and off until you turn them on: ' + choices.join(', ') + '. To choose, run the install command again and say yes when it offers to go through its questions: they say what each one does.');
