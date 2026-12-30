@@ -10,7 +10,7 @@ out=$1; shift
 [ "$(uname -s)" = Darwin ] && here=macos-arm64 || here=ubuntu-24.04-x86_64
 mkdir "$out"
 # The archives name the commit of Kitchen that made them: the one given out, not this branch's.
-given=$HOME/kitchen-given; git -C "$repo" fetch -q --depth 1 origin c5da8b0433f22d391aaa9b08ecc20a29be186695; git -C "$repo" worktree add -q --detach "$given" c5da8b0433f22d391aaa9b08ecc20a29be186695
+given=$HOME/kitchen-given; git -C "$repo" fetch -q --depth 1 origin 6a757dcb221721b57f254ff7d551527caa05d165; git -C "$repo" worktree add -q --detach "$given" 6a757dcb221721b57f254ff7d551527caa05d165
 ln -s "$repo/node_modules" "$given/node_modules"; echo node_modules >>"$repo/.git/info/exclude"; (cd "$given" && bun run build >/dev/null)
 for each in "$@"; do
   name=${each%%=*} from=${each#*=}
@@ -39,6 +39,6 @@ for each in "$@"; do
   if command -v sha256sum >/dev/null; then (cd "$out/$name" && sha256sum ./*.tar.gz install.sh); else (cd "$out/$name" && shasum -a 256 ./*.tar.gz install.sh); fi
 done
 # The build that was given out, byte for byte: what is tested here is that one.
-cd "$out/next"; for sum in 74eac74f4886dcda1e798ac68779d91e7a57d08348586357c8b0ffde8e1dd498:macos-arm64 ace9cf0f5f7d0410d8ce7a3c55450d34318c2fd7fcb1a64e9660030e0442a44c:ubuntu-24.04-x86_64; do
+cd "$out/next"; for sum in 66c260cffd45fe93055379b627ecfb24eb355f3747e60e419116a3f6166823a1:macos-arm64 c1a818a290879767d6bb6515dbd5336037b48f2bb870587568a8288a95f53e89:ubuntu-24.04-x86_64; do
   if [ "$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' connectome-agent-v0.1.0-rc.7-${sum#*:}.tar.gz)" = "${sum%%:*}" ]; then echo "the same archive: ${sum#*:}"; else echo "NOT the same archive: ${sum#*:}"; fi
 done
