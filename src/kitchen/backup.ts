@@ -20,12 +20,12 @@ const quote = (s: string) => {
 };
 
 /**
- * What a push sends: the memory, and since rc.8 the memories that the Host keeps on Git branches of their own while the
+ * What a push sends: the memory, and since rc.7 the memories that the Host keeps on Git branches of their own while the
  * conversation goes back to an earlier message (`memory-` and the name of the conversation's branch). No other branch is
  * sent: it is a person's own. `main` goes first and alone, since a server may refuse a whole push for one branch in it.
  */
 const MAIN = 'refs/heads/main:refs/heads/main', PUSHES = [[MAIN], [MAIN, 'refs/heads/memory-*:refs/heads/memory-*']];
-/** As the releases before rc.8 pushed. */
+/** As the releases before rc.7 pushed. */
 const MAIN_ALONE = [[MAIN]];
 
 /** Bind the destination at consent time. A new origin needs fresh approval.
@@ -96,7 +96,7 @@ function loadJob(label: string, launchctl: string, plist: string): boolean {
 }
 
 /**
- * A schedule from before rc.8 sends `main` alone, though its owner agreed to all committed memory: it gets the push of this
+ * A schedule from before rc.7 sends `main` alone, though its owner agreed to all committed memory: it gets the push of this
  * release, to the same destination. Only a file that is to the byte what Kitchen wrote then is changed. Returns the name of
  * each that was. Where that fails, the schedule is as it was, so that the next `prepare` tries again; it stops nothing else.
  */
