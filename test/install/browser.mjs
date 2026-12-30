@@ -31,6 +31,7 @@ try {
   await say('from the page ' + ++sent);
   if (restart.length) {
     const done = Bun.spawnSync(restart); console.log('the agent started anew:', done.exitCode); if (done.exitCode) throw new Error(done.stderr.toString() + done.stdout);
+    for (let n = 0; ; n++) { try { await run('return 1'); break; } catch (error) { console.log(String(error).slice(0, 200)); if (n > 5) throw error; await Bun.sleep(3000); } }
     await Bun.sleep(12000); await say('from the page after the restart');
   }
 } finally { await ask('DELETE', at).catch(() => {}); }
