@@ -16,6 +16,7 @@ bundle_sha=UNSET
 # One Kitchen looks after every agent of an account, whichever release brought it, so a release never puts its own in place of a
 # newer one. Newer is a higher `knows`, raised when Kitchen learns a kind of agent that the ones before cannot look after; and
 # of two that know the same, the later commit: `built`, in seconds since 1970, filled at release time (UNSET says nothing).
+# So the one that knows more must read every template that is out: a release whose templates say something new is made from it.
 knows=2
 built=UNSET
 min_bun=1.4.4

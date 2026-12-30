@@ -139,8 +139,12 @@ export function keepAfterLogout(changes: string[]): void {
 export const running = (work: string, steadily = false): boolean => ownService(work) && serviceRuns(serviceOf(work).name, steadily);
 /** Whether the service manager has this service running, or on its way up. */
 export function serviceRuns(name: string, steadily = false): boolean {
-  return MAC ? /^\s*state = running$/mu.test(call('/bin/launchctl', ['print', 'gui/' + process.getuid!() + '/' + name]).out)
-    : (steadily ? /^active$/u : /^(?:active|activating|reloading)$/u).test(call('/usr/bin/systemctl', ['--user', 'is-active', name]).out.trim());
+  if (MAC) {
+    const state = /^\tstate = (.*)$/mu.exec(call('/bin/launchctl', ['print', 'gui/' + process.getuid!() + '/' + name]).out)?.[1];
+    // Between two runs of a Host that keeps failing launchd waits ten seconds: that agent is not stopped.
+    return steadily ? state === 'running' : state !== undefined && state !== 'not running' && !state.startsWith('SIG');
+  }
+  return (steadily ? /^active$/u : /^(?:active|activating|reloading)$/u).test(call('/usr/bin/systemctl', ['--user', 'is-active', name]).out.trim());
 }
 /** How long a start may take beyond the minute that the Host's own `service install` waits. */
 const LATE_MS = 4 * 60_000;
