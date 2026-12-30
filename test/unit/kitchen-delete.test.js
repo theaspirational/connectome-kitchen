@@ -272,6 +272,9 @@ test('it says what is in no backup, and that the backup stays', async () => {
   assert.match(await said(), /^2 commits of .* 1 of these is on another branch\. To send what is of the memory there first[^\n]*\n {2}git -C \S+ push origin main 'refs\/heads\/memory-\*:refs\/heads\/memory-\*'$/mu);
   git(['-C', repo, 'push', '--quiet', 'origin', 'refs/heads/memory-*:refs/heads/memory-*']); git(['-C', repo, 'checkout', '--quiet', 'main']);
   assert.match(await said(), /^1 commit of .* is not in its backup at \S+ 1 of these is on another branch\.$/mu);
+  git(['-C', repo, 'checkout', '--quiet', 'aside']); git(['-C', repo, 'branch', '--quiet', '-M', 'main', 'renamed']);
+  assert.match(await said(), /^1 commit of .* is not in its backup at \S+ 1 of these is on another branch\.$/mu); // no main, and one checked out that is not sent
+  git(['-C', repo, 'branch', '--quiet', '-M', 'renamed', 'main']); git(['-C', repo, 'checkout', '--quiet', 'main']);
   for (const each of ['six', 'seven']) { fs.appendFileSync(repo + '/notes/one.md', each); git(['-C', repo, 'stash', '--quiet']); }
   put(repo + '/.git/info/exclude', '*.private\n.okfy-cache\n'); put(repo + '/a.private'); put(repo + '/.okfy-cache/x');
   const loose = await said();

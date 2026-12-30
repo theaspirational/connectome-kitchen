@@ -156,7 +156,8 @@ function memoryLines(repo: string, home: string, git: string): string[] {
   if (said === null) return ['The backup of ' + at + ' at ' + url + ' did not answer, so it may lack the newest commits.' + stays, ...loose];
   // Of the memories on branches of their own, one that is newer there than here says nothing of what is missing there.
   const without = [...said.matchAll(/^([0-9a-f]{40,64})\t(.*)$/gmu)].filter(([, sha, ref]) => ref === 'refs/heads/main' || run('cat-file', '-e', sha + '^{commit}') !== null).map(([, sha]) => '^' + sha);
-  const missing = count(...REFS, ...without), main = count('--branches=main', '--branches=memory-*', ...without), several = !!run('for-each-ref', '--count=1', '--format=x', 'refs/heads/memory-*');
+  // `mai[n]`: a name without a pattern in it stands for the branches below it, and as a plain ref it is an error where it is not there.
+  const missing = count(...REFS, ...without), main = count('--branches=mai[n]', '--branches=memory-*', ...without), several = !!run('for-each-ref', '--count=1', '--format=x', 'refs/heads/memory-*');
   if (missing === null || main === null) return ['The backup of ' + at + ' at ' + url + ' holds another history than this one, so this one may be in no other place.' + stays, ...loose];
   if (missing) return [many(missing, 'commit') + ' of ' + at + ' ' + (missing === 1 ? 'is' : 'are') + ' not in its backup at ' + url + '.' + (main < missing ? ' ' + many(missing - main, 'of these is', 'of these are') + ' on another branch.' : '')
     + (main ? ' To send what is ' + (several ? 'of the memory' : 'on its main branch') + ' there first, leave this and run:' : ''), ...(main ? ['  git -C ' + at + ' push origin main' + (several ? " 'refs/heads/memory-*:refs/heads/memory-*'" : '')] : []), stays.trim(), ...loose];
