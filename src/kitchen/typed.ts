@@ -52,21 +52,23 @@ export function ownName(bin: string): boolean {
 }
 
 /** The name that this account's launcher answers to: `kitchen` only where another program is at the place of `connectome`. */
-function commandName(bin = path.join(accountInfo().homedir, '.local/bin')): string {
+function callName(bin = path.join(accountInfo().homedir, '.local/bin')): string {
   return !ownName(bin) && fs.existsSync(path.join(bin, 'kitchen')) ? 'kitchen' : 'connectome';
 }
 
-/** A text of Kitchen, whose commands are written as `connectome ...`, by the name that the launcher has here. */
-export function named(text: string): string {
-  if (!text.includes('connectome ')) return text;
-  const name = commandName();
-  return name === 'connectome' ? text : text.replace(COMMAND, name + ' ');
+/** The command as this person can type it: by the launcher's path where their PATH finds none of that name, or another program first. */
+export function callable(): string {
+  const bin = path.join(accountInfo().homedir, '.local/bin'), name = callName(bin);
+  const first = accountPath().split(':').find(dir => path.isAbsolute(dir) && fs.existsSync(path.join(dir, name)));
+  return first === bin || !fs.existsSync(path.join(bin, name)) ? name : '~/.local/bin/' + name;
 }
 
-/** A `connectome ...` command as this person can type it: by the launcher's path where their PATH finds none, or another program. */
-export function typed(command: string): string {
-  if (!command.startsWith('connectome ')) return command;
-  const { homedir } = accountInfo(), bin = path.join(homedir, '.local/bin'), name = commandName(bin), whole = name + command.slice('connectome'.length);
-  const first = accountPath().split(':').find(dir => path.isAbsolute(dir) && fs.existsSync(path.join(dir, name)));
-  return first === bin || !fs.existsSync(path.join(bin, name)) ? whole : '~/.local/bin/' + whole;
+/** A text of Kitchen, whose commands are written as `connectome ...`, with the command as this person can type it (or `by` a name). */
+export const named = (text: string, by?: string): string => text.includes('connectome ') ? text.replace(COMMAND, (by ?? callable()) + ' ') : text;
+export const typed = (command: string): string => named(command);
+
+/** The list of the commands, by the name alone, and what to type for it where that is not enough. */
+export function namedHelp(lines: readonly string[]): string[] {
+  const name = callName(), type = callable();
+  return [...lines.map(line => named(line, name)), ...(type === name ? [] : ['', 'In this terminal, type ' + type + ' for ' + name + '.'])];
 }

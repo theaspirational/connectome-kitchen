@@ -40,7 +40,7 @@ connectors:                                                                     
 | `list` | Every agent of the account, of both forms: its Host's version, its template, and whether it runs |
 
 A word that this agent's Host does not have is refused with what does the same for that agent. connectome-kitchen has a version of its
-own, one for the account: a new one changes no agent, and an older installer does not put an older one in its place (`built` in
+own, one for the account: a new one changes no agent, and an older installer does not put an older one in its place (`knows` and `built` in
 `kitchen-bootstrap.sh`; installers before that do not know it, and running the newer one again brings it back).
 
 ## Limits

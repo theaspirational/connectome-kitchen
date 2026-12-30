@@ -7,8 +7,8 @@ const record = (value: unknown): Record<string, unknown> => value !== null && ty
 const text = (value: unknown): string | undefined => typeof value === 'string' && value ? value : undefined;
 
 export const HELP = [
-  'connectome installs, runs, updates and removes the Connectome agents of this account. (It is the command of',
-  'connectome-kitchen, and kitchen is the same command.)',
+  'This is connectome-kitchen, which installs, runs, updates and removes the Connectome agents of this account.',
+  'Its command has two names that do the same: connectome, and kitchen.',
   '',
   'AGENT is the name of its folder in ~/connectome. Leave it out when there is only one agent. For an agent that',
   'is elsewhere, name its settings file instead: --decl /full/path/to/agent.yaml',
@@ -23,7 +23,7 @@ export const HELP = [
   '  connectome doctor AGENT     find out what is wrong with it',
   '  connectome login AGENT      sign in again with a ChatGPT subscription',
   '',
-  'An agent of a template that keeps its memory as files (Bundle Memory) also has:',
+  'An agent whose template keeps its memory as files also has:',
   '  connectome verify AGENT     check everything, changing nothing, in place of doctor',
   '  connectome readback AGENT   show what is installed and whether it runs',
   '  connectome remote AGENT     back up its memory to a private Git repository',
@@ -70,6 +70,7 @@ export function humanOutcome(op: string | undefined, outcome: Outcome, decl: str
   const red = checks.filter(check => !check.ok);
   const lines: string[] = [], next = (what: string, command: string) => lines.push(what, '  ' + typed(command));
   if (outcome.status !== 0) {
+    if (core['installer'] === 'stopped') return []; // it has said why, or the person said no
     // The checks below say it better than the list of their names.
     const why = red.length && core['error_code'] === 'E_CHECK' ? red.length + ' of ' + checks.length + ' checks did not pass' : text(core['msg']);
     if (core['msg'] === '--decl is required') {
@@ -116,7 +117,7 @@ export function humanOutcome(op: string | undefined, outcome: Outcome, decl: str
   } else if (op === 'verify') lines.push('All ' + checks.length + ' checks passed.');
   else if (op === 'update' && core['release']) { // the installer of that release has said it, where it ran
     if (core['newest'] === true) lines.push('There is nothing to update: ' + (core['runs'] === core['release'] ? 'the agent runs ' + String(core['release']) + ', the newest release.'
-      : 'the agent runs ' + String(core['runs']) + ', and the newest release is ' + String(core['release']) + '.'));
+      : (core['runs'] ? 'the agent runs ' + String(core['runs']) + ', and ' : '') + 'the newest release is ' + String(core['release']) + '.'));
   } else if (op === 'update') {
     const parts = updated(core);
     if (core['plan_only'] === true) lines.push(parts.length ? 'The update would change:' : 'The update would change nothing that the agent runs on.', ...parts, 'Nothing has been changed yet. Its settings, memory and conversation stay as they are.');

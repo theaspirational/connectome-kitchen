@@ -251,7 +251,7 @@ test('with no network and no copy in the store: a clear refusal (E_OFFLINE), and
   const src = source();
   const decl = agent({ git: URL_, commit: src.commit, tree: src.tree });
   assert.throws(() => ensureHostRepository(decl, UID, { network: false, seams: seams(src) }),
-    error => error.code === 'E_OFFLINE' && /build.network is none/u.test(error.detail) && /kitchen fetch/u.test(error.detail));
+    error => error.code === 'E_OFFLINE' && /build.network is none/u.test(error.detail) && /connectome fetch/u.test(error.detail));
   assert.equal(fs.existsSync(decl.paths.base), false, 'nothing is made');
   assert.equal(checkHostRepository(decl, UID).state, 'missing');
 });
@@ -357,7 +357,7 @@ test('an old-layout shallow copy is never used or touched offline: E_OFFLINE nam
   for (const options of [{ network: false }, { network: false, why: 'build.network is none' }])
     assert.throws(() => ensureHostRepository(decl, UID, options),
       error => error.code === 'E_OFFLINE' && /no fetched copy/u.test(error.detail) && error.detail.includes(legacy) && /not used and is left as it is/u.test(error.detail)
-        && /kitchen fetch/u.test(error.detail) && error.detail.includes(hostRepoPath(decl, decl.pins.host)));
+        && /connectome fetch/u.test(error.detail) && error.detail.includes(hostRepoPath(decl, decl.pins.host)));
   const row = hostRepositoryCheck(decl, UID);
   assert.equal(row.ok, false);
   assert.ok(row.detail.includes(legacy) && /run connectome fetch/u.test(row.detail), row.detail);

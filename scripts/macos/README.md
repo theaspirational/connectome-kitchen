@@ -40,8 +40,8 @@ The release's `install.sh` does all of this section with one command, and asks b
 
    If it stops, it prints the command that goes on from there.
 
-   With `--tui` in the first command, the agent runs only while its terminal window is open, with no background service
-   and no `connectome update`. Running `install.sh` again without `--tui` makes it a background service with the same memory
+   With `--tui` in the first command, the agent runs only while its terminal window is open, with no background service.
+   Running `install.sh` again without `--tui` makes it a background service with the same memory
    and conversation.
 
 4. Talk to it. `/detach` leaves it running:

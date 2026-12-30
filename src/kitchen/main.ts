@@ -14,14 +14,15 @@ import { isatty } from 'node:tty';
 import { chat, OPS, keepReceipt, loadCaller, callerFromBytes, resolveCaller, readback, runOp, verifyLocal } from './ops.js';
 import type { Caller, Context, Op, Outcome } from './ops.js';
 import type { StateSeams } from './state.js';
-import { locatorPath } from './release.js';
+import { locatorPath, readCurrentRelease } from './release.js';
+import { accountInfo } from '../io/account.js';
 import { fetchInputs } from './fetch.js';
 import type { FetchFacts, FetchSeams } from './fetch.js';
 import { remove } from './retire.js';
 import { deleteAgent, uninstall, type DeleteSeams } from './delete.js';
 import { newDeclaration, type NewArgs } from './new.js';
 import type { TemplateGitSeams } from './template-git.js';
-import type { Host } from '../io/host.js';
+import { realHost, type Host } from '../io/host.js';
 import { ADMIN_BIN, terminalPath } from '../io/platform.js';
 import { distinctReceipt, snapshotDeclaration } from './decl-edit.js';
 import { annotateContext, fetchCheckpoint, CLI_CONTRACT, operationFailure, receiptLine, writeAtomic } from './receipt.js';
@@ -37,7 +38,7 @@ import { openKitchenUI, type KitchenUI } from './prompt.js';
 import { launchCheck, launcherEnvironment } from './launch-check.js';
 import { ensurePrerequisites, showInstallCommands, type Need } from './prerequisites.js';
 import { HELP, humanOutcome } from './human.js';
-import { agentCommand, agents, linkAgent, named, typed } from './typed.js';
+import { agentCommand, agents, linkAgent, named, namedHelp, typed } from './typed.js';
 import { updateToNewest, type NewestSeams } from './newest.js';
 
 export { CLI_CONTRACT };
@@ -53,15 +54,16 @@ function parseSecretFd(word: string | undefined): number {
  * Words of the `connectome` command of Anima Labs' own installation (connectome-host, src/cli/connectome.ts), which that
  * project's documents tell agents to type, and what does the same here. They do nothing here but say it.
  */
+const BY_PERSON = 'The person does this in a terminal of their own, never the agent, whose own Shell ends with it: ';
 const HOST_WORDS: Record<string, string> = {
   setup: 'The install command of a release sets up an agent, and connectome install --from github.com/OWNER/TEMPLATE one from a template',
-  service: 'connectome start AGENT and connectome stop AGENT, and connectome readback AGENT shows whether it runs',
+  service: 'connectome readback AGENT shows whether the agent runs. ' + BY_PERSON + 'connectome start AGENT and connectome stop AGENT',
   doctor: 'connectome verify AGENT checks everything and changes nothing', send: 'connectome chat AGENT talks to the agent',
   shell: 'Shell is a choice of the agent. To turn it on, run the install command again and go through its questions',
-  backup: 'connectome remote AGENT backs up its memory. For a copy of everything, connectome stop AGENT and copy its folder',
-  restore: 'connectome stop AGENT, and put the copy of its folder back in its place',
+  backup: BY_PERSON + 'connectome remote AGENT, which backs up its memory. For a copy of everything they stop the agent and copy its folder',
+  restore: BY_PERSON + 'connectome stop AGENT, and then the copy of its folder goes back in its place',
   quarantine: 'There is nothing like it. connectome verify AGENT says what is wrong with the agent',
-  'stop-if-idle': 'connectome stop AGENT', restart: 'connectome stop AGENT, then connectome start AGENT', status: 'connectome list',
+  'stop-if-idle': BY_PERSON + 'connectome stop AGENT', restart: BY_PERSON + 'connectome stop AGENT, then connectome start AGENT', status: 'connectome readback AGENT',
 };
 const HOST_UPDATE = new Set(['check', 'install', 'restart', 'back']);
 /** Of those words, the ones that an agent whose Host looks after itself (src/kitchen/host-agent.ts) has: they go to its Host. */
@@ -259,6 +261,11 @@ export interface MainOptions {
   newestSeams?: NewestSeams;
 }
 
+/** The template's commit of the release that runs, or null where none does, or its records cannot be read. */
+function runningCommit(caller: Caller): string | null {
+  try { return readCurrentRelease(locatorPath(caller.keep), accountInfo().uid, caller.host ?? realHost).policy.template?.commit ?? null; } catch { return null; }
+}
+
 export async function main(argv: readonly string[], options: MainOptions = {}): Promise<number> {
   let terminal: number | undefined;
   try {
@@ -372,7 +379,11 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
       const from = 'extends' in caller.layer ? caller.layer.extends : null, plain = args.bundle === undefined && args.to === undefined && args.model === undefined && args.binding === undefined && args.answers === undefined && !args.planOnly && descriptor === undefined;
       if (ofHost && (!plain || !from?.source.startsWith('bundle:'))) outcome = await install({ source: null, commit: null, dir: null, decl: args.decl!, answers: args.answers ?? null, secretsFd: null, yes: false, acceptPin: true, to: args.to ?? 'newest', ...(args.bundle && { bundle: args.bundle }) },
         { callerOptions: options, scrubber, ui: ui!, ...(options.fetchSeams && { fetchSeams: options.fetchSeams }), ...(descriptor && { descriptor }) });
-      else if (plain && from?.source.startsWith('bundle:')) { ui?.interview?.close(); outcome = updateToNewest(args.decl!, caller.layer.paths.root, from.commit, caller.layer.launch === 'tui', terminal, term, options.newestSeams, releasesNamed(caller, from), ofHost && (wentBackTo(caller, path.dirname(args.decl!)) !== undefined || unfinished(caller))); }
+      else if (plain && from?.source.startsWith('bundle:')) {
+        ui?.interview?.close();
+        outcome = updateToNewest({ file: args.decl!, root: caller.layer.paths.root, commit: from.commit, runs: ofHost ? from.commit : runningCommit(caller), tui: caller.layer.launch === 'tui',
+          ...(ofHost && { host: { repository: releasesNamed(caller, from), again: wentBackTo(caller, path.dirname(args.decl!)) !== undefined || unfinished(caller) } }) }, terminal, term, options.newestSeams);
+      }
       else outcome = await update(caller, original, { to: args.to ?? null, ...(args.bundle && { bundle: args.bundle }), planOnly: args.planOnly === true, ...(args.answers !== undefined && { answers: args.answers }), ...(args.model !== undefined && { model: args.model }), ...(args.binding !== undefined && { binding: args.binding }),
         ...(ui && { ui }),
         ...(descriptor === undefined ? {} : { descriptor }),
@@ -415,7 +426,10 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
   if (args?.op === 'fetch') Object.assign(outcome.core, { template: fetchFacts.template, scratch_not_owned: fetchFacts.scratch_not_owned });
   const render = (): string => {
     const digest = outcome.meta?.['decl_sha256'];
-    const line = named(receiptLine(args?.op ?? null, caller?.declSha256 ?? (typeof digest === 'string' ? digest : null), outcome));
+    const { msg, checks } = outcome.core as { msg?: unknown; checks?: unknown }; // the words for a reader; the rest is data
+    const said = { ...outcome, core: { ...outcome.core, ...(typeof msg === 'string' && { msg: named(msg) }),
+      ...(Array.isArray(checks) && { checks: (checks as { detail?: unknown }[]).map(each => typeof each?.detail === 'string' ? { ...each, detail: named(each.detail) } : each) }) } } as Outcome;
+    const line = receiptLine(args?.op ?? null, caller?.declSha256 ?? (typeof digest === 'string' ? digest : null), said);
     if (!scrubber.unsafe(line)) return line;
     const original = outcome.core['error_code'];
     const code = typeof original === 'string' && (Object.hasOwn(KITCHEN_CODES, original) || Object.hasOwn(MESSAGES, original)) ? original : 'E_FAILED';
@@ -470,10 +484,10 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
   // A person at a terminal reads words; a pipe or a file gets the receipt.
   const person = isatty(1) && isatty(2);
   if (!person) process.stdout.write(line);
-  else if (args?.op === 'help' || argv.length === 0) for (const text of HELP) process.stdout.write(named(text) + '\n');
+  else if (args?.op === 'help' || argv.length === 0) for (const text of namedHelp(HELP)) process.stdout.write(text + '\n');
   // install, remote and prerequisites have said it all while they ran, once their screens were open.
   else if (!(ui && (args?.op === 'install' || (args?.op === 'update' && outcome.core['steps']) || (args?.op === 'uninstall' && outcome.core['admin_command']) || (outcome.status === 0 && (args?.op === 'remote' || (args?.op === 'web' && ui.credentials) || args?.op === 'prerequisites' || ((args?.op === 'delete' || args?.op === 'uninstall') && !args.planOnly))))) && !args?.human)
-    for (const raw of humanOutcome(args?.op ?? argv[0], outcome, args?.decl ?? null).map(named)) {
+    for (const raw of humanOutcome(args?.op ?? argv[0], outcome, args?.decl ?? null).map(each => named(each))) {
       const printable = raw.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '?');
       if (!scrubber.unsafe(raw) && !scrubber.unsafe(printable)) process.stdout.write(printable + '\n');
     }
@@ -502,7 +516,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
       for (const [key, difference] of Object.entries(core['summary'] ?? {}))
         lines.push('  ' + key + ': ' + JSON.stringify(difference));
     }
-    for (const raw of lines.map(named)) {
+    for (const raw of lines.map(each => named(each))) {
       const printable = raw.replace(/[^ -~→]/gu, '?');
       if (!scrubber.unsafe(raw) && !scrubber.unsafe(printable)) process.stderr.write(printable + '\n');
     }

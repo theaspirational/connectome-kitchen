@@ -54,7 +54,7 @@ see [Moving an agent from an older connectome-kitchen](#moving-an-agent-from-an-
 know what the tool is called. A later bootstrap adds it for an account that had only `kitchen`, and `uninstall` takes both.
 Only a link that reads exactly `kitchen` counts as connectome-kitchen's. Whatever else is at that path stays; the bootstrap
 says so, and everything then says `kitchen`. Where a person's `PATH` finds no `connectome`, or another one first, the hints
-give `~/.local/bin/connectome`. The names in the files, folders, receipts and schemas stay `kitchen`.
+give `~/.local/bin/connectome`; `help` says so below its list. The names in the files, folders, receipts and schemas stay `kitchen`.
 
 Anima Labs' own installation of Connectome (connectome-host) has a command of the same name, and its documents, which an
 agent may read, tell agents to type it. The two are different programs:
@@ -2111,8 +2111,9 @@ connectome update --decl /path/to/agent.yaml --to <previous-commit>
 
 **An agent that a release's install command set up** has a `bundle:` source: its template comes in the release's archive.
 For it, `connectome update` alone (no `--to`, `--bundle`, `--model`, `--binding`, `--answers`, `--plan-only` or
-`--secrets-fd`) asks GitHub for the releases of the template, and runs the `install.sh` of the newest one for this agent
-where that release is newer, or is another build of the same name. The installer shows what would change, and asks. It never
+`--secrets-fd`) asks GitHub for the releases of the repository that the newest release in `/opt/connectome/releases` names (`repository` in its `RELEASE.json`), and runs the `install.sh` of the newest one for this agent
+where that release is newer, is another build of the same name, or is one whose update was cut off. An agent on a final release is offered no candidate (`-rc.`).
+ The installer shows what would change, and asks. It never
 goes back to an earlier release. It needs a terminal, and refuses with nothing changed without one, or when it is typed in
 the agent's own Shell: an update stops the agent, and the command with it. The rest of this section is for the other sources,
 and for `--bundle`.
@@ -2286,7 +2287,8 @@ preview carries them over. A key that the update does not ask for is refused.
 **After an interruption:** The declaration may already name the target
 while `current` still points to the previous release; the file is not
 partially written. Check `current` and the service manager if activation
-is uncertain. Re-run `connectome update --decl /path/to/agent.yaml` to finish
+is uncertain. For an agent of a release's install command, run that command again: it goes on from there (`connectome update`
+alone does the same where that release is the newest). For the others, re-run `connectome update --decl /path/to/agent.yaml` to finish
 toward the source's current HEAD (add `--to <target-commit>` to retry the
 same commit if HEAD moved and the template does not track CLI latest; for a tracking template, use a retained build ID), or use `connectome update` with the same
 `--decl` and `--to <previous-commit>` to go back. An interrupted run does

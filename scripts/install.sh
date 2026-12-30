@@ -169,10 +169,12 @@ follow_release() { # <commit> [service]
     fs.writeFileSync(file, next);' "$decl" "$@")
 }
 
-# The agents of this account: one folder each in ~/connectome, and the one place of releases up to v0.1.0-rc.5.
+# The agents of this account: one folder each in ~/connectome, and the one place of releases up to v0.1.0-rc.5. The ones that
+# another template's installer set up (their settings name another bundle than this one's, bundle:main) are not its to update.
+others() { grep -Eq '^[ "]*source"?: *"?bundle:' "$1" && ! grep -Eq '^[ "]*source"?: *"?bundle:main"?,? *$' "$1"; }
 agents() {
   for each in "$HOME"/connectome/*/agent.yaml "$HOME/bundle-memory/agent.yaml"; do
-    case $each in *[!A-Za-z0-9_./+-]*) ;; *) [ ! -f "$each" ] || [ -L "$(dirname "$each")" ] || echo "$each" ;; esac
+    case $each in *[!A-Za-z0-9_./+-]*) ;; *) [ ! -f "$each" ] || [ -L "$(dirname "$each")" ] || others "$each" || echo "$each" ;; esac
   done
 }
 # An agent that is elsewhere stays there, and a link in ~/connectome lets the connectome command find it by its name.

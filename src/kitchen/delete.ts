@@ -658,7 +658,7 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
   // The command and its program last: until then the same command goes on with what was cut off. (On a Mac it needs
   // /opt/connectome/bin too, which ROOT deletes a moment before.)
   const start = path.join(share, '.start-file'), named = occupied(start) ? fs.readFileSync(start, 'utf8').trim() : '';
-  for (const each of own) wipe(each, where, changes);
+  for (const each of own) if (each.path !== at('.local/bin/connectome') || ownName(at('.local/bin'))) wipe(each, where, changes);
   forgetPath(home, named, changes);
   // What was between the parts of agents that were in one another's folder.
   const folders = plans.map(each => each.folder).filter(dir => inside(dir, home));

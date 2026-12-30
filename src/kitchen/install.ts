@@ -227,7 +227,10 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
         keep = await ask.confirm('Keep these settings?', true);
       }
       value = keep ? usual(prompt) : await askAnswer(ask, prompt, template, ui, fallback);
-    } else if (ask) value = await askAnswer(ask, prompt, template, ui, fallback, false, limitWords(prompt, result, template));
+    } else if (ask) {
+      const limit = limitWords(prompt, result, template);
+      value = await askAnswer(ask, prompt, template, ui, fallback, false, keepOnSkip ? (limit ? limit + ' ' : '') + 'It has ' + String(current) + ' now, and Enter alone keeps that.' : limit);
+    }
     else value = fallback;
     if (value !== undefined) {
       setField(result, key, value);
@@ -896,7 +899,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     const result = report();
     if (declaration.launch === 'tui' || resolved.template.install?.chat) {
       const command = agentCommand('chat', snapshot.file);
-      result.core['chat_command'] = 'connectome chat --decl ' + quote(snapshot.file); // for scripts: whole, whatever else is installed
+      result.core['chat_command'] = 'kitchen chat --decl ' + quote(snapshot.file); // by the name that is always this one's, for scripts: whole, whatever else is installed
       later.unshift(['Talk to it:', command]);
       if (declaration.launch !== 'tui' && !changed) later.splice(1, 0, ['Stop it (its memory and conversation stay):', agentCommand('stop', snapshot.file)]);
       commands();
