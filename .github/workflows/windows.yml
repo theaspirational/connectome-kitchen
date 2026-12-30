@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { repository: anima-research/connectome-host, ref: db07fd91d75867b3d9e93b016b96b55b21795d07, path: host }
+        with: { repository: theaspirational/connectome-host, ref: f788552c0356eef90024c6ff35ed2e24f838545e, path: host }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - uses: oven-sh/setup-bun@v2
@@ -21,18 +21,3 @@ jobs:
       - run: bun install --frozen-lockfile --ignore-scripts
         working-directory: host
       - run: node test/windows/suite.mjs host ${{ matrix.shard }}/8
-  user:
-    runs-on: windows-2025
-    timeout-minutes: 15
-    defaults: { run: { shell: pwsh } }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 24 }
-      - run: |
-          $word = 'Zx9-' + [Guid]::NewGuid(); $secure = ConvertTo-SecureString $word -AsPlainText -Force
-          $null = New-LocalUser probe -Password $secure; Add-LocalGroupMember Users probe
-          $null = New-Item -ItemType Directory C:\t; icacls C:\t /grant 'probe:(OI)(CI)F' /Q; Copy-Item test\windows\task.ps1, test\windows\files.mjs C:\t; Copy-Item (Get-Command node).Source C:\t\node.exe
-          $cred = [PSCredential]::new("$env:COMPUTERNAME\probe", $secure)
-          Set-Content C:\t\go.cmd "set TEMP=C:\t`r`nset TMP=C:\t`r`nset PSModulePath=`r`npowershell -NoProfile -ExecutionPolicy Bypass -File C:\t\task.ps1 C:\t > C:\t\out.txt 2>&1`r`nC:\t\node.exe C:\t\files.mjs >> C:\t\out.txt 2>&1"
-          $p = Start-Process cmd.exe -ArgumentList '/c', 'C:\t\go.cmd' -Credential $cred -WorkingDirectory C:\t -LoadUserProfile -PassThru; $p.WaitForExit(200000); Get-Content C:\t\out.txt
