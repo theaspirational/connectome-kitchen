@@ -153,7 +153,7 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
     }
   }
   const explicit = new Set<string>();
-  // Asked together: what it may use on two lists of boxes, its connectors and its tools, and the settings that have a good answer already as one question.
+  // Asked together: what it may use on two lists of boxes, its tools and its connectors, and the settings that have a good answer already as one question.
   // A number with bounds is worth a thought of its own.
   const parameter = (prompt: InstallPrompt) => prompt.key.startsWith('settings.') ? template.parameters?.[prompt.key.slice(9)] : undefined;
   const boxes = prompts.filter(prompt => isBox(prompt, template));
