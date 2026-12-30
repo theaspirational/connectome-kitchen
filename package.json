@@ -11,7 +11,7 @@
     "./contract": {"types": "./dist/contract.d.ts", "default": "./dist/contract.js"}
   },
   "scripts": {
-    "build": "rm -rf dist && bun run --bun tsc -p tsconfig.json && bun run --bun tsc -p tsconfig.plugins.json && mv dist/plugins/bundle-memory.js dist/plugins/bundle-memory.mjs && bun scripts/bundle-esm.mjs && bun scripts/bundle-esm.mjs dist kitchen-store.js dist/kitchen-store.mjs",
+    "build": "rm -rf dist && bun run --bun tsc -p tsconfig.json && bun run --bun tsc -p tsconfig.plugins.json && mv dist/plugins/bundle-memory.js dist/plugins/bundle-memory.mjs && mv dist/plugins/host.js dist/plugins/host.mjs && bun scripts/bundle-esm.mjs && bun scripts/bundle-esm.mjs dist kitchen-store.js dist/kitchen-store.mjs",
     "typecheck": "bun run --bun tsc -p tsconfig.json --noEmit && bun run --bun tsc -p tsconfig.plugins.json --noEmit",
     "pretest": "bun run build",
     "test": "node --test test/unit/*.test.js test/kitchen/claims.test.js",

@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { KitchenError } from './errors.js';
 import { isPrebuilt, type Declaration } from './decl.js';
 import { hostBun } from './prebuilt.js';
+import { lineChat } from './line-chat.js';
 import type { Outcome } from './ops.js';
 
 // Diagnostic candidate for the observed Linux x64 TCG guest. Check the
@@ -19,10 +20,14 @@ function reduceJit(runtime?: { version?: unknown; sha256?: unknown }): boolean {
   } catch { return false; }
 }
 
-/** Only the released Host knows its terminal protocol and renderer. */
-export function serviceChat(decl: Declaration, app: string, pid: string, terminal: number, term: string, uid: number, runtime?: { version?: unknown; sha256?: unknown }): Outcome {
+/** Only the released Host knows its terminal protocol and renderer. One without a client of its own gets a plain chat over its headless socket. */
+export async function serviceChat(decl: Declaration, app: string, pid: string, terminal: number, term: string, uid: number, runtime?: { version?: unknown; sha256?: unknown }): Promise<Outcome> {
   const script = path.join(app, 'src', 'attach.ts');
   const st = fs.lstatSync(script, { throwIfNoEntry: false });
+  if (!st && fs.lstatSync(path.join(app, 'src', 'headless.ts'), { throwIfNoEntry: false })?.isFile()) {
+    await lineChat(decl.paths.data_dir, uid, terminal);
+    return { status: 0, core: { changed: false, attached: true } };
+  }
   if (!st?.isFile() || st.uid !== uid || (st.mode & 0o022) || fs.realpathSync(script) !== script)
     throw new KitchenError('E_CHECK', 'The deployed Host lacks a usable native TUI client. Update the Host before attaching.');
   const flags = isPrebuilt(decl.pins.host) ? ['--no-install', '--config=/dev/null'] : [];

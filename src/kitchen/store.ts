@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { createGzip, createGunzip } from 'node:zlib';
+import { crc32, createGzip, createGunzip } from 'node:zlib';
 import { pipeline } from 'node:stream/promises';
 import { atomicRename, SYSTEM_BUN } from './atomic.js';
 import { ensureVenv, VENV_STORE } from './python-venv.js';
@@ -116,6 +116,36 @@ export async function pack(root: string, output: string) {
     fs.unlinkSync(output);
     throw error;
   } finally { fs.closeSync(fd); }
+}
+
+/**
+ * The package of `root` as gzip that compresses nothing: compressors differ between versions and processors, and these bytes
+ * are the same wherever the tree is. Returns the tree's digest.
+ */
+export function* storedPackage(root: string): Generator<Buffer, string> {
+  const tree = new Manifest(), BLOCK = 0xffff;
+  let crc = 0, length = 0, held: Buffer[] = [], size = 0;
+  const block = (data: Buffer, last: boolean) => {
+    const head = Buffer.alloc(5);
+    head[0] = last ? 1 : 0; head.writeUInt16LE(data.length, 1); head.writeUInt16LE(data.length ^ 0xffff, 3);
+    return Buffer.concat([head, data]);
+  };
+  function* chunks() { yield MAGIC; yield* tree.walk(root, true); }
+  yield Buffer.from([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]);
+  for (const chunk of chunks()) {
+    crc = crc32(chunk, crc); length += chunk.length;
+    requirePackage(length <= MAX_ARCHIVE, 'archive exceeds 1 GiB');
+    held.push(chunk); size += chunk.length;
+    if (size < BLOCK) continue;
+    let data = Buffer.concat(held);
+    for (; data.length >= BLOCK; data = data.subarray(BLOCK)) yield block(data.subarray(0, BLOCK), false);
+    held = [data]; size = data.length;
+  }
+  yield block(Buffer.concat(held), true);
+  const tail = Buffer.alloc(8);
+  tail.writeUInt32LE(crc >>> 0, 0); tail.writeUInt32LE(length >>> 0, 4);
+  yield tail;
+  return tree.digest();
 }
 
 function writeAll(fd: number, data: Buffer) {

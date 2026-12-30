@@ -9,7 +9,7 @@ import { canonical } from '../pylike/pydump.js';
 import { loads } from '../pylike/pyjson.js';
 import { isDict } from '../pylike/py.js';
 import { implicitBinding, isGitHost, isSystemEngine, modelBindings, offersCodexLogin, readStoredDeclaration, readStoredTemplate, selectAgent, unitName, validateTemplateReference } from './decl.js';
-import type { Declaration } from './decl.js';
+import type { BundleHostPin, Declaration } from './decl.js';
 import { KitchenError } from './errors.js';
 import { canonicalJson, isObj, sha256 } from './recipe.js';
 import { occupied, renameNoReplace, requireAncestors, stateTargets } from './state.js';
@@ -32,8 +32,10 @@ export function profileOf(decl: Declaration) {
     return stack;
   };
   const { node, bun, host, cook, packages } = decl.pins;
+  // How an assembled archive came together is not part of what it is.
+  const archive = <T extends BundleHostPin & { assembly?: unknown }>({ assembly: _assembly, ...pin }: T) => pin;
   // A Git-form Host is its commit and tree; the URL, like a bundle's input name and url, is only where it came from.
-  const semantic = { pins: { ...(node && { node }), bun: isSystemEngine(bun) ? bun : stackPin(bun), host: isGitHost(host) ? { commit: host.commit, tree: host.tree } : stackPin(host), ...(cook && { cook: stackPin(cook) }),
+  const semantic = { pins: { ...(node && { node }), bun: isSystemEngine(bun) ? bun : stackPin(bun), host: isGitHost(host) ? { commit: host.commit, tree: host.tree } : stackPin(archive(host)), ...(cook && { cook: stackPin(cook) }),
     packages: Object.values(packages ?? {}).map(stackPin).sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1) },
     externals: Object.fromEntries(Object.entries(decl.externals ?? {}).map(([name, { data: _data, package: pkg, node: _node, ...pin }]) =>
       [name, { ...pin, ...(pkg && { package: stackPin(pkg) }) }])) };

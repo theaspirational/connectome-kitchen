@@ -54,8 +54,8 @@ function pinView(decl: Declaration, template: VerifiedTemplate, stored = false) 
   const { plugin } = decl;
   return {
     host, runtime: { node, bun, ...(cook && { cook }) }, host_packages: packages ?? {},
-    connectors: Object.fromEntries(Object.entries(decl.externals ?? {}).map(([name, v]) =>
-      [name, { source: 'external', command: v.command, ...(v.script === undefined ? {} : { script: v.script }), commit: v.commit, sha256: v.sha256, ...(v.package && { package: v.package }) }])),
+    connectors: Object.fromEntries([...Object.entries(decl.connectors ?? {}).map(([name, v]) => [name, { source: 'host', ...v }] as const), ...Object.entries(decl.externals ?? {}).map(([name, v]) =>
+      [name, { source: 'external', command: v.command, ...(v.script === undefined ? {} : { script: v.script }), commit: v.commit, sha256: v.sha256, ...(v.package && { package: v.package }) }])]),
     plugin: plugin ? { input: plugin.input, sha256: plugin.sha256, capabilities: plugin.capabilities, readback: plugin.readback ?? [], ...(plugin.url ? { url: plugin.url } : {}) } : null,
     ...(decl.agent_clis && { agent_clis: decl.agent_clis }),
     profile: profileOf(decl),

@@ -71,7 +71,7 @@ type Layer = NonNullable<DeclError['layer']>;
 const INSTANCE_REQUIRED = ['name', 'user', 'home', 'paths', 'inputs'] as const;
 const INSTANCE_OPTIONAL = ['tools', 'git', 'settings', 'agreed', 'cli_pins', 'launch'] as const;
 const TEMPLATE_REQUIRED = ['pins'] as const;
-const TEMPLATE_OPTIONAL = ['profile', 'build', 'externals', 'connector_secrets', 'module_secrets', 'parameters', 'state', 'plugin', 'agent_clis'] as const;
+const TEMPLATE_OPTIONAL = ['profile', 'build', 'externals', 'connectors', 'connector_secrets', 'module_secrets', 'parameters', 'state', 'plugin', 'agent_clis'] as const;
 const TEMPLATE_AGENT_FIXED = ['provider', 'recipe', 'secrets', 'bindings', 'model_bindings', 'params'] as const;
 const INSTANCE_NAME = /^[a-z][a-z0-9-]{0,30}$/u;
 export const validateAgentName = (value: Json | undefined) => string(value, 'name', INSTANCE_NAME, 'an agent name matching ' + INSTANCE_NAME.source);
@@ -311,7 +311,8 @@ function commitPin(value: Json | undefined, at: string) {
 export type BundleHostPin = ReturnType<typeof commitPin>;
 /** `pins.host` as an exact commit and its tree, fetched over HTTPS by Kitchen into a private repository of the agent. */
 export type GitHostPin = { git: string; commit: string; tree: string };
-export type PrebuiltHostPin = BundleHostPin & { tree_sha256: string };
+/** With `assembly` the archive is put together where it is used, from the parts that this list pins (src/kitchen/assemble.ts). */
+export type PrebuiltHostPin = BundleHostPin & { tree_sha256: string; assembly?: { input: string; sha256: string } };
 export type HostPin = BundleHostPin | GitHostPin | PrebuiltHostPin;
 export const isPrebuilt = (pin: HostPin | undefined): pin is PrebuiltHostPin => !!pin && Object.hasOwn(pin, 'tree_sha256');
 export const isGitHost = (pin: HostPin): pin is GitHostPin => Object.hasOwn(pin, 'git');
@@ -348,10 +349,14 @@ function pinsOf(value: Json | undefined) {
   const node: NodePin | undefined = top.node === undefined ? undefined : nodePin(top.node);
   const engines = { ...(node === undefined ? {} : { node }), bun: bunPin(top.bun), ...(python === undefined ? {} : { python }) };
   if (prebuilt) {
-    const pin = closed(host, 'pins.host', [...PIN_FIELDS, 'commit', 'tree_sha256']);
+    const pin = closed(host, 'pins.host', [...PIN_FIELDS, 'commit', 'tree_sha256'], ['assembly']);
+    const assembly = optional(pin.assembly, 'pins.host.assembly', (value, at) => {
+      const list = closed(value, at, PIN_FIELDS);
+      return { input: relative(list.input, join(at, 'input')), sha256: sha256(list.sha256, join(at, 'sha256')) };
+    });
     const result: typeof engines & { host: PrebuiltHostPin; cook?: never; packages?: never } = {
       ...engines, host: { ...pinnedInput(pin, 'pins.host'), commit: commit(pin.commit, 'pins.host.commit'),
-        tree_sha256: sha256(pin.tree_sha256, 'pins.host.tree_sha256') },
+        tree_sha256: sha256(pin.tree_sha256, 'pins.host.tree_sha256'), ...(assembly && { assembly }) },
     };
     return result;
   }
@@ -432,11 +437,21 @@ export type CliPolicy = {
 export type CliPins = Partial<Record<CliName, CliPin>>;
 type CliPolicies = Partial<Record<CliName, CliPolicy>>;
 
+/** The machine's own CLI archive, as npm names it. */
+export const CLI_PLATFORM = MAC ? 'darwin-arm64' : 'linux-x64';
+/** A template that runs on several systems gives the archive's SHA-256 for each: {"linux-x64": …, "darwin-arm64": …}. */
+function cliSha256(value: Json | undefined, at: string): string {
+  if (typeof value === 'string' || value === undefined || value === null) return sha256(value, at);
+  const each = closed(value, at, [], ['linux-x64', 'darwin-arm64']);
+  for (const [platform, digest] of Object.entries(each)) sha256(digest, join(at, platform));
+  if (each[CLI_PLATFORM] === undefined) throw new DeclError(at, 'names no archive for ' + CLI_PLATFORM);
+  return sha256(each[CLI_PLATFORM], join(at, CLI_PLATFORM));
+}
 function cliPin(value: Json, at: string, allowTransport = false) {
   const record = closed(value, at, ['version', 'sha256'], allowTransport ? ['input', 'url'] : []);
   const input = optional(record.input, join(at, 'input'), relative);
   const url = optional(record.url, join(at, 'url'), httpsUrl);
-  return { version: string(record.version, join(at, 'version'), exactCliVersion, 'an exact x.y.z CLI version'), sha256: sha256(record.sha256, join(at, 'sha256')),
+  return { version: string(record.version, join(at, 'version'), exactCliVersion, 'an exact x.y.z CLI version'), sha256: allowTransport ? cliSha256(record.sha256, join(at, 'sha256')) : sha256(record.sha256, join(at, 'sha256')),
     ...(input === undefined ? {} : { input }), ...(url === undefined ? {} : { url }) };
 }
 function cliTable<T>(value: Json, at: string, read: (v: Json, pointer: string) => T): Partial<Record<CliName, T>> {
@@ -517,13 +532,13 @@ function stateInit(value: Json, at: string, storedPython: boolean) {
 const word = (value: Json | undefined, at: string) => string(value, at, WORD, 'a word matching ' + WORD.source);
 const parameterName = (value: string, at: string) => string(value, at, PARAMETER_NAME, 'a parameter name matching ' + PARAMETER_NAME.source);
 /** The Host modules that have settings of their own in the recipe, and that a toggle turns on and off whole. */
-const MODULES = ['webui', 'workspace', 'fetch', 'retrieval', 'instructions'] as const;
+const MODULES = ['webui', 'workspace', 'fetch', 'heartbeat', 'retrieval', 'instructions'] as const;
 const PARAMETER_KINDS = ['word', 'text', 'title', 'sha256', 'integer', 'port', 'optional_id', 'toggle'] as const;
 function parameterValue(value: Json, at: string, kind: (typeof PARAMETER_KINDS)[number]): string {
   switch (kind) {
     case 'toggle': return choices(value, at, ['on', 'off'] as const);
-    case 'optional_id':
-      return value === 'off' ? value : parameterValue(value, at, 'integer');
+    // An account's number at a service, kept as text: Discord's have up to 20 digits, more than a number holds exactly.
+    case 'optional_id': return value === 'off' ? value : string(value, at, /^[1-9][0-9]{0,19}$/u, 'a positive whole number of at most 20 digits');
     case 'integer': {
       const n = string(value, at, /^[1-9][0-9]{0,15}$/u, 'a positive integer');
       if (!Number.isSafeInteger(Number(n))) throw new DeclError(at, 'outside the supported integer range');
@@ -840,7 +855,15 @@ function templateFields(top: Obj, stored: boolean) {
       sha256: sha256(record.sha256, join(pointer, 'sha256')), commit: commit(record.commit, join(pointer, 'commit')),
       ...(data === undefined ? {} : { data }), ...(node === undefined ? {} : { node }) };
   }));
-  const connector_secrets = optional(top.connector_secrets, 'connector_secrets', (v, at) => connectorSecrets(v, at, externals ?? {}));
+  // `connectors.<name>: {entry, commit}`: a server whose program is a script inside the prebuilt Host's tree, so the tree's
+  // digest covers it and the build's own Bun runs it. `commit` is its source's, for people: recorded, not verified.
+  const connectors = optional(top.connectors, 'connectors', (value, at) => map(value, at, (entry, pointer, key) => {
+    if (!external_name(key) || Object.hasOwn(externals ?? {}, key)) throw new DeclError(pointer, 'must be a server name that externals does not have');
+    if (!isPrebuilt(pins.host)) throw new DeclError(pointer, 'needs a prebuilt Host, whose tree it is in');
+    const record = closed(entry, pointer, ['entry', 'commit']);
+    return { entry: relative(record.entry, join(pointer, 'entry')), commit: commit(record.commit, join(pointer, 'commit')) };
+  }));
+  const connector_secrets = optional(top.connector_secrets, 'connector_secrets', (v, at) => connectorSecrets(v, at, { ...externals, ...connectors }));
   const module_secrets = optional(top.module_secrets, 'module_secrets', moduleSecrets);
   const toggled = Object.values(parameters ?? {}).flatMap(entry => entry.module ? [entry.module] : []);
   if (new Set(toggled).size !== toggled.length) throw new DeclError('parameters', 'a Host module has one toggle');
@@ -854,7 +877,7 @@ function templateFields(top: Obj, stored: boolean) {
   const plugin = optional(top.plugin, 'plugin', value => pluginRecord(value, state ?? {}));
   return { pins, build, ...(agent_clis === undefined ? {} : { agent_clis }), ...(profile === undefined ? {} : { profile }),
     ...(parameters === undefined ? {} : { parameters }), ...(state === undefined ? {} : { state }),
-    ...(externals === undefined ? {} : { externals }), ...(connector_secrets === undefined ? {} : { connector_secrets }),
+    ...(externals === undefined ? {} : { externals }), ...(connectors === undefined ? {} : { connectors }), ...(connector_secrets === undefined ? {} : { connector_secrets }),
     ...(module_secrets === undefined ? {} : { module_secrets }),
     ...(plugin === undefined ? {} : { plugin }) };
 }
@@ -1197,7 +1220,9 @@ export function resolveDeclarations(instance: InstanceDeclaration, template: Tem
   const { extends: _ref, agent: override, cli_pins, ...instanceFields } = instance;
   const { agent: _agent, install: _install, agent_clis: _clis, profile: _profile, plugin: _plugin, ...templateFields } = template;
   const { agent, agent_clis, profile, plugin } = selectAgent(override, template);
-  if (_ref.source.startsWith('bundle:') !== isPrebuilt(template.pins.host))
+  const host = template.pins.host, prebuilt = isPrebuilt(host);
+  // An assembled Host needs nothing of the template but its small list, so such a template may be used from its repository too.
+  if (_ref.source.startsWith('bundle:') ? !prebuilt : prebuilt && !host.assembly)
     throw new DeclError('pins.host', 'a bundle source and a prebuilt Host must be used together');
   const policies: CliPolicies = { ...agent_clis };
   for (const name of CLI_NAMES) {
@@ -1224,9 +1249,10 @@ export function resolveDeclarations(instance: InstanceDeclaration, template: Tem
       if (agent.bindings) agent.bindings = agent.bindings.filter(b => !b.at.startsWith('/modules/' + spec.module + '/'));
     }
     if (!id) continue;
-    if (!fields.externals || !Object.hasOwn(fields.externals, id)) throw new DeclError('parameters.' + key, 'unknown external');
+    const servers = [fields.externals, fields.connectors].find(each => each && Object.hasOwn(each, id));
+    if (!servers) throw new DeclError('parameters.' + key, 'unknown external');
     if (!off) continue;
-    delete fields.externals[id];
+    delete servers[id];
     if (fields.connector_secrets) delete fields.connector_secrets[id];
     if (agent.bindings) agent.bindings = agent.bindings.filter(b => !b.at.startsWith('/mcpServers/' + id + '/'));
   }
