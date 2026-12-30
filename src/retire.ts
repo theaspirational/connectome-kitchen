@@ -222,7 +222,7 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
       } catch {
         facts.remaining = [journalFile, ...(onDisk(stepFile) ? [stepFile] : [])];
         facts.recovery = 'Inspect ' + journalFile + ' and ' + stepFile +
-          '. Only after verifying that the initial journal is torn and no retirement effects occurred, move it aside and retry kitchen remove; otherwise restore the verified journal before retrying.';
+          '. Only after verifying that the initial journal is torn and no retirement effects occurred, move it aside and retry connectome remove; otherwise restore the verified journal before retrying.';
         return conflict('the retire journal could not be verified');
       }
       facts.build_dir = journal.build;

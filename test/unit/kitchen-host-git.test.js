@@ -251,7 +251,7 @@ test('with no network and no copy in the store: a clear refusal (E_OFFLINE), and
   const src = source();
   const decl = agent({ git: URL_, commit: src.commit, tree: src.tree });
   assert.throws(() => ensureHostRepository(decl, UID, { network: false, seams: seams(src) }),
-    error => error.code === 'E_OFFLINE' && /build.network is none/u.test(error.detail) && /kitchen fetch/u.test(error.detail));
+    error => error.code === 'E_OFFLINE' && /build.network is none/u.test(error.detail) && /connectome fetch/u.test(error.detail));
   assert.equal(fs.existsSync(decl.paths.base), false, 'nothing is made');
   assert.equal(checkHostRepository(decl, UID).state, 'missing');
 });
@@ -349,7 +349,7 @@ test('the private repository is in the versioned host-v2 directory, never where 
   assert.equal(legacyHostRepoPath(decl, decl.pins.host), path.join(decl.paths.base, '.kitchen', 'host', hex('7', 40) + '.git'));
 });
 
-test('an old-layout shallow copy is never used or touched offline: E_OFFLINE names it and kitchen fetch; verify is red', () => {
+test('an old-layout shallow copy is never used or touched offline: E_OFFLINE names it and connectome fetch; verify is red', () => {
   const src = source();
   const decl = agent({ git: URL_, commit: src.commit, tree: src.tree });
   const legacy = oldShallowCopy(decl, src), before = snapshot(path.dirname(legacy));
@@ -357,10 +357,10 @@ test('an old-layout shallow copy is never used or touched offline: E_OFFLINE nam
   for (const options of [{ network: false }, { network: false, why: 'build.network is none' }])
     assert.throws(() => ensureHostRepository(decl, UID, options),
       error => error.code === 'E_OFFLINE' && /no fetched copy/u.test(error.detail) && error.detail.includes(legacy) && /not used and is left as it is/u.test(error.detail)
-        && /kitchen fetch/u.test(error.detail) && error.detail.includes(hostRepoPath(decl, decl.pins.host)));
+        && /connectome fetch/u.test(error.detail) && error.detail.includes(hostRepoPath(decl, decl.pins.host)));
   const row = hostRepositoryCheck(decl, UID);
   assert.equal(row.ok, false);
-  assert.ok(row.detail.includes(legacy) && /run kitchen fetch/u.test(row.detail), row.detail);
+  assert.ok(row.detail.includes(legacy) && /run connectome fetch/u.test(row.detail), row.detail);
   assert.deepEqual(snapshot(path.dirname(legacy)), before, 'the old copy and its directory are as they were');
   assert.equal(fs.existsSync(path.join(decl.paths.base, '.kitchen', 'host-v2')), false, 'nothing is made offline');
 });
@@ -629,7 +629,7 @@ test('a SHA-256 Host pin is refused at the declaration (E_DECL) by plan and prep
   assert.deepEqual(fs.readdirSync(w.home).sort(), before, 'the refusal leaves the home as it was');
 });
 
-test('kitchen fetch fetches the Git-form Host; verify then checks it without the network', () => {
+test('connectome fetch fetches the Git-form Host; verify then checks it without the network', () => {
   const w = make('fetch', { network: 'none' });
   const host = gitHost(w);
   const fetchedCore = ok(run(w, host, 'fetch'), 'fetch');
@@ -642,7 +642,7 @@ test('kitchen fetch fetches the Git-form Host; verify then checks it without the
   assert.equal(again.host_git.fetched, false);
 });
 
-test('an old-layout shallow copy in the store: verify is red, offline prepare refuses, kitchen fetch fetches beside it', t => {
+test('an old-layout shallow copy in the store: verify is red, offline prepare refuses, connectome fetch fetches beside it', t => {
   const w = make('old-shallow', { network: 'none' });
   const host = gitHost(w);
   const legacy = oldShallowCopy({ paths: { base: w.paths.base }, pins: { host: host.pin } }, { url: host.url, commit: host.pin.commit });

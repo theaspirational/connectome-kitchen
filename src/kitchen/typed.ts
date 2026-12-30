@@ -17,7 +17,7 @@ export function agents(): Map<string, string> {
 const NAME = /^[a-z0-9][a-z0-9-]*$/u;
 
 /**
- * A link in ~/connectome to an agent that is elsewhere: by it the agent has its name, and `kitchen uninstall` finds it when it
+ * A link in ~/connectome to an agent that is elsewhere: by it the agent has its name, and `connectome uninstall` finds it when it
  * has no service. Only by the installed command, and never over anything.
  */
 export function linkAgent(file: string): void {
@@ -34,7 +34,7 @@ const quote = (word: string) => /^[A-Za-z0-9_@%+=:,./-]+$/u.test(word) ? word : 
 /** `kitchen <op> <name>` for an agent that is found by its name, and `kitchen <op> --decl <file>` for one elsewhere. */
 export function agentCommand(op: string, decl: string): string {
   const name = [...agents()].find(([, file]) => file === decl)?.[0];
-  return 'kitchen ' + op + ' ' + (name ?? '--decl ' + quote(decl));
+  return 'connectome ' + op + ' ' + (name ?? '--decl ' + quote(decl));
 }
 
 /** A path as a person writes it: from ~ where it lies under home. */
@@ -43,10 +43,32 @@ export function homely(file: string): string {
   return file.startsWith(homedir + '/') ? '~' + file.slice(homedir.length) : file;
 }
 
-/** A `kitchen ...` command as this person can type it: by the launcher's path where their PATH does not find it. */
-export function typed(command: string): string {
-  if (!command.startsWith('kitchen ')) return command;
-  const { homedir } = accountInfo(), bin = path.join(homedir, '.local/bin');
-  if (accountPath().split(':').includes(bin) || !fs.existsSync(path.join(bin, 'kitchen'))) return command;
-  return '~/.local/bin/' + command;
+/** The commands of the CLI, which is one program with two names: `connectome`, which people are told, and `kitchen`. */
+const COMMAND = /(?<![-\w/.])connectome (?=(?:new|install|login|remote|chat|web|adopt|delete|uninstall|prerequisites|fetch|plan|prepare|verify|start|stop|readback|remove|update|version|help)\b)/gu;
+
+/** kitchen-bootstrap.sh makes `connectome` a link to `kitchen` beside it, and leaves alone whatever else has that name there. */
+export function ownName(bin: string): boolean {
+  try { return fs.readlinkSync(path.join(bin, 'connectome')) === 'kitchen'; } catch { return false; }
+}
+
+/** The name that this account's launcher answers to: `kitchen` only where another program is at the place of `connectome`. */
+function callName(bin = path.join(accountInfo().homedir, '.local/bin')): string {
+  return !ownName(bin) && fs.existsSync(path.join(bin, 'kitchen')) ? 'kitchen' : 'connectome';
+}
+
+/** The command as this person can type it: by the launcher's path where their PATH finds none of that name, or another program first. */
+export function callable(): string {
+  const bin = path.join(accountInfo().homedir, '.local/bin'), name = callName(bin);
+  const first = accountPath().split(':').find(dir => path.isAbsolute(dir) && fs.existsSync(path.join(dir, name)));
+  return first === bin || !fs.existsSync(path.join(bin, name)) ? name : '~/.local/bin/' + name;
+}
+
+/** A text of Kitchen, whose commands are written as `connectome ...`, with the command as this person can type it (or `by` a name). */
+export const named = (text: string, by?: string): string => text.includes('connectome ') ? text.replace(COMMAND, (by ?? callable()) + ' ') : text;
+export const typed = (command: string): string => named(command);
+
+/** The list of the commands, by the name alone, and what to type for it where that is not enough. */
+export function namedHelp(lines: readonly string[]): string[] {
+  const name = callName(), type = callable();
+  return [...lines.map(line => named(line, name)), ...(type === name ? [] : ['', 'In this terminal, type ' + type + ' for ' + name + '.'])];
 }

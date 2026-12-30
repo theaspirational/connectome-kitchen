@@ -82,6 +82,6 @@ export function sharedReceipt(decl: Declaration, packages: Package[], missing: P
 export function requireShared(decl: Declaration): Set<string> {
   const packages = sharedPackages(decl);
   for (const pkg of packages) if (!installed(pkg.tree_sha256))
-    throw new KitchenError('E_HOST_PREREQ', pkg.key + ' is missing. Run kitchen fetch, then its admin_command and retry.');
+    throw new KitchenError('E_HOST_PREREQ', pkg.key + ' is missing. Run connectome fetch, then its admin_command and retry.');
   return new Set(packages.map(pkg => pkg.tree_sha256));
 }

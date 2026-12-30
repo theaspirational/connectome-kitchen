@@ -175,7 +175,7 @@ agents() {
     case $each in *[!A-Za-z0-9_./+-]*) ;; *) [ ! -f "$each" ] || [ -L "$(dirname "$each")" ] || echo "$each" ;; esac
   done
 }
-# An agent that is elsewhere stays there, and a link in ~/connectome lets the kitchen command find it by its name.
+# An agent that is elsewhere stays there, and a link in ~/connectome lets the connectome command find it by its name.
 link_agent() {
   each=$(dirname "$decl"); known=$HOME/connectome/$(basename "$each")
   case $each in "$HOME"/connectome/*) return ;; esac
@@ -183,10 +183,10 @@ link_agent() {
   [ ! -e "$known" ] && [ ! -L "$known" ] || return 0
   mkdir -p -m 700 "$HOME/connectome" && ln -s "$each" "$known"
 }
-kitchen_command() { # <operation>: as this person types it, for this agent
+agent_command() { # <operation>: as this person types it, for this agent
   each=$(basename "$(dirname "$decl")")
   [ "$(cd "$HOME/connectome/$each" 2>/dev/null && pwd -P)" = "$(dirname "$decl")" ] || each="--decl $(short "$decl")"
-  printf '%s %s %s' "$(short "$k")" "$1" "$each"
+  printf '%s %s %s' "$(short "${k%/*}/$name")" "$1" "$each"
 }
 
 # Starts the agent, and leaves in `done` what was said. One that runs, but was prepared by another build of connectome-kitchen
@@ -236,7 +236,7 @@ ${bold}What will be installed on $here, for the account $(id -un)${plain}
                        OKFy $okfy, which keeps the agent's notes as files
   Shell and Telegram   connectors, off until you turn them on
   connectome-kitchen   the tool that installs the agent from its template, and
-                       starts, stops and updates it. Its command is kitchen
+                       starts, stops and updates it. Its command is $name
   Bun and Python       what all of this runs on. $1
 
 ${bold}Where it goes${plain}
@@ -244,7 +244,7 @@ ${bold}Where it goes${plain}
   /opt/connectome      the programs. This part needs an administrator password
   $(printf %-20s "$folder") everything of your agent: its settings, its memory, its
                        conversation, and the key or sign-in for its model
-  ~/.local             the kitchen command
+  ~/.local             the $name command
 $2
 Then you choose a model, name the agent, and can start talking to it.
 TEXT
@@ -265,7 +265,9 @@ main() {
   detect
   [ "$(id -u)" != 0 ] || die 'Run it as the account the agent will use, without sudo. It asks for sudo itself.'
   [ -t 0 ] || die 'It asks questions, so it needs a terminal. Run it as: sh -c "$(curl -fsSL ...)"'
-  k=$HOME/.local/bin/kitchen given=$dir
+  # The command has two names: connectome is a link to kitchen beside it (kitchen-bootstrap.sh), unless another program is there.
+  k=$HOME/.local/bin/kitchen given=$dir name=connectome; each=${k%/*}/$name
+  { [ ! -e "$each" ] && [ ! -L "$each" ]; } || [ "$(readlink "$each" 2>/dev/null)" = kitchen ] || name=kitchen
   opt=/opt/connectome/releases/$release media=$opt/connectome-agent
   helper=/usr/local/sbin/kitchen-store; [ "$platform" != macos-arm64 ] || helper=/opt/connectome/sbin/kitchen-store
   ready
@@ -306,6 +308,7 @@ shows what would change. The agent is changed only after you say yes to that."
   sudo loginctl enable-linger $(id -un)"
   fi
   sh "$media/kitchen-bootstrap.sh" "$HOME/.local/share/connectome" >/dev/null || die 'connectome-kitchen could not be installed (the reason is above).'
+  [ "$name" = connectome ] || say "There is another program at ~/.local/bin/connectome. It stays as it is, and your command is ~/.local/bin/kitchen."
   commit=$(cat "$media/COMMIT") bundle=$media/agent.bundle
   again='You can also run the install command again: it goes on from here.'
 
@@ -337,12 +340,12 @@ $(short "$decl").terminal"
     if begin; then
       say "This agent runs $release."
       ask 'Go through its questions again, to change its settings or what it may use, as Shell, Telegram, files or subagents? [y/N]' n || { say "Its settings stay as they are. Talk to it:
-  $(kitchen_command chat)"; return; }
+  $(agent_command chat)"; return; }
     else
       printf '%s\n' "$done"
       say "This agent is on $release, but it did not start. The reason is above."
       ask 'Go through its questions again, to correct a setting and finish its installation? [Y/n]' y || { say "Not started. To start it later:
-  $(kitchen_command start)"; exit 1; }
+  $(agent_command start)"; exit 1; }
     fi
     echo
     "$k" install --decl "$decl" --accept-pin --bundle "$bundle" || { say "$again"; exit 1; }
@@ -355,7 +358,7 @@ $(short "$decl").terminal"
     say 'Its memory and conversation stay. But once a newer release has written to them, an earlier one may not be able to
 read them. If you want a way back, stop the agent and copy its files first.'
     ask 'Update the agent now? [y/N]' n || { say "Not updated. The agent runs as before. To update it later:
-  $(kitchen_command update) --bundle $bundle --to $commit --interactive"; return; }
+  $(agent_command update) --bundle $bundle --to $commit --interactive"; return; }
     "$k" update --decl "$decl" --bundle "$bundle" --to "$commit" --interactive --answers "$work/answers" || { say "$again"; exit 1; }
     "$k" start --decl "$decl" # an agent that was stopped, or whose earlier update was cut off, is running after this one
   fi

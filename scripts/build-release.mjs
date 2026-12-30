@@ -20,7 +20,7 @@
  * - shell.gz, telegram.gz: JavaScript on Bun, one package for both systems, with the launchers of connectors/; --telegram
  *   takes a built checkout of telegram-bot-mcpl (dist/) in place of the program in the package;
  * - template.yaml: the packages' digests, a route to Claude by an API key (claude-api), and the next profile version, which
- *   lets `kitchen update` move an agent of the source release to this one;
+ *   lets `connectome update` move an agent of the source release to this one;
  * - Kitchen, its Bundle Memory plugin and the package helper from this checkout.
  */
 import fs from 'node:fs';
@@ -382,6 +382,7 @@ versions.okfy = files(okfyTree).map(file => /(?:^|\/)okfy-([0-9.]+)-py3-none-any
 versions.bun = minimums.bun; versions.python = minimums.python.split('.').slice(0, 2).join('.');
 must(Object.values(versions).every(Boolean), 'a version is missing: ' + JSON.stringify(versions));
 put('RELEASE.json', JSON.stringify({ release: name, platform, versions, channel: 'bundle:main', commit, template_sha256: sha256(template),
+  repository: 'theaspirational/connectome-bundle-memory-agent-template', // where connectome update looks for the next one (src/kitchen/newest.ts)
   made_from: { platform: from.platform, commit: linux.commit, host: from.sources?.host?.commit ?? spec.pins.host.commit, okfy: spec.externals.memory.commit },
   ...(Object.keys(sources).length && { sources }), kitchen: { commit: git(repo, 'rev-parse', 'HEAD'), cli_sha256: sha256(cli) }, ...(host && { host }), ...(okfy && { okfy }), ...connectors }, null, 2) + '\n');
 put('SHA256SUMS', files(release).sort().map(name => sha256(fs.readFileSync(path.join(release, name))) + '  ' + name + '\n').join(''));

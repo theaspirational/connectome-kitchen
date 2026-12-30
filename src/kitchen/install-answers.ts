@@ -253,7 +253,7 @@ export function secretLabel(name: string): string {
 export async function askModel(template: TemplateDeclaration, ui: KitchenUI, current?: string, binding?: string, fixed = false): Promise<{ model: string; binding?: string }> {
   const table = modelBindings(template)!, interview = ui.interview!;
   const offers = (id: string, model: string | undefined) => model !== undefined && table[id]!.models.some(m => m.endsWith('*') ? model.startsWith(m.slice(0, -1)) : m === model);
-  // `fixed`: an agent that runs keeps its route here (`kitchen update --model` changes it).
+  // `fixed`: an agent that runs keeps its route here (`connectome update --model` changes it).
   const ids = fixed && binding !== undefined && Object.hasOwn(table, binding) ? [binding] : Object.keys(table), wanted = current ?? template.agent.model;
   let id = ids[0]!;
   if (ids.length > 1) {

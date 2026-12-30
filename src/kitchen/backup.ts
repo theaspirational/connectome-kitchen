@@ -155,7 +155,7 @@ export function backupChecks(decl: Declaration): { name: string; ok: boolean; de
     return all.map(repo => ({ repo, key: repo === target.path ? target.key : path.basename(repo), alone: repo === inUse(decl, target) && all.some(scheduled) }));
   }).flatMap(({ key, repo, alone }) => {
     const name = scheduled(repo);
-    if (name === null) return alone ? [{ name: 'backup.' + key, ok: true, detail: 'the memory in use is not backed up: ' + repo + '. The backup is of an older conversation\'s memory. kitchen remote sets one up, to a repository of its own' }] : [];
+    if (name === null) return alone ? [{ name: 'backup.' + key, ok: true, detail: 'the memory in use is not backed up: ' + repo + '. The backup is of an older conversation\'s memory. connectome remote sets one up, to a repository of its own' }] : [];
     const said = spawnSync(decl.tools.systemctl, MAC ? ['print', loginDomain() + '/' + name]
       : ['--user', 'show', '--property=Result,ExecMainExitTimestamp', name + '.service'], { encoding: 'utf8', timeout: 15000 });
     const field = (word: string) => new RegExp('^' + word + '=(.+)$', 'mu').exec(said.stdout ?? '')?.[1];
@@ -165,7 +165,7 @@ export function backupChecks(decl: Declaration): { name: string; ok: boolean; de
     if (said.status !== 0 || !end) return [];
     const ok = end === (MAC ? '0' : 'success');
     return [{ name: 'backup.' + key, ok, detail: ok ? 'the last push of the memory backup went through' + (at ? ' at ' + at : '')
-      : end === 'exec-condition' ? 'the memory is not backed up: origin is no longer the destination that was approved. Run kitchen remote to approve it anew'
+      : end === 'exec-condition' ? 'the memory is not backed up: origin is no longer the destination that was approved. Run connectome remote to approve it anew'
       : 'the last push of the memory backup failed' + (at ? ' at ' + at : '') + ' (' + end + '). It is tried again every five minutes. See why with ' + inspectCommand(name + '.service') }];
   });
 }
@@ -233,6 +233,6 @@ export async function offerBackup(ctx: Context, ui: KitchenUI, repo: string, url
   }
   ctx.changes.push('enabled ' + unit);
   ui.success('Backup timer enabled. Check the first push with ' + status);
-  ui.note('Run kitchen remote again to turn it off.');
+  ui.note('Run connectome remote again to turn it off.');
   return 'scheduled';
 }

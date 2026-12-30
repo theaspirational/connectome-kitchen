@@ -15,7 +15,7 @@
  * never reads, uses, moves or removes anything there. It only says, where it has no complete copy, that one is there.
  *
  * Only `fetch` and `prepare` may fetch. `prepare` fetches only where `build.network` is public; with none, it uses only
- * a copy already in the agent's store (made by `kitchen fetch` or an earlier prepare) and otherwise refuses. `plan`
+ * a copy already in the agent's store (made by `connectome fetch` or an earlier prepare) and otherwise refuses. `plan`
  * never fetches or checks and says only what is expected; `verify` checks the copy that is there, without the network.
  */
 import fs from 'node:fs';
@@ -276,7 +276,7 @@ export function ensureHostRepository(decl: Declaration, uid: number, options: {
   if (before.state !== 'missing') throw new KitchenError(before.code, 'pins.host.git: ' + before.detail + '; it is not repaired: remove ' + before.path + ' to fetch again');
   if (!options.network) throw new KitchenError('E_OFFLINE', 'pins.host.git: ' + (options.why ?? 'build.network is none') +
     ', and the agent\'s store has no fetched copy of pins.host.commit ' + pin.commit + ' at ' + before.path + legacyNote(decl, pin) +
-    ': run kitchen fetch (it fetches the commit and its whole history over https), or declare build.network: public');
+    ': run connectome fetch (it fetches the commit and its whole history over https), or declare build.network: public');
   const declared = pin.git;
   const source = options.seams?.source?.(declared);
   const url = source ?? declared, protocol = source !== undefined ? 'file' : 'https';
@@ -329,5 +329,5 @@ export function hostRepositoryCheck(decl: Declaration, uid: number, host: Host =
   try { check = checkHostRepository(decl, uid, host); }
   catch { check = { state: 'unsafe', path: hostRepoPath(decl, decl.pins.host as GitHostPin), code: 'E_INPUT_STORE', detail: 'the private Host repository cannot be checked' }; }
   return { name: 'input.pins.host', ok: check.state === 'ok', detail: check.state === 'missing'
-    ? check.detail + legacyNote(decl, decl.pins.host as GitHostPin) + ': run kitchen fetch, or prepare with build.network public' : check.detail };
+    ? check.detail + legacyNote(decl, decl.pins.host as GitHostPin) + ': run connectome fetch, or prepare with build.network public' : check.detail };
 }

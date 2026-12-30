@@ -36,7 +36,7 @@ The release's `install.sh` does all of this section with one command, and asks b
    Shell and Telegram. Enter credentials only at its hidden prompts.
 
    ```sh
-   ~/.local/bin/kitchen install --from bundle:main --commit "$(cat "$m/COMMIT")" --bundle "$m/agent.bundle"
+   ~/.local/bin/connectome install --from bundle:main --commit "$(cat "$m/COMMIT")" --bundle "$m/agent.bundle"
    ```
 
    If it stops, it prints the command that goes on from there.
@@ -44,16 +44,16 @@ The release's `install.sh` does all of this section with one command, and asks b
 4. Talk to it. `/detach` leaves it running:
 
    ```sh
-   ~/.local/bin/kitchen chat NAME
+   ~/.local/bin/connectome chat NAME
    ```
 
 ## Update
 
-Run the new release's `install.sh`: it shows what would change and asks. By hand, run steps 1 and 2 with the new release,
+`~/.local/bin/connectome update NAME` looks for a newer release and runs its `install.sh`, which shows what would change and asks. By hand, run steps 1 and 2 with the new release,
 and then:
 
 ```sh
-~/.local/bin/kitchen update NAME --bundle "$m/agent.bundle" --to "$(cat "$m/COMMIT")"
+~/.local/bin/connectome update NAME --bundle "$m/agent.bundle" --to "$(cat "$m/COMMIT")"
 ```
 
 The memory and the conversation stay. An update that is cut off can be run again. If the new release's agent does not
@@ -61,7 +61,7 @@ stay up, connectome-kitchen stops it and says so. To go back to the release you 
 
 ```sh
 o=/opt/connectome/releases/OLD/connectome-agent
-~/.local/bin/kitchen update NAME --bundle "$o/agent.bundle" --to "$(cat "$o/COMMIT")"
+~/.local/bin/connectome update NAME --bundle "$o/agent.bundle" --to "$(cat "$o/COMMIT")"
 ```
 
 An earlier release may not be able to read what a newer one has written. Before an update, stop the agent and copy its
@@ -72,6 +72,6 @@ name in these commands is `bundle-memory`. The files of those releases are in `/
 
 ## Remove
 
-`~/.local/bin/kitchen stop NAME` stops the agent and removes its service; everything else of it stays. `~/.local/bin/kitchen
-delete NAME` deletes it with its memory, conversation and credentials, and `~/.local/bin/kitchen uninstall` every agent of
+`~/.local/bin/connectome stop NAME` stops the agent and removes its service; everything else of it stays. `~/.local/bin/connectome
+delete NAME` deletes it with its memory, conversation and credentials, and `~/.local/bin/connectome uninstall` every agent of
 the account, connectome-kitchen and `/opt/connectome` with its helper `kitchen-store`. Bun and Python stay. Both show first what goes, and ask.

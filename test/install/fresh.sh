@@ -33,7 +33,7 @@ installer first.log 'Continue?' '' 'then Enter' 4 'then Enter' '' 'your agent ca
 strip first.log 400 | grep -v '^ *│ *$' | head -150
 said first.log 'I-AM Мій Mac'
 said first.log 'too small'
-said first.log 'kitchen chat mii-mac'
+said first.log 'connectome chat mii-mac'
 said first.log 'The agent keeps running'
 ! grep -q '"contract"' first.log || fail 'a receipt for scripts was shown'
 

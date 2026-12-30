@@ -1,6 +1,6 @@
 # connectome-kitchen CLI contract — 0.1.0
 
-`kitchen` prepares and starts an agent on Linux x64 using the engine's `dispatch` (`src/engine.ts`).
+`connectome` prepares and starts an agent on Linux x64 using the engine's `dispatch` (`src/engine.ts`).
 It accepts either a standalone declaration or an instance of a pinned template, with optional state resources,
 external servers and a pinned plugin. Bundle-memory uses the shipped out-of-process plugin. Fetch populates the
 input store; operations that need a template resolve it offline. `new` writes an instance of a template;
@@ -49,6 +49,22 @@ A new installation path changes the drop-in: keep the old installation until
 you follow **Updating the local check** below. For an incompatible release,
 see [Moving an agent from an older connectome-kitchen](#moving-an-agent-from-an-older-connectome-kitchen) instead.
 
+**The command's two names.** The launcher is `~/.local/bin/kitchen`. Beside it the bootstrap puts `connectome`, a link to
+`kitchen`, which is the name that every help text, question and refusal uses: a person who has a Connectome agent need not
+know what the tool is called. A later bootstrap adds it for an account that had only `kitchen`, and `uninstall` takes both.
+Only a link that reads exactly `kitchen` counts as connectome-kitchen's. Whatever else is at that path stays; the bootstrap
+says so, and everything then says `kitchen`. Where a person's `PATH` finds no `connectome`, or another one first, the hints
+give `~/.local/bin/connectome`; `help` says so below its list. The names in the files, folders, receipts and schemas stay `kitchen`.
+
+Anima Labs' own installation of Connectome (connectome-host) has a command of the same name, and its documents, which an
+agent may read, tell agents to type it. The two are different programs:
+
+| Typed here | What it does in this one | What the same word does in Anima Labs' own |
+| --- | --- | --- |
+| `connectome update [AGENT]` | Moves an agent to another release; shows what would change and asks | Says what is newer; `update install` installs it |
+| `connectome help`, `version` | The commands and the version of connectome-kitchen | Those of connectome-host |
+| `update check`, `install`, `restart` or `back`; `setup`, `service`, `doctor`, `send`, `shell`, `backup`, `restore`, `quarantine`, `stop-if-idle` | Nothing: `E_CONTRACT`, with what does the same here | Its own operations |
+
 The launcher starts Bun with `--no-install --no-env-file --config=/dev/null`, so Bun reads no `.env`
 file or `bunfig.toml` from the working directory and installs no package; connectome-kitchen starts its own
 children (the systemd guard, the local check, the stable launch check, plugins) the same way. A
@@ -91,30 +107,30 @@ the empty lock directory with `rmdir`. Keep the digest-named installations.
 ## Invocation
 
 `kitchen` is the command of connectome-kitchen. A person names an agent by its folder's name in `~/connectome`:
-`kitchen chat my-agent`. With only one agent there the name can be left out. `stop` is another word for `remove`. The
+`connectome chat my-agent`. With only one agent there the name can be left out. `stop` is another word for `remove`. The
 name stands for `--decl ~/connectome/<name>/agent.yaml`, the form below, which scripts and receipts use; it works for
 `chat`, `web`, `start`, `stop`, `remove`, `readback`, `verify`, `update`, `remote`, `login` and `delete` (which always wants the name), and a link in that folder is
-followed. `kitchen help` lists the commands in words.
+followed. `connectome help` lists the commands in words.
 
 ```
-kitchen new <name> --from <source> [--commit <commit>] [--out <absolute path>] [--model <id>] [--human]
-kitchen chat [--decl <absolute agent.yaml>] [--secrets-fd <n>]
-kitchen web [--decl <absolute agent.yaml>]
-kitchen remote [--decl <absolute agent.yaml>]
-kitchen install --from <source> [--commit <commit>] [--bundle <absolute file>] [--dir <directory>] [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
-kitchen install --decl <absolute agent.yaml> [--bundle <absolute file>] [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
-kitchen fetch --decl <absolute agent.yaml> [--bundle <absolute file>] [--receipt <absolute path>] [--human]
-kitchen plan|prepare|verify|readback|remove --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
-kitchen verify --local --locator <absolute unit-locator> [--receipt <absolute path>] [--human]
-kitchen verify --local --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
-kitchen launch-check --locator <absolute unit-locator> <absolute build directory>
-kitchen start --decl <absolute agent.yaml> [--secrets-fd <n>] [--receipt <absolute path>] [--human]
-kitchen login --decl <absolute agent.yaml> [--human]
-kitchen adopt --decl <absolute agent.yaml> --data <absolute folder> --memory <absolute folder> [--receipt <absolute path>] [--human]
-kitchen update --decl <absolute agent.yaml> [--to <commit-or-build-id>] [--bundle <absolute file>] [--model <id>] [--binding <id>] [--plan-only] [--interactive] [--answers <absolute file>] [--secrets-fd <n>] [--receipt <absolute path>] [--human]
-kitchen delete <name>|--decl <absolute agent.yaml> [--plan-only]
-kitchen uninstall [--plan-only]
-kitchen version
+connectome new <name> --from <source> [--commit <commit>] [--out <absolute path>] [--model <id>] [--human]
+connectome chat [--decl <absolute agent.yaml>] [--secrets-fd <n>]
+connectome web [--decl <absolute agent.yaml>]
+connectome remote [--decl <absolute agent.yaml>]
+connectome install --from <source> [--commit <commit>] [--bundle <absolute file>] [--dir <directory>] [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
+connectome install --decl <absolute agent.yaml> [--bundle <absolute file>] [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
+connectome fetch --decl <absolute agent.yaml> [--bundle <absolute file>] [--receipt <absolute path>] [--human]
+connectome plan|prepare|verify|readback|remove --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
+connectome verify --local --locator <absolute unit-locator> [--receipt <absolute path>] [--human]
+connectome verify --local --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
+connectome launch-check --locator <absolute unit-locator> <absolute build directory>
+connectome start --decl <absolute agent.yaml> [--secrets-fd <n>] [--receipt <absolute path>] [--human]
+connectome login --decl <absolute agent.yaml> [--human]
+connectome adopt --decl <absolute agent.yaml> --data <absolute folder> --memory <absolute folder> [--receipt <absolute path>] [--human]
+connectome update --decl <absolute agent.yaml> [--to <commit-or-build-id>] [--bundle <absolute file>] [--model <id>] [--binding <id>] [--plan-only] [--interactive] [--answers <absolute file>] [--secrets-fd <n>] [--receipt <absolute path>] [--human]
+connectome delete <name>|--decl <absolute agent.yaml> [--plan-only]
+connectome uninstall [--plan-only]
+connectome version
 ```
 
 - In a terminal, chat uses stdout for Host output. Success in chat, remote setup and TUI installation uses the terminal UI. Redirected installer output keeps its JSON receipt.
@@ -209,7 +225,7 @@ request discards the incomplete build with it.
 ## Machine prerequisites: checked first, offered for installation
 
 A template with the system forms of `pins.bun` and `pins.python` (and a binding whose Codex CLI policy is
-`source: system`) runs on the machine's own tools. `kitchen install` at a terminal checks them right after the template
+`source: system`) runs on the machine's own tools. `connectome install` at a terminal checks them right after the template
 is trusted, before the interview, and shows one line per tool: `OK`, `MISSING`, `TOO OLD`, `NOT USABLE` or `OPTIONAL`,
 with the version and path found. Bun is checked where the administrator's package helper runs it (the first of
 `/usr/local/bin/bun`, `/usr/bin/bun`, root-owned, at the minimum), together with the Bun running connectome-kitchen and
@@ -239,7 +255,7 @@ removed afterwards. As the agent account the privileged commands run through `su
 password on the terminal, and connectome-kitchen neither sees nor keeps it). Without `sudo`, when sudo refuses, when the user
 declines, on another system, or without a terminal, connectome-kitchen refuses with `E_HOST_PREREQ` and the receipt's
 `install_commands`: the same steps as shell commands (`curl`, `sha256sum -c`, `sudo ...`) for an administrator. After
-installing it checks again and continues the install. `kitchen prerequisites --bun <x.y.z> --python
+installing it checks again and continues the install. `connectome prerequisites --bun <x.y.z> --python
 <x.y.z>:<cp3NN,...> [--node <x.y.z>] [--codex <x.y.z>]` runs the same check and offer for the root-owned copies only (the
 release's `install-prerequisites.sh` uses it as root; `--node` checks `/usr/local/bin/node` for connectors that run on
 Node). `kitchen-bootstrap.sh` offers Bun itself with `install-bun.sh` (the same GitHub release zip and check), since
@@ -256,10 +272,10 @@ After installing the verified connectome-kitchen launcher and meeting the templa
 run this as the account that will own the agent:
 
 ```sh
-kitchen install --from example.org/team/my-template
+connectome install --from example.org/team/my-template
 # Later, review and apply changes from the same template source:
-kitchen update my-agent --plan-only
-kitchen update my-agent
+connectome update my-agent --plan-only
+connectome update my-agent
 ```
 
 **One folder per agent.** A new agent lives in `~/connectome/<name>`, or in `--dir`:
@@ -273,7 +289,7 @@ kitchen update my-agent
 | `system/program/`, `system/downloads/` | its own copy of the program; the read-only input store | `paths.base`, `inputs.dir` |
 
 Outside it are only what the account's agents share (the store and the runtimes under `/opt/connectome` or
-`/usr/local`, the `kitchen` command) and the service's entry (`paths.unit_dir`). `kitchen delete` deletes the agent
+`/usr/local`, the `kitchen` command) and the service's entry (`paths.unit_dir`). `connectome delete` deletes the agent
 with all of it ([below](#deleting-an-agent-and-uninstalling)). An agent installed before this layout keeps its own places, and `update` moves nothing: the ownership
 records name each directory by its path, and connectome-kitchen never adopts a moved one. The one-line installer
 makes a link to its folder in `~/connectome`, so that its name works.
@@ -299,7 +315,7 @@ file, created no `--dir` and run no step: it does not fetch, prepare or
 start, so it does not restart a running agent or start a stopped one. The
 receipt has no resume hint. connectome-kitchen does not record where that agent's
 declaration lives. Use the `agent.yaml` it was installed with for its
-supported lifecycle: `kitchen update --decl …` (or `start`, `readback` or
+supported lifecycle: `connectome update --decl …` (or `start`, `readback` or
 `chat` with that `--decl`). To install a separate agent, answer with
 another agent name, or another `paths.base` where the starter prompts for
 it; the root is derived from them. The same refusal covers a name whose service
@@ -331,7 +347,7 @@ Once the answers are accepted, install writes the pinned starter;
 if it stops before publishing the answers (for example, while it asks for
 secrets), the starter remains and the receipt's resume hint uses it. A later refusal normally leaves the
 completed declaration and private file. Fix the reason in the receipt
-and run its `kitchen install --decl /absolute/path/to/agent.yaml` hint.
+and run its `connectome install --decl /absolute/path/to/agent.yaml` hint.
 Resume uses the same commit and checks its digest again, not the source's
 current HEAD. If resume changes a YAML declaration, connectome-kitchen warns on stderr
 before rewriting it as JSON; comments are not kept. Skipping an optional
@@ -363,7 +379,7 @@ agent.model: small
 ```
 
 ```sh
-kitchen install --from example.org/team/my-template --commit "$reviewed_commit" \
+connectome install --from example.org/team/my-template --commit "$reviewed_commit" \
   --dir "$HOME/my-agent" --answers ./answers.yaml --yes \
   --secrets-fd 5 5<"$HOME/private/provider-values.json"
 ```
@@ -448,7 +464,7 @@ install:
 
 ## Starting from a template
 
-`kitchen new my-agent --from example.org/team/my-template` fetches the chosen commit into a private bare Git
+`connectome new my-agent --from example.org/team/my-template` fetches the chosen commit into a private bare Git
 scratch and reads and validates only its `template.yaml`. The source is a lowercase DNS host and path with
 no scheme, user or port, or a canonical absolute path to a trusted local repository owned by this account.
 With no `--commit`, connectome-kitchen resolves `HEAD`: this is **trust on first use**. Compare the commit and
@@ -809,13 +825,13 @@ sudo install -D -o root -g root -m 0644 dist/kitchen-store.mjs /usr/local/libexe
 sudo install -D -o root -g root -m 0755 scripts/kitchen-store /usr/local/sbin/kitchen-store
 ```
 
-**Operators** run connectome-kitchen as the agent account. On a miss, `kitchen fetch --human` stages the verified
+**Operators** run connectome-kitchen as the agent account. On a miss, `connectome fetch --human` stages the verified
 archives in the account's private inputs and prints one `admin_command` covering all missing trees.
-`kitchen install` pauses at `packages` with `E_HOST_PREREQ` and prints that command and a resume command.
+`connectome install` pauses at `packages` with `E_HOST_PREREQ` and prints that command and a resume command.
 Even `--yes` leaves package installation to the administrator. Check the pins against the approved release
 before running the command. The left side reads the archives as the agent. If the agent has no sudo
 rights, an administrator can run the left side with `sudo -u <agent>` and the right side as root.
-Afterwards resume with the printed `kitchen install --decl ...` command, or continue with `plan` and
+Afterwards resume with the printed `connectome install --decl ...` command, or continue with `plan` and
 `prepare` for the individual operations.
 
 The helper accepts only a byte stream and ordered `SIZE,ARCHIVE_SHA256,TREE_SHA256` arguments.
@@ -849,7 +865,7 @@ The engine still receives archive paths and rechecks the digests its request car
 
 ### Fetch
 
-`kitchen fetch --decl /absolute/agent.yaml` verifies and imports the pinned inputs. It does not prepare or run
+`connectome fetch --decl /absolute/agent.yaml` verifies and imports the pinned inputs. It does not prepare or run
 a build, install host packages, or activate a unit. Create the parent of `inputs.dir` first; the store itself can
 be absent. Store ancestors must be real directories of the account or root, not group/other-writable.
 
@@ -919,7 +935,7 @@ pins:
   (40 lowercase hex, not all zero): `tree` is the tree of `commit` (`git rev-parse <commit>^{tree}`). SHA-256
   repositories are not supported in this form: a 64-hex `commit` or `tree` is refused at declaration (`E_DECL`).
 - The Host is then no object of `inputs.dir`: `inputs` receipts and `verify` have no store row for it.
-  `kitchen fetch` and `prepare` fetch exactly that commit and its history (`git fetch --no-tags <url> <commit>`, no
+  `connectome fetch` and `prepare` fetch exactly that commit and its history (`git fetch --no-tags <url> <commit>`, no
   depth; where the server refuses a want by id, its branches and tags, then the commit alone into a clean repository)
   into `<paths.base>/.kitchen/host-v2/<commit>.git`: a bare repository of the agent account with that commit and its
   whole history (never shallow), one branch `refs/heads/kitchen-host` at the commit, no other ref or tag, no remote,
@@ -938,7 +954,7 @@ pins:
   same check (and refused if it fails it), and this fetch removes only its own scratch.
 - The directory is versioned (`host-v2`). An earlier connectome-kitchen of this form fetched `--depth=1` into
   `<paths.base>/.kitchen/host/<commit>.git`; Cook cannot use such a shallow copy. This connectome-kitchen never reads, uses, moves
-  or removes anything under `.kitchen/host/`: it fetches a complete copy into `host-v2` (`kitchen fetch`, or `prepare`
+  or removes anything under `.kitchen/host/`: it fetches a complete copy into `host-v2` (`connectome fetch`, or `prepare`
   with `build.network: public`). Until then, offline `prepare` refuses with `E_OFFLINE` and `verify` reports
   `input.pins.host` red, both saying there is no fetched copy and, where the old copy is there, naming it as not used
   and left as it is. Remove the old directory yourself once nothing needs it.
@@ -949,11 +965,11 @@ pins:
   an earlier connectome-kitchen of the Git form (from `.kitchen/host/`) has another request id and is not reused; `prepare` makes a
   new one. The bundle form's request is unchanged.
 - `plan` fetches and checks nothing: its `host_git` says `commit_expected`, `tree_expected`, the path and
-  `checked: false`. `prepare` and `kitchen fetch` report `host_git` with `verified: true` only after the check above
+  `checked: false`. `prepare` and `connectome fetch` report `host_git` with `verified: true` only after the check above
   in that op, and `fetched` (whether this op fetched). `verify` (and `start`, which runs it) reports
   `input.pins.host` from a check of the copy that is there, without the network; a missing copy is red.
-- Network: `kitchen fetch` always may fetch the commit (it is the explicit network step). `prepare` fetches only with
-  `build.network: public`; with `none` it uses only a copy already in the agent's store (from `kitchen fetch` or an
+- Network: `connectome fetch` always may fetch the commit (it is the explicit network step). `prepare` fetches only with
+  `build.network: public`; with `none` it uses only a copy already in the agent's store (from `connectome fetch` or an
   earlier prepare) and otherwise refuses with `E_OFFLINE`, before anything is written. `verify` and `start` never fetch.
 - Refusals: `E_FETCH` (the source did not supply the commit or its whole history: missing, unreachable, refused, or
   a shallow source), `E_INPUT_DIGEST` (not a commit, the wrong tree, missing objects of the tree or the history),
@@ -966,7 +982,7 @@ pins:
 
 ### Terminal chat
 
-For a service installation, `kitchen chat` launches the native Connectome TUI
+For a service installation, `connectome chat` launches the native Connectome TUI
 from the active release. It verifies the resident PID on the private IPC socket. A template with `install.chat: true` offers this after
 starting the user service. The deployed Host must include `src/attach.ts`. Enter
 `/detach` or press Ctrl+C to leave the service running. Reconnect with the
@@ -975,7 +991,7 @@ and shares its session with enabled connectors. One terminal can attach
 at a time. Use separate agents for separate trust boundaries.
 
 When the agent's conversation is gone from its data directory, the Host does not
-start and does not begin another one in its place. `kitchen chat`, a `start` that
+start and does not begin another one in its place. `connectome chat`, a `start` that
 fails, and `readback` then say so first, with what is missing and what to put back.
 Where nothing shows that the agent ever ran (its first start was refused, or a
 start was tried again after the loss), the reason of the failure comes first and
@@ -984,15 +1000,15 @@ the lost conversation is named as a possibility.
 #### Standalone terminal
 
 A template can default to an interactive Host with `install.launch: tui`.
-For a new instance of another template, use `kitchen install --tui --from <source>`.
+For a new instance of another template, use `connectome install --tui --from <source>`.
 Install records `launch: tui` in the instance and runs fetch, plan, prepare,
 verify and the selected provider login. It offers to open chat when all
 three streams are terminals. Decline to finish setup and chat later.
 
 ```sh
 cd "$HOME/my-agent"
-kitchen chat
-kitchen remote
+connectome chat
+connectome remote
 ```
 
 Both commands also accept `--decl /absolute/path/to/agent.yaml`. Chat
@@ -1000,7 +1016,7 @@ requires a terminal. It verifies the prepared build under the agent lock,
 runs the plugin's Host admission check if declared, and runs Cook's
 `run.sh` in the foreground without headless arguments. Each launch uses
 the agent's DATA_DIR, declared secrets and private Codex home. If you use
-a secret descriptor, supply it again with `kitchen chat --secrets-fd <n>`.
+a secret descriptor, supply it again with `connectome chat --secrets-fd <n>`.
 Exit chat before another operation that takes this agent's lock.
 
 This mode needs no user bus or linger and creates no running service or
@@ -1010,16 +1026,16 @@ lifecycle for terminal profiles. Preparation still needs the pinned tools,
 external packages and normal input and state checks.
 
 `--tui` is therefore a separate foreground lifecycle, not a terminal on a
-service. `kitchen update` does not cover it: with no deployed release it stops
+service. `connectome update` does not cover it: with no deployed release it stops
 at `deployed` with `E_NOT_PREPARED`, changing nothing. connectome-kitchen offers no
 locator or service for a terminal profile to make it updateable. For an agent
 you want both to update and to chat with at a terminal, install the service
 (without `--tui`; for a [prebuilt release](prebuilt-host.md), one whose
-template sets `install.launch: stable`) and attach to it with `kitchen chat
+template sets `install.launch: stable`) and attach to it with `connectome chat
 --decl /absolute/path/to/agent.yaml` ([Terminal chat](#terminal-chat)). A
 template with `install.chat: true` offers that attachment at the end of an
-interactive install. `kitchen update` then moves the service, and the next
-`kitchen chat` attaches to the updated Host.
+interactive install. `connectome update` then moves the service, and the next
+`connectome chat` attaches to the updated Host.
 
 ### Optional private Git backup
 
@@ -1037,7 +1053,7 @@ install:
 
 Create an empty **private** repository. At the prompt enter `owner/repo`
 for GitHub over SSH, paste an SSH or HTTPS repository address without
-credentials, or press Enter to skip. `kitchen remote` offers the same
+credentials, or press Enter to skip. `connectome remote` offers the same
 setup later. It checks state ownership, leaves any existing origin alone,
 and asks separately before enabling automatic pushes. It cannot verify the repository's visibility.
 The printed Git command sends the entire committed history, including
@@ -1052,8 +1068,8 @@ still has it. A schedule made by an earlier release pushes main alone; the next
 `prepare` or update gives it this push, to the same address, unless its file was changed by hand;
 where launchd does not take the new one, the old one stays and it is tried again. This requires noninteractive Git credentials and a
 trusted SSH host key for SSH. The timer never commits working files or
-force-pushes. Run `kitchen remote` again to remove the timer. A change to
-the origin URL requires new approval. `kitchen readback` says how the last push
+force-pushes. Run `connectome remote` again to remove the timer. A change to
+the origin URL requires new approval. `connectome readback` says how the last push
 ended (the check `backup.<state>`, red when it failed); the printed service
 name with `systemctl --user status` says why.
 The optional prompt is skipped with `--answers` or `--yes`.
@@ -1067,7 +1083,7 @@ can narrow prompt choices with this map. Use `value: paths.data_dir` with
 `filename` for one file in the agent's data directory, or with `folder` for a
 folder there, which `prepare` makes (mode 0700) when it is not there yet. An
 update runs `prepare`, so an agent from before the binding gets it too, and
-`kitchen delete` deletes it with the rest of the conversation's directory.
+`connectome delete` deletes it with the rest of the conversation's directory.
 
 A `toggle` (on or off) or `optional_id` (positive decimal ID or off)
 parameter may name a declared external in `connector`. The latter offers
@@ -1183,7 +1199,7 @@ no connector gets this one.
   it on later goes through the questions again (`install`); the other keys stay as
   they are, and an older release's update asks nothing and leaves it off.
 - **The way in** is shown at the end of an installation at a terminal, and by
-  `kitchen web`, once the page has answered to that password: address, user name,
+  `connectome web`, once the page has answered to that password: address, user name,
   password. The password is sent to the agent's own process only, never to another
   program that has its port. At the computer's own screen a browser is offered;
   from another computer the `ssh -L` command is shown. Without a terminal the
@@ -1510,10 +1526,10 @@ Opt-in per agent: the instance declaration says `launch: stable` (written by `in
   build-bound unit in place, nor take a stable one back. Adding `launch: stable` to such an agent: `prepare` is refused by
   the engine (`E_ENGINE`, `engine_error_code: E_DEPLOY_FAILED`, its message redacted), `verify` reports `unit.launch`
   red (the deployed unit is bound to a build), and `start` changes nothing (`E_NOT_PREPARED`; `E_UNIT` if it finds a
-  prepared stable build). The way to opt in is remove first: `kitchen remove` (it retires the unit, its links and
+  prepared stable build). The way to opt in is remove first: `connectome remove` (it retires the unit, its links and
   drop-ins and `current`; builds, state, data and secrets stay: [Retiring a deployed unit](#retiring-a-deployed-unit)), then `prepare` and `start`.
   Leaving the stable launcher is the same: removing `launch: stable` from a deployed stable agent makes `start` refuse
-  (`E_UNIT`, nothing changed); `kitchen remove` it first, then `prepare` and `start` without the opt-in.
+  (`E_UNIT`, nothing changed); `connectome remove` it first, then `prepare` and `start` without the opt-in.
 - **No pair gate.** An update of an opted-in agent to another stack (a new exact Host pin, say)
   asks no plugin to approve the version pair: an unknown pair does not on its own block it, and the plugin's `upgrade`
   hook is not run. The Host admission check of the exact target release decides: at prepare (red: not activatable),
@@ -1528,7 +1544,7 @@ Opt-in per agent: the instance declaration says `launch: stable` (written by `in
   `UnsetEnvironment=MCPL_AGENT_OVERLAY_FILE BASH_ENV SHELLOPTS BASHOPTS PS4` (so the service
   manager's environment gives none of them to the check, the launcher, run.sh's bash or the Host).
   A stable unit an earlier connectome-kitchen release wrote without that line (exactly those bytes, recorded as owned) is the engine's own file: verify and
-  readback report `unit.launch` red and name `kitchen start`, which rewrites it, reloads and restarts the service. `update`
+  readback report `unit.launch` red and name `connectome start`, which rewrites it, reloads and restarts the service. `update`
   does not repair it: at the deployed commit or any other it refuses at its first step (`E_CHECK`, failed_step `deployed`,
   nothing changed) and names start; run start, then update. `remove` retires that unit as it is (no start first); any other
   bytes at the unit path are still `E_UNIT_CONFLICT`. The root's launcher an earlier connectome-kitchen release wrote (its check
@@ -1536,7 +1552,7 @@ Opt-in per agent: the instance declaration says `launch: stable` (written by `in
   file too: verify and readback report `unit.launch` red (not the bytes the engine writes), the next activation replaces
   it before `current` moves, and `remove` retires it as it is, with either unit; any other bytes at the launcher path are
   `E_UNIT_CONFLICT`. The launcher (`check`)
-  resolves `current` once and runs that release's check revision, `kitchen launch-check`; admitted, it records the
+  resolves `current` once and runs that release's check revision, `connectome launch-check`; admitted, it records the
   release in `<root>/admitted`, and `run` starts exactly that release's `run.sh`.
 - **prepare B** builds B with its check revision and `launch.env`, then runs B's Host admission (B's Bun, B's Host app,
   B's runtime recipe, in `DATA_DIR`, with B's environment as far as prepare has it: the secrets file's direct values
@@ -1567,7 +1583,7 @@ Opt-in per agent: the instance declaration says `launch: stable` (written by `in
   it and the unit is stopped: left as it is); `uncertain` (anything else: nothing is stopped or started; the operator
   decides). The message and `launch.reconciled.fresh.held`/`.hold` say what the engine read back about the hold:
   `the launch hold is set` (in the root, or, when the root cannot be written, by the release's check pointer set aside
-  as `check.sha256.held`: `kitchen prepare` writes it again), or plainly `the launch hold is NOT set` when nothing could
+  as `check.sha256.held`: `connectome prepare` writes it again), or plainly `the launch hold is NOT set` when nothing could
   be written: then a later start (Restart=, an operator's) is not refused, and this is not fail-closed.
 - **The hold.** Before every restart it issues, the engine writes `launch.hold` armed for that restart's nonce; the
   launcher's check passes it only with that nonce and first makes it a plain hold (or refuses). So once a check began,
@@ -1577,7 +1593,7 @@ Opt-in per agent: the instance declaration says `launch: stable` (written by `in
   the root not writable, sets aside the check pointers of B and A) and reads it back; if neither holds, the message
   says the hold is NOT set. `verify`'s `launch.hold` is true while any hold is there. An engine cut after the check took
   its armed hold and before the start is proven (a closed terminal during an update) leaves that hold: the agent runs, and
-  its next start would be refused. The next `kitchen start` lifts it once the running release is proven; the installer,
+  its next start would be refused. The next `connectome start` lifts it once the running release is proven; the installer,
   run again, does that `start` too. A hold written after that start's admission was set by somebody else and stays.
 - **Reconciliation before any decision.** Once an activation has issued its restart, a failure (a timeout of the
   restart included) is decided only after the engine has held every start, read the unit's state and main process,
@@ -1706,14 +1722,14 @@ The agent is down from the old connectome-kitchen's `remove` until the new conne
 This is not a zero-downtime update.
 
 1. Make sure [host Bun](#atomic-publication) and the pinned inputs are available. With the
-   **old version**, run `kitchen remove --decl <decl>` and wait for `confirmed: true`.
+   **old version**, run `connectome remove --decl <decl>` and wait for `confirmed: true`.
    If `<root>/state/secret-files/` contains files, the new connectome-kitchen's `start` refuses to run until you
    inspect and remove them as described in the [retirement notes](#retiring-a-deployed-unit).
 2. Keep the same declaration, root, state paths and `paths.data_dir` (`DATA_DIR`). Leave `<root>/kitchen/` intact:
    its state records establish ownership, and the retired records in `releases/` do not block a first start.
-3. With the **new version**, run `kitchen prepare --decl <decl>`,
-   then `kitchen verify --decl <decl>`. Check that existing state reports `created: false` in the
-   prepare receipt. Once verification passes, run `kitchen start --decl <decl>` and verify again.
+3. With the **new version**, run `connectome prepare --decl <decl>`,
+   then `connectome verify --decl <decl>`. Check that existing state reports `created: false` in the
+   prepare receipt. Once verification passes, run `connectome start --decl <decl>` and verify again.
 
 ## A conversation with a memory of its own
 
@@ -1731,11 +1747,11 @@ folder, so that one has to stay in its place, also when no conversation uses it.
 does not start, and `start`, `chat` and `readback` say what to put back.
 
 **A new memory has no backup.** Its repository has no remote, and an existing schedule goes on pushing the older memory
-only. `readback` says so (`backup.memory-<session id>`). `kitchen remote` is about the memory in use and asks for a
+only. `readback` says so (`backup.memory-<session id>`). `connectome remote` is about the memory in use and asks for a
 private repository of its own: one that another memory of the agent has is refused.
 
 **A release from before this** knows one memory only. While the conversation in use has one of its own, `sessions.json`
-says `version: 2`. The older Host's check refuses that, and so does `kitchen update --to` such a release, with nothing
+says `version: 2`. The older Host's check refuses that, and so does `connectome update --to` such a release, with nothing
 changed. Go back to the first conversation (`/session switch`) before you go back to such a release.
 
 ## Going on with an older agent's conversation
@@ -1753,7 +1769,7 @@ with Bundle Memory. The older agent and its folder are only read. They are the w
    `agent.yaml`, under `settings`, where the template has a setting for it (`agent_name`). Without it the agent would
    take its own messages for someone else's. `adopt` compares the two, and says what to write.
 4. **Stop the older agent** and keep it from starting by itself: `systemctl --user disable --now <its service>`.
-5. `kitchen adopt <new> --data <the older one's DATA_DIR> --memory <folder>`
+5. `connectome adopt <new> --data <the older one's DATA_DIR> --memory <folder>`
 6. Turn the connectors on (run the install command again).
 
 `adopt` first looks at everything, and refuses with `E_ADOPT` and what to do, with nothing changed: the older Host still
@@ -1774,18 +1790,18 @@ word for word. The older agent's summaries stay in the store and are not shown.
 Not taken over, and named in the receipt (`not_carried`): modules that this agent does not have, and every other file of
 the older `DATA_DIR`. Other sessions of the older agent stay with it.
 
-**The way back:** `kitchen stop <new>`, then start the older agent. It goes on from where it was stopped, and knows
+**The way back:** `connectome stop <new>`, then start the older agent. It goes on from where it was stopped, and knows
 nothing of what was said after the move.
 
 ## Deleting an agent, and uninstalling
 
-`kitchen delete <name>` deletes one agent without a trace on this computer. `kitchen uninstall` does that for every agent
+`connectome delete <name>` deletes one agent without a trace on this computer. `connectome uninstall` does that for every agent
 of the account, and then removes connectome-kitchen and Connectome. Both print every path that goes, what stays and why,
 and what of a memory is in no backup. Then they ask for the agent's name (or the word `uninstall`) to be typed. They need a
 terminal for that; `--plan-only` prints the same as a receipt and changes nothing. There is no option that says yes.
 
 `delete` stops the agent as `remove` does, with the same proofs, and refuses with nothing deleted where `remove` refuses.
-Then go: the backup schedules of its memories (`kitchen remote`), its logs on macOS, its memories (those of `/session new`
+Then go: the backup schedules of its memories (`connectome remote`), its logs on macOS, its memories (those of `/session new`
 too), conversation, credentials and sign-ins, inputs, program and Kitchen's records, and last its `agent.yaml`, its folder
 and its link in `~/connectome`. What goes is what the declaration names and Kitchen's marks prove (`.kitchen-origin` in the
 state directories, `kitchen/` in the root):
@@ -1805,7 +1821,7 @@ A deletion that was cut off is finished by the same command: the declaration goe
 `uninstall` reads the settings of every agent first and refuses if it cannot read one, or if a service of Kitchen's leads to
 an agent whose settings it cannot find. It also ends the services and backup schedules of agents whose folder was deleted by
 hand. An agent in a folder of its own choice (`--dir`) is found by its service, by its link in `~/connectome`, which
-`kitchen install` makes, or if its folder is directly in `~`; the list says that one with none of these is not in it. Of the account go the `kitchen` command, `~/.local/share/connectome/.kitchen`, OKFy's working files in the temporary
+`connectome install` makes, or if its folder is directly in `~`; the list says that one with none of these is not in it. Of the account go the `connectome` and `kitchen` commands (a `connectome` that is another program stays), `~/.local/share/connectome/.kitchen`, OKFy's working files in the temporary
 directory, Bun's cache of translated programs (`@t@`), on macOS the privacy answers for Connectome, and the directories
 that are empty then. With `sudo`, once every agent of the account is gone, it deletes `/opt/connectome` and on Linux `kitchen-store`, unless
 another account of the computer has an agent or connectome-kitchen. Without `sudo` it does the rest, exits 1 (`E_SUDO`) and
@@ -1814,7 +1830,7 @@ setting that lets the account's services run after logout, and the system journa
 
 ## Retiring a deployed unit
 
-Run `kitchen remove --decl /absolute/path/to/agent.yaml` as the deploying account. This does not need the
+Run `connectome remove --decl /absolute/path/to/agent.yaml` as the deploying account. This does not need the
 template object, cook, a secret value, or network access. The declaration selects the user unit and
 deployment paths; the deployed release and the engine's ownership manifest establish which files are
 managed. A normally retired deployment reports `classification: deployed`, `confirmed: true`.
@@ -1837,7 +1853,7 @@ automatic adoption or replacement. On a late refusal, inspect `changes` and `rem
 manager and `retire.json` / `retire-step`. An incomplete initial journal is never
 overwritten or replayed: the receipt names it and the checkpoint. Only after verifying
 that it is a torn initial write and that no retirement effects occurred, move it aside
-and retry `kitchen remove`; otherwise restore the verified journal before retrying. If the manager
+and retry `connectome remove`; otherwise restore the verified journal before retrying. If the manager
 cannot confirm retirement (`E_UNIT`), the journal, local check and locator stay for inspection and retry. Do not edit the unit or start it during retirement;
 kitchen's locks do not serialize external service-manager operations. If you manually deleted the deployment
 without reconciling the engine manifest, `remove` can report it absent without repairing those stale records.
@@ -1979,7 +1995,7 @@ no-replace rename. On first or same-release start, a file with exactly the body 
 as kitchen's, including on a running unit. A build upgrade requires an existing ownership record and matching
 locator; it never adopts an unrecorded drop-in. **connectome-kitchen never replaces a
 file at that path**: not an operator's drop-in, a directory or another account's file, and not a body kitchen itself
-published earlier for another kitchen install, Node or root either. connectome-kitchen cannot replace a file conditionally and
+published earlier for another connectome install, Node or root either. connectome-kitchen cannot replace a file conditionally and
 atomically (an operator saving it between kitchen's look and the rename would lose the edit), so each of these refuses
 `start` with `E_UNIT_CONFLICT` before anything is written; the update of kitchen's own earlier body is the operator's
 (below). A first start whose retirement kitchen confirms (next paragraph) removes the drop-in again: kitchen first renames it aside, to a name
@@ -2023,7 +2039,7 @@ removal of the drop-in renames it aside and reads it, but does not freeze it aga
 open: **do not edit the deployment root, the unit or its drop-ins, or `daemon-reload` the manager, while `start` or
 its rollback runs**.
 
-*Updating the local check* (the kitchen install, Node or the root moved, so the body kitchen would write changed;
+*Updating the local check* (the installation of connectome-kitchen, Node or the root moved, so the body kitchen would write changed;
 `verify` says so in `unit.local_check`). The operator does it, under their own control:
 
 1. `systemctl --user stop <unit>`, so no start runs with a half-updated definition.
@@ -2031,14 +2047,14 @@ its rollback runs**.
    `sha256s` in `<root>/kitchen/local-check.json`. If it is not, it is someone's edit: keep it, under another drop-in
    name, and decide about it first.
 3. Move it out of the drop-in directory (for instance into a 0700 backup directory); do not edit it in place.
-4. `kitchen start --decl <decl>` records and publishes the new drop-in without replacement, reloads the manager,
+4. `connectome start --decl <decl>` records and publishes the new drop-in without replacement, reloads the manager,
    checks uptake and starts the stopped unit. This also works when upgrading to a newly prepared build.
-5. Run `kitchen verify --decl <decl>` again. Before the update, only `unit.local_check` should have been red;
+5. Run `connectome verify --decl <decl>` again. Before the update, only `unit.local_check` should have been red;
    now it should be green too.
 
 ### Start, rotation and upgrades
 
-1. Use [`kitchen update`](#updating-a-running-agent) to update an existing template deployment in one command.
+1. Use [`connectome update`](#updating-a-running-agent) to update an existing template deployment in one command.
    To do it by hand, edit `extends.commit` and `extends.sha256` to the published values;
    run `fetch`, `plan`, `prepare`, `verify`, then `start`, with the same `--decl`.
    Preparing a candidate does not change the deployed policy. Going back uses the same sequence with the earlier
@@ -2083,10 +2099,19 @@ that Linger is now `yes`; otherwise it refuses with `E_SUDO`. `plan` only descri
 ## Updating a running agent
 
 ```sh
-kitchen update --decl /path/to/agent.yaml --plan-only --human
-kitchen update --decl /path/to/agent.yaml --human
-kitchen update --decl /path/to/agent.yaml --to <previous-commit>
+connectome update --decl /path/to/agent.yaml --plan-only --human
+connectome update --decl /path/to/agent.yaml --human
+connectome update --decl /path/to/agent.yaml --to <previous-commit>
 ```
+
+**An agent that a release's install command set up** has a `bundle:` source: its template comes in the release's archive.
+For it, `connectome update` alone (no `--to`, `--bundle`, `--model`, `--binding`, `--answers`, `--plan-only` or
+`--secrets-fd`) asks GitHub for the releases of the repository that the newest release in `/opt/connectome/releases` names (`repository` in its `RELEASE.json`), and runs the `install.sh` of the newest one for this agent
+where that release is newer, is another build of the same name, or is one whose update was cut off. An agent on a final release is offered no candidate (`-rc.`).
+ The installer shows what would change, and asks. It never
+goes back to an earlier release. It needs a terminal, and refuses with nothing changed without one, or when it is typed in
+the agent's own Shell: an update stops the agent, and the command with it. The rest of this section is for the other sources,
+and for `--bundle`.
 
 Use the same instance declaration and template source as the deployed release.
 For a `bundle:` source, rollback offline needs `--bundle` media carrying the target release at
@@ -2144,9 +2169,9 @@ Preview the exact selection, stop the old unit cleanly after Review and all writ
 have quiesced, and then apply the same selection:
 
 ```sh
-kitchen update --decl /path/to/agent.yaml --model example-responses --plan-only --human
+connectome update --decl /path/to/agent.yaml --model example-responses --plan-only --human
 systemctl --user stop connectome-my-agent.service
-kitchen update --decl /path/to/agent.yaml --model example-responses --interactive
+connectome update --decl /path/to/agent.yaml --model example-responses --interactive
 ```
 
 `--plan-only` for a binding switch shows the diff without opening state under the
@@ -2257,9 +2282,10 @@ preview carries them over. A key that the update does not ask for is refused.
 **After an interruption:** The declaration may already name the target
 while `current` still points to the previous release; the file is not
 partially written. Check `current` and the service manager if activation
-is uncertain. Re-run `kitchen update --decl /path/to/agent.yaml` to finish
+is uncertain. For an agent of a release's install command, run that command again: it goes on from there (`connectome update`
+alone does the same where that release is the newest). For the others, re-run `connectome update --decl /path/to/agent.yaml` to finish
 toward the source's current HEAD (add `--to <target-commit>` to retry the
-same commit if HEAD moved and the template does not track CLI latest; for a tracking template, use a retained build ID), or use `kitchen update` with the same
+same commit if HEAD moved and the template does not track CLI latest; for a tracking template, use a retained build ID), or use `connectome update` with the same
 `--decl` and `--to <previous-commit>` to go back. An interrupted run does
 not have a numbered `update` receipt if it stopped before writing the
 aggregate receipt; a numbered `fetch` receipt may already exist.
@@ -2368,7 +2394,7 @@ secrets (or use a legacy Codex template). Install as the agent account
 in a terminal:
 
 ```sh
-kitchen install --from <template-source> --dir "$HOME/my-agent"
+connectome install --from <template-source> --dir "$HOME/my-agent"
 ```
 
 After reviewing the pins and answering the setup questions, choose a method in
@@ -2414,7 +2440,7 @@ These are local cleanup steps; for server-side revocation use the account's
 session controls. Do not log out of or delete your personal Codex home by mistake.
 
 To re-authenticate, stop the agent (`systemctl --user stop <agent-unit>`),
-run `kitchen login --decl "$HOME/my-agent/agent.yaml" --human` in a terminal,
+run `connectome login --decl "$HOME/my-agent/agent.yaml" --human` in a terminal,
 and restart the agent after status is confirmed. Do not start the unit
 out of band during login. At a first unattended install, if there is no
 private login yet, install stops before start with a prepared build; use
@@ -2422,7 +2448,7 @@ this same login command, then resume `install --decl`. If a newer CLI
 changes the device-output format, connectome-kitchen refuses rather than relaying raw
 child output; use a supported pin or explicitly import a dedicated login.
 
-`kitchen login` reports that there is nothing to log into for deployments
+`connectome login` reports that there is nothing to log into for deployments
 without a local Codex subscription. Rotate their credentials using the
 ordinary secrets source.
 
@@ -2495,7 +2521,7 @@ recreate it as the service account. In the private build directory, stage a new 
 one `NAME="value"` line per declared name, each terminated by a newline. Inside a value, escape a
 literal backslash as `\\` and a literal double quote as `\"`. For no declared names, use an empty file.
 Do not put values on a command line or follow an unexpected link. Rename the staged single-link file
-into place as `secrets.env`, run `kitchen verify --local --decl <decl>`, then retry `kitchen start` with the
+into place as `secrets.env`, run `connectome verify --local --decl <decl>`, then retry `connectome start` with the
 usual file or descriptor input once verification is green.
 
 **Where values exist on disk** (O10, with the approval recorded in §7):
@@ -2749,7 +2775,7 @@ not make.
 `build.network: none` runs cook in a network namespace of its own (`unshare --map-current-user --net`). Where the host
 cannot make one, `prepare` refuses with `E_OFFLINE` before it writes anything.
 A [Git-form Host](#host-from-git-pinshostgit) follows the same policy: with `none`, `prepare` fetches nothing and uses
-only a copy `kitchen fetch` (or an earlier prepare) left in the agent's store, and otherwise refuses with `E_OFFLINE`
+only a copy `connectome fetch` (or an earlier prepare) left in the agent's store, and otherwise refuses with `E_OFFLINE`
 before it writes anything.
 
 ## Paths the engine refuses
@@ -2933,9 +2959,9 @@ that resets the blocking local check still prevents activation.
   (`removeCreatedFile`) is deleted instead of the engine's own. Both need another writer in the agent's own
   `builds/<id>` while connectome-kitchen holds the agent's lock.
 - **Credential overwrites outside the secrets model** (operator-commanded writes to input files, not release files).
-  `kitchen update` with a binding switch (an explicit different `--model` and a declared target binding) replaces an
+  `connectome update` with a binding switch (an explicit different `--model` and a declared target binding) replaces an
   existing `paths.secrets_file` with the fresh credentials it collected (src/kitchen/update.ts, `replaceDeclaration`
-  of the secrets file: an exchange checked against the bytes it read; the displaced file is then deleted). `kitchen login --import <file>` (and the import choice of
+  of the secrets file: an exchange checked against the bytes it read; the displaced file is then deleted). `connectome login --import <file>` (and the import choice of
   install's or a binding switch's interactive Codex login) replaces the agent's `CODEX_HOME/auth.json`
   (src/kitchen/login.ts, `atomic_write`). Neither is reached by a stable migration (adding `launch: stable`, then
   prepare and start or update without `--model`) or by the qualification run (fetch, plan, prepare, verify, readback,

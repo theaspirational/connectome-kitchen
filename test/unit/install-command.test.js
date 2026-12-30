@@ -58,7 +58,7 @@ test('install.sh: without a release sealed into it, it installs nothing', () => 
 });
 
 test('install.sh: the update it names for later can ask for a setting too, as the one it runs does', () => {
-  assert.match(sealed, /To update it later:\n +\$\(kitchen_command update\) --bundle \$bundle --to \$commit --interactive"/u);
+  assert.match(sealed, /To update it later:\n +\$\(agent_command update\) --bundle \$bundle --to \$commit --interactive"/u);
 });
 
 test('install.sh: a cut update that is finished there is followed by a start, as a whole update is', () => {
@@ -75,4 +75,18 @@ test('install.sh: another build of the same release replaces the one that is the
   const said = (refused, built) => spawnSync('/bin/sh', ['-c', `k() { :; }\nn=0\nkitchen=$(mktemp)\ncat >"$kitchen" <<'END'\n#!/bin/sh\necho "$1" >>"$0.calls"\n[ "$1" != start ] || [ "$(grep -c start "$0.calls")" -gt ${refused} ] || { echo '{"core":{"built":${built}}}'; exit 1; }\nEND\nchmod +x "$kitchen"; k=$kitchen decl=/x\n${begin}\nbegin; s=$?; cat "$kitchen.calls"; rm -f "$kitchen" "$kitchen.calls"; exit $s`], { encoding: 'utf8' });
   const got = (...how) => { const done = said(...how); return [done.status, done.stdout.trim().split('\n').join()]; };
   assert.deepEqual([got(0, false), got(1, true), got(1, false), got(2, true)], [[0, 'start'], [0, 'start,prepare,start'], [1, 'start'], [1, 'start,prepare,start']]);
+});
+
+test('install.sh: the command it names is connectome, and kitchen only where another program has that name', () => {
+  const names = /^ +k=\$HOME[^\n]*\n[^\n]*name=kitchen$/mu.exec(sealed)[0], agent = /^agent_command\(\) \{[^]*?^\}$/mu.exec(sealed)[0], short = /^short\(\) .*$/mu.exec(sealed)[0];
+  const said = make => {
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(dir, 'named-'))), bin = path.join(home, '.local/bin');
+    fs.mkdirSync(bin, { recursive: true }); fs.mkdirSync(path.join(home, 'connectome/mac'), { recursive: true });
+    make(path.join(bin, 'connectome'));
+    return spawnSync('/bin/sh', ['-c', `set -eu\ndir=''\n${short}\n${agent}\n${names}\ndecl=$HOME/connectome/mac/agent.yaml\nagent_command chat`], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: home } }).stdout;
+  };
+  assert.equal(said(() => {}), '~/.local/bin/connectome chat mac');
+  assert.equal(said(at => fs.symlinkSync('kitchen', at)), '~/.local/bin/connectome chat mac');
+  assert.equal(said(at => fs.writeFileSync(at, '#!/bin/sh\n')), '~/.local/bin/kitchen chat mac');
+  assert.equal(said(at => fs.symlinkSync('/nowhere/connectome', at)), '~/.local/bin/kitchen chat mac');
 });

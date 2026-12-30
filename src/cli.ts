@@ -2,17 +2,17 @@
 /**
  * The kitchen CLI, slice 2p (docs/kitchen-cli.md):
  *
- *   kitchen new <name> --from <source> [--commit <commit>] [--out <absolute path>] [--human]
- *   kitchen install --from <source> [--commit <commit>] [--dir <directory>] [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
- *   kitchen install --decl <absolute agent.yaml> [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
- *   kitchen chat [--decl <absolute agent.yaml>] [--secrets-fd <n>]
- *   kitchen remote [--decl <absolute agent.yaml>]
- *   kitchen fetch|plan|prepare|verify|readback|remove --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
- *   kitchen verify --local --locator <absolute unit-locator>   (the unit's ExecStartPre=: no store, no engine)
- *   kitchen start [--secrets-fd <n>] --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
- *   kitchen update --decl <absolute agent.yaml> [--to <commit>] [--plan-only] [--interactive] [--answers <absolute file>] [--secrets-fd <n>] [--receipt <absolute path>] [--human]
+ *   connectome new <name> --from <source> [--commit <commit>] [--out <absolute path>] [--human]
+ *   connectome install --from <source> [--commit <commit>] [--dir <directory>] [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
+ *   connectome install --decl <absolute agent.yaml> [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
+ *   connectome chat [--decl <absolute agent.yaml>] [--secrets-fd <n>]
+ *   connectome remote [--decl <absolute agent.yaml>]
+ *   connectome fetch|plan|prepare|verify|readback|remove --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
+ *   connectome verify --local --locator <absolute unit-locator>   (the unit's ExecStartPre=: no store, no engine)
+ *   connectome start [--secrets-fd <n>] --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
+ *   connectome update --decl <absolute agent.yaml> [--to <commit>] [--plan-only] [--interactive] [--answers <absolute file>] [--secrets-fd <n>] [--receipt <absolute path>] [--human]
  *   For bundle:<channel>, add --bundle <absolute file> to install, fetch or update. Pin --commit/--to explicitly.
- *   kitchen version
+ *   connectome version
  *
  * stdout carries exactly one JSON line, the `connectome.kitchen-cli/v1` receipt; stderr carries nothing a caller may parse
  * (with --human, a short rendering). Exit status: 0 done, 1 refused or failed, 2 unusable invocation or declaration,

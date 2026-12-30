@@ -1020,13 +1020,13 @@ test('a stable unit an earlier Kitchen release wrote (no UnsetEnvironment=): ver
   assert.equal(verified.status, 3);
   const check = verified.receipt.core.checks.find(c => c.name === 'unit.launch');
   assert.equal(check.ok, false);
-  assert.match(check.detail, /an earlier connectome-kitchen release wrote.*run kitchen start/u);
+  assert.match(check.detail, /an earlier connectome-kitchen release wrote.*run connectome start/u);
   const decl = fs.readFileSync(w.decl, 'utf8'), before = calls(w).length;
   for (const extra of [[], ['--to', path.basename(A)]]) {
     const refused = run('update', extra);
     assert.equal(refused.status, 3, refused.stdout);
     assert.equal(refused.receipt.core.error_code, 'E_CHECK');
-    assert.match(refused.receipt.core.msg, /^update changes nothing: .*run kitchen start/u);
+    assert.match(refused.receipt.core.msg, /^update changes nothing: .*run connectome start/u);
     assert.equal(refused.receipt.core.failed_step, 'deployed');
     assert.equal(refused.receipt.core.changed, false);
   }
