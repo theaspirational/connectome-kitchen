@@ -5,6 +5,8 @@
  * Windows keeps to them, SYSTEM and the administrators:
  *   connectome\<name>\       agent.yaml, conversation\, files\, secrets\
  *   connectome\.program\     bin\connectome.cmd, builds\<version>\, codex\<version>\
+ * Every agent stays on the version it was made with, its own Host included, until `connectome update <name>`: agent.yaml names it, and
+ * that version's own connectome.mjs and Bun open its chat. So agents of different versions live side by side.
  * The words are those of the same command on Linux and macOS.
  */
 import { spawn, spawnSync } from 'node:child_process';
@@ -50,7 +52,8 @@ function settings(name) {
   if (typeof value.model !== 'string' || !value.model) throw new Say(file + ': model is missing.');
   if (typeof value.commands !== 'boolean') throw new Say(file + ': commands must be true or false.');
   if (value.endpoint !== undefined && !/^https?:\/\//u.test(value.endpoint)) throw new Say(file + ': endpoint must be a web address.');
-  return { ...value, access };
+  if (value.version !== undefined && (typeof value.version !== 'string' || !/^[\w.-]{1,60}$/u.test(value.version) || /^\.+$/u.test(value.version))) throw new Say(file + ': version is not one.');
+  return { ...value, version: value.version ?? build.version, access };
 }
 
 function recipe(name, { access, model, commands }) {
@@ -120,7 +123,15 @@ function hold(name) {
 }
 
 async function chat(name) {
-  const own = settings(name), env = environment(name, own), dir = path.join(ROOT, name), lock = await hold(name);
+  const own = settings(name);
+  if (own.version !== build.version) {
+    const its = path.join(PROGRAM, 'builds', own.version);
+    if (!fs.existsSync(path.join(its, 'build.json'))) throw new Say(name + ' was made with version ' + own.version + ', which is not here any more. Move it to this one with: connectome update ' + name);
+    process.on('SIGINT', () => {});
+    const child = spawn(path.join(its, path.basename(process.execPath)), ['--no-install', '--no-env-file', '--config=' + path.join(its, 'empty.toml'), path.join(its, 'connectome.mjs'), 'chat', name], { stdio: 'inherit' });
+    process.exit(await new Promise((yes, no) => { child.once('error', no); child.once('exit', code => yes(code ?? 1)); }));
+  }
+  const env = environment(name, own), dir = path.join(ROOT, name), lock = await hold(name);
   for (const sub of ['conversation', 'files', 'system']) fs.mkdirSync(path.join(dir, sub), { recursive: true });
   const file = path.join(dir, 'system', 'recipe.json');
   fs.writeFileSync(file, JSON.stringify(recipe(name, own), null, 2));
@@ -175,7 +186,7 @@ async function create(given) {
   out('\nA new agent. A few questions; Ctrl+C stops, and nothing is written before the last answer.\n');
   const access = Object.keys(MODELS)[await choose('Which model does it think with?', Object.values(MODELS).map(m => m.title))], way = MODELS[access];
   let model, key;
-  do model = await ask('The model [' + way.model + ']:') || way.model; while (!/^[\w.:/-]{2,100}$/u.test(model) && !out('A model is named like ' + way.model + '.'));
+  for (;;) { model = await ask('The model [' + way.model + ']:') || way.model; if (/^[\w.:/-]{2,100}$/u.test(model)) break; out('A model is named like ' + way.model + '.'); }
   if (way.key) for (;;) {
     key = await ask('Paste the key (it shows as stars):', { hidden: true });
     if (/^[\x21-\x7e]{20,}$/u.test(key) && key.startsWith(way.looks)) break;
@@ -188,7 +199,7 @@ async function create(given) {
   try {
     for (const sub of ['conversation', 'files', 'secrets']) fs.mkdirSync(path.join(scratch, sub), { recursive: true });
     if (key) fs.writeFileSync(path.join(scratch, 'secrets', 'model-key.txt'), key + '\n', { mode: 0o600 });
-    fs.writeFileSync(path.join(scratch, 'agent.yaml'), ['# ' + name + ', a Connectome agent. Changes count from the next connectome chat.', 'access: ' + access, 'model: ' + JSON.stringify(model), ...(way.endpoint && process.env.CONNECTOME_ENDPOINT ? ['endpoint: ' + JSON.stringify(process.env.CONNECTOME_ENDPOINT)] : []), '# Whether it may run PowerShell commands on this computer.', 'commands: ' + commands, ''].join('\n'));
+    fs.writeFileSync(path.join(scratch, 'agent.yaml'), ['# ' + name + ', a Connectome agent. Changes count from the next connectome chat.', 'version: ' + JSON.stringify(build.version), 'access: ' + access, 'model: ' + JSON.stringify(model), ...(way.endpoint && process.env.CONNECTOME_ENDPOINT ? ['endpoint: ' + JSON.stringify(process.env.CONNECTOME_ENDPOINT)] : []), '# Whether it may run PowerShell commands on this computer.', 'commands: ' + commands, ''].join('\n'));
     renameWhenFree(scratch, dir);
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
   if (!way.key) codex();
@@ -209,6 +220,19 @@ async function check() {
     const timer = setTimeout(() => child.kill(), 240_000), code = await new Promise(r => { child.once('error', () => r(-1)); child.once('close', r); }); clearTimeout(timer);
     if (code !== 0 || !text.includes(marker)) throw new Say('The Host does not start here (' + code + '):\n' + text.slice(-2000));
   } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
+}
+
+/** Moves one agent to this version. Its conversation is copied first: a newer Host may write what an older one cannot read. */
+async function move(name) {
+  const own = settings(name), dir = path.join(ROOT, name), file = path.join(dir, 'agent.yaml');
+  if (own.version === build.version) return out(name + ' is on ' + build.version + ' already. For a newer program: connectome update');
+  const lock = await hold(name), copy = path.join(dir, 'system', 'before-' + build.version);
+  fs.mkdirSync(path.dirname(copy), { recursive: true }); fs.rmSync(copy, { recursive: true, force: true });
+  fs.cpSync(path.join(dir, 'conversation'), copy, { recursive: true });
+  const text = fs.readFileSync(file, 'utf8'), line = 'version: ' + JSON.stringify(build.version);
+  fs.writeFileSync(file + '.new', /^version:.*$/mu.test(text) ? text.replace(/^version:.*$/mu, line) : text.trimEnd() + '\n' + line + '\n');
+  fs.renameSync(file + '.new', file); lock.close();
+  out(name + ' moved from ' + own.version + ' to ' + build.version + '. Its conversation as it was before is in ' + copy + '.');
 }
 
 function update() {
@@ -248,7 +272,8 @@ const HELP = `connectome: agents on this computer. ${build.version}
   connectome install [name]    make an agent
   connectome chat [name]       talk to it; /quit or closing the window stops it, and its conversation is kept
   connectome list              the agents here
-  connectome update            get the newest version of the program; agents stay as they are
+  connectome update            get the newest version of the program; every agent stays on its own
+  connectome update <name>     move one agent to it, with a copy of its conversation
   connectome delete <name>     delete an agent with its conversation
   connectome uninstall         remove the program, not the agents
   connectome version
@@ -261,8 +286,8 @@ async function main([verb = 'help', ...rest]) {
   switch (verb) {
     case 'install': case 'new': return create(name);
     case 'chat': return chat(pick(name));
-    case 'list': return out(agents().map(n => n + '   ' + settings(n).model).join('\n') || 'No agents yet. Make one with: connectome install');
-    case 'update': return update();
+    case 'list': return out(agents().map(n => { const own = settings(n); return n + '   ' + own.model + '   ' + own.version; }).join('\n') || 'No agents yet. Make one with: connectome install');
+    case 'update': return name === undefined ? update() : move(pick(name));
     case 'delete': return remove(name);
     case 'uninstall': return uninstall();
     case 'version': case '--version': return out(build.version + ' (Host ' + JSON.parse(fs.readFileSync(path.join(HOST, '../../package.json'), 'utf8')).version + ', Bun ' + Bun.version + ')');

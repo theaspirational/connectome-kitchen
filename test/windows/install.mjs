@@ -9,8 +9,8 @@ const need = createRequire(path.join(tools, 'x.cjs')), pty = need('node-pty'), {
 const sleep = ms => new Promise(r => setTimeout(r, ms)), log = path.join(tools, 'model-' + process.pid + '.jsonl');
 const model = spawn(process.execPath, [path.join(import.meta.dirname, 'model.mjs'), log], { stdio: ['ignore', 'pipe', 'inherit'] });
 const port = await new Promise(r => model.stdout.once('data', d => r(String(d).trim())));
-const asked = [];
-const site = http.createServer((q, s) => { asked.push(q.url); const f = path.join(dist, decodeURIComponent(q.url)); if (!fs.existsSync(f)) { s.writeHead(404); return s.end(); } s.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); s.end(fs.readFileSync(f)); });
+const newer = dist + '2'; let served = dist;
+const site = http.createServer((q, s) => { const f = path.join(served, decodeURIComponent(q.url)); if (!fs.existsSync(f)) { s.writeHead(404); return s.end(); } s.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); s.end(fs.readFileSync(f)); });
 await new Promise(r => site.listen(0, '127.0.0.1', r)); const from = 'http://127.0.0.1:' + site.address().port;
 // As on a person's own machine: no runner variables. PATH stays, for PowerShell itself.
 const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CI|GITHUB_|RUNNER_|ACTIONS_|BUN|npm_|NODE)/iu.test(k))), CONNECTOME_DIR: root, CONNECTOME_FROM: from, CONNECTOME_ENDPOINT: 'http://127.0.0.1:' + port };
@@ -56,7 +56,13 @@ await step('Ctrl+C ends it', async () => { shown.p.write('\x03'); await sleep(15
 await step('a window closed on it loses nothing', async () => { shown = connectome('chat'); await shown.see(/Type a message/u, 40_000); await shown.type('word-third'); await shown.see(/word-second word-third/u, 30_000); shown.p.kill(); await sleep(3000);
   shown = connectome('chat'); await shown.see(/Type a message/u, 40_000); await shown.type('word-fourth'); await shown.see(/HEARD word-first word-second word-third word-fourth/u, 30_000); await shown.type('/quit'); await shown.end(20_000); });
 if (win) {
-  await step('update keeps the agent', async () => { shown = connectome('update'); await shown.see(/Installed\. The command is: connectome/u, 200_000); must(await shown.end(20_000) === 0, 'exit'); shown = connectome('list'); await shown.see(/agent {3}claude/u, 10_000); await shown.end(5000); });
+  await step('an update of the program leaves the agent on its version', async () => {
+    served = newer; shown = connectome('update'); await shown.see(/Installed\. The command is: connectome[\s\S]*agent stays on \S+-ci\. Move it with/u, 200_000); must(await shown.end(20_000) === 0, 'exit');
+    shown = connectome('list'); await shown.see(/agent {3}claude\S+ {3}\S+-ci$/mu, 10_000); await shown.end(5000);
+    shown = connectome('chat'); await shown.see(/Type a message/u, 60_000); await shown.type('word-fifth'); await shown.see(/word-fourth word-fifth/u, 30_000); await shown.type('/quit'); await shown.see(/agent is closed/u, 20_000); must(await shown.end(20_000) === 0, 'exit'); });
+  await step('the agent moves to the new version with its conversation', async () => {
+    shown = connectome('update', 'agent'); await shown.see(/agent moved from \S+-ci to \S+-ci2/u, 30_000); must(await shown.end(5000) === 0, 'exit');
+    shown = connectome('chat'); await shown.see(/Type a message/u, 60_000); await shown.type('word-sixth'); await shown.see(/word-fifth word-sixth/u, 30_000); await shown.type('/quit'); must(await shown.end(20_000) === 0, 'exit'); });
   await step('a changed file is refused', async () => { const bad = path.join(path.dirname(root), 'bad'); fs.cpSync(dist, bad, { recursive: true }); fs.appendFileSync(path.join(bad, 'connectome.mjs'), '// x');
     fs.writeFileSync(path.join(bad, 'install.ps1'), fs.readFileSync(path.join(bad, 'install.ps1'), 'utf8').replace(/(\$version = ')[^']+/u, '$1changed'));
     const r = spawnSync(shell, ['-NoProfile', '-c', "Get-Content -Raw '" + bad + "\\install.ps1' | iex"], { encoding: 'utf8', env: { ...env, CONNECTOME_FROM: bad, CONNECTOME_ONLY_PROGRAM: '1' } }); shown = null; console.log(r.stdout + r.stderr); must(r.status !== 0 && /is not the file/u.test(r.stdout), 'not refused'); must(!fs.existsSync(path.join(root, '.program/builds/changed')), 'left a build'); });

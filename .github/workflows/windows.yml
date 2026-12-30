@@ -10,9 +10,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: python3 windows/seal.py 0.1.0-ci https://example.invalid dist
+      - run: python3 windows/seal.py 0.1.0-ci https://example.invalid out/dist && python3 windows/seal.py 0.1.0-ci2 https://example.invalid out/dist2
       - uses: actions/upload-artifact@v4
-        with: { name: dist, path: dist }
+        with: { name: dist, path: out }
   install:
     # The one line, the questions and the chat, in both PowerShells; a profile with a space and Cyrillic letters in its name.
     needs: pack
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - uses: actions/download-artifact@v4
-        with: { name: dist, path: 'C:\t\dist' }
+        with: { name: dist, path: 'C:\t' }
       - run: |
           $OutputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8
           $null = New-Item -ItemType Directory C:\t\tools, 'C:\t\Василь П'
@@ -48,7 +48,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - uses: actions/download-artifact@v4
-        with: { name: dist, path: 'C:\t\dist' }
+        with: { name: dist, path: 'C:\t' }
       - run: |
           $null = New-Item -ItemType Directory C:\t\node, C:\t\tools; Copy-Item (Get-Command node).Source C:\t\node\
           Push-Location C:\t\tools; npm i --silent --no-audit --no-fund node-pty@1.1.0 "@xterm/headless@5.5.0"; Pop-Location

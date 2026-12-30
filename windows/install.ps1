@@ -109,18 +109,27 @@ function Install-Connectome {
   [IO.File]::WriteAllText((Join-Path $bin 'connectome.cmd'), "$line`r`n", [Text.Encoding]::ASCII)
   Add-ToPath $bin
 
-  # The versions before the last one. One that runs keeps its files open and stays until the next time.
-  Get-ChildItem -LiteralPath (Join-Path $program 'builds') -Directory | Where-Object { $_.Name -ne $version } | Sort-Object LastWriteTime -Descending | Select-Object -Skip 1 |
+  # An agent stays on the version its agent.yaml names. Kept besides: this version and the one before it. One that runs keeps its files
+  # open and stays until the next time.
+  $used = @{}
+  $agents = @(Get-ChildItem -LiteralPath $root -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'agent.yaml') })
+  foreach ($agent in $agents) {
+    $found = Select-String -LiteralPath (Join-Path $agent.FullName 'agent.yaml') -Pattern '^version: *"?([\w.-]+)"? *$' | Select-Object -First 1
+    if ($found) { $used[$found.Matches[0].Groups[1].Value] += @($agent.Name) }
+  }
+  Get-ChildItem -LiteralPath (Join-Path $program 'builds') -Directory | Where-Object { $_.Name -ne $version -and -not $used.ContainsKey($_.Name) } | Sort-Object LastWriteTime -Descending | Select-Object -Skip 1 |
     ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
 
   Write-Host "Installed. The command is: connectome"
+  foreach ($old in @($used.Keys | Where-Object { $_ -ne $version })) {
+    foreach ($name in $used[$old]) { Write-Host "$name stays on $old. Move it with: connectome update $name" }
+  }
   if ($env:CONNECTOME_ONLY_PROGRAM) { return }
   $cmd = Join-Path $bin 'connectome.cmd'
-  $agents = @(Get-ChildItem -LiteralPath $root -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'agent.yaml') })
   if ($agents.Count -eq 0) {
     & $cmd install
     if ($LASTEXITCODE -eq 0) { Write-Host "`nOpening its chat. Next time: connectome chat`n"; & $cmd chat }
-  } else { Write-Host 'Your agents are as they were. Talk to one: connectome chat <name>' }
+  } else { Write-Host 'Talk to an agent: connectome chat <name>' }
 }
 
 function Test-Checked([string] $name, [string] $file, [string] $hash) {
