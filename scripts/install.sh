@@ -236,7 +236,9 @@ ${bold}What will be installed on $here, for the account $(id -un)${plain}
                        are modified) and Chronicle $chronicle
   Bundle Memory        the experimental memory extension (a working name), with
                        OKFy $okfy, which keeps the agent's notes as files
-  Shell and Telegram   connectors, off until you turn them on
+  Shell and Telegram   commands on this computer, and chats in Telegram. You choose
+                       later what the agent may use. Shell is ticked there, and
+                       Telegram is not
   connectome-kitchen   the tool that installs the agent from its template, and
                        starts, stops and updates it. Its command is $name
   Bun and Python       what all of this runs on. $1

@@ -71,3 +71,39 @@ test('a list taller than the terminal explains only its own row, and a password 
   assert.match(small.out, /Password:  a-secret-of-the-test/u);
   assert.ok(!small.out.includes('note a-secret'));
 });
+
+test('a box that needs another one cannot be ticked without it, and goes off with it', { skip: !python && 'needs python3 for the pseudo-terminal' }, () => {
+  const script = path.join(scratch, 'needs.mjs'), log = path.join(scratch, 'needs.log');
+  fs.writeFileSync(script, [
+    'import { openKitchenUI } from ' + JSON.stringify(path.resolve('dist/kitchen/prompt.js')) + ';',
+    "const ui = openKitchenUI({ unsafe: () => false, register() {} }, process.argv[3] === 'plain');",
+    "const items = [{ label: process.argv[3] === 'long' ? 'A name without an end '.repeat(5) : 'Lessons: short rules', checked: process.argv[2] === 'on' }, { label: 'Recall: ' + 'brings them '.repeat(12), checked: true, detail: 'about it', needs: 0 }, { label: 'Other', checked: true }];",
+    "console.log('ticked ' + JSON.stringify(await ui.interview.checklist('Which', items)));",
+    "ui.interview.close();",
+  ].join('\n'));
+  const run = (keys, first, look = 'rich', end = 'Enter goes on') => {
+    const done = spawnSync(python, ['-I', path.resolve('test/kitchen/pty-drive.py'), log, '20', end, ...[].concat(keys), '--',
+      '/bin/sh', '-c', 'stty rows 40 cols 80; exec "$0" "$1" "$2" "$3"', process.execPath, script, first, look], { encoding: 'utf8' });
+    const out = fs.readFileSync(log, 'utf8');
+    assert.equal(done.status, 0, out);
+    return { out, ticked: /ticked (\[.*\])/u.exec(out)[1] };
+  };
+  const down = '\x1b[B', up = '\x1b[A';
+  // Off: the row is dim and names what it needs, even where it is cut; Space leaves it as it is, and says why.
+  const off = run(down + ' ', 'off');
+  assert.equal(off.ticked, '[false,false,true]');
+  assert.match(off.out, /\x1b\[2m {2}\[ \] Recall: [^\n]*… \(needs Lessons\)/u);
+  assert.match(off.out, /› \[ \] Recall/u); assert.match(off.out, /Tick Lessons first\./u);
+  assert.equal(run(' ' + down + ' ', 'off').ticked, '[true,true,true]');
+  // On: it goes off at once with what it needs, and does not come back by itself.
+  assert.equal(run('', 'on').ticked, '[true,true,true]');
+  assert.equal(run(' ', 'on').ticked, '[false,false,true]');
+  assert.equal(run('  ', 'on').ticked, '[true,false,true]');
+  assert.equal(run(down + down + up + ' ', 'on').ticked, '[true,false,true]');
+  // The other one's name may be long as well: the row still says what it is.
+  assert.match(run('', 'off', 'long').out, /\[ \] Recall: [^\n]*… \(needs [^\n)]{20,}…\)/u);
+  // As plain lines, by numbers.
+  const plain = run(['2', 'or Enter [', '1 2 3', 'or Enter [', ''], 'off', 'plain', 'or Enter [');
+  assert.equal(plain.ticked, '[true,true,false]');
+  assert.match(plain.out, /2\) \[ \] Recall.*\(needs 1\)/u); assert.match(plain.out, /Recall works only with Lessons: turn that on first, with 1\./u);
+});

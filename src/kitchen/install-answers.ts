@@ -153,20 +153,20 @@ export const droppedSettings = ({ layer, parameters: former = {}, ahead, same }:
 };
 
 const settingOf = (prompt: InstallPrompt, template: TemplateDeclaration) => prompt.key.startsWith('settings.') ? template.parameters?.[prompt.key.slice(9)] : undefined;
-/** Asked on the one list of boxes: what the agent may use, a connector or something else that is on or off. */
+/** Asked on a list of boxes: what the agent may use, a connector or something else that is on or off. */
 export const isBox = (prompt: InstallPrompt, template: TemplateDeclaration): boolean => {
   const parameter = settingOf(prompt, template);
   return parameter?.kind === 'toggle' || (parameter?.kind === 'optional_id' && parameter.connector !== undefined);
 };
-/** Something that a new agent has on, and an agent from before it, which has no answer to it, has off. */
+/** Something that a new agent has on, that an agent from before it, which has no answer to it, has off, and that the template wants it asked about. */
 export const offeredToExisting = (prompt: InstallPrompt, doc: Document, template: TemplateDeclaration): boolean => {
   const parameter = settingOf(prompt, template);
-  return parameter?.kind === 'toggle' && prompt.default === 'on' && parameter.default === 'off' && field(doc, prompt.key) === undefined;
+  return prompt.askOnUpdate === true && parameter?.kind === 'toggle' && prompt.default === 'on' && parameter.default === 'off' && field(doc, prompt.key) === undefined;
 };
 
 /** What a template has that the agent's own, with the parameters `former`, had not, and that stays off until somebody turns it on. */
 export const newChoices = (former: Readonly<Record<string, unknown>>, template: TemplateDeclaration): string[] => (template.install?.prompts ?? [])
-  .filter(prompt => isBox(prompt, template) && !Object.hasOwn(former, prompt.key.slice(9)) && settingOf(prompt, template)!.default === 'off' && prompt.default !== 'on')
+  .filter(prompt => isBox(prompt, template) && !Object.hasOwn(former, prompt.key.slice(9)) && settingOf(prompt, template)!.default === 'off' && !(prompt.askOnUpdate && prompt.default === 'on'))
   .map(prompt => briefly(boxLabel(prompt, template)));
 
 export async function askAnswer(interview: Interview, prompt: InstallPrompt, template: TemplateDeclaration,
@@ -289,31 +289,33 @@ const boxLabel = (prompt: InstallPrompt, template: TemplateDeclaration): string 
 
 /** What a box is called in a sentence: `Files` of `Files: a folder of its own`. */
 export const boxName = (prompt: InstallPrompt, template: TemplateDeclaration): string => briefly(boxLabel(prompt, template));
+/** What an agent has of a box that nobody answered for it: what the template says of an agent without the setting, never what a new one is offered. */
+export const unanswered = (prompt: InstallPrompt, template: TemplateDeclaration): string => settingOf(prompt, template)?.default ?? 'off';
+/** What a box starts from: nothing for a new agent, so that it is offered what the template offers, else what the agent has. */
+export const boxNow = (prompt: InstallPrompt, doc: Document, template: TemplateDeclaration, starter: boolean): Json | undefined =>
+  starter ? undefined : field(doc, prompt.key) ?? unanswered(prompt, template);
+/** The same where nobody is asked. */
+export const boxUnasked = (prompt: InstallPrompt, doc: Document, template: TemplateDeclaration): string => {
+  const own = field(doc, prompt.key);
+  return accepts(prompt, own, template) ? own : unanswered(prompt, template);
+};
+
+const MENUS = { connectors: 'Which connectors should the agent have besides this chat?', tools: 'Which tools may the agent use besides its memory?' };
+export const menuOf = (prompt: InstallPrompt): keyof typeof MENUS => prompt.menu ?? 'tools';
 
 /**
- * What the agent may use, asked once with a box for each: the connectors, and the settings that are on or off. One that works
- * only with another one turns that on with it, or goes off with it where that one is taken away, and the person is told.
+ * One list of what the agent may use, asked once with a box for each: its connectors, or its tools (`prompts` are all of one
+ * list). One that works only with another one cannot be ticked without it. `current` is what the agent has; without that, a
+ * box is ticked as the template offers it to a new agent.
  */
 export async function askBoxes(interview: Interview, prompts: readonly InstallPrompt[], template: TemplateDeclaration,
-  current: (key: string) => Json | undefined, note: (text: string) => void = () => {}): Promise<Map<string, boolean>> {
+  current: (prompt: InstallPrompt) => Json | undefined): Promise<Map<string, boolean>> {
   const items = prompts.map(prompt => {
-    const value = current(prompt.key) ?? prompt.default;
-    return { label: boxLabel(prompt, template),
-      checked: value !== undefined && value !== 'off', ...(prompt.help && { detail: prompt.help }) };
+    const value = current(prompt) ?? prompt.default, { needs } = settingOf(prompt, template)!, at = prompts.findIndex(each => each.key === 'settings.' + needs);
+    return { label: boxLabel(prompt, template), checked: value !== undefined && value !== 'off', ...(prompt.help && { detail: prompt.help }),
+      ...(needs !== undefined && at >= 0 && { needs: at }) };
   });
-  const ticked = await interview.checklist('What may the agent use besides this chat and its memory?', items);
-  for (const [i, prompt] of prompts.entries()) {
-    const needs = settingOf(prompt, template)!.needs, at = needs === undefined ? -1 : prompts.findIndex(each => each.key === 'settings.' + needs);
-    if (!ticked[i] || at < 0 || ticked[at]) continue;
-    // Whoever takes away what both stood on wants less, not more.
-    if (items[i]!.checked && items[at]!.checked) {
-      ticked[i] = false;
-      note(briefly(items[i]!.label) + ' works only with ' + briefly(items[at]!.label) + ', so that is off too.');
-      continue;
-    }
-    ticked[at] = true;
-    note(briefly(items[i]!.label) + ' works only with ' + briefly(items[at]!.label) + ', so that is on too.');
-  }
+  const ticked = await interview.checklist(MENUS[menuOf(prompts[0]!)], items);
   return new Map(prompts.map((prompt, i) => [prompt.key, ticked[i]!]));
 }
 

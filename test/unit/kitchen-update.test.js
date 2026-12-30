@@ -400,7 +400,7 @@ test('byte editor locates the two pin values in block YAML and JSON with escaped
 
 test('what a new agent has on is offered to one from before it, once; without a terminal it stays off; the way back goes without it', t => {
   const { w, a, t2, commitTemplate } = fixture(t);
-  const A = current(w), before = fs.readFileSync(w.decl), prompt = { label: 'Its own settings', help: 'What it means for you.', default: 'on', choices: ['off', 'on'] };
+  const A = current(w), before = fs.readFileSync(w.decl), prompt = { label: 'Its own settings', help: 'What it means for you.', default: 'on', askOnUpdate: true, choices: ['off', 'on'] };
   t2.parameters = { ...t2.parameters, manage: { kind: 'toggle', default: 'off' } };
   t2.install = { prompts: { 'settings.manage': prompt } };
   t2.agent.bindings = [...t2.agent.bindings ?? [], { at: '/manages', value: 'parameters.manage', map: { off: false, on: true } }, { at: '/uploads', value: 'paths.data_dir', folder: 'sent-files' }];

@@ -153,7 +153,7 @@ const alive = (processes: readonly Process[]): Process[] =>
   processes.filter(({ pid, started }) => run('/bin/ps', ['-o', 'lstart=', '-p', pid]).stdout.trim() === started);
 
 /** Where the units are on both systems: the user manager's own directory on Linux. */
-export const unitDirectory = (): string => path.join(accountInfo().homedir, '.config/systemd/user');
+export const unitDirectory = (home = accountInfo().homedir): string => path.join(home, '.config/systemd/user');
 /** Where the unit's own words are: launchd's job writes them to a file of this service manager's (Manager.log). */
 export const logCommand = (unit: string): string =>
   MAC ? 'tail -n 50 ~/Library/Logs/connectome/' + unit.replace(/\.service$/u, '') + '.log' : 'journalctl --user -n 50 -u ' + unit;
@@ -168,19 +168,23 @@ export const inspectCommand = (unit: string): string =>
 export const startingBy = (command: string): boolean =>
   /^\s*(?:\(.*\)\s*)?$/u.test(command) || /^\S*xpcproxy\b/u.test(command) || command.includes(' ' + STARTING + ' ');
 
+/** For tests on any system: another home than the account's, and what stands in for ps(1) where the job's own line is read. */
+export interface LaunchdSeams { readonly home?: string; readonly ps?: string }
+
 class Manager {
-  readonly home = accountInfo().homedir;
+  readonly home: string;
   readonly label: string;
   readonly file: string;
   readonly link: string;
   readonly plist: string;
   readonly log: string;
   readonly target: string;
-  constructor(readonly launchctl: string, readonly unit: string) {
+  constructor(readonly launchctl: string, readonly unit: string, readonly seams: LaunchdSeams = {}) {
     const label = UNIT.exec(unit)?.[1];
     if (label === undefined) throw new Error('not a unit name');
     this.label = label;
-    const units = unitDirectory();
+    this.home = seams.home ?? accountInfo().homedir;
+    const units = unitDirectory(this.home);
     this.file = path.join(units, unit);
     this.link = path.join(units, 'default.target.wants', unit);
     this.plist = path.join(this.home, 'Library/LaunchAgents', label + '.plist');
@@ -217,7 +221,7 @@ class Manager {
     if (job === null) return 'stopped';
     if (job.pid !== null) {
       if (/^SIG/u.test(job.state)) return 'stopping';
-      const command = run('/bin/ps', ['-ww', '-o', 'command=', '-p', job.pid]).stdout;
+      const command = run(this.seams.ps ?? '/bin/ps', ['-ww', '-o', 'command=', '-p', job.pid]).stdout;
       return startingBy(command) ? 'starting' : 'running';
     }
     if (job.state !== 'not running') return 'waiting';
@@ -246,14 +250,22 @@ class Manager {
   reload(): void {
     const wanted = this.wanted(), held = read(this.plist);
     if (wanted !== null) nameProgram(named(readStableUnit(read(this.file)!)!));
-    if (held === wanted) return;
+    if (held === wanted) { if (wanted === null) this.forget(); return; }
     const info = fs.lstatSync(this.plist, { throwIfNoEntry: false });
     if (info && (!info.isFile() || info.uid !== process.getuid!() || !held?.includes(MARKER))) throw new Error(this.plist + ' was not written by connectome-kitchen');
-    if (wanted === null) { fs.unlinkSync(this.plist); return; }
+    if (wanted === null) { fs.unlinkSync(this.plist); this.forget(); return; }
     fs.mkdirSync(path.dirname(this.plist), { recursive: true, mode: 0o700 });
     const temporary = path.join(path.dirname(this.plist), '.' + this.label + '.' + process.pid);
     try { fs.writeFileSync(temporary, wanted, { mode: 0o644, flag: 'wx' }); fs.chmodSync(temporary, 0o644); fs.renameSync(temporary, this.plist); }
     finally { fs.rmSync(temporary, { force: true }); }
+  }
+
+  /** A unit that is gone and does not run is forgotten, as systemd forgets it: launchd would keep a job that has ended, however it did. */
+  private forget(): void {
+    try {
+      const job = this.job();
+      if (job && this.ours(job) && ['stopped', 'failed'].includes(this.phase(job))) run(this.launchctl, ['bootout', this.target]);
+    } catch { /* no answer: it is seen when the unit is asked about */ }
   }
 
   /** Returns when the job, its main process and the descendants it had are gone. */
@@ -298,12 +310,12 @@ class Manager {
 }
 
 /** One `systemctl --user` call the guard admitted. The exit status is systemctl's. */
-export function launchd(launchctl: string, args: readonly string[], unitOfGuard: string): number {
+export function launchd(launchctl: string, args: readonly string[], unitOfGuard: string, seams?: LaunchdSeams): number {
   const words = args.filter(word => word !== '--user' && word !== '--all' && word !== '--value' && word !== '--quiet');
   const [verb, ...rest] = words, property = rest[0] === '-p' ? rest[1] : undefined;
   const unit = (property === undefined ? rest : rest.slice(2))[0] ?? unitOfGuard;
   try {
-    const manager = new Manager(launchctl, unit);
+    const manager = new Manager(launchctl, unit, seams);
     switch (verb) {
       case 'show': {
         const all = manager.properties(), names = property?.split(',') ?? Object.keys(all);

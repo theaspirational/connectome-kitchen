@@ -68,8 +68,10 @@ installer() { # <release> <log> <cues>... -- <options>...: its install.sh, with 
 missing=(); [ -z "$mac" ] || missing=('Install the missing prerequisites?' 1)
 interview=('Trust this pinned template' y 'Agent model' 1 'Agent name' "$name" 'Name for the memory' Test 'Email for' test@users.noreply.example
   'Reasoning effort' '' 'Maximum context' '' 'Shell access' 2 'nable telegram?' '' 'Model binding' 2 CODEX_GATE_TOKEN placeholder-not-a-real-token CODEX_BASE_URL http://localhost:8765/codex)
-questions=('then Enter' 4 'then Enter' '' 'your agent called?' "$name" 'Enter goes on' '' 'in tokens [272000]' '' 'in tokens [160000]' '' 'then Enter' '' 'Keep these settings?' '' '(hidden): ' placeholder-not-a-real-token '(hidden): ' http://localhost:8765/codex)
-again=('then Enter' '' 'then Enter' '' 'your agent called?' '' 'Enter goes on' '' 'in tokens [' '' 'in tokens [' '' 'then Enter' '' 'Keep these settings?' '')
+questions=('then Enter' 4 'then Enter' '' 'your agent called?' "$name" 'Enter goes on' '' 'Enter goes on' '' 'in tokens [272000]' '' 'in tokens [160000]' '' 'then Enter' '' 'Keep these settings?' '' '(hidden): ' placeholder-not-a-real-token '(hidden): ' http://localhost:8765/codex)
+again=('then Enter' '' 'then Enter' '' 'your agent called?' '' 'Enter goes on' '' 'Enter goes on' '' 'in tokens [' '' 'in tokens [' '' 'then Enter' '' 'Keep these settings?' '')
+# A service with a Web UI on a computer with a browser is asked about once more.
+browser=(); [ -z "$mac" ] || [ -n "${SSH_CONNECTION-}" ] || browser=('in your browser now? [Y/n]' n)
 bun "$here/mock-gate.mjs" "$work/gate.log" 8765 & gate=$!
 
 step 'an archive that is not the released one is refused'
@@ -143,7 +145,9 @@ step 'an update whose Host does not live is stopped, and says so'
 others() { trap - ERR; pgrep -f "$root/builds/.*/app/src/index.ts" | while read -r p; do ps -ww -o command= -p "$p" | grep -q "$old" || echo "$p"; done; }
 ( set +e; trap - ERR; while :; do for p in $(others); do kill -KILL "$p"; done; sleep 0.02; done ) 2>/dev/null & killer=$!
 if kitchen update "${to[@]}"; then taken=yes; else taken=no; fi
-sleep 12; kill $killer; now
+# launchd waits ten seconds before each next run, without a limit: what follows here meets the job in that wait, not by luck.
+sleep 12; [ -z "$mac" ] || { for _ in $(seq 300); do shown | grep -q 'state = spawn scheduled' && break; sleep 0.1; done; shown | grep -E '^	state ='; }
+kill $killer; now
 [ $taken = no ] || fail 'the update says it succeeded'
 [ "$(hosts)" = 0 ] || fail 'a Host runs after a failed update'
 step 'back to the earlier release by hand'
@@ -198,7 +202,7 @@ PATH=$work/nosudo:$PATH installer "$b" tui.log 'Continue?' y "${questions[@]}" '
 chat tui-chat.log 'said in the terminal' MOCK-REPLY-OK /quit
 [ "$(hosts)" = 0 ] || fail 'its Host outlived the terminal'
 step 'the one command makes it a service, with its conversation'
-installer "$b" service.log 'Continue?' y 'Make it a background service' y "${again[@]}" 'Talk to terminal now?' n -- --dir "$HOME/terminal" || exit 1
+installer "$b" service.log 'Continue?' y 'Make it a background service' y "${again[@]}" ${browser[@]+"${browser[@]}"} 'Talk to terminal now?' n -- --dir "$HOME/terminal" || exit 1
 wait_main >/dev/null || fail 'no running Host'
 chat service-chat.log 'DO-YOU-KNOW said in the terminal' I-KNOW-THAT
 kitchen remove

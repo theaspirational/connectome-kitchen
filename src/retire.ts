@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomic_write, Deployment, DeployError, make_directory, syncDirectory } from './deploy.js';
-import { isStopped, showUnitProperties } from './io/unit-state.js';
+import { isComing, isStopped, showUnitProperties } from './io/unit-state.js';
 import { eq, item } from './pylike/py.js';
 import type { PyDict } from './pylike/py.js';
 import { dict } from './pylike/pydump.js';
@@ -117,7 +117,7 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
     const dir = path.dirname(fragment), build = path.basename(dir) === 'managed-units' ? path.dirname(dir) : dir;
     return path.basename(fragment) !== unit || !buildOK(build);
   };
-  let journal: Journal | undefined;
+  let journal: Journal | undefined, resuming = false;
 
   const validate = (j: Journal): void => {
     if (!ownKeys(j, ['version', 'unit', 'build', 'manager', 'engine', 'kitchen']) || j.version !== 1 || j.unit !== unit ||
@@ -142,7 +142,7 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
     if ((stable ? !j.engine.some(e => e.path === dep.launcher && e.kind === 'file') || j.engine.some(e => e.path === envDropin)
       : !j.engine.some(e => e.path === envDropin && e.kind === 'file')) ||
         j.engine.at(-1)?.path !== dep.current || j.kitchen.some(e => e.kind !== 'file' || !kitchen?.paths.includes(e.path)) ||
-        (!running(j.manager) && !isStopped(j.manager)) || (running(j.manager) && !processIdentity(j.manager)) ||
+        (!running(j.manager) && !isStopped(j.manager)) || (running(j.manager) && !processIdentity(j.manager) && !(stable && isComing(j.manager))) ||
         j.manager.LoadState !== 'loaded' || j.manager.NeedDaemonReload !== 'no' || !managerFragment(j.manager, j) ||
         !dropins(j.manager).every(file => [envDropin, localDropin].includes(file))) return conflict('invalid retire ownership or manager evidence');
   };
@@ -193,7 +193,10 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
           ? onDisk(file) && dep._matches(file, pyRecord(j.engine.find(e => e.path === file)!))
           : onDisk(file) && matchesKitchen(file, j.kitchen.find(e => e.path === file))))
       return conflict('cannot prove the manager has loaded just the verified unit and drop-ins; no stop sent');
-    if (!isStopped(v) && !(running(v) && running(j.manager) && processIdentity(v) &&
+    // Between two runs nothing runs that could be somebody else's: the manager only waits to start this very unit. The run that
+    // comes up right after that look is that unit's next; a journal of an earlier attempt says nothing about a run of today.
+    const coming = stableJournal(j) && running(v) && running(j.manager) && (isComing(v) || (isComing(j.manager) && !resuming));
+    if (!isStopped(v) && !coming && !(running(v) && running(j.manager) && processIdentity(v) &&
         v.InvocationID === j.manager.InvocationID && v.MainPID === j.manager.MainPID)) {
       return conflict('cannot prove the running invocation is still the one approved by preflight; no stop sent');
     }
@@ -211,7 +214,7 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
   try {
     for (const file of [journalFile, stepFile]) dep._safe_parent(file);
     if (kitchen && JSON.stringify(kitchen.paths) !== JSON.stringify(kitchenPaths)) return conflict('incorrect local check artifact scope');
-    const resuming = onDisk(journalFile);
+    resuming = onDisk(journalFile);
     let step: Step | null = null;
     if (resuming) {
       facts.classification = 'partial';
@@ -349,7 +352,8 @@ export function retire(dep: Deployment, facts: RetireFacts, options: RetireOptio
     }
     // Check the engine set again before reload, including any late recreation.
     if (heldEngineArtifacts(j).length !== 0) return conflict('retired artifacts reappeared after the removal checkpoint');
-    if (step === 'removed') {
+    // Once more where the manager still shows the unit after a reload: it may not have taken that up.
+    if (step === 'removed' || (!retiredView(show()) && mayReload(j, show()))) {
       checkArtifacts(j);
       if (!mayReload(j, show())) return conflict('the unit changed after the stopped checkpoint; no stop sent');
       try { dep.runner([...dep.systemctl, 'daemon-reload'], { stdin: 'ignore', timeout: 120000 }); }
