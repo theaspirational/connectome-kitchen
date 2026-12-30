@@ -31,7 +31,7 @@ import { remote } from './remote.js';
 import { listAgents } from './list.js';
 import { login, loginHostAgent } from './login.js';
 import { showHostWeb, showWeb } from './web.js';
-import { chatHostAgent, hostCommand, isHostAgent, startHostAgent, stopHostAgent, wentBackTo } from './host-agent.js';
+import { chatHostAgent, hostCommand, isHostAgent, startHostAgent, stopHostAgent, unfinished, wentBackTo } from './host-agent.js';
 import { install, type InstallArgs } from './install.js';
 import { openKitchenUI, type KitchenUI } from './prompt.js';
 import { launchCheck, launcherEnvironment } from './launch-check.js';
@@ -68,8 +68,16 @@ const HOST_UPDATE = new Set(['check', 'install', 'restart', 'back']);
 const HOST_OWN = new Set(['send', 'doctor', 'service', 'quarantine']);
 /** Which agent of that form `rest` is about: the one it names, or the only agent there is. The rest is the Host's. */
 function hostArgs(op: string, rest: readonly string[]): { decl: string; hostArgs: string[] } | undefined {
-  const found = agents(), named = rest[0] !== undefined && found.has(rest[0]), decl = named ? found.get(rest[0]!)! : found.size === 1 ? [...found.values()][0]! : undefined;
+  const found = agents(), at = op === 'send' ? (rest[0] === '--decl' ? 0 : -1) : rest.indexOf('--decl');
+  if (at >= 0) {
+    const file = rest[at + 1];
+    if (file === undefined || !path.isAbsolute(file)) throw new KitchenError('E_CONTRACT', '--decl takes one absolute path, once');
+    return isHostSettings(file) ? { decl: file, hostArgs: [op, ...rest.slice(0, at), ...rest.slice(at + 2)] } : undefined;
+  }
+  const named = rest[0] !== undefined && found.has(rest[0]), decl = named ? found.get(rest[0]!)! : found.size === 1 ? [...found.values()][0]! : undefined;
   if (decl === undefined || !isHostSettings(decl)) return undefined;
+  // `send ann hello` where there is no ann: these words are not for the one agent that there is.
+  if (op === 'send' && !named && rest.length > 1) throw new KitchenError('E_CONTRACT', 'write the message in quotation marks: connectome send "' + rest.join(' ').slice(0, 60) + '". Of several agents, the name comes before it. Nothing was sent');
   return { decl, hostArgs: [op, ...(named ? rest.slice(1) : rest)] };
 }
 function isHostSettings(file: string): boolean { try { return isHostAgent(loadCaller(file, {}, true)); } catch { return false; } }
@@ -364,7 +372,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
       const from = 'extends' in caller.layer ? caller.layer.extends : null, plain = args.bundle === undefined && args.to === undefined && args.model === undefined && args.binding === undefined && args.answers === undefined && !args.planOnly && descriptor === undefined;
       if (ofHost && (!plain || !from?.source.startsWith('bundle:'))) outcome = await install({ source: null, commit: null, dir: null, decl: args.decl!, answers: args.answers ?? null, secretsFd: null, yes: false, acceptPin: true, to: args.to ?? 'newest', ...(args.bundle && { bundle: args.bundle }) },
         { callerOptions: options, scrubber, ui: ui!, ...(options.fetchSeams && { fetchSeams: options.fetchSeams }), ...(descriptor && { descriptor }) });
-      else if (plain && from?.source.startsWith('bundle:')) { ui?.interview?.close(); outcome = updateToNewest(args.decl!, caller.layer.paths.root, from.commit, caller.layer.launch === 'tui', terminal, term, options.newestSeams, releasesNamed(caller, from), ofHost && wentBackTo(caller, path.dirname(args.decl!)) !== undefined); }
+      else if (plain && from?.source.startsWith('bundle:')) { ui?.interview?.close(); outcome = updateToNewest(args.decl!, caller.layer.paths.root, from.commit, caller.layer.launch === 'tui', terminal, term, options.newestSeams, releasesNamed(caller, from), ofHost && (wentBackTo(caller, path.dirname(args.decl!)) !== undefined || unfinished(caller))); }
       else outcome = await update(caller, original, { to: args.to ?? null, ...(args.bundle && { bundle: args.bundle }), planOnly: args.planOnly === true, ...(args.answers !== undefined && { answers: args.answers }), ...(args.model !== undefined && { model: args.model }), ...(args.binding !== undefined && { binding: args.binding }),
         ...(ui && { ui }),
         ...(descriptor === undefined ? {} : { descriptor }),

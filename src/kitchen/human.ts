@@ -32,7 +32,7 @@ export const HELP = [
   '',
   'Any other also has:',
   '  connectome send AGENT TEXT  say one thing to it, and see its answer here',
-  '  connectome update AGENT back     go back to the version before its last update',
+  '  connectome update AGENT back keep   go back to the version before its last update, with what was said since',
   '',
   '  connectome delete AGENT     delete it with its memory and conversation; shows what goes, and asks',
   '  connectome uninstall        delete every agent of this account, connectome-kitchen and Connectome',

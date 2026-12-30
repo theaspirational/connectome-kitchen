@@ -21,7 +21,7 @@ import { loadCaller, lockKitchen, type Caller, type OpOptions, type Outcome } fr
 import { MAC_TMPDIR } from './process.js';
 import { APP_ID, appInfo } from './prebuilt.js';
 import type { KitchenUI } from './prompt.js';
-import { endHostService, isHostAgent, serviceOf } from './host-agent.js';
+import { endHostService, isHostAgent, ownService, serviceFolder, serviceOf } from './host-agent.js';
 import { remove } from './retire.js';
 import { occupied } from './state.js';
 import { agentCommand, agents, homely, ownName } from './typed.js';
@@ -59,7 +59,7 @@ export interface DeleteOptions { planOnly: boolean; changes: string[]; seams?: D
 
 const inside = (file: string, dir: string) => file.startsWith(dir + '/');
 /** In ~/.local/share/connectome: what an installer without administrator rights keeps there. This very program runs on the Bun, so it goes last. */
-const OWN_PROGRAMS = ['.releases', '.bun'];
+const OWN_PROGRAMS = ['.releases', '.bun', '.start-file'];
 const overlap = (a: string, b: string) => a === b || inside(a, b) || inside(b, a);
 const list = (dir: string): string[] => { try { return fs.readdirSync(dir).sort(); } catch { return []; } };
 const isDir = (file: string) => fs.lstatSync(file, { throwIfNoEntry: false })?.isDirectory() === true;
@@ -246,7 +246,7 @@ function surveyAgent(caller: Caller, decl: string, others: readonly Other[], whe
     add(path.join(folder, 'connectome-host'), 'its own Connectome, with the copies of its data from updates');
     add(path.join(folder, 'logs'), 'the log of its service');
   }
-  const service = itself?.file ?? path.join(paths.unit_dir, unit), starts = itself ? null : rootOfUnit(service), foreign = starts !== null && starts !== paths.root;
+  const service = itself?.file ?? path.join(paths.unit_dir, unit), starts = itself ? null : rootOfUnit(service), foreign = itself ? occupied(itself.file) && !ownService(folder) : starts !== null && starts !== paths.root;
   if (mac && !foreign) for (const name of [label + '.log', label + '.log.1']) add(path.join(home, 'Library/Logs/connectome', name), 'the log of its service');
   // Kitchen's own records and lock are in the root, so it goes after the rest.
   if (whole && inside(paths.base, folder)) add(path.join(paths.base, '.kitchen'), 'its own copy of its program');
@@ -342,7 +342,7 @@ function eraseAgent(plan: AgentPlan, caller: Caller, again: () => AgentPlan, whe
   caller.changes = changes;
   const itself = isHostAgent(caller) ? serviceOf(plan.folder, home) : undefined;
   // A service of this name that starts another agent's program is that agent's.
-  const starts = itself ? null : rootOfUnit(unitFile), foreign = starts !== null && starts !== layer.paths.root;
+  const starts = itself ? null : rootOfUnit(unitFile), foreign = itself ? occupied(itself.file) && !ownService(plan.folder) : starts !== null && starts !== layer.paths.root;
   if (itself) endHostService(plan.folder, changes);
   else if (foreign) { /* nothing of this one runs */ }
   else if (!occupied(layer.paths.root) && starts !== null) endOrphan(unit, layer.paths.unit_dir, home, layer.tools.systemctl, mac, changes);
@@ -448,6 +448,12 @@ function findAgents(options: OpOptions, unitDir: string, home: string, given?: M
     let theirs: string | undefined;
     try { theirs = loadCaller(file, options, true).layer.paths.root; } catch { /* below */ }
     if (theirs === root) found.push([path.basename(root), file]); else if (occupied(root)) hidden.push({ root, unit: name }); else orphans.push(name);
+  }
+  // One whose Host looks after itself, by the folder that its service runs in.
+  const services = path.join(home, '.config/systemd/user'), items = path.join(home, 'Library/LaunchAgents');
+  for (const file of [...list(services).filter(each => /^connectome-.+\.service$/u.test(each)).map(each => path.join(services, each)), ...list(items).filter(each => /^com\.animalabs\.connectome\..+\.plist$/u.test(each)).map(each => path.join(items, each))]) {
+    const settings = path.join(serviceFolder(file) || '/nowhere', 'agent.yaml');
+    try { if (!found.some(([, each]) => fs.realpathSync(each) === fs.realpathSync(settings)) && isHostAgent(loadCaller(settings, options, true))) found.push([path.basename(path.dirname(settings)), fs.realpathSync(settings)]); } catch { /* not of connectome-kitchen */ }
   }
   // A login item whose unit is gone (macOS).
   for (const name of list(path.join(home, 'Library/LaunchAgents'))) {
@@ -651,8 +657,9 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
   }
   // The command and its program last: until then the same command goes on with what was cut off. (On a Mac it needs
   // /opt/connectome/bin too, which ROOT deletes a moment before.)
+  const start = path.join(share, '.start-file'), named = occupied(start) ? fs.readFileSync(start, 'utf8').trim() : '';
   for (const each of own) wipe(each, where, changes);
-  forgetPath(home, changes);
+  forgetPath(home, named, changes);
   // What was between the parts of agents that were in one another's folder.
   const folders = plans.map(each => each.folder).filter(dir => inside(dir, home));
   const above = (file: string): string[] => { const dir = path.dirname(file); return folders.some(each => dir === each || inside(dir, each)) ? [dir, ...above(dir)] : []; };
@@ -692,15 +699,16 @@ function sudoOf(ui: KitchenUI): NonNullable<DeleteSeams['sudo']> {
   };
 }
 
-/** The line by which an installer without administrator rights lets a shell find the command (the template's install.sh, command_line). */
-function forgetPath(home: string, changes: string[]): void {
+/** The line by which an installer without administrator rights lets a shell find the command (the template's install.sh, command_line), which keeps the name of the file. */
+function forgetPath(home: string, named: string, changes: string[]): void {
   const LINE = 'export PATH="$HOME/.local/bin:$PATH" # connectome', FISH = 'fish_add_path -g "$HOME/.local/bin" # connectome';
-  for (const name of ['.zshrc', '.bashrc', '.bash_profile', '.profile', '.config/fish/conf.d/connectome.fish']) {
-    const file = path.join(home, name), info = fs.lstatSync(file, { throwIfNoEntry: false });
+  for (const file of new Set([...['.zshrc', '.bashrc', '.bash_profile', '.bash_login', '.profile', '.config/fish/conf.d/connectome.fish'].map(name => path.join(home, name)), ...(path.isAbsolute(named) ? [named] : [])])) {
+    const info = fs.lstatSync(file, { throwIfNoEntry: false });
     if (!info?.isFile() || info.uid !== process.getuid!() || info.size > 1 << 20) continue;
-    const text = fs.readFileSync(file, 'utf8'), rest = text.split('\n').filter(line => line !== LINE && line !== FISH).join('\n');
+    // Byte for byte: the rest of it is the person's, in whatever letters.
+    const text = fs.readFileSync(file, 'latin1'), rest = text.split('\n').filter(line => line !== LINE && line !== FISH).join('\n');
     if (rest === text) continue;
-    if (rest) { const fresh = file + '.kitchen-new'; fs.writeFileSync(fresh, rest, { flag: 'wx', mode: info.mode & 0o777 }); fs.renameSync(fresh, file); } else fs.unlinkSync(file);
+    if (rest) { const fresh = file + '.kitchen-new'; fs.rmSync(fresh, { force: true }); fs.writeFileSync(fresh, rest, { encoding: 'latin1', flag: 'wx', mode: info.mode & 0o777 }); fs.renameSync(fresh, file); } else fs.unlinkSync(file);
     changes.push('took its line out of ' + file);
   }
 }

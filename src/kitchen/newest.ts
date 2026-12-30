@@ -32,7 +32,8 @@ export function newer(a: string, b: string): boolean {
 }
 
 const curl = (url: string): string | null => {
-  const out = spawnSync('/usr/bin/curl', ['-fsSL', '--proto', '=https', '--proto-redir', '=https', '--max-time', '60', url],
+  const find = (name: string) => ['/usr/bin', '/bin', ...accountPath().split(':')].filter(dir => path.isAbsolute(dir)).map(dir => path.join(dir, name)).find(file => fs.existsSync(file)), wget = find('curl') ? undefined : find('wget');
+  const out = spawnSync(wget ?? find('curl') ?? '/usr/bin/curl', wget ? ['-q', '-T', '60', '-O', '-', url] : ['-fsSL', '--proto', '=https', '--proto-redir', '=https', '--max-time', '60', url],
     { cwd: '/', encoding: 'utf8', maxBuffer: 16 << 20, stdio: ['ignore', 'pipe', 'ignore'], env: { PATH: '/usr/bin:/bin', HOME: accountInfo().homedir, LC_ALL: 'C' } });
   return out.status === 0 ? out.stdout : null;
 };
@@ -49,7 +50,7 @@ function installed(dirs: readonly string[], commit: string): { tag: string; arch
   for (const dir of dirs) { const found = installedIn(dir, commit); if (found) return found; }
   return null;
 }
-function installedIn(dir: string, commit: string): { tag: string; archive: string } | null {
+export function installedIn(dir: string, commit: string): { tag: string; archive: string } | null {
   const read = (file: string) => { try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; } };
   let names: string[] = [];
   try { names = fs.readdirSync(dir).filter(name => TAG.test(name) && read(path.join(dir, name, 'connectome-agent/COMMIT')) === commit); } catch { /* none */ }

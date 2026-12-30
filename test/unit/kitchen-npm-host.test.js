@@ -2,9 +2,11 @@
 // switching and going back need a service manager: the rehearsals of connectome-default-agent-template do those.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DeclError, isNpmHost, isPrebuilt, validateTemplateDeclaration } from '../../dist/kitchen/decl.js';
-import { serviceOf, whatIsNew } from '../../dist/kitchen/host-agent.js';
+import { serviceFolder, serviceOf, whatIsNew } from '../../dist/kitchen/host-agent.js';
 import { MAC } from '../../dist/io/platform.js';
 
 const hex = (c, n) => c.repeat(n), pinned = (input, c) => ({ input, sha256: hex(c, 64), tree_sha256: hex(c, 64) });
@@ -39,6 +41,16 @@ test('the service has the name that the Host itself gives it', () => {
   const { name, file } = serviceOf('/home/a/connectome/My Agent_2', '/home/a');
   assert.equal(name, MAC ? 'com.animalabs.connectome.my-agent-2' : 'connectome-my-agent-2.service');
   assert.equal(path.basename(file).startsWith(name), true);
+});
+
+test('a service is known by the folder that it runs in, under systemd and launchd', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'service-')), file = (name, text) => { fs.writeFileSync(path.join(dir, name), text); return path.join(dir, name); };
+  try {
+    assert.equal(serviceFolder(file('a.service', '[Service]\nWorkingDirectory=/home/a/50%% b\nExecStart=x\n')), '/home/a/50% b');
+    assert.equal(serviceFolder(file('a.plist', '<key>WorkingDirectory</key>\n  <string>/Users/a/R&amp;D</string>')), '/Users/a/R&D');
+    assert.equal(serviceFolder(file('b.service', '[Service]\nExecStart=x\n')), '');
+    assert.equal(serviceFolder(path.join(dir, 'none.service')), null);
+  } finally { fs.rmSync(dir, { recursive: true }); }
 });
 
 test('what is new is told in versions that a person knows', () => {

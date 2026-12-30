@@ -19,7 +19,8 @@ import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclara
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
 import { accepts, askAnswer, askBoxes, boxName, askModel, boundedFor, carriedSettings, chooseBinding, droppedSettings, field, fitted, limitWords, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, isBox, whyNot, type Document } from './install-answers.js';
-import { applyHostAgent, isHostAgent, keepAfterLogout, keptSecrets, rememberSecrets, serviceOf, wentBackTo, whatIsNew, workOf } from './host-agent.js';
+import { installedIn, newer, OWN_RELEASES } from './newest.js';
+import { applyHostAgent, isHostAgent, keepAfterLogout, keptSecrets, rememberSecrets, serviceOf, unfinished, wentBackTo, whatIsNew, workOf } from './host-agent.js';
 import { readBoundedFd, readTemplateObject, templateView } from './inputs.js';
 import { remote } from './remote.js';
 import { resolveTemplate, scatteredStarter, starterInstance, TOFU } from './new.js';
@@ -48,6 +49,8 @@ export interface InstallArgs {
   /** With `decl`: the template's commit that this agent goes over to, or 'newest', and whether its settings stay without being asked about. */
   to?: string;
   keepAnswers?: boolean;
+  /** The agent was named, as `connectome update` does, and not chosen from a list. */
+  named?: boolean;
   tui?: boolean;
   secretsFd: number | null;
 }
@@ -468,13 +471,19 @@ function storedTemplate(file: string, options: CallerOptions): TemplateDeclarati
  * those that the person chooses, it updates that agent or goes through its settings. Undefined: a new agent.
  */
 async function existingAgent(args: InstallArgs, ui: KitchenUI, options: CallerOptions): Promise<InstallArgs | undefined> {
-  const of = (file: string) => { try { const { layer, keep } = loadCaller(file, options, true); return 'extends' in layer && layer.extends.source === args.source && isHostAgent({ layer, keep }) ? file : undefined; } catch { return undefined; } };
-  const over = (file: string): InstallArgs => ({ ...args, source: null, commit: null, dir: null, decl: file, to: args.commit! });
+  const of = (file: string) => { try { const caller = loadCaller(file, options, true), { layer } = caller; return 'extends' in layer && layer.extends.source === args.source && isHostAgent(caller) ? file : undefined; } catch { return undefined; } };
+  const over = (file: string): InstallArgs => {
+    // The installer of an older release, as from an npm package of before: the agent keeps the template that it has.
+    const { layer } = loadCaller(file, options, true), has = 'extends' in layer ? layer.extends.commit : null, own = path.join(accountInfo().homedir, OWN_RELEASES);
+    const now = has ? installedIn(own, has) : null, this_ = installedIn(own, args.commit!), kept = now && this_ && newer(now.tag, this_.tag) ? path.join(own, now.tag, 'connectome-agent/agent.bundle') : null;
+    if (kept && occupied(kept)) { ui.note('This installer is of ' + this_!.tag + ', and the agent has the newer ' + now!.tag + ', which it keeps.'); return { ...args, source: null, commit: null, dir: null, decl: file, bundle: kept, to: has! }; }
+    return { ...args, source: null, commit: null, dir: null, decl: file, to: args.commit! };
+  };
   if (args.commit === null || !args.acceptPin) return undefined;
-  if (args.dir !== null) { const file = path.join(path.resolve(args.dir), 'agent.yaml'); return occupied(file) && of(file) ? over(fs.realpathSync(file)) : undefined; }
+  if (args.dir !== null) { const file = path.join(path.resolve(args.dir), 'agent.yaml'); return occupied(file) && of(file) ? { ...over(fs.realpathSync(file)), named: true } : undefined; }
   const found = [...agents()].flatMap(([name, file]) => of(file) ? [[name, file] as const] : []);
   if (!found.length || !ui.interview || args.yes || args.answers !== null) return undefined;
-  const another = 'Set up another agent', labels = found.map(([name]) => 'Update ' + name + ', or change its settings');
+  const another = 'Set up another agent', labels = found.map(([name, file]) => occupied(path.join(loadCaller(file, options, true).keep, 'host-agent.json')) ? 'Update ' + name + ', or change its settings' : 'Finish setting up ' + name);
   const answer = await ui.interview.select('You have ' + (found.length === 1 ? 'an agent' : 'agents') + ' already. What do you want to do?', [...labels, another], labels[0]);
   const chosen = found[labels.indexOf(answer ?? '')];
   if (!chosen && answer !== another) throw new KitchenError('E_ABORTED', 'nothing was chosen');
@@ -529,7 +538,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
         // A setting that the template no longer has goes with it.
         const layer = doc.settings as Document | undefined;
         for (const key of Object.keys(layer ?? {})) if (former?.parameters?.[key] && !resolved.template.parameters?.[key]) delete layer![key];
-        const { keep } = loadCaller(args.decl, options.callerOptions, true), back = wentBackTo({ keep }, folder);
+        const now = loadCaller(args.decl, options.callerOptions, true), back = wentBackTo(now, folder);
         if (former && (resolved.ref.commit !== pin.commit || back !== undefined)) {
           const news = whatIsNew(former, resolved.template, back);
           ui.section('Update ' + path.basename(folder));
@@ -537,7 +546,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
           ui.note('Its settings, memory and conversation stay. It stops for a moment, and if the new one does not come up, it goes back by itself.');
           if (questions && !args.yes && !await questions.confirm('Update it now?', true)) throw new KitchenError('E_ABORTED', 'the update was not wanted');
           if (questions && !args.yes && !await questions.confirm('Go through its settings too?', false)) args = { ...args, keepAnswers: true };
-        }
+        } else if (args.named && unfinished(now)) { ui.note('The last change of this agent was cut off, so it is brought in order.'); args = { ...args, keepAnswers: true }; }
       } else if (resolved.ref.sha256 !== pin.sha256 || resolved.ref.commit !== pin.commit)
         throw new KitchenError('E_INPUT_DIGEST', 'the pinned template no longer matches the declaration');
       // An agent that was never started, set up with an earlier release: install.sh puts this release's template under its answers.
@@ -568,7 +577,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       step = 'prerequisites';
       keepAfterLogout(changes);
       // Going on with an installation that stopped: what was answered stays.
-      if (args.decl !== null && args.to === undefined && !occupied(path.join(String(field(doc, 'paths.root')), 'current')) && snapshot && !untouchedStarter(snapshot, resolved.ref, resolved.template.state, username, homedir)) args = { ...args, keepAnswers: true };
+      if (args.decl !== null && !occupied(path.join(String(field(doc, 'paths.root')), 'current')) && snapshot && !untouchedStarter(snapshot, resolved.ref, resolved.template.state, username, homedir)) args = { ...args, keepAnswers: true };
     }
     step = 'confirm';
     const reference = 'Template commit: ' + resolved.ref.commit + '\ntemplate.yaml SHA-256: ' + resolved.ref.sha256;
@@ -744,13 +753,17 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     if (scrubber.unsafe(bytes.toString('utf8'))) throw new KitchenError('E_DECL', 'the candidate declaration cannot be written safely');
 
     step = 'declaration';
-    const former = args.decl === null ? undefined : snapshot.bytes;
-    if (!bytes.equals(snapshot.bytes)) {
+    const publish = () => {
+      if (!snapshot) return;
+      if (bytes.equals(snapshot.bytes)) { assertDeclaration(snapshot); return; }
       if (args.decl !== null) noteJsonRewrite(ui, snapshot.bytes);
       snapshot = replaceDeclaration(snapshot, bytes, declaration.tools.bun);
       changes.push('declaration answers applied');
       syncDeclarationDirectory(snapshot.file);
-    } else assertDeclaration(snapshot);
+    };
+    // The settings file of an agent that runs says what it runs with, so it changes when the agent has.
+    const afterwards = npmHost && args.decl !== null && occupied(path.join(current.keep, 'host-agent.json'));
+    if (!afterwards) publish();
     step = 'secrets';
     if (npmHost) { // its Host reads them from its own .env, written with the rest of what the Host reads
       if ('content' in secrets && !descriptor && !occupied(path.join(declaration.paths.root, 'current'))) rememberSecrets(declaration, new Map(Object.entries(JSON.parse(secrets.content) as Record<string, string>)));
@@ -835,11 +848,8 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
         }
         step = 'start';
         const given = descriptor ?? new Map(Object.entries('content' in secrets ? JSON.parse(secrets.content) as Record<string, string> : {}));
-        steps.start = await applyHostAgent(ctx, { ui, secrets: given as ReadonlyMap<string, string>, ...(options.fetchSeams?.transport && { transport: options.fetchSeams.transport }) });
-      } catch (error) {
-        // What runs again is what agent.yaml said before.
-        if (former && occupied(path.join(ctx.keep, 'host-agent.json')) && !bytes.equals(former)) { snapshot = replaceDeclaration(snapshot, former, declaration.tools.bun); syncDeclarationDirectory(snapshot.file); }
-        throw error;
+        steps.start = await applyHostAgent(ctx, { ui, secrets: given as ReadonlyMap<string, string>, template: 'extends' in current.layer ? current.layer.extends.commit : null, ...(options.fetchSeams?.transport && { transport: options.fetchSeams.transport }) });
+        if (afterwards) publish();
       } finally { changes.push(...ctx.changes); }
     } else if (steps.start) {
       const lock = lockKitchen(current);

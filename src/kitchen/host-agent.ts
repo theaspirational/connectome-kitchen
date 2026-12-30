@@ -46,7 +46,7 @@ import { parseJson } from './yaml.js';
 const PACKAGE = 'node_modules/@animalabs/connectome-host';
 /** The first Host whose own command, service and switch do what is asked of them here; tried with it and with every one pinned since. */
 export const OLDEST = '0.32.0';
-const RECORD = 'host-agent.json', SCHEMA = 'connectome.host-agent/v1';
+const RECORD = 'host-agent.json', PENDING = 'host-agent.before.json', SCHEMA = 'connectome.host-agent/v1';
 /** How long the Host's own switch may take: the turns under way get two minutes, then the copy and the trial. */
 const SWITCH_MS = 6 * 60_000;
 
@@ -54,7 +54,7 @@ const SWITCH_MS = 6 * 60_000;
 export const workOf = (decl: Pick<Declaration, 'paths'>): string => path.dirname(decl.paths.data_dir);
 const rootOf = (work: string) => path.join(work, 'connectome-host');
 /** What Kitchen has put there: the names it wrote into .env, and what runs. */
-interface Applied { schema: typeof SCHEMA; host: { version: string; tree: string }; connectors: string | null; names: string[] }
+interface Applied { schema: typeof SCHEMA; host: { version: string; tree: string }; connectors: string | null; names: string[]; template: string | null }
 const recordOf = (keep: string) => path.join(keep, RECORD);
 function applied(keep: string): Applied | null {
   let text: string;
@@ -66,9 +66,15 @@ function applied(keep: string): Applied | null {
   throw new KitchenError('E_FAILED', recordOf(keep) + ' cannot be read. Run the install command again');
 }
 /** Whether the agent of these settings is, or is about to be, of this form. */
-export function isHostAgent(caller: Pick<Caller, 'keep' | 'layer'>): boolean {
+export function isHostAgent(caller: Caller): boolean {
   if (occupied(recordOf(caller.keep))) return true;
-  try { return isNpmHost(resolveCaller(caller as Caller).decl.pins.host); } catch { return false; }
+  try { return isNpmHost(resolveCaller(caller).decl.pins.host); } catch { return false; }
+}
+/** Whether a change of this agent was cut off: what it was meant to have is then offered again, though it is not new. */
+export function unfinished(caller: Pick<Caller, 'keep' | 'layer'>): boolean {
+  if (occupied(path.join(caller.keep, PENDING))) return true;
+  const template = 'extends' in caller.layer ? caller.layer.extends.commit : null, noted = applied(caller.keep);
+  return noted !== null && noted.template !== template;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -80,6 +86,16 @@ export function serviceOf(work: string, home = accountInfo().homedir): { name: s
   const name = MAC ? 'com.animalabs.connectome.' + slug : 'connectome-' + slug + '.service';
   return { name, file: MAC ? path.join(home, 'Library/LaunchAgents', name + '.plist') : path.join(home, '.config/systemd/user', name) };
 }
+/** The folder that a service of that name runs in, whoever wrote it; null where there is no such service, '' where it does not say. */
+export function serviceFolder(file: string): string | null {
+  const text = read(file);
+  if (!text) return null;
+  return file.endsWith('.plist') ? (/<key>WorkingDirectory<\/key>\s*<string>([^<]*)<\/string>/u.exec(text)?.[1] ?? '').replace(/&(amp|lt|gt|quot|apos);/gu, (_, name: string) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" })[name]!)
+    : (/^WorkingDirectory=(.*)$/mu.exec(text)?.[1] ?? '').replaceAll('%%', '%');
+}
+/** Two folders can give one name (~/a/bob and ~/connectome/bob): a service is this agent's only if it runs in this one's folder. */
+export const ownService = (work: string): boolean => { const folder = serviceFolder(serviceOf(work).file); return !!folder && sameFolder(folder, work); };
+const sameFolder = (a: string, b: string): boolean => { if (a === b) return true; try { return fs.realpathSync(a) === fs.realpathSync(b); } catch { return false; } };
 export const logOf = (work: string): string => MAC ? 'tail -n 50 ' + homely(path.join(work, 'logs/agent.log')) : 'journalctl --user -u ' + serviceOf(work).name + ' -n 50';
 
 /** What the person's own terminal would give the command, and no more: the service gets its PATH from here. */
@@ -119,23 +135,35 @@ export function keepAfterLogout(changes: string[]): void {
   throw new KitchenError('E_SUDO', 'this system does not let your account keep programs running after you log out. An administrator allows it once, with the command below; then run this again',
     { admin_command: 'sudo loginctl enable-linger ' + accountInfo().username });
 }
-export const running = (work: string): boolean => serviceRuns(serviceOf(work).name);
+/** `steadily`: not one that ends and is started again. */
+export const running = (work: string, steadily = false): boolean => ownService(work) && serviceRuns(serviceOf(work).name, steadily);
 /** Whether the service manager has this service running, or on its way up. */
-export function serviceRuns(name: string): boolean {
+export function serviceRuns(name: string, steadily = false): boolean {
   return MAC ? /^\s*state = running$/mu.test(call('/bin/launchctl', ['print', 'gui/' + process.getuid!() + '/' + name]).out)
-    : /^(?:active|activating|reloading)$/u.test(call('/usr/bin/systemctl', ['--user', 'is-active', name]).out.trim());
+    : (steadily ? /^active$/u : /^(?:active|activating|reloading)$/u).test(call('/usr/bin/systemctl', ['--user', 'is-active', name]).out.trim());
 }
+/** How long a start may take beyond the minute that the Host's own `service install` waits. */
+const LATE_MS = 4 * 60_000;
 /** The Host writes its service, starts it and waits until the agent answers. */
 function bringUp(ctx: Context): void {
-  const work = workOf(ctx.decl);
+  const work = workOf(ctx.decl), there = serviceFolder(serviceOf(work).file);
+  if (there !== null && !ownService(work)) throw new KitchenError('E_DECL_EXISTS', 'the service ' + serviceOf(work).name + ' belongs to what is in ' + homely(there || serviceOf(work).file) + '. An agent in a folder of another name can run beside it');
   if (MAC) call('/bin/launchctl', ['enable', 'gui/' + process.getuid!() + '/' + serviceOf(work).name]);
   const done = host(ctx, ['service', 'install', path.join(work, 'recipe.json')], 180_000);
+  // Slow is not broken: a long conversation on a slow disk. While the same process goes on, it is given more time.
+  if (done.status !== 0 && /may still be starting/u.test(done.out + done.err)) {
+    const pid = mainPid(work), end = Date.now() + LATE_MS;
+    while (pid !== null && !interrupted && Date.now() < end && mainPid(work) === pid) {
+      if (host(ctx, ['doctor']).status === 0) return;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+    }
+  }
   if (done.status !== 0) throw new KitchenError('E_UNIT', 'the agent did not come up: ' + said(done) + '\nIts log says more: ' + logOf(work));
 }
 /** Stops the service, and leaves it off until it is started again. */
 function bringDown(work: string): void {
-  const { name, file } = serviceOf(work);
-  if (!occupied(file)) return;
+  const { name } = serviceOf(work);
+  if (!ownService(work)) return;
   if (MAC) {
     const target = 'gui/' + process.getuid!() + '/' + name;
     call('/bin/launchctl', ['disable', target]);
@@ -232,6 +260,8 @@ async function tree(ctx: Context, key: string, pin: { input: string; sha256: str
   fs.mkdirSync(made);
   await assemble(readAssembly(object(ctx, key, pin, ASSEMBLY_LIMIT)), made, transport);
   if (treeDigest(made) !== pin.tree_sha256) throw new KitchenError('E_INPUT_DIGEST', key + ': what it was put together from gave another tree than the template pins');
+  // Its files are on the disk before its name is: after a power cut, a name that is there is a whole tree.
+  call('/bin/sync', []);
   fs.renameSync(made, to);
   return true;
 }
@@ -243,42 +273,55 @@ interface Line { step?: string; to?: string; outcome?: string; reason?: string }
 const journal = (work: string): Line[] => read(path.join(rootOf(work), 'journal.jsonl')).split('\n').flatMap(line => { try { return line ? [JSON.parse(line) as Line] : []; } catch { return []; } });
 const current = (work: string): string | null => { try { return path.basename(fs.readlinkSync(path.join(rootOf(work), 'current'))); } catch { return null; } };
 
+/** `over`: the Host has ended the switch, and nothing of it goes on. */
+class SwitchError extends KitchenError { constructor(readonly over: boolean, code: 'E_UNIT' | 'E_CHECK', detail: string) { super(code, detail); } }
 /** The Host's own switch: it lets the turns under way end, copies the data, tries the release, and goes back by itself if that fails. */
 async function switchTo(ctx: Context, version: string): Promise<void> {
   const work = workOf(ctx.decl), before = journal(work).length, end = Date.now() + SWITCH_MS;
   let asked = host(ctx, ['update', 'restart', version], 180_000);
   // Turns that did not end in two minutes: ten more, as the Host offers it.
   if (asked.status !== 0 && current(work) !== version && /restart wait/u.test(asked.out + asked.err)) asked = host(ctx, ['update', 'restart', 'wait'], 11 * 60_000);
-  if (asked.status !== 0) throw new KitchenError('E_UNIT', 'the agent did not go over to Host ' + version + ': ' + said(asked));
+  if (asked.status !== 0 && !journal(work).slice(before).some(each => each.to === version)) { // else it goes on, though nobody heard the answer
+    // The Host holds new turns back while it waits for the switch. Without it, it is to answer again.
+    const over = host(ctx, ['update', 'restart', 'resume']).status === 0;
+    throw new SwitchError(over, 'E_UNIT', 'the agent did not go over to Connectome ' + version + (interrupted ? ', because it was interrupted' : ': ' + said(asked)));
+  }
   for (;; await wait(500)) {
     const news = journal(work).slice(before).filter(each => each.to === version || each.step === 'fallback');
     if (current(work) === version && news.some(each => each.step === 'commit' && each.outcome === 'ok')) return;
     const failed = news.find(each => each.step === 'fallback' || each.outcome === 'refused' || each.outcome === 'failed');
-    if (failed) throw new KitchenError('E_CHECK', 'Host ' + version + ' did not come up with this agent, so the agent went back to the one it had, with its conversation as it was' + (failed.reason ? ': ' + failed.reason : '') + '. Its log says more: ' + logOf(work));
+    if (failed) throw new SwitchError(true, 'E_CHECK', 'Host ' + version + ' did not come up with this agent, so the agent went back to the one it had, with its conversation as it was' + (failed.reason ? ': ' + failed.reason : '') + '. Its log says more: ' + logOf(work));
     if (Date.now() > end) throw new KitchenError('E_UNIT', 'the agent\'s switch to Host ' + version + ' has not ended yet. Look again with ' + typed('connectome doctor ' + ctx.decl.name));
   }
 }
 
-export interface ApplyOptions { ui: KitchenUI; secrets: ReadonlyMap<string, string>; transport?: Transport }
+/** `template`: the commit of the template that this declaration follows. */
+export interface ApplyOptions { ui: KitchenUI; secrets: ReadonlyMap<string, string>; template: string | null; transport?: Transport }
 /** Brings the agent to its declaration: the first time, and at every change. What ran before runs again if it cannot be done. */
 export async function applyHostAgent(ctx: Context, options: ApplyOptions): Promise<Outcome> {
   const { decl, changes } = ctx, { ui, transport = systemTransport } = options, work = workOf(decl), root = rootOf(work), pin = decl.pins.host;
   if (!isNpmHost(pin)) throw new Error('not an npm Host');
   if (!versionAtLeast(pin.version, OLDEST)) throw new KitchenError('E_TEMPLATE', 'the template pins Host ' + pin.version + ', and connectome looks after agents from Host ' + OLDEST + ' on: an older one lacks the service or the switch that this needs');
+  const there = current(work);
+  if (there !== null && there !== pin.version && versionAtLeast(there, pin.version)) throw new KitchenError('E_DECL', 'the agent has Connectome ' + there + ', and this release has the older ' + pin.version + ', which does not read what the newer one writes. To go back to the one it had before: ' + typed(agentCommand('update', path.join(work, 'agent.yaml')) + ' back keep'));
   ensureKeep(ctx);
-  const lock = lockKitchen(ctx);
+  const lock = lockKitchen(ctx), ends = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const, noticed = () => { interrupted = true; };
+  const goOn = () => { if (interrupted) throw new KitchenError('E_ABORTED', 'it was interrupted'); };
   try {
-    const noted = applied(ctx.keep), runs = current(work);
+    const store = own(path.join(decl.paths.root, 'programs')), aside = path.join(store, 'before'), noted = applied(ctx.keep);
+    const releaseOf = (version: string) => path.join(root, 'releases', version);
+    const cutOff = takeBack(ctx.keep, work, store, noted);
     // The person may have gone back to the release before with the Host's own command since: what runs is what the Host says.
-    const was = noted && runs !== null && runs !== noted.host.version ? { ...noted, host: { version: runs, tree: '' } } : noted, store = own(path.join(decl.paths.root, 'programs'));
+    const was = noted && there !== null && there !== noted.host.version ? { ...noted, host: { version: there, tree: treeOf(releaseOf(there)) } } : noted;
     const step = async <T>(words: string, run: () => Promise<T>): Promise<T> => {
+      goOn();
       const done = ui.spinner(words);
       try { const value = await run(); done(true); return value; } catch (error) { done(false); throw error; }
     };
     keepAfterLogout(changes);
 
     // Everything that is new is brought first, beside what runs.
-    const fresh = path.join(store, 'host-' + pin.tree_sha256.slice(0, 16)), release = path.join(root, 'releases', pin.version);
+    const fresh = path.join(store, 'host-' + pin.tree_sha256.slice(0, 16)), release = releaseOf(pin.version);
     const same = was?.host.version === pin.version && was.host.tree === pin.tree_sha256 && occupied(release);
     const connectors = decl.pins.connectors ? path.join(store, 'connectors-' + decl.pins.connectors.tree_sha256.slice(0, 16)) : null;
     await step(same ? 'Look at its programs' : 'Download Connectome ' + pin.version, async () => {
@@ -290,52 +333,70 @@ export async function applyHostAgent(ctx: Context, options: ApplyOptions): Promi
     if (offersCodexLogin(decl)) await provisionAgentClis(decl, clis, ctx.keep, ctx.uid, change => changes.push(change));
     own(decl.paths.data_dir);
     for (const { folder } of decl.agent.bindings ?? []) if (folder) own(path.join(decl.paths.data_dir, folder));
-    const files = filesFor(ctx, options.secrets, connectors, clis.codex?.path);
-    const record: Applied = { schema: SCHEMA, host: { version: pin.version, tree: pin.tree_sha256 }, connectors: decl.pins.connectors?.tree_sha256 ?? null, names: files.names };
-    const [recipe, env] = [path.join(work, 'recipe.json'), path.join(work, '.env')], old = { recipe: read(recipe), env: read(env), keys: new Map([...files.keys.keys()].map(name => [name, read(keyFile(work, name))])) };
-    const writeKeys = (keys: ReadonlyMap<string, string>) => { if (keys.size) own(path.join(work, 'secrets/connectors')); for (const [name, value] of keys) if (value) put(keyFile(work, name), value); else fs.rmSync(keyFile(work, name), { force: true }); };
-    const write = (given: { recipe: string; env: string }, keys: ReadonlyMap<string, string>) => { writeKeys(keys); put(env, given.env); put(recipe, given.recipe); };
+    let files = filesFor(ctx, options.secrets, connectors, clis.codex?.path);
+    const record: Applied = { schema: SCHEMA, host: { version: pin.version, tree: pin.tree_sha256 }, connectors: decl.pins.connectors?.tree_sha256 ?? null, names: files.names, template: options.template };
+    const [recipe, env] = [path.join(work, 'recipe.json'), path.join(work, '.env')];
 
+    // Until here nothing of the agent has changed. From here on, whoever interrupts gets what ran before: nothing stops halfway.
+    interrupted = false;
+    for (const signal of ends) process.on(signal, noticed);
     if (!was || !occupied(command(work))) {
       await step('Start it', async () => {
-        write(files, files.keys);
-        if (!occupied(path.join(root, 'install.json'))) {
-          const done = call(bunOf(decl), ['--no-env-file', path.join(fresh, PACKAGE, 'src/update/setup.ts'), '--root', root], fresh, 180_000, { DATA_DIR: decl.paths.data_dir });
-          if (done.status !== 0) throw new KitchenError('E_FAILED', 'the Host\'s own setup stopped: ' + said(done));
-          changes.push('its own installation of the Host ' + root);
-        }
+        write(work, files);
+        // The Host's setup finishes what an earlier run of it left undone, but keeps the release that it began with.
+        if (!noted && there !== null && there !== pin.version) { bringDown(work); fs.rmSync(root, { recursive: true, force: true }); }
+        const done = call(bunOf(decl), ['--no-env-file', path.join(fresh, PACKAGE, 'src/update/setup.ts'), '--root', root], fresh, 180_000, { DATA_DIR: decl.paths.data_dir });
+        if (done.status !== 0) throw new KitchenError('E_FAILED', 'the Host\'s own setup stopped: ' + said(done));
+        changes.push('its own installation of the Host ' + root);
         bringUp(ctx);
         changes.push('service ' + serviceOf(work).file);
       });
     } else {
+      // What ran before, kept on the disk until what is new runs: a change that is cut off is finished, or taken back, from here.
+      const old = { recipe: read(recipe), env: read(env), keys: new Map([...files.keys.keys()].map(name => [name, read(keyFile(work, name))])) };
       const switched = was.host.version !== pin.version, repacked = !switched && was.host.tree !== pin.tree_sha256;
+      const keep = () => put(path.join(ctx.keep, PENDING), JSON.stringify({ ...old, keys: [...old.keys] } satisfies Before) + '\n');
       if (switched) await step('Go over to Connectome ' + pin.version, async () => {
         // It is the running Host that switches.
-        if (!running(work)) bringUp(ctx);
+        if (!running(work, true)) bringUp(ctx);
         if (occupied(fresh)) { fs.rmSync(release, { recursive: true, force: true }); fs.renameSync(fresh, release); }
-        put(env, old.env.split('\n').map(line => line.startsWith('npm_config_registry=') ? files.env.split('\n').find(each => each.startsWith('npm_config_registry='))! : line).join('\n'));
-        await switchTo(ctx, pin.version);
+        const line = (text: string) => text.split('\n').find(each => each.startsWith('npm_config_registry='))!, offer = (text: string) => put(env, read(env).split('\n').map(each => each.startsWith('npm_config_registry=') ? text : each).join('\n')), had = line(read(env));
+        offer(line(files.env));
+        try { await switchTo(ctx, pin.version); } catch (error) {
+          // The Host goes over to the newest release that it has: one that did not come up is not to stay in the way of the next.
+          if (had && error instanceof SwitchError && error.over && current(work) !== pin.version) { offer(had); fs.rmSync(release, { recursive: true, force: true }); }
+          throw error;
+        }
         // From here on this Host runs, whatever comes of the rest.
         put(recordOf(ctx.keep), JSON.stringify({ ...was, host: record.host }) + '\n');
-        old.env = read(env);
+        // The one before stays for the way back, and older ones go.
+        for (const name of list(path.join(root, 'releases'))) if (/^\d/u.test(name) && name !== pin.version && name !== was.host.version) fs.rmSync(releaseOf(name), { recursive: true, force: true });
+        // The person's own lines, as they are now: the switch can wait a long time for a turn.
+        files = filesFor(ctx, options.secrets, connectors, clis.codex?.path);
+        old.env = old.env.split('\n').map(each => each.startsWith('npm_config_registry=') ? line(files.env) : each).join('\n');
         changes.push('Host ' + was.host.version + ' to ' + pin.version);
       });
-      if (repacked || files.recipe !== old.recipe || files.env !== old.env || [...files.keys].some(([name, value]) => old.keys.get(name) !== value) || !running(work) || !read(serviceOf(work).file).includes(bunOf(decl)))
+      const now = { recipe: read(recipe), env: read(env) };
+      if (cutOff || repacked || files.recipe !== now.recipe || files.env !== now.env || [...files.keys].some(([name, value]) => read(keyFile(work, name)) !== value) || !running(work, true) || !read(serviceOf(work).file).includes(bunOf(decl)))
         await step('Start it with what is new', async () => {
-          const aside = path.join(store, 'before');
+          keep();
           if (repacked) { bringDown(work); fs.rmSync(aside, { recursive: true, force: true }); fs.renameSync(release, aside); fs.renameSync(fresh, release); }
-          write(files, files.keys);
-          try { bringUp(ctx); } catch (error) {
-            write(old, old.keys);
+          write(work, files);
+          try { goOn(); bringUp(ctx); goOn(); } catch (error) {
+            const cut = interrupted;
+            interrupted = false;
+            write(work, old);
             if (repacked) { bringDown(work); fs.renameSync(release, fresh); fs.renameSync(aside, release); }
             try { bringUp(ctx); } catch { throw error; }
-            throw new KitchenError('E_CHECK', 'the agent did not come up with what is new, so it runs as before. ' + (error instanceof KitchenError ? error.detail : ''));
+            fs.rmSync(path.join(ctx.keep, PENDING), { force: true });
+            const why = error instanceof KitchenError ? error.detail : '';
+            throw new KitchenError('E_CHECK', cut ? 'it was interrupted, so the agent runs as before' : switched ? 'the agent runs Connectome ' + pin.version + ' now, but it did not come up with the rest of what is new, so its settings and connectors are as before. ' + why : 'the agent did not come up with what is new, so it runs as before. ' + why);
           }
-          fs.rmSync(aside, { recursive: true, force: true });
           changes.push('its settings');
         });
     }
     put(recordOf(ctx.keep), JSON.stringify(record) + '\n');
+    fs.rmSync(path.join(ctx.keep, PENDING), { force: true });
     // Kitchen's sign that an agent is installed at these paths.
     const sign = path.join(decl.paths.root, 'current');
     if (!occupied(sign)) fs.symlinkSync(path.join(root, 'current'), sign);
@@ -343,7 +404,39 @@ export async function applyHostAgent(ctx: Context, options: ApplyOptions): Promi
     for (const name of list(path.join(work, 'secrets/connectors'))) if (!files.keys.has(name)) fs.rmSync(keyFile(work, name), { force: true });
     for (const name of list(store)) if (path.join(store, name) !== connectors) fs.rmSync(path.join(store, name), { recursive: true, force: true });
     return { status: 0, core: { changed: changes.length > 0, changes, host: pin.version } };
-  } finally { fs.closeSync(lock); }
+  } finally { for (const signal of ends) process.off(signal, noticed); fs.closeSync(lock); }
+}
+let interrupted = false;
+/** What the Host reads, put in its place: a key without a value goes. */
+function write(work: string, given: { recipe: string; env: string; keys: ReadonlyMap<string, string> }): void {
+  if (given.keys.size) own(path.join(work, 'secrets/connectors'));
+  for (const [name, value] of given.keys) if (value) put(keyFile(work, name), value); else fs.rmSync(keyFile(work, name), { force: true });
+  put(path.join(work, '.env'), given.env);
+  put(path.join(work, 'recipe.json'), given.recipe);
+}
+/** What ran before a change that has not ended. */
+interface Before { recipe: string; env: string; keys: [string, string][] }
+const treeOf = (dir: string): string => occupied(dir) ? treeDigest(dir) : '';
+/**
+ * A change that was cut off (a power cut, a kill): what ran before is put back in its place. It says whether there was one. The
+ * note of it stays until the agent has started again.
+ */
+function takeBack(keep: string, work: string, store: string, noted: Applied | null): boolean {
+  const before = pendingOf(keep), aside = path.join(store, 'before'), version = current(work);
+  if (noted && version !== null && occupied(aside) && treeOf(aside) === noted.host.tree) {
+    const release = path.join(rootOf(work), 'releases', version);
+    bringDown(work);
+    fs.rmSync(release, { recursive: true, force: true });
+    fs.renameSync(aside, release);
+  }
+  if (before) write(work, { ...before, keys: new Map(before.keys) });
+  return before !== null;
+}
+function pendingOf(keep: string): Before | null {
+  const text = read(path.join(keep, PENDING));
+  if (!text) return null;
+  try { const before = JSON.parse(text) as Before; if (before.recipe && typeof before.env === 'string' && Array.isArray(before.keys)) return before; } catch { /* below */ }
+  throw new KitchenError('E_FAILED', path.join(keep, PENDING) + ' cannot be read. It is what the agent ran with before a change that was cut off. Look at it, and delete it to go on without a way back');
 }
 const list = (dir: string): string[] => { try { return fs.readdirSync(dir); } catch { return []; } };
 
@@ -357,9 +450,11 @@ function installed(caller: Caller): Context {
 export function startHostAgent(caller: Caller): Outcome {
   const ctx = installed(caller), lock = lockKitchen(ctx, true);
   try {
-    if (running(workOf(ctx.decl))) return { status: 0, core: { changed: false } };
+    if (running(workOf(ctx.decl), true)) return { status: 0, core: { changed: false } };
     keepAfterLogout(caller.changes);
+    takeBack(ctx.keep, workOf(ctx.decl), path.join(ctx.decl.paths.root, 'programs'), applied(ctx.keep));
     bringUp(ctx);
+    fs.rmSync(path.join(ctx.keep, PENDING), { force: true });
     return { status: 0, core: { changed: true } };
   } finally { fs.closeSync(lock); }
 }
@@ -370,15 +465,17 @@ export function restartHostAgent(caller: Caller): void {
   try { if (running(workOf(ctx.decl))) bringUp(ctx); } finally { fs.closeSync(lock); }
 }
 export function stopHostAgent(caller: Caller): Outcome {
-  const { decl } = installed(caller), work = workOf(decl), changed = running(work), lock = lockKitchen(caller, true);
+  const { decl } = resolveCaller(caller), work = workOf(decl);
+  if (!applied(caller.keep) && !ownService(work)) installed(caller); // which says what to do
+  const changed = running(work), lock = lockKitchen(caller, true);
   try { bringDown(work); } finally { fs.closeSync(lock); }
   return { status: 0, core: { changed, retained: { state: decl.paths.data_dir, data_dir: decl.paths.data_dir, secrets_file: path.join(work, '.env'), builds: rootOf(work) } } };
 }
 /** For good: stops the service and takes its file away. The Host's own files are the caller's to delete. */
 export function endHostService(work: string, changes: string[]): void {
   const { name, file } = serviceOf(work);
+  if (!ownService(work)) return;
   bringDown(work);
-  if (!occupied(file)) return;
   fs.unlinkSync(file);
   if (!MAC) { call('/usr/bin/systemctl', ['--user', 'daemon-reload']); call('/usr/bin/systemctl', ['--user', 'reset-failed', name]); }
   changes.push('deleted ' + file);
