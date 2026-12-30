@@ -249,7 +249,7 @@ class TerminalInterview implements Interview {
   }
 
   /**
-   * A list that is redrawn in place: arrows (or a number) move, Space ticks where `ticked` is given, Enter ends it. The
+   * A list that is redrawn in place: arrows move, or a number where there is nothing to tick, Space ticks where `ticked` is given, Enter ends it. The
    * list is then taken off the screen. Returns the row it stood on (-1: none yet) and the number typed.
    */
   private async menu(label: string, items: readonly CheckItem[], focus: number, keys: string, ticked?: boolean[]): Promise<{ focus: number; typed: string }> {
@@ -260,7 +260,7 @@ class TerminalInterview implements Interview {
     const cut = (text: string) => text.length > width ? text.slice(0, width - 1) + '…' : text;
     const clear = () => { if (height) process.stderr.write('\x1b[' + height + 'A\r\x1b[J'); };
     const draw = () => {
-      const rows = (whole: boolean, from = 0, to = items.length) => {
+      const rows = (whole: boolean, from = 0, to = items.length, most = Infinity) => {
         const lines = wrap(label, width);
         for (const [i, item] of items.entries()) {
           if (i < from || i >= to) {
@@ -269,7 +269,10 @@ class TerminalInterview implements Interview {
           }
           const row = cut((i === focus ? '› ' : '  ') + (ticked ? (ticked[i] ? '[x] ' : '[ ] ') : i + 1 + ') ') + item.label);
           lines.push(i === focus ? tint(36, row) : row);
-          if (item.detail && (whole || i === focus)) lines.push(...wrap(item.detail, width - 6).map(line => tint(2, '      ' + line)));
+          if (!item.detail || !(whole || i === focus)) continue;
+          const detail = wrap(item.detail, width - 6), kept = detail.slice(0, most);
+          if (kept.length && kept.length < detail.length) kept.push(kept.pop()!.slice(0, width - 7) + '…');
+          lines.push(...kept.map(line => tint(2, '      ' + line)));
         }
         return [...lines, tint(2, cut(keys))];
       };
@@ -282,6 +285,8 @@ class TerminalInterview implements Interview {
         const from = Math.min(Math.max(0, at - Math.floor(shown / 2)), items.length - shown);
         lines = rows(false, from, from + shown);
       }
+      // One row is left and its explanation is still too long: as much of it as there is room for.
+      for (let most = Math.max(0, room - 1); lines.length >= room && most > 0;) lines = rows(false, at, at + 1, --most);
       clear();
       height = lines.length;
       process.stderr.write(lines.map(line => this.display.label(line) + '\n').join(''));
@@ -294,11 +299,10 @@ class TerminalInterview implements Interview {
         focus = focus < 0 ? (name === 'up' ? items.length - 1 : 0) : (focus + items.length + (name === 'up' ? -1 : 1)) % items.length;
       } else if (input === ' ' && ticked) ticked[focus] = !ticked[focus];
       else if (name === 'backspace') typed = typed.slice(0, -1);
-      else if (/^[0-9]$/u.test(input)) {
+      else if (/^[0-9]$/u.test(input) && !ticked) { // boxes have no numbers
         typed += input;
         const row = Number(typed) - 1;
         if (row in items) focus = row;
-        if (ticked) { if (row in items) ticked[row] = !ticked[row]; typed = ''; }
       } else return;
       draw();
     });

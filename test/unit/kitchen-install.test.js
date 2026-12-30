@@ -231,10 +231,15 @@ test('a tool that works only with another one brings it along, and an update nam
   assert.deepEqual(await pick(1), { 'settings.lessons': true, 'settings.recall': true, 'settings.wakes': false });
   assert.deepEqual(notes.splice(0), ['Lesson recall works only with Lessons, so that is on too.']);
   assert.deepEqual([await pick(0, 1), await pick(2), notes], [{ 'settings.lessons': true, 'settings.recall': true, 'settings.wakes': false }, { 'settings.lessons': false, 'settings.recall': false, 'settings.wakes': true }, []]);
+  // Taking away what another one stands on takes that one away too.
+  const fewer = [];
+  assert.deepEqual(Object.fromEntries(await askBoxes({ checklist: async (_, items) => items.map((_, i) => i === 1) }, boxes, template, () => 'on', text => fewer.push(text))),
+    { 'settings.lessons': false, 'settings.recall': false, 'settings.wakes': false });
+  assert.match(fewer.join(), /works only with Lessons, so that is off too/u);
   // What an agent had before the update is not new, what is on without an answer is not off, and a number is no choice.
   assert.deepEqual(newChoices({}, template), ['Lessons', 'Lesson recall']);
   assert.deepEqual(newChoices({ lessons: {} }, template), ['Lesson recall']);
-  assert.match(humanOutcome('update', { status: 0, core: { changed: true, new_choices: ['Lessons', 'Lesson recall'] } }, null).join('\n'), /off until you turn them on: Lessons, Lesson recall\. To choose, go through the questions/u);
+  assert.match(humanOutcome('update', { status: 0, core: { changed: true, new_choices: ['Lessons', 'Lesson recall'] } }, null).join('\n'), /off until you turn them on: Lessons, Lesson recall\. To choose, run the install command again/u);
   for (const [change, why] of [[{ recall: { kind: 'toggle', needs: 'nothing' } }, /needs a toggle that stands on its own/u], [{ recall: { kind: 'toggle', needs: 'room' } }, /needs a toggle/u],
     [{ recall: { kind: 'toggle', needs: 'lessons', default: 'on' } }, /on by default and what it needs is not/u], [{ room: { kind: 'integer', needs: 'lessons' } }, /only a toggle needs/u]])
     assert.throws(() => read(change), why);
