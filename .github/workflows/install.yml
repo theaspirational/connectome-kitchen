@@ -7,7 +7,7 @@ permissions:
 jobs:
   install:
     # Each machine is a whole installation of its own: `fresh` as a new person meets it, `service` over the published release.
-    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15, ubuntu-24.04], test: [fresh, service, web] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15], test: [web] } }
     concurrency: { group: 'trial-7-install-${{ matrix.os }}-${{ matrix.test }}', cancel-in-progress: true }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30

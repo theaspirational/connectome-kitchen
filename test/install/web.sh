@@ -28,7 +28,13 @@ try() { # <browser> <port> <driver> [args]
   bun "$here/browser.mjs" http://127.0.0.1:$port "$name" http://127.0.0.1:7340 "admin:$password" 'said the heron at the pier' "$work/anew.sh" || { failed="$failed $name"; tail -5 "$name.driver.log"; }
   kill $driver || true
 }
-if [ "$(uname -s)" = Darwin ]; then sudo safaridriver --enable; try safari 4444 safaridriver -p 4444; fi
+# Safari's own driver cannot answer its question for a password, and what it is given in the address it uses for nothing but
+# the page itself. So its engine is asked, in a window of its own.
+if [ "$(uname -s)" = Darwin ]; then
+  step "Safari's engine"; swiftc -swift-version 5 -parse-as-library -o webkit "$here/webkit.swift"
+  ./webkit http://127.0.0.1:7340/ admin "$password" 'said the heron at the pier' "$work/anew.sh" & wk=$!; (sleep 200; kill $wk 2>/dev/null) &
+  wait $wk || failed="$failed webkit"
+fi
 [ -z "${CHROMEWEBDRIVER-}" ] || try chrome 9515 "$CHROMEWEBDRIVER/chromedriver" --port=9515
 [ -z "${GECKOWEBDRIVER-}" ] || try firefox 4445 "$GECKOWEBDRIVER/geckodriver" --port 4445
 [ -z "$failed" ] || { echo "FAILED:$failed"; exit 1; }
