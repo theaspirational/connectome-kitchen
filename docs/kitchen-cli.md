@@ -386,8 +386,9 @@ connectome install --from example.org/team/my-template --commit "$reviewed_commi
 
 Every required answer must be supplied explicitly in this mode, even if
 the template offers a default. An omitted optional question uses its
-default (or keeps the current accepted value on resume); unknown keys
-refuse. Supply the same required answers again when resuming with
+default (or keeps the current accepted value on resume), and a box, which is
+something the agent may use, the default of its parameter: nobody saw it
+ticked. Unknown keys refuse. Supply the same required answers again when resuming with
 `--answers`. If a terminal cannot be reopened, `--yes` can also resume
 without an answers file when the edited declaration already satisfies the
 required questions and no hidden entry is needed. The descriptor uses the
@@ -1097,9 +1098,10 @@ lists of boxes, in the order of their first prompts: a prompt with
 `menu: connectors` is on the one of the connectors, every other on that of the
 tools. The value of `default` on the prompt is what a new agent is offered: `on`
 shows the box ticked. The `default` of the parameter is what an agent has that
-nobody asked: one from before the setting, also where it is stopped or its
-installation was cut off, and a new one installed with `--answers`, for which the
-file ticks what it names.
+nobody asked: one from before the setting, also where it is stopped, and a new one
+installed with `--answers`, for which the file ticks what it names. An
+installation that was cut off before its answers were kept (they are written once
+the keys are there) begins again as a new agent.
 
 An update turns no box on by itself. It names what is new and off
 (`new_choices` in the receipt), and the installer's questions, gone through

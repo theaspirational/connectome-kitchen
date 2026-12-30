@@ -287,6 +287,17 @@ const boxLabel = (prompt: InstallPrompt, template: TemplateDeclaration): string 
   return connector && !prompt.label.startsWith(connectorName(connector) + ': ') ? connectorName(connector) : prompt.label;
 };
 
+/** What an agent has of a box that nobody answered for it: what the template says of an agent without the setting, never what a new one is offered. */
+export const unanswered = (prompt: InstallPrompt, template: TemplateDeclaration): string => settingOf(prompt, template)?.default ?? 'off';
+/** What a box starts from: nothing for a new agent, so that it is offered what the template offers, else what the agent has. */
+export const boxNow = (prompt: InstallPrompt, doc: Document, template: TemplateDeclaration, starter: boolean): Json | undefined =>
+  starter ? undefined : field(doc, prompt.key) ?? unanswered(prompt, template);
+/** The same where nobody is asked. */
+export const boxUnasked = (prompt: InstallPrompt, doc: Document, template: TemplateDeclaration): string => {
+  const own = field(doc, prompt.key);
+  return accepts(prompt, own, template) ? own : unanswered(prompt, template);
+};
+
 const MENUS = { connectors: 'Which connectors should the agent have besides this chat?', tools: 'Which tools may the agent use besides its memory?' };
 export const menuOf = (prompt: InstallPrompt): keyof typeof MENUS => prompt.menu ?? 'tools';
 
@@ -296,11 +307,11 @@ export const menuOf = (prompt: InstallPrompt): keyof typeof MENUS => prompt.menu
  * box is ticked as the template offers it to a new agent.
  */
 export async function askBoxes(interview: Interview, prompts: readonly InstallPrompt[], template: TemplateDeclaration,
-  current: (key: string) => Json | undefined): Promise<Map<string, boolean>> {
+  current: (prompt: InstallPrompt) => Json | undefined): Promise<Map<string, boolean>> {
   const items = prompts.map(prompt => {
-    const value = current(prompt.key) ?? prompt.default, { needs } = settingOf(prompt, template)!;
+    const value = current(prompt) ?? prompt.default, { needs } = settingOf(prompt, template)!, at = prompts.findIndex(each => each.key === 'settings.' + needs);
     return { label: boxLabel(prompt, template), checked: value !== undefined && value !== 'off', ...(prompt.help && { detail: prompt.help }),
-      ...(needs !== undefined && { needs: prompts.findIndex(each => each.key === 'settings.' + needs) }) };
+      ...(needs !== undefined && at >= 0 && { needs: at }) };
   });
   const ticked = await interview.checklist(MENUS[menuOf(prompts[0]!)], items);
   return new Map(prompts.map((prompt, i) => [prompt.key, ticked[i]!]));

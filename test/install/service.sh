@@ -200,7 +200,7 @@ PATH=$work/nosudo:$PATH installer "$b" tui.log 'Continue?' y "${questions[@]}" '
 chat tui-chat.log 'said in the terminal' MOCK-REPLY-OK /quit
 [ "$(hosts)" = 0 ] || fail 'its Host outlived the terminal'
 step 'the one command makes it a service, with its conversation'
-installer "$b" service.log 'Continue?' y 'Make it a background service' y "${again[@]}" "${browser[@]}" 'Talk to terminal now?' n -- --dir "$HOME/terminal" || exit 1
+installer "$b" service.log 'Continue?' y 'Make it a background service' y "${again[@]}" ${browser[@]+"${browser[@]}"} 'Talk to terminal now?' n -- --dir "$HOME/terminal" || exit 1
 wait_main >/dev/null || fail 'no running Host'
 chat service-chat.log 'DO-YOU-KNOW said in the terminal' I-KNOW-THAT
 kitchen remove

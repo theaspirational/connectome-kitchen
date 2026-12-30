@@ -1088,10 +1088,10 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
     const menu = optional(p.menu, join(pointer, 'menu'), promptMenu);
     if (menu && parameter?.kind !== 'toggle' && !(parameter?.kind === 'optional_id' && parameter.connector)) throw new DeclError(join(pointer, 'menu'), 'belongs to something that is on or off');
     if (p.askOnUpdate && parameter?.kind !== 'toggle') throw new DeclError(join(pointer, 'askOnUpdate'), 'belongs to a toggle');
-    // A box waits for the one it needs, so both are on one list.
+    // A box waits for the one it needs, so where both are asked about they are on one list.
     if (parameter?.needs) {
       const other = mapping(record.prompts, 'install.prompts')['settings.' + parameter.needs];
-      if (!other || (mapping(other, pointer).menu ?? 'tools') !== (menu ?? 'tools')) throw new DeclError(pointer, 'what it needs, ' + parameter.needs + ', must be asked on the same list');
+      if (other !== undefined && (mapping(other, pointer).menu ?? 'tools') !== (menu ?? 'tools')) throw new DeclError(pointer, 'what it needs, ' + parameter.needs + ', must be asked on the same list');
     }
     const label = plainPromptText(p.label, join(pointer, 'label'), 120);
     const help = optional(p.help, join(pointer, 'help'), (v, k) => plainPromptText(v, k, 400));

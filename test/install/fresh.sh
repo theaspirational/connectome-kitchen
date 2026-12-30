@@ -30,7 +30,7 @@ step 'the one command, to the first words with the agent, everything as it is of
 # Its Web UI is offered ticked; where there is a browser, the installer asks whether to open it.
 browser=(); [ "$(uname)" != Darwin ] || [ -n "${SSH_CONNECTION-}" ] || browser=('in your browser now? [Y/n]' n)
 installer first.log 'Continue?' '' 'then Enter' 4 'then Enter' '' 'your agent called?' 'Мій Mac' 'Enter goes on' '' 'Enter goes on' ' ' 'in tokens [272000]' 90000 'in tokens [272000]' '' 'in tokens [160000]' '' 'then Enter' '' \
-  'Keep these settings?' '' '(hidden): ' placeholder-not-a-real-token '(hidden): ' http://localhost:8765/codex "${browser[@]}" 'Mac now? [Y/n]' '' \
+  'Keep these settings?' '' '(hidden): ' placeholder-not-a-real-token '(hidden): ' http://localhost:8765/codex ${browser[@]+"${browser[@]}"} 'Mac now? [Y/n]' '' \
   'idle' 'WHO-ARE-YOU' 'I-AM' '/detach' || fail "it ended with $?"
 strip first.log 400 | grep -v '^ *│ *$' | head -150
 said first.log 'I-AM Мій Mac'
@@ -56,7 +56,7 @@ person start.log "$k" start; said start.log 'The agent is running'
 
 step 'Shell, turned on later with the same command'
 installer again.log 'Number [1]' '' 'Continue?' '' 'questions again' y 'then Enter' '' 'your agent called?' '' 'Enter goes on' '' 'Enter goes on' ' ' 'in tokens [' '' 'in tokens [' '' 'then Enter' '' \
-  'Keep these settings?' '' "${browser[@]}" 'Mac now? [Y/n]' '' 'idle' 'RUN-SHELL echo "shell $((20+3))"' 'SHELL-SAID' '/detach' || fail "it ended with $?"
+  'Keep these settings?' '' ${browser[@]+"${browser[@]}"} 'Mac now? [Y/n]' '' 'idle' 'RUN-SHELL echo "shell $((20+3))"' 'SHELL-SAID' '/detach' || fail "it ended with $?"
 strip again.log 45
 grep -q 'SHELL-SAID.*shell 23' gate.log || fail 'the command did not run'
 ! grep -q 'dna-missing' ./*.log || fail 'a red alert, on the third message'
@@ -92,7 +92,7 @@ end repeat' 2>&1) || true
   step 'the answer stays for the next build, in another place on the disk'
   was=$(readlink "$folder/system/program/mii-mac/current")
   installer more.log 'Number [1]' '' 'Continue?' '' 'questions again' y 'then Enter' '' 'your agent called?' '' 'Enter goes on' '' 'Enter goes on' '' 'in tokens [' '' 'in tokens [' 170000 'then Enter' '' \
-    'Keep these settings?' '' "${browser[@]}" 'Mac now? [Y/n]' '' 'idle' "RUN-SHELL $work/ask | sed s/music/still/" 'still refused' '/detach' || fail "it ended with $?"
+    'Keep these settings?' '' ${browser[@]+"${browser[@]}"} 'Mac now? [Y/n]' '' 'idle' "RUN-SHELL $work/ask | sed s/music/still/" 'still refused' '/detach' || fail "it ended with $?"
   [ "$(readlink "$folder/system/program/mii-mac/current")" != "$was" ] || fail 'the same build'
   said more.log 'its memory stays'
   step 'the scheduled backup of the memory'

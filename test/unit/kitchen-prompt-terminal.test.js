@@ -77,7 +77,7 @@ test('a box that needs another one cannot be ticked without it, and goes off wit
   fs.writeFileSync(script, [
     'import { openKitchenUI } from ' + JSON.stringify(path.resolve('dist/kitchen/prompt.js')) + ';',
     "const ui = openKitchenUI({ unsafe: () => false, register() {} }, process.argv[3] === 'plain');",
-    "const items = [{ label: 'Lessons: short rules', checked: process.argv[2] === 'on' }, { label: 'Recall: ' + 'brings them '.repeat(12), checked: true, detail: 'about it', needs: 0 }, { label: 'Other', checked: true }];",
+    "const items = [{ label: process.argv[3] === 'long' ? 'A name without an end '.repeat(5) : 'Lessons: short rules', checked: process.argv[2] === 'on' }, { label: 'Recall: ' + 'brings them '.repeat(12), checked: true, detail: 'about it', needs: 0 }, { label: 'Other', checked: true }];",
     "console.log('ticked ' + JSON.stringify(await ui.interview.checklist('Which', items)));",
     "ui.interview.close();",
   ].join('\n'));
@@ -100,6 +100,8 @@ test('a box that needs another one cannot be ticked without it, and goes off wit
   assert.equal(run(' ', 'on').ticked, '[false,false,true]');
   assert.equal(run('  ', 'on').ticked, '[true,false,true]');
   assert.equal(run(down + down + up + ' ', 'on').ticked, '[true,false,true]');
+  // The other one's name may be long as well: the row still says what it is.
+  assert.match(run('', 'off', 'long').out, /\[ \] Recall: [^\n]*… \(needs [^\n)]{20,}…\)/u);
   // As plain lines, by numbers.
   const plain = run(['2', 'or Enter [', '1 2 3', 'or Enter [', ''], 'off', 'plain', 'or Enter [');
   assert.equal(plain.ticked, '[true,true,false]');

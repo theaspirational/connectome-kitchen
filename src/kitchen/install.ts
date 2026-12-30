@@ -18,7 +18,7 @@ import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclara
   type DeclarationSnapshot } from './decl-edit.js';
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
-import { accepts, askAnswer, askBoxes, askModel, boundedFor, carriedSettings, chooseBinding, droppedSettings, field, fitted, limitWords, menuOf, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, isBox, whyNot, type Document } from './install-answers.js';
+import { accepts, askAnswer, askBoxes, askModel, boundedFor, boxNow, boxUnasked, carriedSettings, chooseBinding, droppedSettings, field, fitted, limitWords, menuOf, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, isBox, whyNot, type Document } from './install-answers.js';
 import { readBoundedFd, templateView } from './inputs.js';
 import { remote } from './remote.js';
 import { resolveTemplate, scatteredStarter, starterInstance, TOFU } from './new.js';
@@ -161,7 +161,7 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
   const usual = (prompt: InstallPrompt) => offeredFor(prompt, doc, result, template, starter, deployed);
   const settings = prompts.filter(prompt => /^(?:settings|git)\./u.test(prompt.key) && !boxes.includes(prompt) &&
     parameter(prompt)?.kind !== 'title' && prompt.validation?.min === undefined && !prompt.alone && accepts(prompt, usual(prompt), template));
-  const on = new Map<string, boolean>(), without = (prompt: InstallPrompt) => template.parameters![prompt.key.slice(9)]!.default;
+  const on = new Map<string, boolean>();
   let keep: boolean | undefined;
   // The agent is called what the person types (`title`, where the template has such a setting); the name of its folder
   // and service is made from that, and an agent that has one already keeps it.
@@ -206,7 +206,7 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
       // the person ticks is turned on for it, also where it is stopped or its installation was cut off.
       if (!on.has(key)) {
         const list = boxes.filter(each => menuOf(each) === menuOf(prompt));
-        for (const [box, ticked] of await askBoxes(ask, list, template, key => starter ? undefined : field(doc, key) ?? template.parameters![key.slice(9)]!.default)) on.set(box, ticked);
+        for (const [box, ticked] of await askBoxes(ask, list, template, each => boxNow(each, doc, template, starter))) on.set(box, ticked);
       }
       if (!on.get(key)) value = 'off';
       else if (parameter(prompt)!.kind === 'toggle') value = 'on';
@@ -223,7 +223,7 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
       value = await askAnswer(ask, prompt, template, ui, fallback, false, keepOnSkip ? (limit ? limit + ' ' : '') + 'It has ' + String(current) + ' now, and Enter alone keeps that.' : limit);
     }
     // Nobody saw the boxes, so none of them is ticked for a new agent: what it does without an answer is what the template says.
-    else value = boxes.includes(prompt) && !keepOnSkip ? accepted ?? without(prompt) : fallback;
+    else value = boxes.includes(prompt) && !keepOnSkip ? boxUnasked(prompt, doc, template) : fallback;
     if (value !== undefined) {
       setField(result, key, value);
       // Pressing Return on a derived path keeps it derived if home/name changes.

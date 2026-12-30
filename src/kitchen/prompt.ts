@@ -284,11 +284,12 @@ class TerminalInterview implements Interview {
             if (i === from - 1 || i === to) lines.push(tint(2, i < from ? '  ↑ ' + from + ' more' : '  ↓ ' + (items.length - to) + ' more'));
             continue;
           }
-          const waits = ticked && locked(items, ticked, i) ? briefly(items[item.needs!]!.label) : undefined;
-          // What it waits for stays readable where the row is too long.
+          const needed = ticked && locked(items, ticked, i) ? briefly(items[item.needs!]!.label) : undefined, third = Math.floor(width / 3);
+          // Where the row is too long, what it waits for stays readable, and so does what it is itself.
+          const waits = needed && (needed.length > third ? needed.slice(0, third - 1) + '…' : needed);
           const row = cut((i === focus ? '› ' : '  ') + (ticked ? (ticked[i] ? '[x] ' : '[ ] ') : i + 1 + ') ') + item.label, waits ? ' (needs ' + waits + ')' : '');
           lines.push(i === focus ? tint(36, row) : waits ? tint(2, row) : row);
-          const about = [...(waits && i === focus ? ['Tick ' + waits + ' first.'] : []), ...(item.detail ? [item.detail] : [])].join(' ');
+          const about = [...(waits && i === focus ? ['Tick ' + needed + ' first.'] : []), ...(item.detail ? [item.detail] : [])].join(' ');
           if (!about || !(whole || i === focus)) continue;
           const detail = wrap(about, width - 6), kept = detail.slice(0, most);
           if (kept.length && kept.length < detail.length) kept.push(kept.pop()!.slice(0, width - 7) + '…');

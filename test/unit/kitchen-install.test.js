@@ -11,7 +11,7 @@ import { deployedSecrets, SecretScrubber } from '../../dist/kitchen/secrets.js';
 import { collectSecrets } from '../../dist/kitchen/install.js';
 import { humanOutcome } from '../../dist/kitchen/human.js';
 import { forgetSupersededSecrets } from '../../dist/kitchen/owned-build.js';
-import { askAnswer, askBoxes, boundedFor, carriedSettings, droppedSettings, fitted, defaultFor, isBox, limitWords, menuOf, modelLimit, newChoices, offeredFor, offeredToExisting, overModelLimit } from '../../dist/kitchen/install-answers.js';
+import { askAnswer, askBoxes, boundedFor, boxNow, boxUnasked, carriedSettings, droppedSettings, fitted, defaultFor, isBox, limitWords, menuOf, modelLimit, newChoices, offeredFor, offeredToExisting, overModelLimit, unanswered } from '../../dist/kitchen/install-answers.js';
 
 const hash = 'a'.repeat(64), commit = 'b'.repeat(40);
 const pin = { input: 'example', sha256: hash };
@@ -216,6 +216,11 @@ test('a setting that is on or off is a box beside the connectors, and an agent f
   assert.deepEqual(shown[0].map(item => item.label), ['Shell', 'Telegram', 'Its own settings']);
   assert.equal(shown[0][2].detail, 'What it means');
   assert.equal((await askBoxes(interview, boxes, template, () => 'off')).get('settings.manage'), false);
+  // Who is offered what: a new agent what the template offers; one that is there what it has, and without an answer what it had without the setting; and nobody anything unseen.
+  const manage = boxes[2], now = (settings, starter = false) => boxNow(manage, { settings }, template, starter);
+  assert.deepEqual([now({}, true), now({}), now({ manage: 'on' }), now({ manage: 'off' })], [undefined, 'off', 'on', 'off']);
+  assert.deepEqual([{}, { manage: 'on' }, { manage: 'nonsense' }].map(settings => boxUnasked(manage, { settings }, template)), ['off', 'on', 'off']);
+  assert.equal(unanswered(manage, { ...template, parameters: { ...template.parameters, manage: { kind: 'toggle' } } }), 'off');
   const offered = settings => prompts.filter(prompt => offeredToExisting(prompt, { settings }, template)).map(prompt => prompt.key);
   assert.deepEqual([offered({ shell: 'on' }), offered({ manage: 'off' }), offered({ manage: 'on' })], [['settings.manage'], [], []]);
   assert.match(humanOutcome('update', { status: 0, core: { changed: true, left_off: ['Its own settings'] } }, null).join('\n'), /New, and off for this agent: Its own settings\. .* go through the questions/u);
@@ -323,6 +328,10 @@ test('a tool that works only with another one waits for it, and an update names 
     assert.throws(() => read(change), why);
   // The lists: a box waits only for one of its own list.
   const label = 'X', menu = 'connectors';
+  // One that is not asked about cannot be waited for: a template from before this rule is read as it was.
+  const { 'settings.lessons': _asked, ...rest } = prompts, alone = validateTemplateDeclaration({ ...manifest(), parameters, install: { prompts: rest } });
+  await askBoxes({ checklist: async (_, items) => { shown = items; return items.map(item => item.checked); } }, alone.install.prompts.filter(prompt => isBox(prompt, alone)), alone, () => undefined);
+  assert.deepEqual(shown.map(item => item.needs), [undefined, undefined, undefined]);
   assert.equal(read({}, { 'settings.wakes': { label, menu } }).install.prompts.filter(prompt => menuOf(prompt) === menu).length, 1);
   assert.equal(read({}, { 'settings.lessons': { label, menu }, 'settings.recall': { label, menu } }).install.prompts.length, 5);
   for (const [asked, why] of [[{ 'settings.lessons': { label, menu } }, /on the same list/u], [{ 'settings.recall': { label, menu } }, /on the same list/u], [{ 'settings.room': { label, menu } }, /on or off/u],
