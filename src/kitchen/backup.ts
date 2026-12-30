@@ -19,9 +19,18 @@ const quote = (s: string) => {
   return '"' + s + '"';
 };
 
+/**
+ * What a push sends: the memory, and since rc.8 the memories that the Host keeps on Git branches of their own while the
+ * conversation goes back to an earlier message (`memory-` and the name of the conversation's branch). No other branch is
+ * sent: it is a person's own. `main` goes first and alone, since a server may refuse a whole push for one branch in it.
+ */
+const MAIN = 'refs/heads/main:refs/heads/main', PUSHES = [[MAIN], [MAIN, 'refs/heads/memory-*:refs/heads/memory-*']];
+/** As the releases before rc.8 pushed. */
+const MAIN_ALONE = [[MAIN]];
+
 /** Bind the destination at consent time. A new origin needs fresh approval.
  * No agent environment, credential file or working-tree files go to Git. */
-export function backupUnits(repo: string, url: string, git: string) {
+export function backupUnits(repo: string, url: string, git: string, pushes: readonly (readonly string[])[] = PUSHES) {
   const name = 'kitchen-backup-' + createHash('sha256').update(repo).digest('hex').slice(0, 20);
   const cmd = quote(git) + ' -C ' + quote(repo) + ' -c core.hooksPath=/dev/null -c core.fsmonitor=false';
   const service = [
@@ -29,7 +38,7 @@ export function backupUnits(repo: string, url: string, git: string) {
     '[Service]', 'Type=oneshot', 'TimeoutStartSec=90', 'UMask=0077', 'Environment=GIT_TERMINAL_PROMPT=0',
     'Environment="GIT_SSH_COMMAND=ssh -o BatchMode=yes -o StrictHostKeyChecking=yes"',
     'ExecCondition=' + cmd + ' config --local --fixed-value --get remote.origin.url ' + quote(url),
-    'ExecStart=' + cmd + ' push --quiet -- ' + quote(url) + ' refs/heads/main:refs/heads/main',
+    ...pushes.map(refs => 'ExecStart=' + cmd + ' push --quiet -- ' + quote(url) + ' ' + refs.join(' ')),
     'StandardOutput=null', '',
   ].join('\n');
   const timer = [
@@ -41,13 +50,13 @@ export function backupUnits(repo: string, url: string, git: string) {
 }
 
 /** `$1` git, `$2` repository, `$3` destination: the service above for launchd, with its condition and its time bound. */
-const PUSH = [
+const pushScript = (pushes: readonly (readonly string[])[]) => [
   'umask 077',
   'export GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes"',
   'git() { "$git" -C "$repo" -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }',
   'git=$1 repo=$2 url=$3',
   'git config --local --fixed-value --get remote.origin.url "$url" >/dev/null || exit 0',
-  'git push --quiet -- "$url" refs/heads/main:refs/heads/main &',
+  pushes.map(refs => 'git push --quiet -- "$url" ' + refs.map(ref => ref.includes('*') ? "'" + ref + "'" : ref).join(' ')).join(' && ') + ' &',
   'push=$! left=450',
   'while kill -0 $push 2>/dev/null; do',
   '  [ $left -gt 0 ] || { echo "the push did not end in 90 seconds"; exit 1; }',
@@ -58,10 +67,77 @@ const PUSH = [
 ].join('\n');
 
 /** The same schedule as one launchd agent: at once, and every five minutes while the account is logged in. */
-export function backupAgent(home: string, repo: string, url: string, git: string, program: string) {
+export function backupAgent(home: string, repo: string, url: string, git: string, program: string | null, pushes: readonly (readonly string[])[] = PUSHES) {
   const { name } = backupUnits(repo, url, git);
-  return { name, text: plistText(name, [program, '/bin/sh', '-c', PUSH, 'kitchen-backup', git, repo, url],
+  return { name, text: plistText(name, [...(program === null ? [] : [program]), '/bin/sh', '-c', pushScript(pushes), 'kitchen-backup', git, repo, url],
     path.join(home, 'Library/Logs/' + name + '.log'), { every: 300 }) };
+}
+
+const programOf = (decl: Declaration, mac = MAC) => mac ? path.join(decl.paths.root, 'Connectome memory backup') : ''; // the name macOS lists it by
+
+const answer = (file: string, args: readonly string[]) => spawnSync(file, args, { encoding: 'utf8', timeout: 90_000, stdio: ['ignore', 'pipe', 'ignore'] });
+const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+const loaded = (label: string, launchctl: string) => readJob(answer(launchctl, ['print', loginDomain() + '/' + label]).stdout ?? '') !== null;
+/** launchd ends the job before it answers, or a moment after. */
+export function endJob(label: string, launchctl: string): void {
+  answer(launchctl, ['bootout', loginDomain() + '/' + label]);
+  for (let tries = 0; loaded(label, launchctl); tries++) {
+    if (tries > 350) throw new KitchenError('E_UNIT', 'launchd did not end ' + label);
+    pause();
+  }
+}
+/** Whether launchd has the job of this plist now. */
+function loadJob(label: string, launchctl: string, plist: string): boolean {
+  for (let tries = 0; tries < 5; tries++) {
+    if (tries > 0) pause();
+    if (answer(launchctl, ['bootstrap', loginDomain(), plist]).status === 0 || loaded(label, launchctl)) return true;
+  }
+  return false;
+}
+
+/**
+ * A schedule from before rc.8 sends `main` alone, though its owner agreed to all committed memory: it gets the push of this
+ * release, to the same destination. Only a file that is to the byte what Kitchen wrote then is changed. Returns the name of
+ * each that was. Where that fails, the schedule is as it was, so that the next `prepare` tries again; it stops nothing else.
+ */
+export function renewBackups(decl: Declaration, mac = MAC): string[] {
+  const { git, systemctl } = decl.tools, program = programOf(decl, mac);
+  const renew = (repo: string): string[] => {
+    const { name } = backupUnits(repo, '', git);
+    const file = mac ? path.join(decl.home, 'Library/LaunchAgents', name + '.plist') : path.join(decl.paths.unit_dir, name + '.service');
+    if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return [];
+    const url = spawnSync(git, ['-C', repo, 'config', '--local', '--get', 'remote.origin.url'], { encoding: 'utf8', timeout: 15000 }).stdout.replace(/\n$/u, '');
+    if (!url) return [];
+    const held = fs.readFileSync(file, 'utf8');
+    const put = (text: string) => {
+      const beside = file + '.new';
+      fs.rmSync(beside, { force: true });
+      fs.writeFileSync(beside, text, { flag: 'wx', mode: 0o600 });
+      fs.renameSync(beside, file);
+    };
+    if (!mac) {
+      if (held !== backupUnits(repo, url, git, MAIN_ALONE).service) return [];
+      put(backupUnits(repo, url, git).service);
+      answer(systemctl, ['--user', 'daemon-reload']);
+      return [name];
+    }
+    const text = backupAgent(decl.home, repo, url, git, program).text;
+    // Up to rc.5 the plist started the shell itself.
+    if (![program, null].some(first => held === backupAgent(decl.home, repo, url, git, first, MAIN_ALONE).text)) {
+      if (held === text && !loaded(name, systemctl)) loadJob(name, systemctl, file); // cut off below, once
+      return [];
+    }
+    nameProgram(program);
+    endJob(name, systemctl);
+    put(text);
+    if (loadJob(name, systemctl, file)) return [name];
+    // As where nobody is logged in: launchd takes it at the next login, or the next `prepare` does.
+    put(held);
+    loadJob(name, systemctl, file);
+    return [];
+  };
+  const attempt = <T>(work: () => T[]): T[] => { try { return work(); } catch { return []; } };
+  return attempt(() => stateTargets(decl).filter(target => target.kind === 'git').flatMap(target => memories(decl, target.path))).flatMap(repo => attempt(() => renew(repo)));
 }
 
 /**
@@ -98,7 +174,7 @@ export async function offerBackup(ctx: Context, ui: KitchenUI, repo: string, url
   const q = ui.interview;
   if (!q?.confirm) return 'manual';
   const { name, service, timer } = backupUnits(repo, url ?? '', ctx.decl.tools.git);
-  const program = MAC ? path.join(ctx.decl.paths.root, 'Connectome memory backup') : ''; // the name macOS lists it by
+  const program = programOf(ctx.decl);
   const agent = MAC ? backupAgent(ctx.decl.home, repo, url ?? '', ctx.decl.tools.git, program) : null;
   const dir = agent ? path.join(ctx.decl.home, 'Library/LaunchAgents') : ctx.decl.paths.unit_dir;
   const unit = name + (agent ? '.plist' : '.timer'), status = inspectCommand(name + '.service');

@@ -98,7 +98,7 @@ export async function remote(ctx: Context, ui: KitchenUI, key?: string): Promise
       ctx.changes.push('added origin to state.' + resource);
       ui.success('Origin added locally. No files sent.');
       ui.note('After checking the destination is private, send the full committed history with:');
-      ui.note('git -C ' + quote(path) + ' push -u origin main');
+      ui.note('git -C ' + quote(path) + " push -u origin main 'refs/heads/memory-*:refs/heads/memory-*'");
     } finally {
       fs.closeSync(fd);
     }

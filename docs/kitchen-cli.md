@@ -1045,7 +1045,12 @@ memory and authorship. Confirm the destination before running it. Use the
 agent account's normal Git access. If you opt in, a systemd user timer
 (on macOS a launchd agent, while the account is logged in)
 pushes committed main to the approved address shortly after setup and every
-five minutes thereafter. This requires noninteractive Git credentials and a
+five minutes thereafter, and with it each branch whose name starts with `memory-`:
+there the Host keeps the memory of a conversation that went back to an earlier message.
+No other branch is sent. `main` goes first and alone, so a server that refuses one of the others
+still has it. A schedule made by an earlier release pushes main alone; the next
+`prepare` or update gives it this push, to the same address, unless its file was changed by hand;
+where launchd does not take the new one, the old one stays and it is tried again. This requires noninteractive Git credentials and a
 trusted SSH host key for SSH. The timer never commits working files or
 force-pushes. Run `kitchen remote` again to remove the timer. A change to
 the origin URL requires new approval. `kitchen readback` says how the last push
