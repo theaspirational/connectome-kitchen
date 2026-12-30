@@ -29,7 +29,7 @@ export async function lineChat(dataDir: string, uid: number, terminal: number, g
   });
   const send = (message: Record<string, unknown>) => socket.write(JSON.stringify(message) + '\n');
   const screen = createInterface({ input, output, prompt: '> ', terminal: true });
-  const width = () => Math.max(20, (output.columns ?? 80) - 1);
+  const width = () => Math.max(20, (output.columns || 80) - 1);
   /** Whole lines go above the one that the person is writing. */
   const above = (text: string) => { cursorTo(output, 0); clearLine(output, 0); output.write(text + '\n'); screen.prompt(true); };
   let agent = '', speaking = false, held = '';

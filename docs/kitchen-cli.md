@@ -130,9 +130,14 @@ connectome adopt --decl <absolute agent.yaml> --data <absolute folder> --memory 
 connectome update --decl <absolute agent.yaml> [--to <commit-or-build-id>] [--bundle <absolute file>] [--model <id>] [--binding <id>] [--plan-only] [--interactive] [--answers <absolute file>] [--secrets-fd <n>] [--receipt <absolute path>] [--human]
 connectome delete <name>|--decl <absolute agent.yaml> [--plan-only]
 connectome uninstall [--plan-only]
+connectome list
+connectome update --all
+connectome doctor|send|quarantine [<name>] [<words of the Host>]
 connectome version
 ```
 
+- `doctor`, `send` and `quarantine` are the words of a Host that looks after itself; see [npm-host.md](npm-host.md), also for what the
+  other operations do with such an agent.
 - In a terminal, chat uses stdout for Host output. Success in chat, remote setup and TUI installation uses the terminal UI. Redirected installer output keeps its JSON receipt.
 - `start` of a stopped agent whose build was prepared by another connectome-kitchen release (a newer one came to the
   account with another agent) prepares it first: this release's launch files are written, nothing is built.

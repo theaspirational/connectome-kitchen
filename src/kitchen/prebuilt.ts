@@ -196,12 +196,6 @@ function artifacts(decl: Declaration, build: string, bytes: Buffer, createdAt: s
     if (pin.script) server.sourceMeta = { external: true };
     return { name, command: pin.command };
   });
-  for (const [name, { entry }] of Object.entries(decl.connectors ?? {})) {
-    const server = (recipe.mcpServers as Obj)[name] as Obj, program = path.join(build, 'app', entry);
-    if (!fs.lstatSync(program).isFile()) throw new Error('missing packaged connector');
-    delete server.source;
-    Object.assign(server, { command: hostBun(decl, build), args: ['--no-install', '--no-env-file', '--config=/dev/null', program, ...(server.args as string[] | undefined ?? [])] });
-  }
   const script = path.join(build, 'run.sh'), unit = path.join(build, unitName(decl));
   const runtime = runtimeRecipePath(root, id), bun = hostBun(decl, build);
   const files = [

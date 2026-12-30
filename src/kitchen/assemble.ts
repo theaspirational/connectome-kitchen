@@ -5,8 +5,8 @@
  * `connectome.kitchen-assembly/v1`: `parts`, each a .tgz as npm and GitHub serve them, unpacked without its first folder at
  * `path` of the tree ('' is the tree itself), and `files`, small texts of the template's own. An npm part is known by the
  * registry's `sha512`; GitHub makes its archives anew at each request, so such a part is known by the digest of its tree.
- * `only` keeps the named files and folders of a part. Nothing is run. The result is a kitchen package in the stored form
- * (store.ts), the same bytes on every system, and the template pins those too.
+ * `only` keeps the named files and folders of a part. Nothing is run. The result is the same on every system, and the template
+ * pins the digest of its tree too.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { download, type Transport } from './download.js';
 import { KitchenError } from './errors.js';
-import { storedPackage, treeDigest } from './store.js';
+import { treeDigest } from './store.js';
 import { isObj } from './recipe.js';
 import { parseJson, type Json } from './yaml.js';
 
@@ -188,19 +188,4 @@ export async function assemble(assembly: Assembly, tree: string, transport: Tran
     }
   } finally { await Promise.allSettled(waiting); }
   for (const file of assembly.files) write(file.path, file.text, false);
-}
-
-/** Assembles in a folder beside `scratch`, hands the package's bytes to `write`, and returns the tree's digest. */
-export async function assemblePackage(bytes: Buffer, scratch: string, transport: Transport, write: (chunk: Buffer) => void): Promise<string> {
-  const assembly = readAssembly(bytes), tree = scratch + '.tree';
-  fs.mkdirSync(tree, { mode: 0o755 });
-  try {
-    await assemble(assembly, tree, transport);
-    const stored = storedPackage(tree);
-    for (;;) {
-      const next = stored.next();
-      if (next.done) return next.value;
-      write(next.value);
-    }
-  } finally { fs.rmSync(tree, { recursive: true, force: true }); }
 }

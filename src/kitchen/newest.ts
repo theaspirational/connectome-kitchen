@@ -12,10 +12,15 @@ import { KitchenError } from './errors.js';
 import { homely } from './typed.js';
 import type { Outcome } from './ops.js';
 
+/** Where the releases of a template are that does not say so itself (`install.releases`). */
 const REPO = 'theaspirational/connectome-bundle-memory-agent-template';
-export const RELEASES = 'https://github.com/' + REPO + '/releases';
+const releasesOf = (repo: string) => 'https://github.com/' + repo + '/releases';
+export const RELEASES = releasesOf(REPO);
 
-/** `get` a text over https, `run` the installer, the `releases` of /opt/connectome, and the command lines above this process. */
+/** Where an installer without administrator rights keeps the releases, as the others are in /opt/connectome/releases. */
+export const OWN_RELEASES = '.local/share/connectome/.releases';
+
+/** `get` a text over https, `run` the installer, the `releases` that are installed, and the command lines above this process. */
 export interface NewestSeams { get?: (url: string) => string | null; run?: (script: string, argv: readonly string[]) => number; releases?: string; above?: () => readonly string[] }
 
 const TAG = /^v(\d{1,6})\.(\d{1,6})\.(\d{1,6})(?:-rc\.(\d{1,6}))?$/u;
@@ -39,8 +44,12 @@ function above(): string[] {
   for (let pid = process.ppid, n = 0; pid > 1 && n < 64; n++) { const row = rows.get(pid); if (!row) break; found.push(row.args); pid = row.up; }
   return found;
 }
-/** Of the releases in /opt/connectome, the newest one with this template, and the SHA-256 of its archive. */
-function installed(dir: string, commit: string): { tag: string; archive: string } | null {
+/** Of the installed releases, the newest one with this template, and the SHA-256 of its archive. */
+function installed(dirs: readonly string[], commit: string): { tag: string; archive: string } | null {
+  for (const dir of dirs) { const found = installedIn(dir, commit); if (found) return found; }
+  return null;
+}
+function installedIn(dir: string, commit: string): { tag: string; archive: string } | null {
   const read = (file: string) => { try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; } };
   let names: string[] = [];
   try { names = fs.readdirSync(dir).filter(name => TAG.test(name) && read(path.join(dir, name, 'connectome-agent/COMMIT')) === commit); } catch { /* none */ }
@@ -48,10 +57,11 @@ function installed(dir: string, commit: string): { tag: string; archive: string 
   return tag === undefined ? null : { tag, archive: read(path.join(dir, tag, 'archive')) };
 }
 
-/** The agent of the settings file `file`, in `root`, whose template is at `commit`. `terminal`: the person's, for the installer's questions. */
-export function updateToNewest(file: string, root: string, commit: string, tui: boolean, terminal: number | undefined, term: string, seams: NewestSeams = {}): Outcome {
+/** `back`: the agent went back from its release, so that one is offered again though it is not new. The agent of the settings file `file`, in `root`, whose template is at `commit`. `terminal`: the person's, for the installer's questions. */
+export function updateToNewest(file: string, root: string, commit: string, tui: boolean, terminal: number | undefined, term: string, seams: NewestSeams = {}, repo = REPO, back = false): Outcome {
+  const RELEASES = releasesOf(repo);
   const by = 'This agent is updated with the install command of a newer release, which shows what would change and asks first: ' + RELEASES;
-  if ((seams.above ?? above)().some(args => args.includes(root + '/builds/') || args.includes(root + '/current')))
+  if ((seams.above ?? above)().some(args => args.includes(root + '/builds/') || args.includes(root + '/current') || args.includes(path.dirname(file) + '/connectome-host/')))
     throw new KitchenError('E_CONTRACT', 'this runs inside the agent, and an update stops the agent. Nothing was changed. The person runs connectome update in a terminal of their own');
   if (terminal === undefined) throw new KitchenError('E_CONTRACT', 'it asks questions, so it needs a terminal. Nothing was changed. ' + by);
   const folder = path.dirname(file), get = seams.get ?? curl;
@@ -59,17 +69,17 @@ export function updateToNewest(file: string, root: string, commit: string, tui: 
   process.stderr.write('Looking for a newer release\n');
   let release: string | undefined;
   try {
-    const all = JSON.parse(get('https://api.github.com/repos/' + REPO + '/releases?per_page=50') ?? '') as { tag_name?: unknown; draft?: unknown; assets?: { name?: unknown }[] }[];
+    const all = JSON.parse(get('https://api.github.com/repos/' + repo + '/releases?per_page=50') ?? '') as { tag_name?: unknown; draft?: unknown; assets?: { name?: unknown }[] }[];
     release = all.filter(each => !each.draft && typeof each.tag_name === 'string' && TAG.test(each.tag_name) && each.assets?.some(({ name }) => name === 'install.sh'))
       .map(each => each.tag_name as string).sort((a, b) => newer(a, b) ? -1 : 1)[0];
   } catch { /* said below */ }
   if (release === undefined) throw new KitchenError('E_FETCH', 'the list of the releases could not be read. Nothing was changed. ' + by);
-  const now = installed(seams.releases ?? '/opt/connectome/releases', commit), done = { changed: false, release, runs: now?.tag ?? null };
-  if (now && newer(now.tag, release)) return { status: 0, core: { ...done, newest: true } };
+  const now = installed(seams.releases ? [seams.releases] : [path.join(accountInfo().homedir, OWN_RELEASES), '/opt/connectome/releases'], commit), done = { changed: false, release, runs: now?.tag ?? null };
+  if (!back && now && newer(now.tag, release)) return { status: 0, core: { ...done, newest: true } };
   const script = get(RELEASES + '/download/' + release + '/install.sh');
   if (script === null || !script.startsWith('#!/bin/sh\n')) throw new KitchenError('E_FETCH', 'the installer of ' + release + ' could not be downloaded. Nothing was changed. ' + by);
   // A trial of the same name is another archive.
-  if (now?.tag === release && now.archive && script.includes(now.archive)) return { status: 0, core: { ...done, newest: true } };
+  if (!back && now?.tag === release && now.archive && script.includes(now.archive)) return { status: 0, core: { ...done, newest: true } };
   process.stderr.write(release + ' is out' + (now && now.tag !== release ? '; the agent runs ' + now.tag : '') + '. Its installer goes on from here, for the agent in ' + homely(folder) + '.\n');
   const argv = ['--dir', folder, ...(tui ? ['--tui'] : [])];
   const run = seams.run ?? ((text: string, words: readonly string[]) => {

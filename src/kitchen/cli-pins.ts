@@ -1,7 +1,7 @@
 /** Supply chain for the Linux x64 native npm packages. No npm scripts or wrapper are executed. */
 import { exactCliVersion } from '../agent-cli-record.js';
 import { createHash } from 'node:crypto';
-import { CLI_NAMES, CLI_PLATFORM as CODEX_PLATFORM, type CliName, type CliPin, type CliPins, type Declaration, type TemplateDeclaration } from './decl.js';
+import { CLI_NAMES, CLI_PLATFORM, type CliName, type CliPin, type CliPins, type Declaration, type TemplateDeclaration } from './decl.js';
 import { download, systemTransport, type Transport } from './download.js';
 import { KitchenError } from './errors.js';
 import { isObj } from './recipe.js';
@@ -14,12 +14,12 @@ export const CLI_EXECUTABLE_LIMIT = 1 << 30;
 const registry = 'https://registry.npmjs.org/';
 const packageName = '@openai/codex';
 export { CLI_PLATFORM as CODEX_PLATFORM } from './decl.js';
-const nativeVersion = (version: string) => version + '-' + CODEX_PLATFORM;
+const nativeVersion = (version: string) => version + '-' + CLI_PLATFORM;
 const tarball = (version: string) => registry + packageName + '/-/codex-' + nativeVersion(version) + '.tgz';
 export const CODEX_MEMBER = 'package/vendor/' + (MAC ? 'aarch64-apple-darwin' : 'x86_64-unknown-linux-musl') + '/bin/codex';
 
 export function cliInput(name: CliName, pin: CliPin & { input?: string; url?: string }) {
-  return { key: 'agent_clis.' + name, sha256: pin.sha256, input: pin.input ?? name + '-' + CODEX_PLATFORM + '.tgz',
+  return { key: 'agent_clis.' + name, sha256: pin.sha256, input: pin.input ?? name + '-' + CLI_PLATFORM + '.tgz',
     ...(pin.url ? { url: pin.url } : pin.input ? {} : { url: tarball(pin.version) }) };
 }
 

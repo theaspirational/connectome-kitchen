@@ -10,11 +10,12 @@ import { realHost } from '../io/host.js';
 import { logCommand } from '../io/launchd.js';
 import { MAC } from '../io/platform.js';
 import { showUnit } from '../io/unit-state.js';
-import { modelBindings, webUi, type Declaration, type TemplateDeclaration } from './decl.js';
+import { modelBindings, webUi, type TemplateDeclaration } from './decl.js';
 import { atTheScreen, openBrowser, sshTarget } from './desktop.js';
 import { KitchenError } from './errors.js';
 import { guardArgv } from './guard.js';
 import { field, readDocument, setField, type Document } from './install-answers.js';
+import { keptSecrets, logOf, mainPid, running, workOf } from './host-agent.js';
 import type { Context, Outcome } from './ops.js';
 import type { KitchenUI } from './prompt.js';
 import { locatorPath, readCurrentRelease } from './release.js';
@@ -94,10 +95,10 @@ const statusOf = (host: string, port: number, auth: string): Promise<number | nu
 /** What the tests stand in for. */
 export interface WebSeams { atTheScreen?: () => boolean; openBrowser?: (url: string) => boolean | Promise<boolean>; pid?: () => string | null; patience?: number }
 
-/** Waits until the running agent answers at its page, and says why where it does not. */
-async function ready(ctx: Context, file: string, decl: Declaration, page: NonNullable<ReturnType<typeof webUi>>, password: string, ui: KitchenUI, seams: WebSeams): Promise<void> {
+type Page = NonNullable<ReturnType<typeof webUi>>;
+/** Waits until the running agent answers at its page, and says why where it does not. `log`: the command that shows its log. */
+async function ready(file: string, show: (property: 'MainPID' | 'ActiveState') => string | null, log: string, page: Page, password: string, ui: KitchenUI, seams: WebSeams): Promise<void> {
   const host = near(page.host), end = Date.now() + (seams.patience ?? 60_000);
-  const show = (property: string) => showUnit(guardArgv(ctx.unit, decl.tools.systemctl, 'readonly', '/dev/null'), ctx.unit, property);
   let others = 0, stop: ((ok: boolean) => void) | undefined;
   try {
     for (;;) {
@@ -109,12 +110,12 @@ async function ready(ctx: Context, file: string, decl: Declaration, page: NonNul
       // Whoever has the port now and is not the agent keeps it. The Host tries again every 15 seconds.
       else if (await answered(host, page.port) && ++others > 6) throw new KitchenError('E_CHECK', 'another program has port ' + page.port + ', so the agent runs without its Web UI. ' +
         'End that program, and the page comes up within half a minute, or write another number at settings.' + page.setting + ' in ' + homely(file) + ' and run the install command again');
-      if (Date.now() > end) throw new KitchenError('E_CHECK', 'the agent runs, but its Web UI is not at ' + page.host + ' port ' + page.port + '. The agent\'s log says why: ' + logCommand(ctx.unit));
+      if (Date.now() > end) throw new KitchenError('E_CHECK', 'the agent runs, but its Web UI is not at ' + page.host + ' port ' + page.port + '. The agent\'s log says why: ' + log);
       stop ??= ui.spinner('Wait for its Web UI');
       await wait(500);
     }
     const status = await statusOf(host, page.port, page.username + ':' + password);
-    if (status !== 200) throw new KitchenError('E_CHECK', 'its Web UI answered ' + (status === null ? 'nothing' : 'with ' + status) + ' to its own user name and password. The agent\'s log says why: ' + logCommand(ctx.unit));
+    if (status !== 200) throw new KitchenError('E_CHECK', 'its Web UI answered ' + (status === null ? 'nothing' : 'with ' + status) + ' to its own user name and password. The agent\'s log says why: ' + log);
     stop?.(true);
     stop = undefined;
   } finally { stop?.(false); }
@@ -138,11 +139,28 @@ export async function showWeb(ctx: Context, file: string, ui: KitchenUI, seams: 
   }
   const page = webUi(decl);
   if (!page) throw off();
-  const url = 'http://' + written(near(page.host)) + ':' + page.port, core = { web: { url, username: page.username }, changed: false };
   const known = service ? deployedSecrets(decl.paths.root, ctx.uid, [page.secret], []) : storedSecrets(decl.paths.secrets_file, ctx.uid, ctx.scrubber), password = known.get(page.secret);
   if (typeof password !== 'string') throw new KitchenError('E_SECRETS', service ? 'the running agent has no password for its Web UI; restart it' : 'the password of its Web UI is not in ' + homely(decl.paths.secrets_file) + ': it was given with --secrets-fd');
   ctx.scrubber.register(password);
-  if (service) await ready(ctx, file, decl, page, password, ui, seams);
+  if (service) {
+    const shown = decl, show = (property: string) => showUnit(guardArgv(ctx.unit, shown.tools.systemctl, 'readonly', '/dev/null'), ctx.unit, property);
+    await ready(file, show, logCommand(ctx.unit), page, password, ui, seams);
+  }
+  return present(page, password, service, ui, seams);
+}
+/** The same for an agent whose Host looks after itself (src/kitchen/host-agent.ts). */
+export async function showHostWeb(ctx: Context, file: string, ui: KitchenUI, seams: WebSeams = {}): Promise<Outcome> {
+  const page = webUi(ctx.decl), work = workOf(ctx.decl);
+  if (!page) throw new KitchenError('E_CONTRACT', 'its Web UI is off. To turn it on, run the install command again, go through the questions and tick Web UI');
+  const password = keptSecrets(ctx.decl).get(page.secret);
+  if (password === undefined) throw new KitchenError('E_NOT_PREPARED', 'the agent is not installed yet');
+  ctx.scrubber.register(password);
+  await ready(file, property => property === 'MainPID' ? mainPid(work) : running(work) ? 'activating' : 'inactive', logOf(work), page, password, ui, seams);
+  return present(page, password, true, ui, seams);
+}
+/** The way in, on the person's terminal, and the page itself where there is a browser. */
+async function present(page: Page, password: string, service: boolean, ui: KitchenUI, seams: WebSeams): Promise<Outcome> {
+  const url = 'http://' + written(near(page.host)) + ':' + page.port, core = { web: { url, username: page.username }, changed: false };
   if (!ui.credentials) return { status: 0, core: { ...core, note: 'at a terminal this command shows the way in too' } };
   ui.section('Its Web UI');
   ui.credentials([['Web UI:', url], ['Login:', page.username], ['Password:', password]]);

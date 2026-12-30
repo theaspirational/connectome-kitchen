@@ -9,6 +9,7 @@ import { authFile, checkCodexHome, cliChecks, type CliFacts } from './agent-cli.
 import { ChatGptLoginError, finishDeviceLogin, requestDeviceCode, signInDocument } from './chatgpt-login.js';
 import { offersCodexLogin, unitName } from './decl.js';
 import { KitchenError } from './errors.js';
+import { restartHostAgent } from './host-agent.js';
 import { guardArgv } from './guard.js';
 import { requireForeground, lockKitchen, matchingRelease, resolveCaller, type Caller, type Context, type Outcome } from './ops.js';
 import { locatorPath, readCurrentRelease } from './release.js';
@@ -165,4 +166,16 @@ export async function login(caller: Caller, ui: KitchenUI): Promise<Outcome> {
         (deployed && readCurrentRelease(locatorPath(keep), uid, host).id !== release.id))
       throw new KitchenError('E_NOT_PREPARED', 'the deployed release changed during the login interview; retry');
   });
+}
+
+/** The same for an agent whose Host looks after itself: the Host reads the new sign-in at its next start. */
+export async function loginHostAgent(caller: Caller, ui: KitchenUI): Promise<Outcome> {
+  const ctx = resolveCaller(caller);
+  if (!offersCodexLogin(ctx.decl)) throw new KitchenError('E_CONTRACT', 'nothing to sign in to: this agent does not use a ChatGPT subscription. To give it another key or another way to its model, run the install command again');
+  ui.section('Sign in');
+  ui.interview?.close();
+  checkCodexHome(ctx.decl, ctx.uid, true);
+  await deviceCode(ctx, ui);
+  restartHostAgent(caller);
+  return { status: 0, core: { changed: true } };
 }

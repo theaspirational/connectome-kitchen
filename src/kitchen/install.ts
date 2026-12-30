@@ -7,32 +7,33 @@ import { SECRET_LIMIT, type ValueRules } from '../io/secret-environment.js';
 import { chosenBinding, directSecretNames, fileSecretNames, secretFiles, implicitBinding, secretValueRules, modelBindings, madeSecretNames, offersCodexLogin, resolveDeclarations, secretNames, TOOL_DEFAULTS, validateAgentName, validateInstanceDeclaration, validateTemplateReference,
   type CliPins, type InstallPrompt, type TemplateDeclaration, type TemplateReference } from './decl.js';
 import { resolveLatest, trackingNames } from './cli-pins.js';
-import { authFile, systemCli, systemCliRefusal, type CliFacts, type CliSystemSkips } from './agent-cli.js';
-import { defaultBun } from './atomic.js';
-import { isSystemEngine, unitName } from './decl.js';
+import { authFile, checkCodexHome, systemCli, systemCliRefusal, type CliFacts, type CliSystemSkips } from './agent-cli.js';
+import { defaultBun, OWN_BUNS, ownBun } from './atomic.js';
+import { isNpmHost, isSystemEngine, readTemplateDeclaration, unitName } from './decl.js';
 import { MAC } from '../io/platform.js';
 import { onBun, requireSystemBun, requireSystemPython, runtimeCheck } from './system-tools.js';
 import { checkPrerequisites, connectorNodeNeed, ensurePrerequisites, showInstallCommands, templateNeed, withInstallCommands, type OfferSeams } from './prerequisites.js';
-import { bindCodex, chooseCodexAuth, type LoginChoice } from './login.js';
+import { bindCodex, chooseCodexAuth, deviceCode, type LoginChoice } from './login.js';
 import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclarationDirectory,
   type DeclarationSnapshot } from './decl-edit.js';
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
-import { accepts, askAnswer, askBoxes, askModel, boundedFor, carriedSettings, chooseBinding, droppedSettings, field, fitted, limitWords, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, isBox, whyNot, type Document } from './install-answers.js';
-import { readBoundedFd, templateView } from './inputs.js';
+import { accepts, askAnswer, askBoxes, boxName, askModel, boundedFor, carriedSettings, chooseBinding, droppedSettings, field, fitted, limitWords, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, isBox, whyNot, type Document } from './install-answers.js';
+import { applyHostAgent, isHostAgent, keepAfterLogout, keptSecrets, rememberSecrets, serviceOf, wentBackTo, whatIsNew, workOf } from './host-agent.js';
+import { readBoundedFd, readTemplateObject, templateView } from './inputs.js';
 import { remote } from './remote.js';
 import { resolveTemplate, scatteredStarter, starterInstance, TOFU } from './new.js';
-import { callerFromBytes, DECL_LIMIT, declarationFailure, keepReceipt, resolveCaller, runOp,
+import { callerFromBytes, DECL_LIMIT, declarationFailure, keepReceipt, loadCaller, resolveCaller, runOp,
   lockKitchen, type Context, type Outcome } from './ops.js';
 import { forgetSupersededSecrets } from './owned-build.js';
 import { terminalInputUnavailable, type Interview, type KitchenUI } from './prompt.js';
-import { agentCommand, agentFolder, homely, typed } from './typed.js';
+import { agentCommand, agentFolder, agents, homely, typed } from './typed.js';
 import { sha256 } from './recipe.js';
 import { annotateContext, fetchCheckpoint, operationFailure, receiptLine, writeAtomic } from './receipt.js';
 import { locatorPath, readCurrentRelease } from './release.js';
 import { activationSecrets, readKitchenSecrets, deployedSecrets, storedSecrets, type SecretScrubber } from './secrets.js';
 import { occupied, renameNoReplace, requireAncestors } from './state.js';
-import { choosePort, makePassword, showWeb } from './web.js';
+import { choosePort, makePassword, showHostWeb, showWeb } from './web.js';
 
 export interface InstallArgs {
   bundle?: string;
@@ -44,6 +45,9 @@ export interface InstallArgs {
   yes: boolean;
   /** The caller took this commit from a release it has checked, and the person has agreed to that release. */
   acceptPin?: boolean;
+  /** With `decl`: the template's commit that this agent goes over to, or 'newest', and whether its settings stay without being asked about. */
+  to?: string;
+  keepAnswers?: boolean;
   tui?: boolean;
   secretsFd: number | null;
 }
@@ -102,12 +106,12 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
   const prompts = promptsFor(doc, template);
   const answers = answersFile(args.answers), result = structuredClone(doc);
   const { ui } = options;
-  const ask = args.answers === null ? ui.interview : undefined;
+  const ask = args.answers === null && !args.keepAnswers ? ui.interview : undefined;
   if (modelBindings(template)) {
     const previous = field(doc, 'agent.model');
     const was = field(doc, 'agent.binding');
     const asked = ask && !Object.hasOwn(answers, 'agent.model')
-      ? await askModel(template, ui, typeof previous === 'string' ? previous : undefined, typeof was === 'string' ? was : undefined, typeof field(doc, 'paths.root') === 'string' && occupied(path.join(field(doc, 'paths.root') as string, 'current'))) : undefined;
+      ? await askModel(template, ui, typeof previous === 'string' ? previous : undefined, typeof was === 'string' ? was : undefined, !isNpmHost(template.pins.host) && typeof field(doc, 'paths.root') === 'string' && occupied(path.join(field(doc, 'paths.root') as string, 'current'))) : undefined;
     const model = asked?.model ?? answers['agent.model'];
     if (model !== undefined) {
       if (typeof model !== 'string') throw new KitchenError('E_DECL', 'invalid install answer for agent.model');
@@ -144,7 +148,7 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
   if (!ask) {
     // Without an answers file, a resumed interview need not reopen the
     // terminal just to reconfirm valid answers already in an edited instance.
-    const reuse = ui.inputUnavailable && args.answers === null && !starter;
+    const reuse = (ui.inputUnavailable || args.keepAnswers) && args.answers === null && !starter;
     const missing = prompts.filter(p => p.required &&
       !accepts(p, reuse ? field(doc, p.key) : answers[p.key], template)).map(p => p.key);
     if (missing.length) {
@@ -175,6 +179,11 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
       ui.note(whyNot(prompt, text, template));
     }
   };
+  // A template of quick answers asks a new agent's person only what has no good answer yet.
+  const quick = ask !== undefined && starter && template.install?.quick === true;
+  // The second agent of an account needs a name to tell it by.
+  const first = !nameTaken(typeof doc.home === 'string' ? doc.home : '', technicalName(title && usual(title) || ''), folder);
+  if (quick && first && title && accepts(title, usual(title), template)) setField(result, title.key, titled = usual(title)!);
   for (const each of prompts) {
     const prompt = boundedFor(each, result, template);
     const key = prompt.key, had = field(doc, key), current = ask ? fitted(each, prompt, had, template) : had;
@@ -196,10 +205,12 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
         const words = titled ?? await called(prompt, fallback);
         const plain = technicalName(words), home = typeof doc.home === 'string' ? doc.home : '';
         value = !title && accepts(prompt, words, template) ? words : freeName(plain, name => nameTaken(home, name, folder));
-        if (value !== words) ui.note((value === plain ? '' : '"' + plain + '" is in use on this account already. ') + 'Its folder and service are called ' + value + '.');
+        if (value !== words && !(quick && value === plain)) ui.note((value === plain ? '' : '"' + plain + '" is in use on this account already. ') + 'Its folder and service are called ' + value + '.');
       }
     } else if (prompt === title) {
       value = titled ??= await called(prompt, fallback);
+    } else if (quick && accepts(prompt, usual(prompt), template)) {
+      value = usual(prompt);
     } else if (ask && boxes.includes(prompt)) {
       // An agent that runs without an answer has what the template gives it then, which need not be what a new one is offered.
       on ??= await askBoxes(ask, boxes, template, key => starter ? undefined : field(doc, key) ?? (deployed ? template.parameters![key.slice(9)]!.default : undefined), text => ui.note(text));
@@ -234,6 +245,12 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
         if (Object.keys(mapping).length === 0) delete result[group!];
       } else delete result[key];
     }
+  }
+  if (quick) {
+    const has = (on: boolean) => boxes.filter(box => ((field(result, box.key) ?? 'off') !== 'off') === on).map(box => boxName(box, template)).join(', ');
+    if (has(true)) ui.note('It starts with: ' + has(true) + '.');
+    if (has(false)) ui.note('You can turn on later: ' + has(false) + '.');
+    ui.note('To change any of this, run the install command again.');
   }
   const ref = validateTemplateReference(doc.extends);
   if (typeof doc.home === 'string' && typeof doc.name === 'string' && typeof result.home === 'string' && typeof result.name === 'string') {
@@ -276,7 +293,7 @@ export function safeDirectory(directory: string, uid: number, privateMode: boole
 
 type SecretPublication = { content: string; replaces?: true } | { existing: true };
 export async function collectSecrets(file: string, uid: number, names: readonly string[],
-  options: Pick<InstallOptions, 'descriptor' | 'scrubber'> & { ui?: KitchenUI; multiline?: readonly string[]; made?: readonly string[]; rules?: ValueRules; running?: () => ReadonlyMap<string, unknown> }, fresh = false): Promise<SecretPublication> {
+  options: Pick<InstallOptions, 'descriptor' | 'scrubber'> & { ui?: KitchenUI; known?: ReadonlyMap<string, string>; multiline?: readonly string[]; made?: readonly string[]; rules?: ValueRules; running?: () => ReadonlyMap<string, unknown> }, fresh = false): Promise<SecretPublication> {
   // `made`: the passwords that Kitchen makes itself, for which nobody is asked.
   const { ui, descriptor, scrubber, multiline = [], made = [], rules = new Map() } = options;
   const nobodyAsked = names.every(name => made.includes(name));
@@ -292,6 +309,8 @@ export async function collectSecrets(file: string, uid: number, names: readonly 
     try { activationSecrets({ values: 'descriptor_required', map: new Map() }, new Map([[name, value]]), [name], scrubber, multiline, rules); return true; }
     catch (error) { if (error instanceof KitchenError) return false; throw error; }
   };
+  // What an agent that keeps its keys elsewhere has already.
+  for (const [name, value] of options.known ?? []) if (names.includes(name) && fits(name, value)) { scrubber.register(value); values.set(name, value); }
   const replaces = !fresh && occupied(file);
   if (replaces) {
     const existing = readKitchenSecrets(file, uid, names, scrubber, multiline, rules);
@@ -404,20 +423,23 @@ function untouchedStarter({ file, bytes }: DeclarationSnapshot, ref: TemplateRef
     .some(each => bytes.equals(Buffer.from(encode(each))));
 }
 /** Where the agent lives, when that is one folder: what is what in it, and how to delete the agent. */
-function showFolder(ui: KitchenUI, called: string, { paths, inputs: { dir: inputs } }: Context['decl'], file: string): void {
+function showFolder(ui: KitchenUI, called: string, { paths, pins, inputs: { dir: inputs } }: Context['decl'], file: string): void {
   const folder = path.dirname(file), memory = Object.values(paths.resources ?? {});
-  const parts: [string, string][] = [...memory.map((at): [string, string] => [at, 'what it remembers: notes with a Git history, for you to read too']),
+  const parts: [string, string][] = isNpmHost(pins.host) ? [[file, 'its settings'], [paths.data_dir, 'what you and it have said, what it remembers, and its files'],
+    [path.join(folder, '.env'), 'the keys for its model and connectors'], [path.join(folder, 'connectome-host'), 'Connectome itself'], [path.dirname(paths.base), 'what it was installed from']]
+    : [...memory.map((at): [string, string] => [at, 'what it remembers: notes with a Git history, for you to read too']),
     [file, 'its settings'], [paths.data_dir, 'what you and it have said'], [path.dirname(path.dirname(paths.secrets_file)), 'the keys and sign-ins for its model'],
     [path.dirname(paths.base), 'its own copy of its program']];
   if (inputs !== path.join(folder, 'system/downloads') || parts.some(([at]) => path.dirname(at) !== folder)) return;
   ui.plain('');
   ui.plain(called + ' lives in one folder, ' + homely(folder) + ':');
-  for (const [at, what] of parts) ui.plain('  ' + path.basename(at).padEnd(14) + what);
+  for (const [at, what] of parts) ui.plain('  ' + path.basename(at).padEnd(17) + what);
   ui.plain('To delete ' + called + ' for good:');
   ui.plain('  ' + typed(agentCommand('delete', file)));
   ui.plain('');
 }
 function resumeCommand(file: string, args: InstallArgs): string {
+  if (args.to !== undefined) return agentCommand('update', file);
   return 'connectome install --decl ' + quote(file) + (args.bundle ? ' --bundle ' + quote(args.bundle) : '') + (args.answers === null ? '' : ' --answers ' + quote(path.resolve(args.answers))) +
     (args.secretsFd === null ? '' : ' --secrets-fd ' + args.secretsFd) + (args.yes ? ' --yes' : args.acceptPin ? ' --accept-pin' : '') + (args.tui ? ' --tui' : '');
 }
@@ -434,6 +456,29 @@ function assertBindingForInstall(root: string, ref: TemplateReference, agent: Pi
     throw new KitchenError('E_DECL', 'install cannot change the deployed route; ' +
       (deployed.decl.agent.legacy_storage && implicitBinding(chosenBinding(agent)) ? REVERSE_ADOPTION_HINT
         : 'use update to adopt an equal legacy binding or stopped update --model to switch'));
+}
+
+/** The template that the agent has now, from Kitchen's store; undefined where it is not there. */
+function storedTemplate(file: string, options: CallerOptions): TemplateDeclaration | undefined {
+  try { const { layer, uid } = loadCaller(file, options, true); return 'extends' in layer ? readTemplateDeclaration(readTemplateObject(layer, layer.extends, uid).bytes.toString()) : undefined; }
+  catch { return undefined; }
+}
+/**
+ * The install command of a template whose agents' Hosts look after themselves, run again: for the agent in `--dir`, or for one of
+ * those that the person chooses, it updates that agent or goes through its settings. Undefined: a new agent.
+ */
+async function existingAgent(args: InstallArgs, ui: KitchenUI, options: CallerOptions): Promise<InstallArgs | undefined> {
+  const of = (file: string) => { try { const { layer, keep } = loadCaller(file, options, true); return 'extends' in layer && layer.extends.source === args.source && isHostAgent({ layer, keep }) ? file : undefined; } catch { return undefined; } };
+  const over = (file: string): InstallArgs => ({ ...args, source: null, commit: null, dir: null, decl: file, to: args.commit! });
+  if (args.commit === null || !args.acceptPin) return undefined;
+  if (args.dir !== null) { const file = path.join(path.resolve(args.dir), 'agent.yaml'); return occupied(file) && of(file) ? over(fs.realpathSync(file)) : undefined; }
+  const found = [...agents()].flatMap(([name, file]) => of(file) ? [[name, file] as const] : []);
+  if (!found.length || !ui.interview || args.yes || args.answers !== null) return undefined;
+  const another = 'Set up another agent', labels = found.map(([name]) => 'Update ' + name + ', or change its settings');
+  const answer = await ui.interview.select('You have ' + (found.length === 1 ? 'an agent' : 'agents') + ' already. What do you want to do?', [...labels, another], labels[0]);
+  const chosen = found[labels.indexOf(answer ?? '')];
+  if (!chosen && answer !== another) throw new KitchenError('E_ABORTED', 'nothing was chosen');
+  return chosen && over(chosen[1]);
 }
 
 export async function install(args: InstallArgs, options: InstallOptions): Promise<Outcome> {
@@ -466,6 +511,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
   };
   try {
     if (uid === 0) throw new KitchenError('E_HOST_PREREQ', "kitchen never runs as root: run it as the agent's own account");
+    args = await existingAgent(args, ui, options.callerOptions) ?? args;
     let doc: Document, folder: string | undefined, resolved: Awaited<ReturnType<typeof resolveTemplate>>;
     // The --from form publishes its starter only once the answers name a folder it may install into (see below).
     if (args.decl !== null) {
@@ -475,8 +521,24 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       let pin;
       try { pin = validateInstanceDeclaration(doc).extends; }
       catch (error) { declarationFailure(error, 'invalid instance declaration'); }
-      resolved = await resolveTemplate(pin.source, pin.commit, uid, options.fetchSeams, args.bundle);
-      if (resolved.ref.sha256 !== pin.sha256 || resolved.ref.commit !== pin.commit)
+      const former = args.to === undefined ? undefined : storedTemplate(args.decl, options.callerOptions);
+      resolved = await resolveTemplate(pin.source, args.to === 'newest' ? null : args.to ?? pin.commit, uid, options.fetchSeams, args.bundle);
+      if (args.to !== undefined) {
+        if (!isNpmHost(resolved.template.pins.host) || (former && !isNpmHost(former.pins.host))) throw new KitchenError('E_CONTRACT', 'this agent goes over to another template with connectome update');
+        doc.extends = { ...resolved.ref } as Document;
+        // A setting that the template no longer has goes with it.
+        const layer = doc.settings as Document | undefined;
+        for (const key of Object.keys(layer ?? {})) if (former?.parameters?.[key] && !resolved.template.parameters?.[key]) delete layer![key];
+        const { keep } = loadCaller(args.decl, options.callerOptions, true), back = wentBackTo({ keep }, folder);
+        if (former && (resolved.ref.commit !== pin.commit || back !== undefined)) {
+          const news = whatIsNew(former, resolved.template, back);
+          ui.section('Update ' + path.basename(folder));
+          for (const line of news.length ? news : ['only the texts of its template']) ui.note(line);
+          ui.note('Its settings, memory and conversation stay. It stops for a moment, and if the new one does not come up, it goes back by itself.');
+          if (questions && !args.yes && !await questions.confirm('Update it now?', true)) throw new KitchenError('E_ABORTED', 'the update was not wanted');
+          if (questions && !args.yes && !await questions.confirm('Go through its settings too?', false)) args = { ...args, keepAnswers: true };
+        }
+      } else if (resolved.ref.sha256 !== pin.sha256 || resolved.ref.commit !== pin.commit)
         throw new KitchenError('E_INPUT_DIGEST', 'the pinned template no longer matches the declaration');
       // An agent that was never started, set up with an earlier release: install.sh puts this release's template under its answers.
       const layer = { ...doc.settings as Record<string, string> | undefined }, carried = carriedSettings({ layer }, resolved.template.parameters);
@@ -501,6 +563,13 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       catch (error) { declarationFailure(error, 'cannot create a starter instance'); }
     }
     template = templateView(resolved.ref);
+    if (isNpmHost(resolved.template.pins.host)) {
+      // Before any question: where an administrator has to allow something first, nobody answers them twice.
+      step = 'prerequisites';
+      keepAfterLogout(changes);
+      // Going on with an installation that stopped: what was answered stays.
+      if (args.decl !== null && args.to === undefined && !occupied(path.join(String(field(doc, 'paths.root')), 'current')) && snapshot && !untouchedStarter(snapshot, resolved.ref, resolved.template.state, username, homedir)) args = { ...args, keepAnswers: true };
+    }
     step = 'confirm';
     const reference = 'Template commit: ' + resolved.ref.commit + '\ntemplate.yaml SHA-256: ' + resolved.ref.sha256;
     if (args.decl === null && args.commit === null) warning = TOFU;
@@ -522,6 +591,8 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     // checked once the answers choose them) are checked first, and missing or older ones are offered for installation (src/kitchen/prerequisites.ts). Without a
     // terminal the checks below refuse, naming the commands.
     const need = templateNeed(resolved.template, (doc.tools ?? undefined) as Record<string, unknown> | undefined);
+    // A Bun that an installer brought into the home folder needs no administrator's copy beside it; its version is checked below.
+    if (ownBun()) delete need.bun;
     if (questions && !ui.inputUnavailable && (need.node || need.bun || need.python || need.codex)) {
       step = 'prerequisites';
       await ensurePrerequisites(need, ui, options.prerequisiteSeams, args.acceptPin ? { quiet: true } : {});
@@ -542,6 +613,9 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     // A release that ships no Bun (system pins): Kitchen's runtime and the Bun are checked before anything is written,
     // and the Bun found is written into the declaration, so a later PATH change does not move the agent to another Bun.
     let bunTool: string;
+    // An agent that goes over to another release runs on the Bun that came with that one.
+    const itsBun = field(candidate, 'tools.bun');
+    if (args.to !== undefined && ownBun() && typeof itsBun === 'string' && itsBun.startsWith(path.join(homedir, OWN_BUNS) + '/')) setField(candidate, 'tools.bun', ownBun()!);
     try { bunTool = systemTools(candidate, resolved.template); }
     catch (error) { throw withInstallCommands(error, templateNeed(resolved.template, (candidate.tools ?? undefined) as Record<string, unknown> | undefined, false), options.prerequisiteSeams); }
     const candidateInstance = () => {
@@ -560,7 +634,8 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       resumable = false;
       throw deployedRootRefusal(instance.paths.root);
     }
-    const unit = path.join(instance.paths.unit_dir, unitName(instance));
+    const npmHost = isNpmHost(resolved.template.pins.host);
+    const unit = npmHost ? serviceOf(folder ?? agentFolder(instance.home, instance.name)).file : path.join(instance.paths.unit_dir, unitName(instance));
     if (starter && occupied(unit)) {
       resumable = false;
       throw new KitchenError('E_STATE_EXISTS', 'this account already has an agent called ' + instance.name + ': its service is ' + unit + '. ' +
@@ -569,13 +644,15 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
         'If its folder is deleted already, end the service first (' + (MAC ? 'launchctl bootout gui/$(id -u)/' + unitName(instance).replace(/\.service$/u, '') : 'systemctl --user disable --now ' + unitName(instance)) + ') and delete that file.');
     }
     let route = await resolveCandidateAgent(instance);
-    if (occupied(path.join(instance.paths.root, 'current')))
+    if (!npmHost && occupied(path.join(instance.paths.root, 'current')))
       assertBindingForInstall(instance.paths.root, resolved.ref, route.agent, uid);
     if (typeof field(doc, 'agent.binding') === 'string' && field(doc, 'agent.binding') !== route.agent.binding) delete candidate.cli_pins;
     for (const dir of [instance.paths.base, instance.paths.unit_dir, instance.paths.data_dir, instance.paths.state, instance.inputs.dir])
       requireAncestors(path.join(dir, '.install-check'), uid, realHost);
     if (!snapshot) {
-      const directory = folder ?? agentFolder(instance.home, instance.name), file = path.join(directory, 'agent.yaml');
+      const directory = folder ?? agentFolder(instance.home, instance.name);
+      if (npmHost && path.dirname(instance.paths.data_dir) !== directory) throw new KitchenError('E_DECL', 'the conversation of such an agent is in the agent\'s own folder, ' + homely(directory));
+      const file = path.join(directory, 'agent.yaml');
       safeDirectory(directory, uid, false);
       const bytes = encode(starterInstance(resolved.ref, resolved.template.state, instance.name, username, homedir, directory));
       if (!publishNewFile(file, bytes, '.kitchen-install-', bunTool))
@@ -592,7 +669,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     // Ask before resolving any tracking pins: the API-key choice must not
     // contact the CLI registry just to opt out of Codex.
     if (offersCodexLogin(route) && questions && !occupied(authFile({ ...instance, agent: route.agent }))) {
-      const login = await chooseCodexAuth(ui, !modelBindings(resolved.template));
+      const login: Awaited<ReturnType<typeof chooseCodexAuth>> = npmHost ? { method: 'device-code' } : await chooseCodexAuth(ui, !modelBindings(resolved.template));
       if (login.method === 'api-key') {
         setField(candidate, 'agent.auth', 'api-key');
         delete (candidate.agent as Document).binding;
@@ -651,7 +728,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       try { declaration = resolveDeclarations(candidateInstance(), resolved.template); }
       catch (error) { declarationFailure(error, 'invalid install answers'); }
     }
-    const bytes = JSON.stringify(candidate) === JSON.stringify(doc) ? snapshot.bytes : Buffer.from(encode(candidate));
+    const bytes = JSON.stringify(candidate) === JSON.stringify(args.to === undefined ? doc : readDocument(snapshot.bytes)) ? snapshot.bytes : Buffer.from(encode(candidate));
     if (bytes.length > DECL_LIMIT) throw new KitchenError('E_DECL', 'the candidate declaration exceeds 1 MiB');
     // Never spread interview state (especially the descriptor map) into the
     // normal caller/context used for fetch, plan, prepare or verify.
@@ -660,13 +737,14 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     const secretPath = declaration.paths.secrets_file;
     requireAncestors(secretPath, uid, realHost);
     if (secretPath === snapshot.file) throw new KitchenError('E_DECL', 'the secrets file cannot name the declaration');
-    const secrets = await collectSecrets(secretPath, uid, secretNames(declaration), { ...options, multiline: fileSecretNames(declaration), made: madeSecretNames(declaration), rules: secretValueRules(declaration),
+    const secrets = await collectSecrets(secretPath, uid, secretNames(declaration), { ...options, ...(npmHost && { known: keptSecrets(declaration) }), multiline: fileSecretNames(declaration), made: madeSecretNames(declaration), rules: secretValueRules(declaration),
       running: () => deployedSecrets(declaration.paths.root, uid, directSecretNames(declaration), secretFiles(declaration)) });
     const interactive = questions && !args.yes && args.answers === null;
     if (!interactive || (!resolved.template.install?.remote && declaration.launch !== 'tui' && !resolved.template.install?.chat)) questions?.close();
     if (scrubber.unsafe(bytes.toString('utf8'))) throw new KitchenError('E_DECL', 'the candidate declaration cannot be written safely');
 
     step = 'declaration';
+    const former = args.decl === null ? undefined : snapshot.bytes;
     if (!bytes.equals(snapshot.bytes)) {
       if (args.decl !== null) noteJsonRewrite(ui, snapshot.bytes);
       snapshot = replaceDeclaration(snapshot, bytes, declaration.tools.bun);
@@ -674,7 +752,10 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       syncDeclarationDirectory(snapshot.file);
     } else assertDeclaration(snapshot);
     step = 'secrets';
-    if ('content' in secrets) {
+    if (npmHost) { // its Host reads them from its own .env, written with the rest of what the Host reads
+      if ('content' in secrets && !descriptor && !occupied(path.join(declaration.paths.root, 'current'))) rememberSecrets(declaration, new Map(Object.entries(JSON.parse(secrets.content) as Record<string, string>)));
+    }
+    else if ('content' in secrets) {
       try {
         safeDirectory(path.dirname(secretPath), uid, true);
         if (secrets.replaces) replaceDeclaration(snapshotDeclaration(secretPath), Buffer.from(secrets.content), declaration.tools.bun);
@@ -683,13 +764,13 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       changes.push(secrets.replaces ? 'private secrets file changed' : 'private secrets file created');
       syncDeclarationDirectory(secretPath);
     }
-    ui.success(secretNames(declaration).length ? 'Kept in ' + homely(secretPath) + ', which only your account can read' : 'Ready');
+    ui.success(secretNames(declaration).length ? 'Kept in ' + homely(npmHost ? path.join(workOf(declaration), '.env') : secretPath) + ', which only your account can read' : 'Ready');
 
     ui.section('Build and start it');
     const facts: FetchFacts = { scratch_not_owned: [], template: null };
     let clis: CliFacts | undefined;
     let cliSystemSkips: CliSystemSkips | undefined;
-    for (const name of ['fetch', 'plan', 'prepare', 'verify', 'start'] as const) {
+    for (const name of npmHost ? ['fetch'] as const : ['fetch', 'plan', 'prepare', 'verify', 'start'] as const) {
       if (name === 'start' && offersCodexLogin(declaration)) {
         step = 'login';
         assertDeclaration(snapshot);
@@ -743,7 +824,24 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       }
     }
     assertDeclaration(snapshot);
-    if (steps.start) {
+    if (npmHost) {
+      const ctx = resolveCaller({ ...current, changes: [] });
+      try {
+        if (choice) {
+          step = 'login';
+          checkCodexHome(ctx.decl, uid, true);
+          await deviceCode(ctx, ui);
+          steps.login = { status: 0, core: { changed: true } };
+        }
+        step = 'start';
+        const given = descriptor ?? new Map(Object.entries('content' in secrets ? JSON.parse(secrets.content) as Record<string, string> : {}));
+        steps.start = await applyHostAgent(ctx, { ui, secrets: given as ReadonlyMap<string, string>, ...(options.fetchSeams?.transport && { transport: options.fetchSeams.transport }) });
+      } catch (error) {
+        // What runs again is what agent.yaml said before.
+        if (former && occupied(path.join(ctx.keep, 'host-agent.json')) && !bytes.equals(former)) { snapshot = replaceDeclaration(snapshot, former, declaration.tools.bun); syncDeclarationDirectory(snapshot.file); }
+        throw error;
+      } finally { changes.push(...ctx.changes); }
+    } else if (steps.start) {
       const lock = lockKitchen(current);
       try {
         const { removed, left } = forgetSupersededSecrets(declaration.paths.root, path.basename(fs.realpathSync(path.join(declaration.paths.root, 'current'))), uid);
@@ -771,23 +869,24 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       }
       if (!steps.remote || steps.remote.status || steps.remote.core['origin'] === 'skipped') later.push(['Back up its memory to a private Git repository:', retry]);
     }
-    if (declaration.module_secrets && interactive) {
-      try { steps.web = await showWeb(resolveCaller({ ...current, changes }), snapshot.file, ui); }
+    const changed = args.to !== undefined; // an agent whose person knows it already
+    if (declaration.module_secrets && interactive && !changed) {
+      try { const ctx = resolveCaller({ ...current, changes }); steps.web = await (npmHost ? showHostWeb : showWeb)(ctx, snapshot.file, ui); }
       catch (error) {
         steps.web = operationFailure(error);
         ui.section('Its Web UI');
         ui.note('It is not there: ' + (error instanceof KitchenError ? error.detail : 'the check of it failed') + '. Everything else is done.');
       }
     }
-    if (declaration.module_secrets) later.push(['Open its Web UI, and see the login and password again:', agentCommand('web', snapshot.file)]);
+    if (declaration.module_secrets && !changed) later.push(['Open its Web UI, and see the login and password again:', agentCommand('web', snapshot.file)]);
     const result = report();
     if (declaration.launch === 'tui' || resolved.template.install?.chat) {
       const command = agentCommand('chat', snapshot.file);
       result.core['chat_command'] = 'connectome chat --decl ' + quote(snapshot.file); // for scripts: whole, whatever else is installed
       later.unshift(['Talk to it:', command]);
-      if (declaration.launch !== 'tui') later.splice(1, 0, ['Stop it (its memory and conversation stay):', agentCommand('stop', snapshot.file)]);
+      if (declaration.launch !== 'tui' && !changed) later.splice(1, 0, ['Stop it (its memory and conversation stay):', agentCommand('stop', snapshot.file)]);
       commands();
-      showFolder(ui, called, declaration, snapshot.file);
+      if (!changed) showFolder(ui, called, declaration, snapshot.file);
       if (interactive && options.offerChat && !descriptor) {
         try {
           if (await questions!.confirm('Talk to ' + called + ' now?', true)) options.offerChat(snapshot.file);

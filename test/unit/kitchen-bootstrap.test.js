@@ -203,6 +203,22 @@ test('offline bootstrap: the same command is there as connectome, also for an in
   }
 });
 
+test('an older release leaves a newer connectome-kitchen in place, and a newer or changed one takes it over', () => {
+  const w = fixture('built'), store = path.join(w.base, '.kitchen'), made = built => { const text = fs.readFileSync(w.script, 'utf8'); fs.writeFileSync(w.script, text.replace(/^built=.*$/mu, 'built=' + built)); return w.invoke(); };
+  assert.equal(made(200).status, 0);
+  const newer = fs.readFileSync(w.launcher, 'utf8');
+  fs.appendFileSync(path.join(path.dirname(w.script), 'kitchen-0.1.0.mjs'), '\n// another\n');
+  fs.writeFileSync(w.script, fs.readFileSync(w.script, 'utf8').replace(/^bundle_sha=.*$/mu, 'bundle_sha=' + sha256File(path.join(path.dirname(w.script), 'kitchen-0.1.0.mjs'))));
+  const older = made(100);
+  assert.equal(older.status, 0, older.stderr);
+  assert.match(older.stdout, /is newer than this release and stays/u);
+  assert.equal(fs.readFileSync(w.launcher, 'utf8'), newer);
+  const next = made(300);
+  assert.equal(next.status, 0, next.stderr);
+  assert.notEqual(fs.readFileSync(w.launcher, 'utf8'), newer);
+  assert.match(fs.readFileSync(path.join(store, 'built'), 'utf8'), /^300 [0-9a-f]{64}\n$/u);
+});
+
 test('offline bootstrap refuses a foreign launcher, preserving it and publishing no objects', () => {
   const w = fixture('foreign');
   fs.mkdirSync(path.dirname(w.launcher), { recursive: true });

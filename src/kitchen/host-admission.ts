@@ -118,10 +118,6 @@ const WORDS: Readonly<Record<string, string>> = {
   'preflight-no-report': 'the check ended without an answer',
   'preflight-error': 'the check could not be started',
   'session-layout-refused': 'the conversation is missing, not complete, or not what sessions.json says',
-  'recipe-refused': 'the agent\'s program does not take its settings',
-  'context-too-large': 'what the agent may carry of the conversation does not fit its model: choose a smaller number, or a model with more room',
-  'server-replaced': 'a file mcpl-servers.json in the agent\'s data gives one of its connectors another program',
-  'servers-unreadable': 'the file mcpl-servers.json in the agent\'s data cannot be read',
   'session-not-reselectable': 'sessions.json is missing, and the conversation beside it may have unfinished work: put sessions.json back',
 };
 /** The fixed words of a refusal: the reason, and the schema's codes with what they mean where that is not plain. */

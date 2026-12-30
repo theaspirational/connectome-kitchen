@@ -3,8 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { realHost } from '../io/host.js';
-import { ASSEMBLY_LIMIT, assemblePackage } from './assemble.js';
-import { isGitHost, isPrebuilt, readTemplateDeclaration, resolveDeclarations } from './decl.js';
+import { isGitHost, readTemplateDeclaration, resolveDeclarations } from './decl.js';
 import { ensureHostRepository } from './host-git.js';
 import type { Declaration } from './decl.js';
 import { CLI_ARCHIVE_LIMIT } from './cli-pins.js';
@@ -34,7 +33,7 @@ export interface FetchSeams extends TemplateGitSeams {
     store: string; working: string; temporary?: string;
   }): void | Promise<void>;
 }
-type Source = { bytes: Buffer } | { blob: Blob } | { url: string } | { staged: true } | { cache: string } | { assembly: Blob; sha256: string };
+type Source = { bytes: Buffer } | { blob: Blob } | { url: string } | { staged: true } | { cache: string };
 
 interface FetchOptions {
   bundle?: string | undefined;
@@ -228,14 +227,10 @@ function checkObject(store: string, item: Item, uid: number, role: boolean): boo
 function writeChunk(fd: number, chunk: Uint8Array): void {
   for (let written = 0; written < chunk.length;) written += fs.writeSync(fd, chunk, written, chunk.length - written);
 }
-async function stage(fd: number, scratch: string, item: Item, source: Source, store: string, uid: number,
+async function stage(fd: number, item: Item, source: Source, store: string, uid: number,
   git: Awaited<ReturnType<typeof openTemplateGit>> | undefined, transport: Transport): Promise<void> {
   if ('bytes' in source) writeChunk(fd, source.bytes);
-  else if ('assembly' in source) {
-    const bytes = await git!.manifest(source.assembly);
-    if (sha256(bytes) !== source.sha256) throw new KitchenError('E_INPUT_DIGEST', source.assembly.path + ' has the wrong bytes');
-    await assemblePackage(bytes, scratch, transport, chunk => writeChunk(fd, chunk));
-  } else if ('staged' in source || 'cache' in source) {
+  else if ('staged' in source || 'cache' in source) {
     const from = 'cache' in source ? openObject(asStore(source.cache), item.pin, uid) : openStaged(store, item, uid);
     if (from === null) throw new KitchenError('E_FETCH', item.pin.input + ': staged input disappeared');
     try {
@@ -333,14 +328,7 @@ export async function fetchInputs(caller: Caller, facts: FetchFacts, reserveRece
       let source: Source | undefined;
       const limit = pin.key === 'extends' ? TEMPLATE_LIMIT : pin.key === 'agent.recipe' ? RECIPE_LIMIT : pin.key.startsWith('agent_clis.') ? CLI_ARCHIVE_LIMIT : INPUT_LIMIT;
       const item: Item = { pin, inputs: new Set([pin.input]), limit, recipe: pin.key === 'agent.recipe', ...(pin.key === 'agent.recipe' && { decl }) };
-      const assembly = pin.key === 'pins.host' && isPrebuilt(decl.pins.host) ? decl.pins.host.assembly : undefined;
       if (pin.key === 'extends') source = { bytes: manifest! };
-      // The one input of a bundle that is not in it: the bundle has the list of its parts, and each of those has its own digest.
-      else if (assembly && git) {
-        const blob = git.entry(assembly.input, ASSEMBLY_LIMIT);
-        blobs.set(assembly.input, blob);
-        source = { assembly: blob, sha256: assembly.sha256 };
-      }
       // A bundle is self-contained: even a pin with a registry URL must be a blob.
       else if (pin.url && !reference?.source.startsWith('bundle:')) source = { url: pin.url };
       else if (git) {
@@ -424,7 +412,7 @@ export async function fetchInputs(caller: Caller, facts: FetchFacts, reserveRece
           if (!source) throw new KitchenError('E_INPUT_MISSING', item.pin.input + ': input has no source');
           const temporary = path.join(batch, String(index));
           const { fd, info } = own.open(temporary);
-          try { await stage(fd, temporary, item, source, store, uid, git, seams.transport ?? systemTransport); }
+          try { await stage(fd, item, source, store, uid, git, seams.transport ?? systemTransport); }
           finally { fs.closeSync(fd); }
           pending.push({ item, temporary, info });
         }

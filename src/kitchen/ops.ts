@@ -406,20 +406,7 @@ function effectiveFacts(decl: Declaration, r: Obj, bytes: Buffer, digest: string
   // Connector secrets and a module's password reach the Host's environment; no server may take that whole environment.
   need(Object.keys(connectors).length + Object.keys(decl.module_secrets ?? {}).length === 0 || Object.values(mcp).every(srv => !isObj(srv) || srv.inheritEnv !== true),
     'with ' + (Object.keys(connectors).length ? 'connector' : 'module') + ' secrets declared, no recipe server may inherit the Host environment');
-  const own = Object.keys(decl.connectors ?? {});
-  need(Object.keys(mcp).length === Object.keys(pins).length + own.length + tokens.length, 'the recipe must name exactly the declared external and token servers');
-  for (const name of own) {
-    const entry = Object.hasOwn(mcp, name) ? mcp[name] : undefined;
-    need(isObj(entry), 'the recipe is missing a declared connector');
-    const srv = entry as Obj;
-    need(isObj(srv.source) && Object.keys(srv.source).length === 1 && srv.source.host === true, 'a connector of the Host\'s tree has the source {"host": true}');
-    need(srv.command === undefined && srv.url === undefined && srv.transport === undefined, 'a connector of the Host\'s tree has no command, url or transport of its own');
-    need(srv.args === undefined || (Array.isArray(srv.args) && srv.args.every(arg => typeof arg === 'string')), 'connector args must be a list of strings');
-    need(srv.env === undefined || (isObj(srv.env) && Object.values(srv.env).every(value => typeof value === 'string')), 'connector env must map names to strings');
-    need(srv.inheritEnv === undefined || srv.inheritEnv === false, 'a connector of the Host\'s tree does not inherit the Host environment');
-    for (const { env } of connectors[name]?.files ?? [])
-      need(isObj(srv.env) && srv.env[env] === '${' + env + '}', 'a declared connector secret file must be referenced by its server env');
-  }
+  need(Object.keys(mcp).length === Object.keys(pins).length + tokens.length, 'the recipe must name exactly the declared external and token servers');
   for (const [name, { token }] of tokens) {
     const entry = Object.hasOwn(mcp, name) ? mcp[name] : undefined;
     need(isObj(entry), 'the recipe is missing a declared token server');
@@ -1841,7 +1828,7 @@ const HOST_SERVERS_LIMIT = 1 << 20;
  */
 function hostServersFileCheck(decl: Declaration, uid: number): Check[] {
   if (!Object.keys(decl.connector_secrets ?? {}).length) return [];
-  const servers = [...Object.keys(decl.externals ?? {}), ...Object.keys(decl.connectors ?? {}),
+  const servers = [...Object.keys(decl.externals ?? {}),
     ...Object.entries(decl.connector_secrets ?? {}).filter(([, entry]) => entry.token !== undefined).map(([name]) => name)];
   const file = path.join(decl.paths.data_dir, 'mcpl-servers.json');
   const red = (detail: string): Check[] => [{ name: 'host.mcpl_servers', ok: false, detail }];
@@ -2911,7 +2898,7 @@ export async function chat(ctx: Context, terminal: number, term: string, descrip
       throw new KitchenError('E_UNIT', lost !== null && ran === true ? lost : withLost(why, lost, ran));
     }
     const runtime = lock['runtimeBun'];
-    try { return await serviceChat(deployed.decl, app, pid, terminal, term, ctx.uid, isObj(runtime) ? runtime : undefined); }
+    try { return serviceChat(deployed.decl, app, pid, terminal, term, ctx.uid, isObj(runtime) ? runtime : undefined); }
     catch (error) {
       // The unit tries again every few seconds, so its process can be one that is about to refuse.
       const lost = lostNow();

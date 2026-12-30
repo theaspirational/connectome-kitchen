@@ -311,10 +311,17 @@ function commitPin(value: Json | undefined, at: string) {
 export type BundleHostPin = ReturnType<typeof commitPin>;
 /** `pins.host` as an exact commit and its tree, fetched over HTTPS by Kitchen into a private repository of the agent. */
 export type GitHostPin = { git: string; commit: string; tree: string };
-/** With `assembly` the archive is put together where it is used, from the parts that this list pins (src/kitchen/assemble.ts). */
-export type PrebuiltHostPin = BundleHostPin & { tree_sha256: string; assembly?: { input: string; sha256: string } };
+export type PrebuiltHostPin = BundleHostPin & { tree_sha256: string };
+/**
+ * A release of the Host as npm has it, which looks after itself (src/kitchen/host-agent.ts): `input` is the list of the parts it
+ * is put together from (src/kitchen/assemble.ts), `tree_sha256` the digest of the result, and `commit` its source's, for people.
+ */
+export type NpmHostPin = PrebuiltHostPin & { version: string };
 export type HostPin = BundleHostPin | GitHostPin | PrebuiltHostPin;
-export const isPrebuilt = (pin: HostPin | undefined): pin is PrebuiltHostPin => !!pin && Object.hasOwn(pin, 'tree_sha256');
+export const isNpmHost = (pin: HostPin | undefined): pin is NpmHostPin => !!pin && Object.hasOwn(pin, 'version');
+export const isPrebuilt = (pin: HostPin | undefined): pin is PrebuiltHostPin => !!pin && Object.hasOwn(pin, 'tree_sha256') && !isNpmHost(pin);
+/** The connectors of an npm Host: one tree, put together from the list `input` as the Host is. */
+export type ConnectorsPin = { input: string; sha256: string; tree_sha256: string };
 export const isGitHost = (pin: HostPin): pin is GitHostPin => Object.hasOwn(pin, 'git');
 const OBJECT_ID = /^[0-9a-f]{40}$/u;
 function objectId(value: Json | undefined, at: string, what: string): string {
@@ -344,19 +351,21 @@ function pinsOf(value: Json | undefined) {
   const prebuilt = host && typeof host === 'object' && Object.hasOwn(host, 'tree_sha256');
   // Kitchen runs on Bun (pins.bun). Node is needed only by the Git form, whose Cook adapter runs Kitchen's archive
   // reader on Node (src/pylike/tarfile.ts): a prebuilt release may leave pins.node out.
-  const top = closed(value, 'pins', prebuilt ? ['bun', 'host'] : ['node', 'bun', 'cook', 'host', 'packages'], prebuilt ? ['node', 'python'] : ['python']);
+  const top = closed(value, 'pins', prebuilt ? ['bun', 'host'] : ['node', 'bun', 'cook', 'host', 'packages'], prebuilt ? ['node', 'python', 'connectors'] : ['python']);
   const python = optional(top.python, 'pins.python', pythonPin);
   const node: NodePin | undefined = top.node === undefined ? undefined : nodePin(top.node);
   const engines = { ...(node === undefined ? {} : { node }), bun: bunPin(top.bun), ...(python === undefined ? {} : { python }) };
   if (prebuilt) {
-    const pin = closed(host, 'pins.host', [...PIN_FIELDS, 'commit', 'tree_sha256'], ['assembly']);
-    const assembly = optional(pin.assembly, 'pins.host.assembly', (value, at) => {
-      const list = closed(value, at, PIN_FIELDS);
-      return { input: relative(list.input, join(at, 'input')), sha256: sha256(list.sha256, join(at, 'sha256')) };
+    const pin = closed(host, 'pins.host', [...PIN_FIELDS, 'commit', 'tree_sha256'], ['version']);
+    const version = optional(pin.version, 'pins.host.version', exactVersion);
+    const connectors = optional(top.connectors, 'pins.connectors', (value, at): ConnectorsPin => {
+      if (version === undefined) throw new DeclError(at, 'needs pins.host.version: only an npm Host has its connectors apart');
+      const tree = closed(value, at, [...PIN_FIELDS, 'tree_sha256']);
+      return { ...pinnedInput(tree, at), tree_sha256: sha256(tree.tree_sha256, join(at, 'tree_sha256')) };
     });
-    const result: typeof engines & { host: PrebuiltHostPin; cook?: never; packages?: never } = {
+    const result: typeof engines & { host: PrebuiltHostPin | NpmHostPin; connectors?: ConnectorsPin; cook?: never; packages?: never } = {
       ...engines, host: { ...pinnedInput(pin, 'pins.host'), commit: commit(pin.commit, 'pins.host.commit'),
-        tree_sha256: sha256(pin.tree_sha256, 'pins.host.tree_sha256'), ...(assembly && { assembly }) },
+        tree_sha256: sha256(pin.tree_sha256, 'pins.host.tree_sha256'), ...(version !== undefined && { version }) }, ...(connectors && { connectors }),
     };
     return result;
   }
@@ -375,9 +384,10 @@ function pinsOf(value: Json | undefined) {
       ...(revision === undefined ? {} : { commit: revision }) };
   });
   if (!Object.hasOwn(packages, 'agent-framework')) throw new DeclError('pins.packages.agent-framework', 'missing key');
-  return {
+  const result: typeof engines & { cook: ReturnType<typeof commitPin>; host: BundleHostPin | GitHostPin; packages: typeof packages; connectors?: never } = {
     ...engines, cook: commitPin(top.cook, 'pins.cook'), host: hostPin(top.host, 'pins.host'), packages,
   };
+  return result;
 }
 
 /**
@@ -872,11 +882,11 @@ function templateFields(top: Obj, stored: boolean) {
       sha256: sha256(record.sha256, join(pointer, 'sha256')), commit: commit(record.commit, join(pointer, 'commit')),
       ...(data === undefined ? {} : { data }), ...(node === undefined ? {} : { node }) };
   }));
-  // `connectors.<name>: {entry, commit}`: a server whose program is a script inside the prebuilt Host's tree, so the tree's
-  // digest covers it and the build's own Bun runs it. `commit` is its source's, for people: recorded, not verified.
+  // `connectors.<name>: {entry, commit}`: a server whose program is a script inside the tree of pins.connectors, which Bun runs.
+  // `commit` is its source's, for people: recorded, not verified.
   const connectors = optional(top.connectors, 'connectors', (value, at) => map(value, at, (entry, pointer, key) => {
     if (!external_name(key) || Object.hasOwn(externals ?? {}, key)) throw new DeclError(pointer, 'must be a server name that externals does not have');
-    if (!isPrebuilt(pins.host)) throw new DeclError(pointer, 'needs a prebuilt Host, whose tree it is in');
+    if (!Object.hasOwn(pins, 'connectors')) throw new DeclError(pointer, 'needs pins.connectors, whose tree it is in');
     const record = closed(entry, pointer, ['entry', 'commit']);
     return { entry: relative(record.entry, join(pointer, 'entry')), commit: commit(record.commit, join(pointer, 'commit')) };
   }));
@@ -1088,14 +1098,18 @@ export function validateInstallAnswer(prompt: InstallPrompt, value: Json | undef
 }
 
 function installRecord(value: Json, at: string, template: ReturnType<typeof templateFields>) {
-  const record = closed(value, at, ['prompts'], ['remote', 'launch', 'chat']);
+  const record = closed(value, at, ['prompts'], ['remote', 'launch', 'chat', 'quick', 'releases']);
   const launch = optional(record.launch, 'install.launch', (v, k) => choices(v, k, ['tui', 'stable']));
   const remote = optional(record.remote, 'install.remote', stateKey);
   if (remote && template.state?.[remote]?.kind !== 'git') throw new DeclError('install.remote', 'must name a Git state resource');
   const prompts = Object.entries(mapping(record.prompts, 'install.prompts'));
   if (prompts.length > 64) throw new DeclError('install.prompts', 'at most 64 prompts are allowed');
   if (record.chat !== undefined && typeof record.chat !== 'boolean') throw new DeclError('install.chat', 'expected a boolean');
-  return { ...(record.chat === true && { chat: true }), ...(launch && { launch }), ...(remote && { remote }), prompts: prompts.map(([key, entry]): InstallPrompt => {
+  // The rest has a good answer: a new agent is asked for its model and the way to it only, and told what it got.
+  if (record.quick !== undefined && typeof record.quick !== 'boolean') throw new DeclError('install.quick', 'expected a boolean');
+  // Where `connectome update` looks for a newer release: the GitHub repository whose releases have this template's install.sh.
+  const releases = optional(record.releases, 'install.releases', (v, k) => string(v, k, /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/u, 'OWNER/REPOSITORY on github.com'));
+  return { ...(record.chat === true && { chat: true }), ...(record.quick === true && { quick: true }), ...(releases && { releases }), ...(launch && { launch }), ...(remote && { remote }), prompts: prompts.map(([key, entry]): InstallPrompt => {
     const pointer = member('install.prompts', key);
     if (!promptDecoder(key, template)) throw new DeclError('install.prompts', 'target is not a promptable instance key');
     const p = closed(entry, pointer, ['label'], ['help', 'default', 'choices', 'validation', 'required', 'alone']);
@@ -1264,9 +1278,8 @@ export function resolveDeclarations(instance: InstanceDeclaration, template: Tem
   const { extends: _ref, agent: override, cli_pins, ...instanceFields } = instance;
   const { agent: _agent, install: _install, agent_clis: _clis, profile: _profile, plugin: _plugin, ...templateFields } = template;
   const { agent, agent_clis, profile, plugin } = selectAgent(override, template);
-  const host = template.pins.host, prebuilt = isPrebuilt(host);
-  // An assembled Host needs nothing of the template but its small list, so such a template may be used from its repository too.
-  if (_ref.source.startsWith('bundle:') ? !prebuilt : prebuilt && !host.assembly)
+  // An npm Host needs nothing of the template but its small lists, so such a template comes from its repository or in a bundle.
+  if (!isNpmHost(template.pins.host) && _ref.source.startsWith('bundle:') !== isPrebuilt(template.pins.host))
     throw new DeclError('pins.host', 'a bundle source and a prebuilt Host must be used together');
   const policies: CliPolicies = { ...agent_clis };
   for (const name of CLI_NAMES) {

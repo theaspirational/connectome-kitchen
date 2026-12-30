@@ -286,6 +286,9 @@ const boxLabel = (prompt: InstallPrompt, template: TemplateDeclaration): string 
   return connector && !prompt.label.startsWith(connectorName(connector) + ': ') ? connectorName(connector) : prompt.label;
 };
 
+/** What a box is called in a sentence: `Files` of `Files: a folder of its own`. */
+export const boxName = (prompt: InstallPrompt, template: TemplateDeclaration): string => briefly(boxLabel(prompt, template));
+
 /**
  * What the agent may use, asked once with a box for each: the connectors, and the settings that are on or off. One that works
  * only with another one turns that on with it, or goes off with it where that one is taken away, and the person is told.

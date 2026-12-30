@@ -11,7 +11,7 @@ connectome-kitchen is a separate project, not a part of Connectome and not made 
 
 ## See it work
 
-[connectome-bundle-memory-agent-template](https://github.com/theaspirational/connectome-bundle-memory-agent-template) is the first template: a personal agent with an experimental memory, which installs with one command on a Mac or on Ubuntu. For any template:
+[connectome-bundle-memory-agent-template](https://github.com/theaspirational/connectome-bundle-memory-agent-template) is the first template: a personal agent with an experimental memory, which installs with one command on a Mac or on Ubuntu. [connectome-default-agent-template](docs/npm-host.md) is the plain one: Connectome as its authors publish it, with the memory that it has by default. For any template:
 
 ```sh
 connectome install --from github.com/OWNER/TEMPLATE
@@ -36,6 +36,7 @@ connectome stop mac        # stop it; its memory and conversation stay
 connectome start mac       # start it again
 connectome update mac      # move it to a newer release: shows what would change, asks, keeps memory and settings
 connectome verify mac      # check everything, changing nothing
+connectome list            # every agent, its version of Connectome, and whether it runs
 ```
 
 With one agent on the account the name can be left out. An agent whose files are elsewhere is named by its settings: `--decl /full/path/to/agent.yaml`.

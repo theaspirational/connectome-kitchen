@@ -13,6 +13,9 @@ export PATH
 umask 077
 
 bundle_sha=UNSET
+# When this Kitchen was made, in seconds since 1970; UNSET in a release that does not say. It has a version of its own: an agent's
+# older installer never puts an older Kitchen in place of the newer one that looks after every agent of this account.
+built=UNSET
 min_bun=1.4.4
 min_node=24.14.0
 bundle=kitchen-0.1.0.mjs
@@ -158,15 +161,27 @@ mkdir -- "$scratch/kitchen"
 mv -- "$scratch/$bundle" "$scratch/kitchen/kitchen.mjs"
 chmod 0444 "$scratch/kitchen/kitchen.mjs"
 
+regular() { [ ! -L "$1" ] && [ -f "$1" ]; }
+case $built in *[!0-9]*) ;; *)
+  if regular "$store/built" && regular "$launcher"; then
+    read -r there whose <"$store/built" || :
+    case $there in ''|*[!0-9]*) ;; *)
+      if [ "$whose" = "$(digest "$launcher")" ] && [ "$there" -gt "$built" ]; then
+        printf 'command: %s, which is newer than this release and stays\n' "$launcher"
+        exit 0
+      fi ;;
+    esac
+  fi ;;
+esac
+
 # Refuse before publishing the object if an existing directory is different.
 one_leaf() { [ "$(find "$1" -mindepth 1 -maxdepth 1 -exec printf x \;)" = x ]; }
-regular() { [ ! -L "$1" ] && [ -f "$1" ]; }
 safe_dir "$store/kitchen"
 bundle_installed=no
 if present "$bundle_target"; then
   [ ! -L "$bundle_target" ] && [ -d "$bundle_target" ] && one_leaf "$bundle_target" &&
     regular "$script" && [ "$(mode_of "$script")" = 444 ] &&
-    cmp -s -- "$script" "$scratch/kitchen/kitchen.mjs" || die "different bytes or layout at $bundle_target"
+    [ "$(digest "$script")" = "$bundle_sha" ] || die "different bytes or layout at $bundle_target"
   bundle_installed=yes
 fi
 safe_dir "$home/.local"
@@ -174,7 +189,7 @@ safe_dir "$bindir"
 record_json() { printf '{"path":"%s","sha256":"%s"}\n' "$launcher" "$1"; }
 owned_launcher() {
   regular "$launcher" && regular "$record" &&
-    digest_now=$(digest "$launcher") && record_json "$digest_now" | cmp -s -- "$record" -
+    digest_now=$(digest "$launcher") && [ "$(cat -- "$record")" = "$(record_json "$digest_now")" ]
 }
 launcher_tmp=$(mktemp "$bindir/.kitchen.XXXXXX")
 # These act on the runtime before connectome-kitchen can put its own environment in place, which trusts the system's
@@ -188,7 +203,7 @@ fi
 chmod 0755 "$launcher_tmp"
 launcher_sha=$(digest "$launcher_tmp")
 record_json "$launcher_sha" >"$scratch/launcher.json"
-matching_record() { regular "$record" && cmp -s -- "$record" "$scratch/launcher.json"; }
+matching_record() { regular "$record" && [ "$(cat -- "$record")" = "$(cat -- "$scratch/launcher.json")" ]; }
 launcher_action=install
 if present "$launcher"; then
   owned_launcher || die 'existing launcher or ownership record is not ours; neither is replaced'
@@ -218,6 +233,7 @@ case $launcher_action in
     link_new "$launcher_tmp" "$launcher" || die 'launcher appeared before publication'
     publish_new "$scratch/launcher.json" "$record" ;;
 esac
+case $built in *[!0-9]*) rm -f -- "$store/built" ;; *) printf '%s %s\n' "$built" "$launcher_sha" >"$scratch/built"; move "$scratch/built" "$store/built" ;; esac
 # The same command by the name that people know: a link beside it, so that it follows every later release. Whatever else has
 # that name there stays, as the command of an installation of Anima Labs' own, and then the name is only `kitchen`.
 named=$bindir/connectome

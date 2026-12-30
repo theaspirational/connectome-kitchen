@@ -44,7 +44,7 @@ export function homely(file: string): string {
 }
 
 /** The commands of the CLI, which is one program with two names: `connectome`, which people are told, and `kitchen`. */
-const COMMAND = /(?<![-\w/.])connectome (?=(?:new|install|login|remote|chat|web|adopt|delete|uninstall|prerequisites|fetch|plan|prepare|verify|start|stop|readback|remove|update|version|help)\b)/gu;
+const COMMAND = /(?<![-\w/.])connectome (?=(?:new|install|login|remote|chat|web|adopt|delete|uninstall|prerequisites|fetch|plan|prepare|verify|start|stop|readback|remove|update|version|list|doctor|send|help)\b)/gu;
 
 /** kitchen-bootstrap.sh makes `connectome` a link to `kitchen` beside it, and leaves alone whatever else has that name there. */
 export function ownName(bin: string): boolean {
