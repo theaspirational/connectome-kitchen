@@ -102,8 +102,10 @@ function Install-Connectome {
   if ($LASTEXITCODE -ne 0) { throw 'The program was installed but does not start, so nothing was switched to it. What it said is above.' }
 
   # One line, read whole before it runs: an update may replace this file while it does. The path is relative, since cmd reads the file
-  # in the computer's own code page and the profile's name can have any letters.
-  $line = '@"%~dp0..\builds\' + $version + '\bun.exe" --no-install --no-env-file "--config=%~dp0..\builds\' + $version + '\empty.toml" "%~dp0..\builds\' + $version + '\kitchen.mjs" %* & exit /b'
+  # in the computer's own code page and the profile's name can have any letters. 88 is `kitchen uninstall` asking for what the program
+  # cannot do while it runs: `(goto)` ends the batch file, so that cmd does not look for the rest of what it then deletes.
+  $of = '%~dp0..\builds\' + $version
+  $line = '@"' + $of + '\bun.exe" --no-install --no-env-file "--config=' + $of + '\empty.toml" "' + $of + '\kitchen.mjs" %* & if errorlevel 89 (exit /b 1) else if errorlevel 88 ((goto) 2>nul & rmdir /s /q "%~dp0..") else if errorlevel 1 (exit /b 1) else (exit /b 0)'
   [IO.File]::WriteAllText((Join-Path $bin 'kitchen.cmd'), "$line`r`n", [Text.Encoding]::ASCII)
   Add-ToPath $bin
 

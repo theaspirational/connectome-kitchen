@@ -233,14 +233,14 @@ async function uninstall() {
   const all = agents();
   out('This removes the program from ' + PROGRAM + ' and from your PATH.' + (all.length ? ' Your agents stay in ' + ROOT + ': ' + all.join(', ') + '.' : ''));
   if (!await yesNo('Remove it?')) throw new Say('Nothing was removed.');
-  // Windows does not delete a program that runs: PowerShell waits for this one to end.
   const quoted = text => "'" + text.replaceAll("'", "''") + "'";
   const script = "$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true); $p = [string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames');"
     + "$q = (($p -split ';') | Where-Object { $_ -and $_ -ne " + quoted(path.join(PROGRAM, 'bin')) + " }) -join ';'; if ($q -ne $p) { $k.SetValue('Path', $q, 'ExpandString') }; $k.Close();"
-    + "[Environment]::SetEnvironmentVariable('CONNECTOME_REFRESH', $null, 'User');"
-    + 'Wait-Process -Id ' + process.pid + ' -Timeout 60 -ErrorAction SilentlyContinue; Start-Sleep 1; Remove-Item -LiteralPath ' + quoted(PROGRAM) + ' -Recurse -Force';
-  spawn(powershell(), ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { detached: true, stdio: 'ignore', windowsHide: true, cwd: ROOT }).unref();
-  out('Removed. Close this window and open a new one for the PATH.');
+    + "[Environment]::SetEnvironmentVariable('CONNECTOME_REFRESH', $null, 'User')";
+  if (spawnSync(powershell(), ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { stdio: 'ignore', windowsHide: true }).status !== 0) throw new Say('Your PATH could not be changed. Nothing was removed.');
+  out('Removed. New windows no longer know the command kitchen.');
+  // Windows does not delete a program that runs: kitchen.cmd, which started this one, does it after.
+  process.exit(88);
 }
 
 const HELP = `kitchen: Connectome agents on this computer. ${build.version}
