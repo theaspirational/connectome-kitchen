@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { repository: anima-research/connectome-host, ref: db07fd91, path: host }
+        with: { repository: anima-research/connectome-host, ref: db07fd91d75867b3d9e93b016b96b55b21795d07, path: host }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - uses: oven-sh/setup-bun@v2
@@ -38,7 +38,7 @@ jobs:
         shell: bash
       - name: As an account made for this, with no rights beyond a user's
         run: |
-          $word = 'Probe-' + [Guid]::NewGuid(); $secure = ConvertTo-SecureString $word -AsPlainText -Force
+          $word = 'Zx9-' + [Guid]::NewGuid(); $secure = ConvertTo-SecureString $word -AsPlainText -Force
           $null = New-LocalUser probe -Password $secure; Add-LocalGroupMember Users probe
           $null = New-Item -ItemType Directory C:\t; icacls C:\t /grant 'probe:(OI)(CI)F' /Q; Copy-Item test\windows\task.ps1, test\windows\files.mjs C:\t; Copy-Item (Get-Command node).Source C:\t\node.exe
           $cred = [PSCredential]::new("$env:COMPUTERNAME\probe", $secure)
