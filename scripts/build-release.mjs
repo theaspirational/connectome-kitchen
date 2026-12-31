@@ -7,7 +7,7 @@
  *   bun scripts/build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> --template <checkout>
  *     [--host <checkout> --agent-framework <checkout> [--context-manager <checkout>]] [--okfy <checkout>] [--telegram <checkout>] [--release <name>]
  *                                                                                                     (after bun run build)
- * - recipe.json, seed.bundle and template.yaml's settings, what binds them (for each route its own) and questions, the agent's own name and
+ * - recipe.json, seed.bundle, those of the other kinds of agent (variants) and template.yaml's settings, what binds them (for each route its own) and questions, the agent's own name and
  *   its first note: from --template, the template's repository (recipe.json, template.yaml and setup.json). A recipe names the Git form's copy of the extension; here it is the Host's;
  * - host.gz: with --host, --agent-framework and --context-manager, their committed sources in place of those in the tree.
  *   The Host runs from its TypeScript, so of it only its web pages (dist/web) are built, with npm. Chronicle is the version of the Host's package-lock.json;
@@ -32,7 +32,7 @@ import { parseArgs } from 'node:util';
 import { pack, treeDigest, unpack } from '../dist/kitchen/store.js';
 import { zipMember } from '../dist/kitchen/prerequisites.js';
 import { parseVenvSpec } from '../dist/kitchen/python-venv.js';
-import { followRepository } from './release-template.mjs';
+import { followRepository, releaseRecipe, releaseVariants } from './release-template.mjs';
 
 const { values: options, positionals: [platform, ...given] } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['template', 'host', 'agent-framework', 'context-manager', 'okfy', 'telegram', 'release', 'profile-step'].map(name => [name, { type: 'string' }])) });
 const [source, out] = given.map(word => path.resolve(word)), mac = platform === 'macos-arm64';
@@ -315,19 +315,14 @@ for (const [key, { seed }] of Object.entries(kept.state)) {
   fs.writeFileSync(path.join(media, seed.input), bytes);
   next.state[key].seed = seed;
 }
-const recipe = JSON.parse(fs.readFileSync(path.join(options.template, 'recipe.json'), 'utf8'));
-const extension = recipe.extensions['bundle-memory'];
-delete extension.source;
-extension.path = 'extensions/bundle-memory/' + extension.path;
-for (const binding of setup.bindings) {
-  const way = binding.at.split('/').slice(1), slot = way.pop(), holder = way.reduce((at, key) => at?.[key], recipe);
-  must(/^(?:\/[a-z]+)+$/u.test(binding.at) && typeof holder?.[slot] === 'string', 'setup binds a slot the recipe does not have: ' + binding.at);
-  holder[slot] = null;
-  if (!next.agent.bindings.some(old => old.at === binding.at)) next.agent.bindings.push(binding);
-}
+const recipe = releaseRecipe(JSON.parse(fs.readFileSync(path.join(options.template, 'recipe.json'), 'utf8')), setup);
+for (const binding of setup.bindings) if (!next.agent.bindings.some(old => old.at === binding.at)) next.agent.bindings.push(binding);
 const recipeBytes = JSON.stringify(recipe, null, 2) + '\n';
 fs.writeFileSync(path.join(media, next.agent.recipe.input), recipeBytes);
 next.agent.recipe.sha256 = sha256(recipeBytes);
+// The other kinds of agent: how it remembers is one question of the installer.
+if (kept.variants) next.variants = releaseVariants(kept, setup, input => fs.readFileSync(path.join(options.template, input)), (input, bytes) => fs.writeFileSync(path.join(media, input), bytes));
+else delete next.variants;
 template = JSON.stringify(next, null, 2) + '\n';
 fs.writeFileSync(path.join(media, 'template.yaml'), template);
 

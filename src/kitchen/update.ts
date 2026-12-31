@@ -4,7 +4,7 @@ import path from 'node:path';
 import { realHost } from '../io/host.js';
 import { cliChecks, codexHome, systemCli, type CliFacts, type CliSystemSkips } from './agent-cli.js';
 import { frozenPins, resolveLatest, trackingNames } from './cli-pins.js';
-import { AmbiguousBinding, CLI_NAMES, chosenBinding, fileSecretNames, secretValueRules, implicitBinding, madeSecretNames, matchesModel, modelBindings, offersCodexLogin, readStoredTemplate, readTemplateDeclaration, resolveDeclarations, secretNames, selectAgent, validateInstanceDeclaration, type Declaration, type TemplateReference } from './decl.js';
+import { AmbiguousBinding, CLI_NAMES, chosenBinding, fileSecretNames, secretValueRules, implicitBinding, madeSecretNames, matchesModel, modelBindings, offersCodexLogin, readStoredTemplate, readTemplateDeclaration, templateFor, resolveDeclarations, secretNames, selectAgent, validateInstanceDeclaration, type Declaration, type TemplateReference } from './decl.js';
 import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclarationDirectory, type DeclarationSnapshot } from './decl-edit.js';
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
@@ -183,7 +183,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     target = { source: layer.extends.source, commit: git.commit, sha256: sha256(manifest) };
     const sameTemplate = sameRef(previous, target);
     let targetTemplate: ReturnType<typeof readTemplateDeclaration>;
-    try { targetTemplate = readTemplateDeclaration(utf8.decode(manifest)); }
+    try { targetTemplate = templateFor(layer.settings, readTemplateDeclaration(utf8.decode(manifest))); }
     catch (error) { declarationFailure(error, 'template: template.yaml is not UTF-8'); }
     const answered = new Map<string, string>();
     let reencoded: string | undefined;

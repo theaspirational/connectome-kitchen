@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 /**
  * What a release takes over from the template's own repository (its template.yaml, `kept`, and setup.json, `setup`) into the template
  * of the release that it is made from (`next`): the settings with the slots of the recipe that they fill, and for each route its own
@@ -16,3 +18,45 @@ export function followRepository(next, kept, setup) {
     for (const key of ['limits', 'agent_clis']) if (from[key]) route[key] = from[key]; else delete route[key];
   }
 }
+
+/** The recipe as this release has it: the extension is the Host's own, and the slots that setup.json fills are empty. */
+export function releaseRecipe(recipe, setup) {
+  const extension = recipe.extensions?.['bundle-memory'];
+  if (extension) {
+    delete extension.source;
+    extension.path = 'extensions/bundle-memory/' + extension.path;
+  }
+  for (const binding of setup.bindings) {
+    const way = binding.at.split('/').slice(1), slot = way.pop(), holder = way.reduce((at, key) => at?.[key], recipe);
+    if (!/^(?:\/[a-z]+)+$/u.test(binding.at) || typeof holder?.[slot] !== 'string') throw new Error('setup binds a slot the recipe does not have: ' + binding.at);
+    holder[slot] = null;
+  }
+  return recipe;
+}
+
+/**
+ * The other kinds of agent that the template has (its `variants`), with `write(input, bytes)` for their recipes and seeds and `read` for those of the
+ * repository. Where an agent of a kind has no note that holds its name (`setup.name_in_prompt`), its system prompt begins with it.
+ */
+export function releaseVariants(kept, setup, read, write) {
+  const variants = structuredClone(kept.variants), named = setup.name_in_prompt;
+  for (const [kind, variant] of Object.entries(variants.of)) {
+    const pinned = pin => {
+      const bytes = read(pin.input);
+      if (sha256(bytes) !== pin.sha256) throw new Error(pin.input + ' of the template repository is not the one that its template.yaml names');
+      return bytes;
+    };
+    const recipe = releaseRecipe(JSON.parse(pinned(variant.recipe)), setup);
+    if (named?.variant === kind) {
+      (variant.bindings ??= []).push({ at: '/agent/systemPrompt', value: 'parameters.' + named.parameter, text: named.text + '\n\n' + recipe.agent.systemPrompt });
+      recipe.agent.systemPrompt = null;
+    }
+    const bytes = JSON.stringify(recipe, null, 2) + '\n';
+    variant.recipe.sha256 = sha256(bytes);
+    write(variant.recipe.input, bytes);
+    for (const seed of Object.values(variant.seeds ?? {})) write(seed.input, pinned(seed));
+  }
+  if (named && !variants.of[named.variant]) throw new Error('setup.name_in_prompt names no kind of agent: ' + named.variant);
+  return variants;
+}
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');

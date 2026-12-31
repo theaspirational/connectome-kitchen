@@ -9,7 +9,7 @@ import { chosenBinding, directSecretNames, fileSecretNames, secretFiles, implici
 import { resolveLatest, trackingNames } from './cli-pins.js';
 import { authFile, systemCli, systemCliRefusal, type CliFacts, type CliSystemSkips } from './agent-cli.js';
 import { defaultBun } from './atomic.js';
-import { isSystemEngine, unitName } from './decl.js';
+import { isSystemEngine, templateFor, unitName } from './decl.js';
 import { MAC } from '../io/platform.js';
 import { onBun, requireSystemBun, requireSystemPython, runtimeCheck } from './system-tools.js';
 import { checkPrerequisites, connectorNodeNeed, ensurePrerequisites, showInstallCommands, templateNeed, withInstallCommands, type OfferSeams } from './prerequisites.js';
@@ -25,7 +25,7 @@ import { resolveTemplate, scatteredStarter, starterInstance, TOFU } from './new.
 import { callerFromBytes, DECL_LIMIT, declarationFailure, keepReceipt, resolveCaller, runOp,
   lockKitchen, type Context, type Outcome } from './ops.js';
 import { forgetSupersededSecrets } from './owned-build.js';
-import { terminalInputUnavailable, type Interview, type KitchenUI } from './prompt.js';
+import { briefly, terminalInputUnavailable, type Interview, type KitchenUI } from './prompt.js';
 import { agentCommand, agentFolder, homely, typed } from './typed.js';
 import { sha256 } from './recipe.js';
 import { annotateContext, fetchCheckpoint, operationFailure, receiptLine, writeAtomic } from './receipt.js';
@@ -97,12 +97,41 @@ function promptsFor(doc: Document, template: TemplateDeclaration): InstallPrompt
   return prompts;
 }
 
-async function interview(doc: Document, template: TemplateDeclaration, starter: boolean, args: InstallArgs,
+const standsAt = (doc: Document) => { const root = field(doc, 'paths.root'); return typeof root !== 'string' || occupied(path.join(root, 'current')); };
+
+/**
+ * Which kind of agent this is to be, where the template has several (its `variants`): asked before the rest, since the other questions
+ * hang on it. An agent that is installed stays what it is.
+ */
+export async function askKind(doc: Document, result: Document, authored: TemplateDeclaration, answers: Document, ask: KitchenUI['interview'], ui: KitchenUI): Promise<TemplateDeclaration> {
+  if (!authored.variants) return authored;
+  const key = 'settings.' + authored.variants.setting, prompt = authored.install?.prompts.find(each => each.key === key), usual = authored.parameters![authored.variants.setting]!.default!;
+  const before = field(doc, key), given = answers[key], fixed = standsAt(doc);
+  delete answers[key];
+  const of = (kind: Document[string] | undefined): TemplateDeclaration => {
+    try { return templateFor(kind === undefined ? undefined : { [authored.variants!.setting]: String(kind) }, authored); }
+    catch { throw new KitchenError('E_DECL', 'invalid install answer for ' + key); }
+  };
+  if (fixed) {
+    if (given !== undefined && given !== (before ?? usual)) throw new KitchenError('E_DECL', key + ' is chosen when an agent is installed, and this one is: it stays ' + String(before ?? usual) + '. To have the other, install another agent');
+    const now = before ?? usual, shown = prompt?.labels?.[prompt.choices!.indexOf(String(now))] ?? String(now);
+    if (ask && prompt) ui.note(briefly(prompt.label).replace(/[?:]$/u, '') + ': ' + briefly(shown) + '. That is chosen when an agent is installed, and stays.');
+    return of(before);
+  }
+  const kind = given ?? (prompt && (ask ? await askAnswer(ask, { ...prompt, required: true }, authored, ui, typeof before === 'string' && accepts(prompt, before, authored) ? before : prompt.default ?? usual)
+    : before ?? prompt.default)) ?? before ?? usual;
+  const template = of(kind);
+  setField(result, key, String(kind));
+  return template;
+}
+
+async function interview(doc: Document, authored: TemplateDeclaration, starter: boolean, args: InstallArgs,
   options: InstallOptions, retained: string[], folder: string | undefined): Promise<Document> {
-  const prompts = promptsFor(doc, template);
   const answers = answersFile(args.answers), result = structuredClone(doc);
   const { ui } = options;
   const ask = args.answers === null ? ui.interview : undefined;
+  const template = await askKind(doc, result, authored, answers, ask, ui);
+  const prompts = promptsFor(doc, template).filter(prompt => prompt.key !== 'settings.' + authored.variants?.setting);
   if (modelBindings(template)) {
     const previous = field(doc, 'agent.model');
     const was = field(doc, 'agent.binding');
@@ -132,7 +161,8 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
     if (!prompt.choices || !prompt.key.startsWith('settings.')) continue;
     const source = 'parameters.' + prompt.key.slice(9);
     const tables = routes.flatMap(([,r]) => (r.bindings ?? []).filter(b => b.value === source && b.map).map(b => b.map!));
-    if (tables.length) prompts[i] = { ...prompt, choices: prompt.choices.filter(c => tables.every(t => Object.hasOwn(t,c))) };
+    const offered = (c: string) => tables.every(t => Object.hasOwn(t,c));
+    if (tables.length) prompts[i] = { ...prompt, choices: prompt.choices.filter(offered), ...(prompt.labels && { labels: prompt.labels.filter((_, at) => offered(prompt.choices![at]!)) }) };
   }
   if (!modelBindings(template) && Object.hasOwn(answers, 'agent.auth') && answers['agent.auth'] === 'api-key') {
     setField(result, 'agent.auth', 'api-key');
@@ -157,7 +187,7 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
   // A number with bounds is worth a thought of its own.
   const parameter = (prompt: InstallPrompt) => prompt.key.startsWith('settings.') ? template.parameters?.[prompt.key.slice(9)] : undefined;
   const boxes = prompts.filter(prompt => isBox(prompt, template));
-  const root = field(doc, 'paths.root'), deployed = typeof root !== 'string' || occupied(path.join(root, 'current'));
+  const deployed = standsAt(doc);
   const usual = (prompt: InstallPrompt) => offeredFor(prompt, doc, result, template, starter, deployed);
   const settings = prompts.filter(prompt => /^(?:settings|git)\./u.test(prompt.key) && !boxes.includes(prompt) &&
     parameter(prompt)?.kind !== 'title' && prompt.validation?.min === undefined && !prompt.alone && accepts(prompt, usual(prompt), template));
@@ -265,6 +295,14 @@ async function interview(doc: Document, template: TemplateDeclaration, starter: 
       throw new KitchenError('E_DECL', 'invalid install answer for ' + prompt.key);
   }
   return result;
+}
+
+/** No place is kept in agent.yaml for a state resource that this kind of agent has not. */
+function dropPlaces(doc: Document, authored: TemplateDeclaration, template: TemplateDeclaration): void {
+  const paths = doc.paths as Document | undefined, places = paths?.['resources'] as Document | undefined;
+  if (!places) return;
+  for (const key of Object.keys(places)) if (Object.hasOwn(authored.state ?? {}, key) && !Object.hasOwn(template.state ?? {}, key)) delete places[key];
+  if (!Object.keys(places).length) delete paths!['resources'];
 }
 
 /** Whether this account keeps anything of an agent called `name`, running or removed; `own` is the folder being set up. */
@@ -542,6 +580,9 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     // author's defaults. An edited declaration offers its accepted values first.
     const starter = !snapshot || untouchedStarter(snapshot, resolved.ref, resolved.template.state, username, homedir);
     const candidate = await interview(doc, resolved.template, starter, args, options, retained, folder);
+    const authored = resolved.template;
+    resolved.template = templateFor(candidate.settings as Record<string, string> | undefined, authored);
+    dropPlaces(candidate, authored, resolved.template);
     await choosePort(candidate, resolved.template, snapshot?.file);
     if (args.tui && candidate.launch === 'stable') throw new KitchenError('E_DECL', '--tui cannot replace a stable service');
     if ((args.tui || resolved.template.install?.launch === 'tui') && candidate.launch === undefined) candidate.launch = 'tui';
@@ -710,7 +751,8 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       if (name === 'start' && declaration.launch === 'tui') break;
       step = name;
       assertDeclaration(snapshot);
-      stopSpinner = ui.spinner(name === 'prepare' && occupied(declaration.paths.data_dir) ? 'Build it with its new settings; its memory stays' : STAGE_WORDS[name]);
+      stopSpinner = ui.spinner(name === 'prepare' && occupied(declaration.paths.data_dir) ? 'Build it with its new settings; its memory stays'
+        : name === 'prepare' && !declaration.state ? 'Build it' : STAGE_WORDS[name]);
       const caller = { ...current, changes: [] as string[], ...(clis && { agentClis: clis }),
         ...(cliSystemSkips && { cliSystemSkips }) };
       let result: Outcome;

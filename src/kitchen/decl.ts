@@ -576,7 +576,7 @@ function parameter(value: Json, at: string, key: string) {
 }
 
 function binding(value: Json, at: string) {
-  const record = closed(value, at, ['at', 'value'], ['map', 'filename', 'folder']);
+  const record = closed(value, at, ['at', 'value'], ['map', 'filename', 'folder', 'text']);
   const pointer = string(record.at, join(at, 'at'), /^(?:\/(?:[^~/]|~[01])*)*$/u, 'a JSON pointer');
   const source = string(record.value, join(at, 'value'));
   const external = /^externals\.(.+)\.(?:command|script)$/u.exec(source);
@@ -594,7 +594,14 @@ function binding(value: Json, at: string) {
   const folder = optional(record.folder, join(at, 'folder'), (v,k) => string(v,k,/^[A-Za-z0-9][A-Za-z0-9_.-]*$/u,'a folder name'));
   if ((filename || folder) && source !== 'paths.data_dir') throw new DeclError(at, (filename ? 'filename' : 'folder') + ' requires paths.data_dir');
   if (filename && folder) throw new DeclError(at, 'takes a filename or a folder, not both');
-  return { at: pointer, value: source, ...(table && { map: table }), ...(filename && { filename }), ...(folder && { folder }) };
+  // Words around the value, which stands where {} is: the name of the agent in its system prompt.
+  const text = optional(record.text, join(at, 'text'), (v,k) => {
+    const words = string(v, k);
+    if (words.split('{}').length !== 2 || words.length > 16_384) throw new DeclError(k, 'must hold {} once, in at most 16384 characters');
+    return words;
+  });
+  if (text !== undefined && (table || filename || folder)) throw new DeclError(at, 'text stands alone, without map, filename or folder');
+  return { at: pointer, value: source, ...(table && { map: table }), ...(filename && { filename }), ...(folder && { folder }), ...(text !== undefined && { text }) };
 }
 function secretName(value: Json, at: string) {
   const name = string(value, at, SECRET_NAME, 'a logical secret name matching ' + SECRET_NAME.source);
@@ -994,6 +1001,8 @@ export interface InstallPrompt {
   help?: string;
   default?: string;
   choices?: readonly string[];
+  /** What to show for each of `choices`, in their order; the answer stays the choice itself. */
+  labels?: readonly string[];
   required: boolean;
   /** Asked by itself, not in one question with the settings that have a good answer already. */
   alone?: true;
@@ -1081,7 +1090,7 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
   return { ...(record.chat === true && { chat: true }), ...(launch && { launch }), ...(remote && { remote }), prompts: prompts.map(([key, entry]): InstallPrompt => {
     const pointer = member('install.prompts', key);
     if (!promptDecoder(key, template)) throw new DeclError('install.prompts', 'target is not a promptable instance key');
-    const p = closed(entry, pointer, ['label'], ['help', 'default', 'choices', 'validation', 'required', 'alone', 'menu', 'askOnUpdate']);
+    const p = closed(entry, pointer, ['label'], ['help', 'default', 'choices', 'labels', 'validation', 'required', 'alone', 'menu', 'askOnUpdate']);
     if (p.alone !== undefined && p.alone !== true) throw new DeclError(join(pointer, 'alone'), 'must be true');
     if (p.askOnUpdate !== undefined && p.askOnUpdate !== true) throw new DeclError(join(pointer, 'askOnUpdate'), 'must be true');
     const parameter = key.startsWith('settings.') ? template.parameters?.[key.slice(9)] : undefined;
@@ -1133,10 +1142,12 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
         ...(r.model === true && { model: true as const }), ...(below && { below }) };
     });
     const choices = optional(p.choices, join(pointer, 'choices'), options);
+    const labels = optional(p.labels, join(pointer, 'labels'), (v, k) => unique(list(v, k, (item, i) => plainPromptText(item, i, 120)), k));
+    if (labels && labels.length !== choices?.length) throw new DeclError(join(pointer, 'labels'), 'must name each of the choices once');
     if (promptTool(key) && (p.default !== undefined || choices || validation?.enum))
       throw new DeclError(pointer, 'tool paths must be entered explicitly, without default, choices or enum');
     const prompt: InstallPrompt = { key, label, required: p.required === true, ...(p.alone === true && { alone: true }), ...(menu && { menu }), ...(p.askOnUpdate === true && { askOnUpdate: true }), ...(help && { help }),
-      ...(validation && { validation }), ...(choices && { choices }) };
+      ...(validation && { validation }), ...(choices && { choices }), ...(labels && { labels }) };
     const check = (value: Json, at: string, rule: InstallPrompt) => {
       try { return validateInstallAnswer(rule, value, template); }
       catch { throw new DeclError(at, 'does not meet the target schema and validation'); }
@@ -1155,7 +1166,7 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
 }
 
 /** A parsed template, validated on its own. Instance-only fields, including extends, are forbidden. */
-export function validateTemplateDeclaration(data: Json) { return parseTemplateFields(data, false); }
+export function validateTemplateDeclaration(data: Json) { return parseTemplate(data, false); }
 function parseTemplateFields(data: Json, stored: boolean) {
   return inLayer('template', () => {
     const top = closed(document(data), '', ['schema', 'agent', ...TEMPLATE_REQUIRED], [...TEMPLATE_OPTIONAL, 'install'],
@@ -1191,6 +1202,92 @@ function parseTemplateFields(data: Json, stored: boolean) {
     stablePlugins([fields.plugin]);
     return { ...common, agent };
   });
+}
+
+/**
+ * One template for several kinds of an agent, of which a setting (`setting`, a word that has a default) names one: how it remembers.
+ * The template itself is that of the default. Each other answer (`of`) says what it has in place of that, with the same models, pins
+ * and settings: a recipe of its own, the slots (`without.bindings`, by the start of their pointers), state resources, servers and
+ * questions that it lacks, the slots and seeds that it adds, what it says otherwise in a question (`prompts`), and an id of its own
+ * for its profile, so that no update turns one kind into another.
+ */
+function variantDocument(top: Obj, value: Json, at: string): Json {
+  const spec = closed(value, at, ['recipe', 'profile'], ['plugin', 'without', 'bindings', 'seeds', 'prompts']);
+  const without = closed(spec.without ?? {}, join(at, 'without'), [], ['bindings', 'state', 'externals', 'prompts']);
+  const names = (key: string) => optional(without[key], join(at, 'without.' + key), (v, k) => unique(list(v, k, (item, i) => string(item, i)), k)) ?? [];
+  const next = structuredClone(top) as Obj;
+  // Of the copy, to be changed in place.
+  const own = (group: Json | undefined, where: string): Obj => { mapping(group, where); return group as Obj; };
+  const drop = (group: Json | undefined, key: string, where: string) => {
+    if (group === undefined || !Object.hasOwn(mapping(group, where), key)) throw new DeclError(at, 'the template has no ' + where + '.' + key);
+    delete (group as Obj)[key];
+  };
+  for (const key of names('state')) drop(next.state, key, 'state');
+  for (const key of names('externals')) {
+    drop(next.externals, key, 'externals');
+    if (next.connector_secrets !== undefined) delete own(next.connector_secrets, 'connector_secrets')[key];
+  }
+  for (const group of ['state', 'externals', 'connector_secrets']) if (next[group] !== undefined && !Object.keys(mapping(next[group]!, group)).length) delete next[group];
+  for (const [key, seed] of Object.entries(mapping(spec.seeds ?? {}, join(at, 'seeds')))) {
+    const resource = next.state === undefined ? undefined : mapping(next.state, 'state')[key];
+    if (resource === undefined || mapping(resource, 'state.' + key).seed === undefined) throw new DeclError(join(at, 'seeds.' + key), 'names no state resource with a seed');
+    own(resource, 'state.' + key).seed = seed;
+  }
+  const agent = own(next.agent, 'agent');
+  agent.recipe = spec.recipe!;
+  const gone = names('bindings'), left = (slots: Json | undefined): Json[] | undefined => slots === undefined ? undefined
+    : list(slots, 'bindings', slot => slot).filter(slot => !gone.some(from => { const to = mapping(slot, 'bindings').at; return to === from || (typeof to === 'string' && to.startsWith(from + '/')); }));
+  const common = [...left(agent.bindings) ?? [], ...list(spec.bindings ?? [], join(at, 'bindings'), slot => slot)];
+  if (common.length) agent.bindings = common; else delete agent.bindings;
+  const profile = word(spec.profile, join(at, 'profile')), plugin = closed(spec.plugin ?? {}, join(at, 'plugin'), [], ['config', 'readback']);
+  for (const route of agent.model_bindings === undefined ? [next] : Object.values(mapping(agent.model_bindings, 'agent.model_bindings')).map(each => own(each, 'agent.model_bindings'))) {
+    if (route !== next && route.bindings !== undefined) route.bindings = left(route.bindings)!;
+    if (route.profile === undefined) throw new DeclError(join(at, 'profile'), 'takes the place of the id of a profile, and the template has none');
+    route.profile = { ...mapping(route.profile, 'profile'), id: profile };
+    if (route.plugin !== undefined) route.plugin = { ...mapping(route.plugin, 'plugin'), ...plugin };
+  }
+  if (next.install !== undefined) {
+    const install = own(next.install, 'install'), prompts = own(install.prompts, 'install.prompts');
+    if (typeof install.remote === 'string' && names('state').includes(install.remote)) delete install.remote;
+    for (const key of names('prompts')) drop(prompts, key, 'install.prompts');
+    for (const [key, prompt] of Object.entries(mapping(spec.prompts ?? {}, join(at, 'prompts'))))
+      prompts[key] = { ...(Object.hasOwn(prompts, key) ? mapping(prompts[key]!, 'install.prompts') : {}), ...mapping(prompt, join(at, 'prompts')) };
+  }
+  return next;
+}
+
+type OneTemplate = ReturnType<typeof parseTemplateFields>;
+function parseTemplate(data: Json, stored: boolean): OneTemplate & { variants?: { setting: string; of: Readonly<Record<string, OneTemplate>> } } {
+  if (data === null || typeof data !== 'object' || Array.isArray(data) || !Object.hasOwn(data, 'variants')) return parseTemplateFields(data, stored);
+  const { variants, ...top } = data as Obj;
+  const base = parseTemplateFields(top, stored);
+  return inLayer('template', () => {
+    credentialFree(variants!, 'variants', member);
+    const record = closed(variants, 'variants', ['setting', 'of']), setting = parameterName(string(record.setting, 'variants.setting'), 'variants.setting');
+    const parameter = base.parameters?.[setting];
+    if (parameter?.kind !== 'word' || parameter.default === undefined) throw new DeclError('variants.setting', 'must name a setting of kind word that has a default');
+    const of = map(record.of!, 'variants.of', (entry, at, key): OneTemplate => {
+      if (key === parameter.default) throw new DeclError(at, 'the default is the template itself');
+      word(key, at);
+      const document = variantDocument(top, entry, at);
+      try { return parseTemplateFields(document, stored); }
+      catch (error) { throw error instanceof DeclError ? new DeclError(at, (error.at ? error.at + ' ' : '') + error.detail) : error; }
+    });
+    const kinds = [parameter.default, ...Object.keys(of)], prompt = base.install?.prompts.find(each => each.key === 'settings.' + setting);
+    if (kinds.length < 2) throw new DeclError('variants.of', 'must not be empty');
+    if (prompt && (prompt.choices?.length !== kinds.length || !kinds.every(kind => prompt.choices!.includes(kind))))
+      throw new DeclError('install.prompts.settings.' + setting, 'must offer the default and each of variants.of');
+    return { ...base, variants: { setting, of } };
+  });
+}
+
+/** The template for an agent with these settings: that of its kind, where the template has several. */
+export function templateFor(settings: Readonly<Record<string, string>> | undefined, template: TemplateDeclaration): TemplateDeclaration {
+  if (!template.variants) return template;
+  const { setting, of } = template.variants, usual = template.parameters![setting]!.default!, kind = settings?.[setting] ?? usual;
+  if (kind === usual) return template;
+  if (!Object.hasOwn(of, kind)) throw new DeclError('settings.' + setting, 'is one of ' + [usual, ...Object.keys(of)].join(', '), 'instance');
+  return of[kind]!;
 }
 
 /** The same closed schema for a standalone declaration and for the result of merging both layers. */
@@ -1245,7 +1342,7 @@ function parseResolvedFields(data: Json, stored: boolean) {
   });
 }
 export type InstanceDeclaration = ReturnType<typeof validateInstanceDeclaration>;
-export type TemplateDeclaration = ReturnType<typeof validateTemplateDeclaration>;
+export type TemplateDeclaration = ReturnType<typeof parseTemplate>;
 export type ResolvedDeclaration = ReturnType<typeof validateResolvedDeclaration>;
 
 /** No effects: select one declared route before freezing pins or rendering recipes. */
@@ -1253,9 +1350,10 @@ export function mergeDeclarations(instance: Json, template: Json): ResolvedDecla
   return resolveDeclarations(validateInstanceDeclaration(instance), validateTemplateDeclaration(template));
 }
 
-export function resolveDeclarations(instance: InstanceDeclaration, template: TemplateDeclaration): ResolvedDeclaration {
+export function resolveDeclarations(instance: InstanceDeclaration, authored: TemplateDeclaration): ResolvedDeclaration {
+  const template = templateFor(instance.settings, authored);
   const { extends: _ref, agent: override, cli_pins, ...instanceFields } = instance;
-  const { agent: _agent, install: _install, agent_clis: _clis, profile: _profile, plugin: _plugin, ...templateFields } = template;
+  const { agent: _agent, install: _install, agent_clis: _clis, profile: _profile, plugin: _plugin, variants: _variants, ...templateFields } = template;
   const { agent, agent_clis, profile, plugin } = selectAgent(override, template);
   if (_ref.source.startsWith('bundle:') !== isPrebuilt(template.pins.host))
     throw new DeclError('pins.host', 'a bundle source and a prebuilt Host must be used together');
@@ -1269,8 +1367,13 @@ export function resolveDeclarations(instance: InstanceDeclaration, template: Tem
   // Only a template whose Host still runs the Codex CLI has a policy for it.
   if (!policies.codex) delete tools.codex;
   const paths = { ...instanceFields.paths };
-  for (const key of Object.keys(paths.resources ?? {}))
-    if (!Object.hasOwn(template.state ?? {}, key)) throw new DeclError('paths.resources.' + key, 'is not a state resource of the template');
+  for (const key of Object.keys(paths.resources ?? {})) {
+    if (Object.hasOwn(template.state ?? {}, key)) continue;
+    if (!Object.hasOwn(authored.state ?? {}, key)) throw new DeclError('paths.resources.' + key, 'is not a state resource of the template');
+    // An agent of another kind has a place for it, and nothing there.
+    const { [key]: _gone, ...others } = paths.resources!;
+    if (Object.keys(others).length) paths.resources = others; else delete paths.resources;
+  }
   if (!usesLegacyStorage(agent)) paths.secrets_file += '.binding-' + agent.binding;
   // A disabled connector has no install, credential, or launcher requirements.
   // Never mutate the verified template while deriving an instance.
@@ -1388,7 +1491,7 @@ function readLayer<T>(text: string, layer: Layer, validate: (data: Json) => T): 
 export const readInstanceDeclaration = (text: string): InstanceDeclaration => readLayer(text, 'instance', validateInstanceDeclaration);
 export const readTemplateDeclaration = (text: string): TemplateDeclaration => readLayer(text, 'template', validateTemplateDeclaration);
 // For previously recorded policy bytes and their digest-bound template only.
-export const readStoredTemplate = (text: string): TemplateDeclaration => readLayer(text, 'template', d => parseTemplateFields(d, true));
+export const readStoredTemplate = (text: string): TemplateDeclaration => readLayer(text, 'template', d => parseTemplate(d, true));
 export const readStoredDeclaration = (text: string): ResolvedDeclaration => readLayer(text, 'resolved', d => parseResolvedFields(d, true));
 export const readStandaloneDeclaration = (text: string): ResolvedDeclaration => readLayer(text, 'resolved', validateResolvedDeclaration);
 

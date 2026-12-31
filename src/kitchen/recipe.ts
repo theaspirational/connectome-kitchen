@@ -55,7 +55,7 @@ export function renderRecipe(recipe: Obj, decl: Declaration): void {
       throw new KitchenError('E_RECIPE', 'the recipe agent.provider and agent.model slots must be absent or null');
     recipe.agent[member] = decl.agent[member];
   }
-  for (const { at, value, map, filename, folder } of decl.agent.bindings ?? []) {
+  for (const { at, value, map, filename, folder, text } of decl.agent.bindings ?? []) {
     if (decl.agent.auth === 'api-key' && (at === '/agent/codex' || at.startsWith('/agent/codex/'))) continue;
     if (seen.has(at)) throw new KitchenError('E_RECIPE', 'a recipe slot is bound twice');
     seen.add(at);
@@ -65,6 +65,7 @@ export function renderRecipe(recipe: Obj, decl: Declaration): void {
       if (!Object.hasOwn(map, String(replacement))) throw new KitchenError('E_RECIPE', 'unsupported setting for ' + at);
       replacement = map[String(replacement)]!;
     }
+    if (text !== undefined) replacement = text.replace('{}', () => String(replacement));
     if (filename ?? folder) replacement = path.join(decl.paths.data_dir, (filename ?? folder)!);
     const segments = at === '' ? [] : at.slice(1).split('/').map(s => s.replaceAll('~1', '/').replaceAll('~0', '~'));
     let target: Json | undefined = recipe;
