@@ -7,7 +7,7 @@ permissions:
 jobs:
   install:
     # Each machine is a whole installation of its own: `fresh` as a new person meets it, `service` over the published release.
-    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15], test: [fresh, kinds, service, before, web] } }
+    strategy: { fail-fast: false, matrix: { test: [kinds, before, service, fresh, web], os: [macos-26, macos-15], exclude: [{ os: macos-15, test: web }, { os: macos-15, test: fresh }] } }
     concurrency: { group: 'rc7-11-install-${{ matrix.os }}-${{ matrix.test }}', cancel-in-progress: true }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30

@@ -210,7 +210,7 @@ chat last.log 'DO-YOU-KNOW hello from the service' I-KNOW-THAT
 kitchen remove
 
 name=terminal label=connectome-terminal d=$HOME/terminal/agent.yaml root=$HOME/terminal/system/program/terminal
-questions[5]=$name
+questions[7]=$name
 step 'a new agent that runs only in its terminal'
 # Everything of root's is there since the update, so an account without sudo can do this.
 mkdir nosudo; printf '#!/bin/sh\necho sudo was called >&2; exit 1\n' >nosudo/sudo; chmod 755 nosudo/sudo
