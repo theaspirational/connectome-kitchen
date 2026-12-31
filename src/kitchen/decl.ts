@@ -1003,6 +1003,8 @@ export interface InstallPrompt {
   choices?: readonly string[];
   /** What to show for each of `choices`, in their order; the answer stays the choice itself. */
   labels?: readonly string[];
+  /** What to know before answering, shown to stand out, right above the question. */
+  warning?: string;
   required: boolean;
   /** Asked by itself, not in one question with the settings that have a good answer already. */
   alone?: true;
@@ -1090,7 +1092,7 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
   return { ...(record.chat === true && { chat: true }), ...(launch && { launch }), ...(remote && { remote }), prompts: prompts.map(([key, entry]): InstallPrompt => {
     const pointer = member('install.prompts', key);
     if (!promptDecoder(key, template)) throw new DeclError('install.prompts', 'target is not a promptable instance key');
-    const p = closed(entry, pointer, ['label'], ['help', 'default', 'choices', 'labels', 'validation', 'required', 'alone', 'menu', 'askOnUpdate']);
+    const p = closed(entry, pointer, ['label'], ['help', 'warning', 'default', 'choices', 'labels', 'validation', 'required', 'alone', 'menu', 'askOnUpdate']);
     if (p.alone !== undefined && p.alone !== true) throw new DeclError(join(pointer, 'alone'), 'must be true');
     if (p.askOnUpdate !== undefined && p.askOnUpdate !== true) throw new DeclError(join(pointer, 'askOnUpdate'), 'must be true');
     const parameter = key.startsWith('settings.') ? template.parameters?.[key.slice(9)] : undefined;
@@ -1104,6 +1106,7 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
     }
     const label = plainPromptText(p.label, join(pointer, 'label'), 120);
     const help = optional(p.help, join(pointer, 'help'), (v, k) => plainPromptText(v, k, 400));
+    const warning = optional(p.warning, join(pointer, 'warning'), (v, k) => plainPromptText(v, k, 400));
     if (p.required !== undefined && typeof p.required !== 'boolean')
       throw new DeclError(join(pointer, 'required'), 'must be a boolean');
     const options = (v: Json, k: string) => {
@@ -1146,7 +1149,7 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
     if (labels && labels.length !== choices?.length) throw new DeclError(join(pointer, 'labels'), 'must name each of the choices once');
     if (promptTool(key) && (p.default !== undefined || choices || validation?.enum))
       throw new DeclError(pointer, 'tool paths must be entered explicitly, without default, choices or enum');
-    const prompt: InstallPrompt = { key, label, required: p.required === true, ...(p.alone === true && { alone: true }), ...(menu && { menu }), ...(p.askOnUpdate === true && { askOnUpdate: true }), ...(help && { help }),
+    const prompt: InstallPrompt = { key, label, required: p.required === true, ...(p.alone === true && { alone: true }), ...(menu && { menu }), ...(p.askOnUpdate === true && { askOnUpdate: true }), ...(help && { help }), ...(warning && { warning }),
       ...(validation && { validation }), ...(choices && { choices }), ...(labels && { labels }) };
     const check = (value: Json, at: string, rule: InstallPrompt) => {
       try { return validateInstallAnswer(rule, value, template); }

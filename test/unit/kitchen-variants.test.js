@@ -27,7 +27,7 @@ const manifest = change => {
     state: { pack: { kind: 'git', seed: { input: 'seed.bundle', sha256: hash, commit } } },
     externals: { memory: external('pack'), shell: external() },
     install: { remote: 'pack', chat: true, prompts: { name: { label: 'Name', required: true },
-      'settings.memory': { label: 'How should it remember?', default: 'notes', choices: ['notes', 'both', 'summaries'], labels: ['By notes', 'By both', 'By summaries'] },
+      'settings.memory': { label: 'How should it remember?', default: 'notes', choices: ['notes', 'both', 'summaries'], labels: ['By notes', 'By both', 'By summaries'], warning: 'Both cost a lot.' },
       'settings.size': { label: 'Size: of notes', help: 'What it means', default: '7' }, 'git.name': { label: 'Author', required: true } } },
     variants: { setting: 'memory', of: {
       both: { recipe: { input: 'both.json', sha256: 'c'.repeat(64) }, profile: 'both', seeds: { pack: { input: 'both.bundle', sha256: 'd'.repeat(64), commit } } },
@@ -102,11 +102,11 @@ test('the kinds of an agent are read strictly', () => {
 test('the installer asks for the kind by the words of the template, and an agent that is installed stays what it is', async () => {
   const template = validateTemplateDeclaration(manifest()), root = fs.mkdtempSync(path.join(os.tmpdir(), 'kinds-')), asked = [], said = [];
   try {
-    const ui = { note: line => said.push(line) }, now = { paths: { root } };
+    const ui = { note: line => said.push(line), warning: line => asked.push(line) }, now = { paths: { root } };
     const ask = pick => ({ select: async (label, shown, fallback) => { asked.push([label, shown, fallback]); return pick ?? fallback; } });
     let runs; const to = async (doc, answers, person, starter = false) => { const result = structuredClone(doc); return [(await askKind(doc, result, template, answers, person, ui, starter, () => runs)).agent.recipe.input, result.settings?.memory]; };
     assert.deepEqual(await to(now, {}, ask()), ['recipe.json', 'notes']);
-    assert.deepEqual(asked[0], ['How should it remember?', ['By notes', 'By both', 'By summaries'], 'By notes']);
+    assert.deepEqual(asked, ['Both cost a lot.', ['How should it remember?', ['By notes', 'By both', 'By summaries'], 'By notes']], 'the warning stands before the choice');
     assert.deepEqual(await to(now, {}, ask('By summaries')), ['summaries.json', 'summaries']);
     assert.deepEqual(await to({ ...now, settings: { memory: 'both' } }, {}, ask()), ['both.json', 'both']);
     const answers = { 'settings.memory': 'both', name: 'x' };

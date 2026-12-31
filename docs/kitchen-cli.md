@@ -1167,6 +1167,9 @@ variants:
   `plugin` another `config` and `readback` of the plugin.
 - Pins, models, credentials and settings are the same for all kinds.
 
+A `warning` on a prompt (up to 400 characters) stands out right above its question,
+for what somebody has to know before they answer.
+
 The prompt `settings.<setting>` offers the default and each name in `of`. Its
 `labels` are what the installer shows for them, in the order of `choices`. The
 installer asks it before everything else, since the other questions hang on it, and

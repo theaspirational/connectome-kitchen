@@ -181,6 +181,7 @@ export async function askAnswer(interview: Interview, prompt: InstallPrompt, tem
   ui: KitchenUI, fallback?: string, turnedOn = false, limit?: string): Promise<string | undefined> {
   if (prompt.help && !turnedOn) ui.note(prompt.help);
   if (limit) ui.note(limit);
+  if (prompt.warning) (ui.warning ?? (text => ui.note('WARNING: ' + text)))(prompt.warning);
   const param = prompt.key.startsWith('settings.') && template.parameters?.[prompt.key.slice(9)];
   if (param && param.connector && param.kind === 'optional_id' && !turnedOn && (!fallback || fallback === 'off')) {
     if (!await interview.confirm('Turn on ' + connectorName(param.connector) + '?')) return 'off';

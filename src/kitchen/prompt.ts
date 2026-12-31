@@ -44,6 +44,8 @@ export interface KitchenUI {
   inputUnavailable?: boolean;
   section(title: string): void;
   note(text: string): void;
+  /** What somebody must not miss before they answer. */
+  warning?(text: string): void;
   /** Outside the frame, so that a line with a command in it can be copied whole. */
   plain(text: string): void;
   success(text: string): void;
@@ -103,6 +105,12 @@ class Display implements KitchenUI {
     this.emit(title, safe => (this.rich ? tint(36, '┌─ ◆ ') + safe + tint(36, ' ─') : '== ' + safe + ' ==') + '\n');
   }
   note(text: string): void { this.emit(text, safe => this.framed(safe) + '\n'); }
+  warning = (text: string): void => {
+    this.emit(text, safe => {
+      const lines = ['', ...wrap((this.rich ? '⚠  ' : '') + 'WARNING: ' + safe, columns() - 4), ''];
+      return lines.map(line => this.rich ? tint(36, '│') + '  ' + (line && '\x1b[1;33m' + line + '\x1b[0m') : line && this.label(line)).join('\n') + '\n';
+    });
+  };
   plain(text: string): void { this.emit(text, safe => (safe.startsWith(' ') ? safe : wrap(safe, columns() - 1).join('\n')) + '\n'); }
   private result(text: string, ok: boolean): void {
     this.emit(text, safe => (this.rich
