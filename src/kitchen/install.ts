@@ -98,15 +98,22 @@ function promptsFor(doc: Document, template: TemplateDeclaration): InstallPrompt
 }
 
 const standsAt = (doc: Document) => { const root = field(doc, 'paths.root'); return typeof root !== 'string' || occupied(path.join(root, 'current')); };
+/** Its state was made: from then on the kind of agent holds, also where the installation was cut off before the first start. */
+const stateMade = (doc: Document) => {
+  const root = field(doc, 'paths.root');
+  try { return typeof root === 'string' && fs.readdirSync(path.join(root, 'kitchen', 'state')).some(leaf => leaf.endsWith('.json')); } catch { return false; }
+};
 
 /**
  * Which kind of agent this is to be, where the template has several (its `variants`): asked before the rest, since the other questions
- * hang on it. An agent that is installed stays what it is.
+ * hang on it. An agent that is installed stays what it is. `starter`: a new agent, which may have the name of one that is there until
+ * it is asked for its own. `deployed`: the setting of the release that runs, read only where there is one.
  */
-export async function askKind(doc: Document, result: Document, authored: TemplateDeclaration, answers: Document, ask: KitchenUI['interview'], ui: KitchenUI): Promise<TemplateDeclaration> {
+export async function askKind(doc: Document, result: Document, authored: TemplateDeclaration, answers: Document, ask: KitchenUI['interview'], ui: KitchenUI,
+  starter: boolean, deployed: (setting: string) => string | undefined): Promise<TemplateDeclaration> {
   if (!authored.variants) return authored;
   const key = 'settings.' + authored.variants.setting, prompt = authored.install?.prompts.find(each => each.key === key), usual = authored.parameters![authored.variants.setting]!.default!;
-  const before = field(doc, key), given = answers[key], fixed = standsAt(doc);
+  const before = field(doc, key), given = answers[key], fixed = !starter && (standsAt(doc) || stateMade(doc));
   delete answers[key];
   const of = (kind: Document[string] | undefined): TemplateDeclaration => {
     try { return templateFor(kind === undefined ? undefined : { [authored.variants!.setting]: String(kind) }, authored); }
@@ -114,6 +121,8 @@ export async function askKind(doc: Document, result: Document, authored: Templat
   };
   if (fixed) {
     if (given !== undefined && given !== (before ?? usual)) throw new KitchenError('E_DECL', key + ' is chosen when an agent is installed, and this one is: it stays ' + String(before ?? usual) + '. To have the other, install another agent');
+    const runs = standsAt(doc) ? deployed(authored.variants.setting) ?? usual : before ?? usual;
+    if ((before ?? usual) !== runs) throw new KitchenError('E_DECL', key + ' in agent.yaml is ' + String(before ?? usual) + ', and the agent was installed with ' + String(runs) + ', which stays. Write that there again');
     const now = before ?? usual, shown = prompt?.labels?.[prompt.choices!.indexOf(String(now))] ?? String(now);
     if (ask && prompt) ui.note(briefly(prompt.label).replace(/[?:]$/u, '') + ': ' + briefly(shown) + '. That is chosen when an agent is installed, and stays.');
     return of(before);
@@ -130,7 +139,7 @@ async function interview(doc: Document, authored: TemplateDeclaration, starter: 
   const answers = answersFile(args.answers), result = structuredClone(doc);
   const { ui } = options;
   const ask = args.answers === null ? ui.interview : undefined;
-  const template = await askKind(doc, result, authored, answers, ask, ui);
+  const template = await askKind(doc, result, authored, answers, ask, ui, starter, setting => deployedSetting(field(doc, 'paths.root') as string, setting));
   const prompts = promptsFor(doc, template).filter(prompt => prompt.key !== 'settings.' + authored.variants?.setting);
   if (modelBindings(template)) {
     const previous = field(doc, 'agent.model');
@@ -297,12 +306,17 @@ async function interview(doc: Document, authored: TemplateDeclaration, starter: 
   return result;
 }
 
-/** No place is kept in agent.yaml for a state resource that this kind of agent has not. */
-function dropPlaces(doc: Document, authored: TemplateDeclaration, template: TemplateDeclaration): void {
-  const paths = doc.paths as Document | undefined, places = paths?.['resources'] as Document | undefined;
-  if (!places) return;
-  for (const key of Object.keys(places)) if (Object.hasOwn(authored.state ?? {}, key) && !Object.hasOwn(template.state ?? {}, key)) delete places[key];
-  if (!Object.keys(places).length) delete paths!['resources'];
+/** The template for what agent.yaml says now; the usual one where it says nothing that the template has. */
+function kindOf(doc: Document, authored: TemplateDeclaration): TemplateDeclaration {
+  try { return templateFor(doc.settings as Record<string, string> | undefined, authored); } catch { return authored; }
+}
+/** The places in agent.yaml follow the kind of agent: none for a state resource that it no longer has, and the usual one for one that the kind of `before` had not. */
+export function settlePlaces(doc: Document, before: TemplateDeclaration, now: TemplateDeclaration, starter: { paths: { resources?: Record<string, string> } }): void {
+  const paths = doc.paths as Document | undefined, places = { ...paths?.['resources'] as Document | undefined };
+  if (!paths) return;
+  for (const key of Object.keys(before.state ?? {})) if (!Object.hasOwn(now.state ?? {}, key)) delete places[key];
+  for (const key of Object.keys(now.state ?? {})) if (!Object.hasOwn(before.state ?? {}, key) && !Object.hasOwn(places, key) && starter.paths.resources?.[key]) places[key] = starter.paths.resources[key];
+  if (Object.keys(places).length) paths['resources'] = places; else delete paths['resources'];
 }
 
 /** Whether this account keeps anything of an agent called `name`, running or removed; `own` is the folder being set up. */
@@ -469,6 +483,12 @@ function resumeCommand(file: string, args: InstallArgs): string {
     (args.secretsFd === null ? '' : ' --secrets-fd ' + args.secretsFd) + (args.yes ? ' --yes' : args.acceptPin ? ' --accept-pin' : '') + (args.tui ? ' --tui' : '');
 }
 
+/** A setting of the release that runs at `root`. */
+function deployedSetting(root: string, setting: string): string | undefined {
+  try { return readCurrentRelease(locatorPath(path.join(root, 'kitchen')), accountInfo().uid, realHost).decl.settings?.[setting]; }
+  catch { throw new KitchenError('E_NOT_PREPARED', 'install cannot confirm the existing release; use update'); }
+}
+
 function assertBindingForInstall(root: string, ref: TemplateReference, agent: Pick<Context['decl']['agent'], 'binding' | 'legacy_storage'>, uid: number): void {
   let deployed;
   try { deployed = readCurrentRelease(locatorPath(path.join(root, 'kitchen')), uid, realHost); }
@@ -582,7 +602,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     const candidate = await interview(doc, resolved.template, starter, args, options, retained, folder);
     const authored = resolved.template;
     resolved.template = templateFor(candidate.settings as Record<string, string> | undefined, authored);
-    dropPlaces(candidate, authored, resolved.template);
+    settlePlaces(candidate, kindOf(doc, authored), resolved.template, starterInstance(resolved.ref, authored.state, String(candidate.name), username, homedir, folder ?? agentFolder(String(candidate.home), String(candidate.name))));
     await choosePort(candidate, resolved.template, snapshot?.file);
     if (args.tui && candidate.launch === 'stable') throw new KitchenError('E_DECL', '--tui cannot replace a stable service');
     if ((args.tui || resolved.template.install?.launch === 'tui') && candidate.launch === undefined) candidate.launch = 'tui';
@@ -751,7 +771,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       if (name === 'start' && declaration.launch === 'tui') break;
       step = name;
       assertDeclaration(snapshot);
-      stopSpinner = ui.spinner(name === 'prepare' && occupied(declaration.paths.data_dir) ? 'Build it with its new settings; its memory stays'
+      stopSpinner = ui.spinner(name === 'prepare' && occupied(declaration.paths.data_dir) ? 'Build it with its new settings; its ' + (declaration.state ? 'memory' : 'conversation') + ' stays'
         : name === 'prepare' && !declaration.state ? 'Build it' : STAGE_WORDS[name]);
       const caller = { ...current, changes: [] as string[], ...(clis && { agentClis: clis }),
         ...(cliSystemSkips && { cliSystemSkips }) };
@@ -836,7 +856,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       const command = agentCommand('chat', snapshot.file);
       result.core['chat_command'] = 'kitchen chat --decl ' + quote(snapshot.file); // by the name that is always this one's, for scripts: whole, whatever else is installed
       later.unshift(['Talk to it:', command]);
-      if (declaration.launch !== 'tui') later.splice(1, 0, ['Stop it (its memory and conversation stay):', agentCommand('stop', snapshot.file)]);
+      if (declaration.launch !== 'tui') later.splice(1, 0, ['Stop it (its ' + (declaration.state ? 'memory and conversation stay' : 'conversation stays') + '):', agentCommand('stop', snapshot.file)]);
       commands();
       showFolder(ui, called, declaration, snapshot.file);
       if (interactive && options.offerChat && !descriptor) {

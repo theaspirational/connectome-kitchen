@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { DECL_SCHEMA, readTemplateDeclaration, resolveDeclarations, selectAgent, templateFor, validateInstanceDeclaration, validateTemplateDeclaration } from '../../dist/kitchen/decl.js';
-import { askKind } from '../../dist/kitchen/install.js';
+import { askKind, settlePlaces } from '../../dist/kitchen/install.js';
 import { renderRecipe } from '../../dist/kitchen/recipe.js';
 import { check, state } from '../../dist/plugins/bundle-memory.mjs';
 import { releaseVariants } from '../../scripts/release-template.mjs';
@@ -27,7 +27,7 @@ const manifest = change => {
     state: { pack: { kind: 'git', seed: { input: 'seed.bundle', sha256: hash, commit } } },
     externals: { memory: external('pack'), shell: external() },
     install: { remote: 'pack', chat: true, prompts: { name: { label: 'Name', required: true },
-      'settings.memory': { label: 'How should it remember?', default: 'notes', choices: ['notes', 'both', 'summaries'], labels: ['By notes', 'By both', 'By summaries'], required: true },
+      'settings.memory': { label: 'How should it remember?', default: 'notes', choices: ['notes', 'both', 'summaries'], labels: ['By notes', 'By both', 'By summaries'] },
       'settings.size': { label: 'Size: of notes', help: 'What it means', default: '7' }, 'git.name': { label: 'Author', required: true } } },
     variants: { setting: 'memory', of: {
       both: { recipe: { input: 'both.json', sha256: 'c'.repeat(64) }, profile: 'both', seeds: { pack: { input: 'both.bundle', sha256: 'd'.repeat(64), commit } } },
@@ -83,6 +83,11 @@ test('the kinds of an agent are read strictly', () => {
     [(_, of) => { of.notes = of.both; }, /the default is the template itself/u],
     [(_, of) => { delete of.both; }, /must offer the default and each/u],
     [(_, of) => { delete of.both.profile; }, /profile/u],
+    [(_, of) => { of.both.profile = 'notes'; }, /id of this kind alone/u],
+    [(_, of) => { of.both.profile = 'summaries'; }, /id of this kind alone/u],
+    [(_, of) => { of.summaries.without.bindings.push('/memry'); }, /fills no slot at \/memry/u],
+    [(_, of) => { of.summaries.without.bindings.push(''); }, /the empty pointer/u],
+    [(_, of) => { of.summaries.bindings.push(slot('/agent/effort', 'parameters.size')); }, /fills \/agent\/effort twice/u],
     [(_, of) => { of.both.models = ['x']; }, /models/u],
     [(_, of) => { of.both.without = { state: ['other'] }; }, /has no state\.other/u],
     [(_, of) => { of.both.seeds = { other: {} }; }, /names no state resource/u],
@@ -99,7 +104,7 @@ test('the installer asks for the kind by the words of the template, and an agent
   try {
     const ui = { note: line => said.push(line) }, now = { paths: { root } };
     const ask = pick => ({ select: async (label, shown, fallback) => { asked.push([label, shown, fallback]); return pick ?? fallback; } });
-    const to = async (doc, answers, person) => { const result = structuredClone(doc); return [(await askKind(doc, result, template, answers, person, ui)).agent.recipe.input, result.settings?.memory]; };
+    let runs; const to = async (doc, answers, person, starter = false) => { const result = structuredClone(doc); return [(await askKind(doc, result, template, answers, person, ui, starter, () => runs)).agent.recipe.input, result.settings?.memory]; };
     assert.deepEqual(await to(now, {}, ask()), ['recipe.json', 'notes']);
     assert.deepEqual(asked[0], ['How should it remember?', ['By notes', 'By both', 'By summaries'], 'By notes']);
     assert.deepEqual(await to(now, {}, ask('By summaries')), ['summaries.json', 'summaries']);
@@ -112,12 +117,29 @@ test('the installer asks for the kind by the words of the template, and an agent
     fs.symlinkSync('builds/x', path.join(root, 'current'));
     const before = asked.length;
     assert.deepEqual(await to(now, {}, ask('By both')), ['recipe.json', undefined], 'an agent from before the question');
+    await assert.rejects(to({ ...now, settings: { memory: 'summaries' } }, {}, ask()), /in agent\.yaml is summaries, and the agent was installed with notes/u, 'edited by hand');
+    runs = 'summaries';
     assert.deepEqual(await to({ ...now, settings: { memory: 'summaries' } }, {}, ask('By both')), ['summaries.json', 'summaries']);
     assert.equal(asked.length, before);
     assert.match(said.at(-1), /^How should it remember: By summaries\. That is chosen when an agent is installed, and stays\.$/u);
+    runs = undefined;
     await assert.rejects(to(now, { 'settings.memory': 'both' }), /chosen when an agent is installed.*it stays notes/u);
     assert.deepEqual(await to(now, { 'settings.memory': 'notes' }), ['recipe.json', undefined]);
+    assert.deepEqual(await to(now, {}, ask('By both'), true), ['both.json', 'both'], 'a new agent, before it has a name of its own');
+
+    // Cut off after its state was made and before its first start: the state is that of the kind chosen then.
+    fs.unlinkSync(path.join(root, 'current')); fs.mkdirSync(path.join(root, 'kitchen/state'), { recursive: true });
+    assert.deepEqual(await to({ ...now, settings: { memory: 'both' } }, {}, ask('By summaries')), ['summaries.json', 'summaries']);
+    fs.writeFileSync(path.join(root, 'kitchen/state/data_dir.json'), '{}');
+    assert.deepEqual(await to({ ...now, settings: { memory: 'both' } }, {}, ask('By summaries')), ['both.json', 'both']);
   } finally { fs.rmSync(root, { recursive: true }); }
+});
+
+test('the place of the memory in agent.yaml comes and goes with the kind, and one that its person chose stays', () => {
+  const template = validateTemplateDeclaration(manifest()), of = memory => templateFor({ memory }, template), starter = { paths: { resources: { pack: '/a/memory' } } };
+  const to = (places, before, now) => { const doc = { paths: { root: '/a', ...(places && { resources: places }) } }; settlePlaces(doc, of(before), of(now), starter); return doc.paths.resources; };
+  assert.deepEqual([to({ pack: '/b' }, 'notes', 'summaries'), to(undefined, 'summaries', 'both'), to({ pack: '/b' }, 'notes', 'both'), to(undefined, 'notes', 'notes')],
+    [undefined, { pack: '/a/memory' }, { pack: '/b' }, undefined]);
 });
 
 test('the checks of an agent without a pack: summaries alone, and nothing of the memory in its recipe', () => {

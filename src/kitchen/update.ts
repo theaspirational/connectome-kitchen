@@ -182,8 +182,8 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     const checkout = { git, entry, manifest };
     target = { source: layer.extends.source, commit: git.commit, sha256: sha256(manifest) };
     const sameTemplate = sameRef(previous, target);
-    let targetTemplate: ReturnType<typeof readTemplateDeclaration>;
-    try { targetTemplate = templateFor(layer.settings, readTemplateDeclaration(utf8.decode(manifest))); }
+    let targetTemplate: ReturnType<typeof readTemplateDeclaration>, authored: ReturnType<typeof readTemplateDeclaration>;
+    try { targetTemplate = templateFor(layer.settings, authored = readTemplateDeclaration(utf8.decode(manifest))); }
     catch (error) { declarationFailure(error, 'template: template.yaml is not UTF-8'); }
     const answered = new Map<string, string>();
     let reencoded: string | undefined;
@@ -215,7 +215,8 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
       const offered = targetTemplate.install.prompts.filter(prompt => !prompt.required && offeredToExisting(prompt, raw, targetTemplate));
       // So is what the agent has done so far without anybody having been asked: whether it may go on doing it.
       const standing = targetTemplate.install.prompts.filter(prompt => !prompt.required && carried.has(prompt.key.slice(9)) && targetTemplate.parameters![prompt.key.slice(9)]!.from?.answer !== undefined);
-      const missing = targetTemplate.install.prompts.filter(prompt => prompt.required && !accepts(prompt, field(raw, prompt.key), targetTemplate));
+      // What kind of agent it is was settled at its installation.
+      const missing = targetTemplate.install.prompts.filter(prompt => prompt.required && prompt.key !== 'settings.' + authored.variants?.setting && !accepts(prompt, field(raw, prompt.key), targetTemplate));
       if (missing.length || offered.length || standing.length) {
         // A live update must keep the unit, paths, and child executables of
         // the installed instance. An upgrade is not a placement migration.
@@ -382,7 +383,7 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
     if (Object.keys(freshPins).length) expected.cli_pins = freshPins;
     const frozenChanged = canonicalJson(layer.cli_pins ?? null) !== canonicalJson(expected.cli_pins ?? null);
     let declaration: Declaration;
-    try { declaration = resolveDeclarations(validateInstanceDeclaration(expected), targetTemplate); }
+    try { declaration = resolveDeclarations(validateInstanceDeclaration(expected), authored); }
     catch (error) { declarationFailure(error, 'template: template.yaml is not UTF-8'); }
     if (!sameTemplate || options.model !== undefined) lowered = overModelLimit(expected as unknown as Document, targetTemplate);
     if (options.bundle) {

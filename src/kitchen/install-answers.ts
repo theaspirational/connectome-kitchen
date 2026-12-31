@@ -80,9 +80,10 @@ export function limitWords(prompt: InstallPrompt, doc: Document, template: Templ
 /** Said where the hard limit in agent.yaml is over what the model takes: the Host then lowers both limits, and the file stays as it is. */
 export function overModelLimit(doc: Document, template: TemplateDeclaration): string | undefined {
   const prompt = template.install?.prompts.find(each => each.validation?.model), key = prompt?.key.slice(9), takes = modelLimit(doc, template);
+  const soft = template.install?.prompts.some(each => each.validation?.below);
   const own = key === undefined ? undefined : field(doc, 'settings.' + key) ?? template.parameters?.[key]?.default;
   return takes === undefined || own === undefined || Number(own) <= takes ? undefined
-    : String(field(doc, 'agent.model') ?? template.agent.model) + ' takes ' + takes + ' tokens in one request at most, so that is the hard limit in place of ' + String(own) + ', and the soft limit is lower in proportion.';
+    : String(field(doc, 'agent.model') ?? template.agent.model) + ' takes ' + takes + ' tokens in one request at most, so that is the ' + (soft ? 'hard ' : '') + 'limit in place of ' + String(own) + (soft ? ', and the soft limit is lower in proportion.' : '.');
 }
 
 /**

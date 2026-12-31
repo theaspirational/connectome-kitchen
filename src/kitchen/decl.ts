@@ -1235,17 +1235,19 @@ function variantDocument(top: Obj, value: Json, at: string): Json {
   }
   const agent = own(next.agent, 'agent');
   agent.recipe = spec.recipe!;
-  const gone = names('bindings'), left = (slots: Json | undefined): Json[] | undefined => slots === undefined ? undefined
-    : list(slots, 'bindings', slot => slot).filter(slot => !gone.some(from => { const to = mapping(slot, 'bindings').at; return to === from || (typeof to === 'string' && to.startsWith(from + '/')); }));
-  const common = [...left(agent.bindings) ?? [], ...list(spec.bindings ?? [], join(at, 'bindings'), slot => slot)];
+  const gone = names('bindings'), met = new Set<string>();
+  const lacks = (at: Json | undefined) => { const from = gone.find(each => at === each || (typeof at === 'string' && at.startsWith(each + '/'))); if (from !== undefined) met.add(from); return from !== undefined; };
+  const left = (slots: Json | undefined): Json[] => slots === undefined ? [] : list(slots, 'bindings', slot => slot).filter(slot => !lacks(mapping(slot, 'bindings').at));
+  const common = [...left(agent.bindings), ...list(spec.bindings ?? [], join(at, 'bindings'), slot => slot)];
   if (common.length) agent.bindings = common; else delete agent.bindings;
   const profile = word(spec.profile, join(at, 'profile')), plugin = closed(spec.plugin ?? {}, join(at, 'plugin'), [], ['config', 'readback']);
   for (const route of agent.model_bindings === undefined ? [next] : Object.values(mapping(agent.model_bindings, 'agent.model_bindings')).map(each => own(each, 'agent.model_bindings'))) {
-    if (route !== next && route.bindings !== undefined) route.bindings = left(route.bindings)!;
+    if (route !== next && route.bindings !== undefined) route.bindings = left(route.bindings);
     if (route.profile === undefined) throw new DeclError(join(at, 'profile'), 'takes the place of the id of a profile, and the template has none');
     route.profile = { ...mapping(route.profile, 'profile'), id: profile };
     if (route.plugin !== undefined) route.plugin = { ...mapping(route.plugin, 'plugin'), ...plugin };
   }
+  for (const from of gone) if (!from || !met.has(from)) throw new DeclError(join(at, 'without.bindings'), 'the template fills no slot at ' + (from || 'the empty pointer'));
   if (next.install !== undefined) {
     const install = own(next.install, 'install'), prompts = own(install.prompts, 'install.prompts');
     if (typeof install.remote === 'string' && names('state').includes(install.remote)) delete install.remote;
@@ -1275,6 +1277,18 @@ function parseTemplate(data: Json, stored: boolean): OneTemplate & { variants?: 
     });
     const kinds = [parameter.default, ...Object.keys(of)], prompt = base.install?.prompts.find(each => each.key === 'settings.' + setting);
     if (kinds.length < 2) throw new DeclError('variants.of', 'must not be empty');
+    // The id of the profile is what keeps an update from turning one kind into another.
+    const routes = (each: OneTemplate) => 'model_bindings' in each.agent ? Object.values(each.agent.model_bindings) : [{ profile: 'profile' in each ? each.profile : undefined, bindings: undefined }];
+    const seen = new Set(routes(base).map(route => route.profile?.id));
+    for (const [kind, each] of Object.entries(of)) {
+      const id = routes(each)[0]?.profile?.id;
+      if (seen.has(id)) throw new DeclError(member('variants.of', kind) + '.profile', 'must be the id of this kind alone');
+      seen.add(id);
+      for (const route of routes(each)) {
+        const at = [...each.agent.bindings ?? [], ...route.bindings ?? []].map(slot => slot.at), twice = at.find((slot, i) => at.indexOf(slot) !== i);
+        if (twice !== undefined) throw new DeclError(member('variants.of', kind) + '.bindings', 'fills ' + twice + ' twice');
+      }
+    }
     if (prompt && (prompt.choices?.length !== kinds.length || !kinds.every(kind => prompt.choices!.includes(kind))))
       throw new DeclError('install.prompts.settings.' + setting, 'must offer the default and each of variants.of');
     return { ...base, variants: { setting, of } };
