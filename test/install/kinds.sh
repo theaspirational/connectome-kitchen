@@ -21,6 +21,7 @@ both=('then Enter' 2 'then Enter' 4 'then Enter' '' 'your agent called?' Both 'E
 alone=('then Enter' 3 'then Enter' 4 'then Enter' '' 'your agent called?' Alone 'Enter goes on' '' 'at once, in tokens [160000]' '' 'then Enter' '' "${keys[@]}")
 step 'notes with summaries'
 installer both.log 'Continue?' '' "${both[@]}"; strip both.log 40
+grep -q 'WARNING: Turning on both memories' both.log || fail 'no warning'
 step 'summaries alone, beside it'
 installer alone.log 'Number [1]' 2 'Continue?' '' "${alone[@]}"; strip alone.log 40
 for name in both alone; do
