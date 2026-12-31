@@ -8,11 +8,12 @@ case $1 in
     bun install --frozen-lockfile --ignore-scripts && bun run build
     (cd telegram && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
     sh test/install/releases.sh "$releases" published=v0.1.0-rc.5 before=v0.1.0-rc.6 next=v0.1.0-rc.6 ;;
-  service|fresh|web|before)
+  service|fresh|web|before|kinds)
     test=(bash test/install/service.sh "$releases/published" "$releases/next")
     [ "$1" = service ] || test=(bash test/install/fresh.sh "$releases/next")
     [ "$1" != web ] || test=(bash test/install/web.sh "$releases/next")
     [ "$1" != before ] || test=(bash test/install/before.sh "$releases/before" "$releases/next")
+    [ "$1" != kinds ] || test=(bash test/install/kinds.sh "$releases/next")
     [ "$(uname -s)" != Darwin ] || exec "${test[@]}"
     # What a plain Ubuntu has and the image does not: directories that only root can change (the image lets everyone write
     # in them), and a systemd user session.

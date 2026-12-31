@@ -11,7 +11,7 @@ strip() { sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' "$1" | tr '\r' '\n' | grep -v '^ *$'
 bun "$here/mock-gate.mjs" "$work/gate.log" 8765 & gate=$!
 trap 'kill $gate $(jobs -p) 2>/dev/null || true' EXIT
 step 'a new agent with changes on both lists: Identity; no Shell, Lessons, and their recall only after them'
-CONNECTOME_RELEASE_URL="file://$b" python3 -I "$repo/test/kitchen/pty-drive.py" first.log 280 'Continue?' '' 'then Enter' 4 'then Enter' '' 'your agent called?' Pagetest 'Enter goes on' $' \e[B\e[B\e[B\e[B\e[B\e[B\e[B\e[B\e[B \e[A \e[B ' 'Enter goes on' $'\e[B\e[B ' 'in tokens [272000]' '' 'in tokens [160000]' '' 'then Enter' '' \
+CONNECTOME_RELEASE_URL="file://$b" python3 -I "$repo/test/kitchen/pty-drive.py" first.log 280 'Continue?' '' 'then Enter' '' 'then Enter' 4 'then Enter' '' 'your agent called?' Pagetest 'Enter goes on' $' \e[B\e[B\e[B\e[B\e[B\e[B\e[B\e[B\e[B \e[A \e[B ' 'Enter goes on' $'\e[B\e[B ' 'in tokens [272000]' '' 'in tokens [160000]' '' 'then Enter' '' \
   'Keep these settings?' '' '(hidden): ' placeholder-not-a-real-token '(hidden): ' http://localhost:8765/codex 'now? [Y/n]' n 'now? [Y/n]' n \
   -- sh -c "stty rows 40 cols 100; $(cat "$b/install.sh")" install & install=$!
 # Over SSH, or without a browser, there is one question less: then the second answer stays unsent.
