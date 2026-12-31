@@ -1,0 +1,71 @@
+name: Bundle Memory on Windows
+on:
+  push:
+    branches: [probe/windows]
+    paths: [.github/workflows/bundle.yml, 'test/windows/*.py']
+permissions:
+  contents: read
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/connectome-host, ref: 916ffdc973750df5de53ed6148fb7e1fbe8e0996, path: host }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/agent-framework, ref: 32a7b2b4195c4d33c034aa9fa93694b02974f0d1, path: af }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/context-manager, ref: 23a85d85e7bcdb8640ab67ac719eee2e7fd08aee, path: cm }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - run: |
+          (cd cm && bun install --ignore-scripts && node_modules/.bin/tsc || true); (cd af && bun install --ignore-scripts)
+          cp -r cm/dist/. af/node_modules/@animalabs/context-manager/dist/; (cd af && node_modules/.bin/tsc || true)
+          mkdir -p out/context-manager out/agent-framework; cp -r cm/{src,dist,package.json} out/context-manager; cp -r af/{src,dist,package.json} out/agent-framework; tar -cf forks.tar -C out .
+      - uses: actions/upload-artifact@v4
+        with: { name: forks, path: forks.tar }
+  tests:
+    needs: pack
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, ubuntu-24.04], shard: [1, 2, 3, 4] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/connectome-host, ref: 916ffdc973750df5de53ed6148fb7e1fbe8e0996, path: host }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/okfy, ref: 5961617accb9f383e597cb7d313ac83e95db370c, path: okfy }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13' }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - uses: actions/download-artifact@v4
+        with: { name: forks }
+      - run: |
+          (cd host && bun install --frozen-lockfile --ignore-scripts); rm -rf host/node_modules/@animalabs/{agent-framework,context-manager}/{src,dist}; tar -xf forks.tar -C host/node_modules/@animalabs
+          python -m pip -q install ./okfy/core
+          echo '--- OKFy as it is'; python -c 'import okfy.cli; print("okfy.cli loads")' 2>&1 | tail -3
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp test/windows/fcntl.py test/windows/sitecustomize.py "$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+            echo '--- with stand-ins for what Windows has none of'; python -c 'import okfy.cli; print("okfy.cli loads")' 2>&1 | tail -3
+          fi
+          export OKFY_PYTHON="$(python -c 'import sys; print(sys.executable)')" OKFY_REPO="$PWD/okfy"; export OKFY_PUBLICATION_PYTHON="$OKFY_PYTHON"
+          node test/windows/suite.mjs host ${{ matrix.shard }}/4 bundle-memory
+  okfy:
+    # OKFy's own tests.
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, ubuntu-24.04] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/okfy, ref: 5961617accb9f383e597cb7d313ac83e95db370c, path: okfy }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13' }
+      - run: |
+          python -m pip -q install ./okfy/core 'pytest>=8' pytest-xdist
+          [ "$RUNNER_OS" = Windows ] && cp test/windows/fcntl.py test/windows/sitecustomize.py "$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+          cd okfy/core && python -m pytest -q -n auto -p no:cacheprovider --tb=line 2>&1 | tail -150 | cut -c1-220

@@ -1,7 +1,7 @@
-// The Host's own tests, file by file. usage: node suite.mjs <checkout> <shard>/<shards>
+// The Host's own tests, file by file. usage: node suite.mjs <checkout> <shard>/<shards> [only files whose name has this]
 import { spawn, spawnSync } from 'node:child_process'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
 const root = path.resolve(process.argv[2]), [shard, shards] = process.argv[3].split('/').map(Number), BUN = process.env.BUN ?? 'bun';
-const files = fs.readdirSync(path.join(root, 'test')).filter(f => f.endsWith('.test.ts')).sort().filter((_, i) => i % shards === shard - 1), rows = [];
+const files = fs.readdirSync(path.join(root, 'test')).filter(f => f.endsWith('.test.ts') && (!process.argv[4] || new RegExp(process.argv[4], 'u').test(f))).sort().filter((_, i) => i % shards === shard - 1), rows = [];
 const one = file => new Promise(done => { const t = Date.now(); let out = '';
   const c = spawn(BUN, ['test', 'test/' + file, '--timeout', '30000'], { cwd: root, env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   const timer = setTimeout(() => { out += '\nCUT AFTER 100s'; process.platform === 'win32' ? spawnSync('taskkill', ['/F', '/T', '/PID', String(c.pid)]) : c.kill('SIGKILL'); }, 100_000);
