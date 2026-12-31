@@ -32,7 +32,7 @@ Get-ChildItem 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup' -Fo
 # What the image itself starts at sign-in is not under test, and one of them waits for a person.
 foreach ($k in 'Run', 'RunOnce') { Get-Item "HKLM:\Software\Microsoft\Windows\CurrentVersion\$k" | Remove-ItemProperty -Name * -ErrorAction SilentlyContinue }
 $cred = [pscredential]::new("$env:COMPUTERNAME\plain", (ConvertTo-SecureString $pass -AsPlainText -Force))
-$p = Start-Process powershell.exe -Credential $cred -LoadUserProfile -WorkingDirectory C:\t -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File C:\t\keys.ps1' -Wait -PassThru; "keys: $($p.ExitCode)"; $sid = (Get-LocalUser plain).SID.Value; reg load HKU\x C:\Users\plain\NTUSER.DAT; reg query HKU\x\Software\Microsoft\Windows\CurrentVersion\Run; [gc]::Collect(); reg unload HKU\x
+$p = Start-Process powershell.exe -Credential $cred -LoadUserProfile -WorkingDirectory C:\t -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File C:\t\keys.ps1' -Wait -PassThru; "keys: $($p.ExitCode)"
 cmdkey /generic:TERMSRV/127.0.0.2 "/user:$env:COMPUTERNAME\plain" "/pass:$pass" | Out-Null
 $null = New-Item 'HKCU:\Software\Microsoft\Terminal Server Client' -Force; Set-ItemProperty 'HKCU:\Software\Microsoft\Terminal Server Client' AuthenticationLevelOverride 0 -Type DWord
 @"
@@ -49,12 +49,18 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 function Words { $root = [Windows.Automation.AutomationElement]::RootElement
   foreach ($w in $root.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)) { if ((Get-Process -Id $w.Current.ProcessId -ErrorAction SilentlyContinue).ProcessName -notin 'mstsc', 'CredentialUIBroker', 'consent') { continue }
     "window '$($w.Current.Name)' $($w.Current.ClassName)"; foreach ($e in $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) { "  $($e.Current.ControlType.ProgrammaticName) '$($e.Current.Name)'" } } }
+function AsPlain($line) { $q = Start-Process cmd.exe -Credential $cred -LoadUserProfile -WorkingDirectory C:\t -ArgumentList "/d /c $line > C:\t\asplain.txt 2>&1" -Wait -PassThru -WindowStyle Hidden; "as plain: $line -> $($q.ExitCode)"; Get-Content C:\t\asplain.txt }
+AsPlain 'reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run'
+AsPlain 'start /b C:\t\bun.exe C:\t\p.mjs direct'; Start-Sleep 3; Get-Content C:\t\direct.log -Tail 3
+AsPlain 'reg query HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer /s'
+Stop-Process -Name bun -ErrorAction SilentlyContinue
 foreach ($round in 1, 2) {
   "--- sign-in $round"; $client = Start-Process mstsc.exe "/v:127.0.0.2 /w:1024 /h:700" -PassThru
   foreach ($n in 1..75) { Start-Sleep 1; if ((Session) -and (Test-Path "$dir\plainkey.log") -and $n -gt 25) { break } }
   query session
   Get-Process -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like '*\plain' | ForEach-Object { "$($_.Id) $($_.ProcessName) s$($_.SessionId) window '$($_.MainWindowTitle)'" }
   Get-ChildItem $dir\*.log | ForEach-Object { "== $($_.Name)"; Get-Content $_ | Where-Object { $_ -notmatch 'alive' } }
+  AsPlain 'reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Run'; AsPlain 'reg query HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved /s'; Get-WinEvent -LogName 'Microsoft-Windows-Shell-Core/Operational' -MaxEvents 40 -ErrorAction SilentlyContinue | Where-Object Id -in 9705, 9706, 9707, 9708 | ForEach-Object { "$($_.TimeCreated.ToString('T')) $($_.Id) $($_.Message)" }
   $id = Session; if ($id) { "--- sign-out $id"; logoff $id; foreach ($n in 1..20) { Start-Sleep 1; if (-not (Session)) { break } }; "gone after $n s" }
   Stop-Process $client -ErrorAction SilentlyContinue; Start-Sleep 3
   Get-ChildItem $dir\*.log | ForEach-Object { "== $($_.Name)"; Get-Content $_ -Tail 3 }
