@@ -14,7 +14,9 @@ drive() { python3 -I "$repo/test/kitchen/pty-drive.py" "$@"; }
 installer() { local log=$1; shift; CONNECTOME_RELEASE_URL="file://$b" drive "$log" 280 "$@" -- sh -c "stty rows 44 cols 100; $(cat "$b/install.sh")" install || fail "$log ended with $?"; }
 chat() { drive "$1" 90 idle "$3" "$4" /detach -- sh -c 'stty rows 34 cols 150; exec "$0" chat "$1"' "$k" "$2" || fail "$1 ended with $?"; }
 recipe() { ls -t $(find "$HOME/connectome/$1" -path '*recipes/cook-recipe.json') | head -1; }
-keys=('(hidden): ' placeholder-not-a-real-token '(hidden): ' http://localhost:8765/codex 'now? [Y/n]' n)
+# Its Web UI is offered ticked; where there is a browser, the installer asks whether to open it.
+browser=(); [ "$(uname)" != Darwin ] || [ -n "${SSH_CONNECTION-}" ] || browser=('in your browser now? [Y/n]' n)
+keys=('(hidden): ' placeholder-not-a-real-token '(hidden): ' http://localhost:8765/codex ${browser[@]+"${browser[@]}"} 'now? [Y/n]' n)
 both=('then Enter' 2 'then Enter' 4 'then Enter' '' 'your agent called?' Both 'Enter goes on' '' 'Enter goes on' '' 'in tokens [272000]' '' 'in tokens [160000]' '' 'then Enter' '' 'Keep these settings?' '' "${keys[@]}")
 alone=('then Enter' 3 'then Enter' 4 'then Enter' '' 'your agent called?' Alone 'Enter goes on' '' 'at once, in tokens [160000]' '' 'then Enter' '' "${keys[@]}")
 step 'notes with summaries'

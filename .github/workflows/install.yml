@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: theaspirational/okfy, ref: 5961617accb9f383e597cb7d313ac83e95db370c, path: okfy }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: 03ee510582c896b113504298cd6b4565f1bee3df, path: template }
+        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: 15baccdb3b673bee140f3e523c50ea47b19b32a4, path: template }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }
       - uses: astral-sh/setup-uv@v6 # builds OKFy's wheels
