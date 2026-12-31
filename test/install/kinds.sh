@@ -18,7 +18,7 @@ recipe() { ls -t $(find "$HOME/connectome/$1" -path '*recipes/cook-recipe.json')
 browser=(); [ "$(uname)" != Darwin ] || [ -n "${SSH_CONNECTION-}" ] || browser=('in your browser now? [Y/n]' n)
 keys=('(hidden): ' placeholder-not-a-real-token '(hidden): ' http://localhost:8765/codex ${browser[@]+"${browser[@]}"} 'now? [Y/n]' n)
 both=('then Enter' 2 'then Enter' 4 'then Enter' '' 'your agent called?' Both 'Enter goes on' '' 'Enter goes on' '' 'in tokens [272000]' '' 'in tokens [160000]' '' 'then Enter' '' 'Keep these settings?' '' "${keys[@]}")
-alone=('then Enter' 3 'then Enter' 4 'then Enter' '' 'your agent called?' Alone 'Enter goes on' '' 'at once, in tokens [160000]' '' 'then Enter' '' "${keys[@]}")
+alone=('then Enter' 3 'then Enter' 4 'then Enter' '' 'your agent called?' Alone 'Enter goes on' '' 'Enter goes on' '' 'at once, in tokens [160000]' '' 'then Enter' '' "${keys[@]}")
 step 'notes with summaries'
 installer both.log 'Continue?' '' "${both[@]}"; strip both.log 40
 grep -q 'WARNING: Turning on both memories' both.log || fail 'no warning'
