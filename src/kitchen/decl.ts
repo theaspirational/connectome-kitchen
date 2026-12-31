@@ -1236,7 +1236,7 @@ function variantDocument(top: Obj, value: Json, at: string): Json {
   const agent = own(next.agent, 'agent');
   agent.recipe = spec.recipe!;
   const gone = names('bindings'), met = new Set<string>();
-  const lacks = (at: Json | undefined) => { const from = gone.find(each => at === each || (typeof at === 'string' && at.startsWith(each + '/'))); if (from !== undefined) met.add(from); return from !== undefined; };
+  const lacks = (at: Json | undefined) => { const from = gone.filter(each => at === each || (typeof at === 'string' && at.startsWith(each + '/'))); for (const each of from) met.add(each); return from.length > 0; };
   const left = (slots: Json | undefined): Json[] => slots === undefined ? [] : list(slots, 'bindings', slot => slot).filter(slot => !lacks(mapping(slot, 'bindings').at));
   const common = [...left(agent.bindings), ...list(spec.bindings ?? [], join(at, 'bindings'), slot => slot)];
   if (common.length) agent.bindings = common; else delete agent.bindings;

@@ -130,16 +130,20 @@ test('the installer asks for the kind by the words of the template, and an agent
     // Cut off after its state was made and before its first start: the state is that of the kind chosen then.
     fs.unlinkSync(path.join(root, 'current')); fs.mkdirSync(path.join(root, 'kitchen/state'), { recursive: true });
     assert.deepEqual(await to({ ...now, settings: { memory: 'both' } }, {}, ask('By summaries')), ['summaries.json', 'summaries']);
-    fs.writeFileSync(path.join(root, 'kitchen/state/data_dir.json'), '{}');
+    fs.writeFileSync(path.join(root, 'kitchen/state/data_dir.json'), JSON.stringify({ seed_sha256: null }));
+    assert.deepEqual(await to({ ...now, settings: { memory: 'both' } }, {}, ask('By summaries')), ['summaries.json', 'summaries'], 'the conversation is the same for each');
+    const seed = kind => templateFor({ memory: kind }, template).state.pack.seed.sha256;
+    fs.writeFileSync(path.join(root, 'kitchen/state/pack.json'), JSON.stringify({ seed_sha256: seed('both') }));
     assert.deepEqual(await to({ ...now, settings: { memory: 'both' } }, {}, ask('By summaries')), ['both.json', 'both']);
+    for (const other of ['summaries', 'notes']) await assert.rejects(to({ ...now, settings: { memory: other } }, {}, ask()), new RegExp('in agent\\.yaml is ' + other + ', and the agent was installed with both', 'u'));
   } finally { fs.rmSync(root, { recursive: true }); }
 });
 
-test('the place of the memory in agent.yaml comes and goes with the kind, and one that its person chose stays', () => {
-  const template = validateTemplateDeclaration(manifest()), of = memory => templateFor({ memory }, template), starter = { paths: { resources: { pack: '/a/memory' } } };
-  const to = (places, before, now) => { const doc = { paths: { root: '/a', ...(places && { resources: places }) } }; settlePlaces(doc, of(before), of(now), starter); return doc.paths.resources; };
-  assert.deepEqual([to({ pack: '/b' }, 'notes', 'summaries'), to(undefined, 'summaries', 'both'), to({ pack: '/b' }, 'notes', 'both'), to(undefined, 'notes', 'notes')],
-    [undefined, { pack: '/a/memory' }, { pack: '/b' }, undefined]);
+test('the place of the memory in agent.yaml follows the kind of a new agent, and one that its person chose stays', () => {
+  const template = validateTemplateDeclaration(manifest()), starter = { paths: { state: '/a/sign-in', resources: { pack: '/a/memory' } } };
+  const to = (places, kind, state = '/a/sign-in') => { const doc = { paths: { root: '/a', state, ...(places && { resources: places }) } }; settlePlaces(doc, template, templateFor({ memory: kind }, template), starter); return doc.paths.resources; };
+  assert.deepEqual([to({ pack: '/b' }, 'summaries'), to(undefined, 'both'), to(undefined, 'notes'), to({ pack: '/b' }, 'both'), to(undefined, 'notes', '/elsewhere')],
+    [undefined, { pack: '/a/memory' }, { pack: '/a/memory' }, { pack: '/b' }, undefined]);
 });
 
 test('the checks of an agent without a pack: summaries alone, and nothing of the memory in its recipe', () => {
