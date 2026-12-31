@@ -21,23 +21,11 @@ foreach ($k in 'Run', 'RunOnce') { Get-Item "HKLM:\Software\Microsoft\Windows\Cu
 $cred = [pscredential]::new("$env:COMPUTERNAME\plain", (ConvertTo-SecureString $pass -AsPlainText -Force))
 cmdkey /generic:TERMSRV/127.0.0.2 "/user:$env:COMPUTERNAME\plain" "/pass:$pass" | Out-Null
 $null = New-Item 'HKCU:\Software\Microsoft\Terminal Server Client' -Force; Set-ItemProperty 'HKCU:\Software\Microsoft\Terminal Server Client' AuthenticationLevelOverride 0 -Type DWord
-@"
-full address:s:127.0.0.2
-username:s:$env:COMPUTERNAME\plain
-authentication level:i:0
-prompt for credentials:i:0
-enablecredsspsupport:i:0
-desktopwidth:i:1024
-desktopheight:i:700
-"@ | Set-Content "$dir\x.rdp"
 function Session { foreach ($l in (query session 2>$null)) { if ($l -match '\splain\s+(\d+)') { return $Matches[1] } } }
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-function Words { $root = [Windows.Automation.AutomationElement]::RootElement
-  foreach ($w in $root.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)) { if ((Get-Process -Id $w.Current.ProcessId -ErrorAction SilentlyContinue).ProcessName -notin 'mstsc', 'CredentialUIBroker', 'consent') { continue }
-    "window '$($w.Current.Name)' $($w.Current.ClassName)"; foreach ($e in $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) { "  $($e.Current.ControlType.ProgrammaticName) '$($e.Current.Name)'" } } }
 function AsPlain($line, $seconds = 120) {
   Remove-Item C:\t\asplain.txt -ErrorAction SilentlyContinue
-  $q = Start-Process cmd.exe -Credential $cred -LoadUserProfile -WorkingDirectory C:\t -ArgumentList "/d /c `"set PATH=C:\t\bin;%PATH%&& $line`" > C:\t\asplain.txt 2>&1" -PassThru -WindowStyle Hidden
+  $u = 'C:\Users\plain'; $set = "set USERPROFILE=$u&& set USERNAME=plain&& set HOMEPATH=\Users\plain&& set LOCALAPPDATA=$u\AppData\Local&& set APPDATA=$u\AppData\Roaming&& set TEMP=$u\AppData\Local\Temp&& set TMP=$u\AppData\Local\Temp"
+  $q = Start-Process cmd.exe -Credential $cred -LoadUserProfile -WorkingDirectory C:\t -ArgumentList "/d /c `"$set&& set PATH=C:\t\bin;%PATH%&& $line`" > C:\t\asplain.txt 2>&1" -PassThru -WindowStyle Hidden
   foreach ($n in 1..($seconds * 2)) { if ($q.HasExited) { break }; Start-Sleep -Milliseconds 500 }
   "as plain: $line"; Get-Content C:\t\asplain.txt -Encoding utf8 }
 function Agents { @(Get-CimInstance Win32_Process -Filter "Name='bun.exe'" | ForEach-Object { "$($_.ProcessId) session $($_.SessionId) " + $(if ($_.CommandLine -match 'supervise') { 'supervisor' } else { 'host' }) }) -join ', ' }
