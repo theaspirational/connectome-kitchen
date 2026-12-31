@@ -101,6 +101,8 @@ test('what does not fit is refused before anything of either agent changes, with
   intact(/called "Soma" in its conversation and the new one "KitchenFixture"/u);
   w.recipe({ agent: { name: 'KitchenFixture', strategy: { type: 'bundle-memory' } } });
   intact(/has the same kind of memory already/u, () => w.recipe({}));
+  w.recipe({ agent: { name: 'KitchenFixture', strategy: { type: 'bundle-memory-autobiographical' } } });
+  intact(/has the same kind of memory already/u, () => w.recipe({}));
 
   fs.writeFileSync(path.join(w.filled, 'notes/loose.md'), 'x');
   intact(/filled memory has changes that are not committed/u, () => fs.rmSync(path.join(w.filled, 'notes/loose.md')));
