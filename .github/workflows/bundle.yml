@@ -46,10 +46,10 @@ jobs:
       - run: |
           (cd host && bun install --frozen-lockfile --ignore-scripts); rm -rf host/node_modules/@animalabs/{agent-framework,context-manager}/{src,dist}; tar -xf forks.tar -C host/node_modules/@animalabs
           python -m pip -q install ./okfy/core
-          echo '--- OKFy as it is'; python -c 'import okfy.cli; print("okfy.cli loads")' 2>&1 | tail -3
+          echo '--- OKFy as it is'; python -c 'import okfy.cli; print("okfy.cli loads")' 2>&1 | tail -3 || true
           if [ "$RUNNER_OS" = Windows ]; then
             cp test/windows/fcntl.py test/windows/sitecustomize.py "$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
-            echo '--- with stand-ins for what Windows has none of'; python -c 'import okfy.cli; print("okfy.cli loads")' 2>&1 | tail -3
+            echo '--- with stand-ins for what Windows has none of'; python -c 'import okfy.cli; print("okfy.cli loads")' 2>&1 | tail -3 || true
           fi
           export OKFY_PYTHON="$(python -c 'import sys; print(sys.executable)')" OKFY_REPO="$PWD/okfy"; export OKFY_PUBLICATION_PYTHON="$OKFY_PYTHON"
           node test/windows/suite.mjs host ${{ matrix.shard }}/4 bundle-memory

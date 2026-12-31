@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency: { group: "windows-probe-${{ github.sha }}" }
 env:
-  HOST: 823962b07a6fd70d8902fe1a292f61aaabadc907
+  HOST: 66c30c87a73817bd0ac72253959f1f4672147594
 jobs:
   pack:
     runs-on: ubuntu-24.04
@@ -39,6 +39,8 @@ jobs:
         with: { name: packs, path: 'C:\t\packs' }
       - run: |
           $OutputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          if ('${{ matrix.os }}' -eq 'windows-11-arm') { # the x64 Bun, as the installer takes: chronicle has no module for ARM
+            curl.exe -sSLo C:\t\bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-windows-x64.zip; Expand-Archive C:\t\bun.zip C:\t\b; $env:Path = "C:\t\b\bun-windows-x64;$env:Path" }
           node test/windows/service.mjs C:\t\packs 'C:\t\Василь П\agent one'
   login:
     strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
@@ -50,3 +52,19 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }
       - run: ./test/windows/login.ps1 -Bun (Get-Command bun).Source
+  tests:
+    # The Host's own tests on Windows: before this work and with it.
+    strategy: { fail-fast: false, matrix: { ref: [base, new], shard: [1, 2, 3, 4, 5, 6, 7, 8] } }
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/connectome-host, ref: "${{ matrix.ref == 'new' && env.HOST || 'ee89db7ce10591f18d1a26ceaf07b777c0167278' }}", path: host }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - run: bun install --frozen-lockfile --ignore-scripts
+        working-directory: host
+      - run: node test/windows/suite.mjs host ${{ matrix.shard }}/8
