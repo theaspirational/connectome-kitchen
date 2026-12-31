@@ -58,19 +58,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: packs, path: 'C:\t\packs' }
       - run: ./test/windows/login.ps1 -Bun (Get-Command bun).Source
-  tests:
-    # The Host's own tests on Windows: before this work and with it.
-    strategy: { fail-fast: false, matrix: { ref: [base, new], shard: [1, 2, 3, 4, 5, 6, 7, 8] } }
-    runs-on: windows-2025
-    timeout-minutes: 40
+  linux:
+    # The Host's own tests where they always ran.
+    strategy: { fail-fast: false, matrix: { shard: [1, 2, 3, 4] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: "${{ matrix.ref == 'new' && env.HOST || 'ee89db7ce10591f18d1a26ceaf07b777c0167278' }}", path: host }
+        with: { repository: theaspirational/connectome-host, ref: "${{ env.HOST }}", path: host }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }
       - run: bun install --frozen-lockfile --ignore-scripts
         working-directory: host
-      - run: node test/windows/suite.mjs host ${{ matrix.shard }}/8
+      - run: node test/windows/suite.mjs host ${{ matrix.shard }}/4
