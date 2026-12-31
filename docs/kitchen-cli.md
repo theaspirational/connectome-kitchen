@@ -1132,6 +1132,52 @@ parameters:
   a terminal asks whether it may go on, starting at that answer. Without a
   terminal it goes on. The receipt names all that was taken over (`kept`).
 
+### Several kinds of an agent in one template
+
+A template can hold agents that differ in more than a switch, as in how they
+remember. One setting names the kind, and `variants` says what each other answer
+has in place of the template itself, which is the kind of the setting's `default`:
+
+```yaml
+parameters:
+  memory: {kind: word, default: notes}
+variants:
+  setting: memory
+  of:
+    summaries:
+      recipe: {input: recipe-summaries.json, sha256: <64-hex sha256>}
+      profile: summaries
+      plugin: {config: {pack: false}, readback: [data_dir]}
+      without:
+        bindings: [/extensions/notes, /mcpServers/memory]
+        state: [pack]
+        externals: [memory]
+        prompts: [git.name, git.email]
+      prompts:
+        settings.size: {help: What the size means here}
+```
+
+- `recipe` and `profile` are its own. `profile` takes the place of the `id` in the
+  profile of every route, with the same version. Each kind needs another one: that
+  is what keeps an update from turning one kind into another.
+- `without` names what the kind does not have: slots by the beginning of their
+  pointer, state resources, servers and questions. Each name has to be there.
+- `bindings` are slots that it has beside those of the template, `seeds` other
+  seeds of its state resources, `prompts` what a question says otherwise, and
+  `plugin` another `config` and `readback` of the plugin.
+- Pins, models, credentials and settings are the same for all kinds.
+
+The prompt `settings.<setting>` offers the default and each name in `of`. Its
+`labels` are what the installer shows for them, in the order of `choices`. The
+installer asks it before everything else, since the other questions hang on it, and
+only of a new agent. Once the agent's state is made the kind stays: going through
+the questions again says which it is, and another value in `agent.yaml` is refused.
+An update never asks about it. An agent from before the setting is of the default.
+
+A binding can put words around its value: `text: "Your name is {}."` fills the slot
+with the value in place of `{}`. It stands alone, without `map`, `filename` or
+`folder`.
+
 ### What a model takes
 
 `limits` of a model binding says how many tokens the provider takes in one

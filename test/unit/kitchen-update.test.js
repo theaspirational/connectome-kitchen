@@ -431,6 +431,27 @@ test('what a new agent has on is offered to one from before it, once; without a 
   assert.ok(back.changes.includes('declaration settings removed: manage'));
 });
 
+test('an agent that is there is not asked what kind of agent it is to be, stays what it was, and cannot be made another by hand', t => {
+  const { w, a, t2, commitTemplate } = fixture(t), recipe = read(path.join(a.directory, 'recipe.json'));
+  const others = { input: 'other.json', sha256: sha256(recipe) };
+  fs.writeFileSync(path.join(a.directory, 'other.json'), recipe);
+  t2.parameters = { ...t2.parameters, memory: { kind: 'word', default: 'notes' } };
+  t2.install = { prompts: { 'settings.memory': { label: 'How is it to remember?', default: 'notes', choices: ['notes', 'other'], required: true } } };
+  t2.variants = { setting: 'memory', of: { other: { recipe: others, profile: 'another' } } };
+  const next = commitTemplate(t2);
+  result(invoke(w, 'update', ['--to', next.commit]), 'update');
+  assert.equal(parseDeclaration(read(w.decl)).settings, undefined);
+  const B = current(w), decl = read(w.decl), edited = JSON.stringify({ ...parseDeclaration(decl), settings: { memory: 'other' } }, null, 2) + '\n';
+  t2.profile = { ...t2.profile, version: t2.profile.version + 1 };
+  const later = commitTemplate(t2);
+  fs.writeFileSync(w.decl, edited);
+  assert.match(invoke(w, 'update', ['--to', later.commit]).stdout, /cannot change agent type/u);
+  assert.deepEqual([current(w), read(w.decl)], [B, edited]);
+  fs.writeFileSync(w.decl, decl);
+  result(invoke(w, 'update', ['--to', later.commit]), 'update');
+  assert.notEqual(current(w), B);
+});
+
 test('an agent sized by one number gets the two limits out of it, may still pass the hard one unless its person says no, and has its number again on the way back', t => {
   const { w, a, t2, commitTemplate } = fixture(t), recipe = JSON.parse(read(path.join(a.directory, 'recipe.json')));
   const template = (parameters, bindings, slots, install) => {
