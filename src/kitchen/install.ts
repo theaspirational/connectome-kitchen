@@ -98,11 +98,21 @@ function promptsFor(doc: Document, template: TemplateDeclaration): InstallPrompt
 }
 
 const standsAt = (doc: Document) => { const root = field(doc, 'paths.root'); return typeof root !== 'string' || occupied(path.join(root, 'current')); };
-/** Its state was made: from then on the kind of agent holds, also where the installation was cut off before the first start. */
-const stateMade = (doc: Document) => {
-  const root = field(doc, 'paths.root');
-  try { return typeof root === 'string' && fs.readdirSync(path.join(root, 'kitchen', 'state')).some(leaf => leaf.endsWith('.json')); } catch { return false; }
-};
+/** What was filled from a seed already, by the name of the state resource: from then on the kind of agent holds, also where the installation was cut off before the first start. */
+function seeded(doc: Document): Record<string, string> {
+  const root = field(doc, 'paths.root'), made: Record<string, string> = {};
+  if (typeof root !== 'string') return made;
+  const records = path.join(root, 'kitchen', 'state');
+  try {
+    for (const leaf of fs.readdirSync(records)) {
+      const seed: unknown = leaf.endsWith('.json') ? (JSON.parse(fs.readFileSync(path.join(records, leaf), 'utf8')) as Record<string, unknown>)['seed_sha256'] : undefined;
+      if (typeof seed === 'string') made[leaf.slice(0, -5)] = seed;
+    }
+  } catch { /* what is there is read, and judged, where the state is prepared */ }
+  return made;
+}
+/** An agent that stays the kind it is: it runs, or its memory is made. */
+const settled = (doc: Document, starter: boolean) => !starter && (standsAt(doc) || Object.keys(seeded(doc)).length > 0);
 
 /**
  * Which kind of agent this is to be, where the template has several (its `variants`): asked before the rest, since the other questions
@@ -113,7 +123,7 @@ export async function askKind(doc: Document, result: Document, authored: Templat
   starter: boolean, deployed: (setting: string) => string | undefined): Promise<TemplateDeclaration> {
   if (!authored.variants) return authored;
   const key = 'settings.' + authored.variants.setting, prompt = authored.install?.prompts.find(each => each.key === key), usual = authored.parameters![authored.variants.setting]!.default!;
-  const before = field(doc, key), given = answers[key], fixed = !starter && (standsAt(doc) || stateMade(doc));
+  const before = field(doc, key), given = answers[key], fixed = settled(doc, starter);
   delete answers[key];
   const of = (kind: Document[string] | undefined): TemplateDeclaration => {
     try { return templateFor(kind === undefined ? undefined : { [authored.variants!.setting]: String(kind) }, authored); }
@@ -121,7 +131,10 @@ export async function askKind(doc: Document, result: Document, authored: Templat
   };
   if (fixed) {
     if (given !== undefined && given !== (before ?? usual)) throw new KitchenError('E_DECL', key + ' is chosen when an agent is installed, and this one is: it stays ' + String(before ?? usual) + '. To have the other, install another agent');
-    const runs = standsAt(doc) ? deployed(authored.variants.setting) ?? usual : before ?? usual;
+    // Before the first start no release says which it is, and the seed that its memory was made from does.
+    const made = Object.entries(seeded(doc)), fits = (kind: string) => made.every(([name, seed]) => { const resource = of(kind).state?.[name]; return resource?.kind === 'git' && resource.seed?.sha256 === seed; });
+    const named = String(before ?? usual), kinds = [usual, ...Object.keys(authored.variants.of)];
+    const runs = standsAt(doc) ? deployed(authored.variants.setting) ?? usual : !kinds.includes(named) || fits(named) ? named : kinds.find(fits) ?? named;
     if ((before ?? usual) !== runs) throw new KitchenError('E_DECL', key + ' in agent.yaml is ' + String(before ?? usual) + ', and the agent was installed with ' + String(runs) + ', which stays. Write that there again');
     const now = before ?? usual, shown = prompt?.labels?.[prompt.choices!.indexOf(String(now))] ?? String(now);
     if (ask && prompt) ui.note(briefly(prompt.label).replace(/[?:]$/u, '') + ': ' + briefly(shown) + '. That is chosen when an agent is installed, and stays.');
@@ -306,16 +319,17 @@ async function interview(doc: Document, authored: TemplateDeclaration, starter: 
   return result;
 }
 
-/** The template for what agent.yaml says now; the usual one where it says nothing that the template has. */
-function kindOf(doc: Document, authored: TemplateDeclaration): TemplateDeclaration {
-  try { return templateFor(doc.settings as Record<string, string> | undefined, authored); } catch { return authored; }
-}
-/** The places in agent.yaml follow the kind of agent: none for a state resource that it no longer has, and the usual one for one that the kind of `before` had not. */
-export function settlePlaces(doc: Document, before: TemplateDeclaration, now: TemplateDeclaration, starter: { paths: { resources?: Record<string, string> } }): void {
+/**
+ * The places in agent.yaml follow the kind of a new agent: none for a state resource that it does not have, and the usual one for one
+ * that has none there. A file whose other places are not the usual ones (`starter`) was written by its person, and nothing is added.
+ */
+export function settlePlaces(doc: Document, authored: TemplateDeclaration, now: TemplateDeclaration, starter: { paths: { state: string; resources?: Record<string, string> } }): void {
   const paths = doc.paths as Document | undefined, places = { ...paths?.['resources'] as Document | undefined };
-  if (!paths) return;
-  for (const key of Object.keys(before.state ?? {})) if (!Object.hasOwn(now.state ?? {}, key)) delete places[key];
-  for (const key of Object.keys(now.state ?? {})) if (!Object.hasOwn(before.state ?? {}, key) && !Object.hasOwn(places, key) && starter.paths.resources?.[key]) places[key] = starter.paths.resources[key];
+  if (!paths || !authored.variants) return;
+  for (const key of new Set([authored, ...Object.values(authored.variants.of)].flatMap(each => Object.keys(each.state ?? {})))) {
+    if (!Object.hasOwn(now.state ?? {}, key)) delete places[key];
+    else if (!Object.hasOwn(places, key) && paths['state'] === starter.paths.state && starter.paths.resources?.[key]) places[key] = starter.paths.resources[key];
+  }
   if (Object.keys(places).length) paths['resources'] = places; else delete paths['resources'];
 }
 
@@ -602,7 +616,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     const candidate = await interview(doc, resolved.template, starter, args, options, retained, folder);
     const authored = resolved.template;
     resolved.template = templateFor(candidate.settings as Record<string, string> | undefined, authored);
-    settlePlaces(candidate, kindOf(doc, authored), resolved.template, starterInstance(resolved.ref, authored.state, String(candidate.name), username, homedir, folder ?? agentFolder(String(candidate.home), String(candidate.name))));
+    if (!settled(doc, starter)) settlePlaces(candidate, authored, resolved.template, starterInstance(resolved.ref, authored.state, String(candidate.name), username, homedir, folder ?? agentFolder(String(candidate.home), String(candidate.name))));
     await choosePort(candidate, resolved.template, snapshot?.file);
     if (args.tui && candidate.launch === 'stable') throw new KitchenError('E_DECL', '--tui cannot replace a stable service');
     if ((args.tui || resolved.template.install?.launch === 'tui') && candidate.launch === undefined) candidate.launch = 'tui';
@@ -647,7 +661,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     if (!snapshot) {
       const directory = folder ?? agentFolder(instance.home, instance.name), file = path.join(directory, 'agent.yaml');
       safeDirectory(directory, uid, false);
-      const bytes = encode(starterInstance(resolved.ref, resolved.template.state, instance.name, username, homedir, directory));
+      const bytes = encode(starterInstance(resolved.ref, authored.state, instance.name, username, homedir, directory));
       if (!publishNewFile(file, bytes, '.kitchen-install-', bunTool))
         throw new KitchenError('E_DECL_EXISTS', 'agent.yaml already exists; resume with --decl instead');
       changes.push('declaration ' + file);
@@ -684,7 +698,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
         if (!args.yes && !await questions!.confirm('Trust these exact CLI archive pins?'))
           throw new KitchenError('E_ABORTED', 'the CLI archive pins were not accepted');
       }
-      declaration = resolveDeclarations(candidateInstance(), resolved.template);
+      declaration = resolveDeclarations(candidateInstance(), authored);
     } catch (error) { declarationFailure(error, 'invalid install answers'); }
     // Connectors that run on the machine's Node (the template's externals.<id>.node), now that the answers say which
     // are enabled: its root-owned Node at /usr/local/bin is checked, and at a terminal offered like the other tools.
@@ -718,7 +732,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
       if (!found) throw withInstallCommands(new KitchenError('E_HOST_PREREQ', systemCliRefusal('codex', codexPolicy.min_version, undefined, reason, old)),
         codexNeed, options.prerequisiteSeams);
       candidate.tools = { ...(candidate.tools as Document | undefined), codex: found.path };
-      try { declaration = resolveDeclarations(candidateInstance(), resolved.template); }
+      try { declaration = resolveDeclarations(candidateInstance(), authored); }
       catch (error) { declarationFailure(error, 'invalid install answers'); }
     }
     const bytes = JSON.stringify(candidate) === JSON.stringify(doc) ? snapshot.bytes : Buffer.from(encode(candidate));

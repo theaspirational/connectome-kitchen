@@ -49,9 +49,10 @@ function oldAgent(data: string, ctx: Context, agent: Obj, modules: Obj) {
   // What the Host saved of the recipe it runs.
   const recipe = json(path.join(data, '.recipe.json'), data + ' has no readable .recipe.json, which says what the old agent is called');
   const before = isObj(recipe.agent) ? recipe.agent : {};
-  // Whatever stands beside the notes, a conversation of an agent that keeps them belongs with its own.
-  const kind = (each: Obj) => { const type = isObj(each.strategy) ? each.strategy.type : undefined; return type === 'bundle-memory-autobiographical' ? 'bundle-memory' : type; };
-  if (kind(before) === kind(agent)) refuse('the old agent has the same kind of memory already: its conversation belongs with its own memory. Update it, or restore both from its backup');
+  const kind = (each: Obj) => String(isObj(each.strategy) ? each.strategy.type : undefined);
+  // A strategy that is another one with something beside it (`<it>-<more>`) keeps the same memory.
+  const same = (one: string, other: string) => one === other || one.startsWith(other + '-') || other.startsWith(one + '-');
+  if (same(kind(before), kind(agent))) refuse('the old agent has the same kind of memory already: its conversation belongs with its own memory. Update it, or restore both from its backup');
   const name = typeof before.name === 'string' && before.name ? before.name : 'agent';
   if (name !== agent.name) {
     const setting = ctx.decl.agent.bindings?.find(each => each.at === '/agent/name')?.value.replace(/^parameters\./u, '');

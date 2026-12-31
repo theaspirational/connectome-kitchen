@@ -1170,7 +1170,7 @@ variants:
 The prompt `settings.<setting>` offers the default and each name in `of`. Its
 `labels` are what the installer shows for them, in the order of `choices`. The
 installer asks it before everything else, since the other questions hang on it, and
-only of a new agent. Once the agent's state is made the kind stays: going through
+only of a new agent. Once the agent runs, or its memory was filled from a seed, the kind stays: going through
 the questions again says which it is, and another value in `agent.yaml` is refused.
 An update never asks about it. An agent from before the setting is of the default.
 
