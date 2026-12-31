@@ -18,7 +18,7 @@ jobs:
           mkdir out dist dist/web; echo '<!doctype html>' > dist/web/index.html
           for r in A:0.90.0 B:0.90.1 C:0.90.2; do
             node -e "const f='package.json',p=JSON.parse(fs.readFileSync(f));p.version='${r#*:}';fs.writeFileSync(f,JSON.stringify(p,null,2))"
-            [ ${r%%:*} = C ] && sed -i '1a throw new Error("this release does not start");' src/index.ts
+            [ ${r%%:*} = C ] && sed -i '1i throw new Error("this release does not start");' src/index.ts
             npm pack --ignore-scripts --silent; mv animalabs-*.tgz out/host-${r%%:*}.tgz
           done; ls -la out
       - uses: actions/upload-artifact@v4
