@@ -4,7 +4,7 @@ on:
     branches: [probe/windows]
 permissions:
   contents: read
-concurrency: { group: windows-probe, cancel-in-progress: true }
+concurrency: { group: "windows-probe-${{ github.sha }}" }
 env:
   HOST: 823962b07a6fd70d8902fe1a292f61aaabadc907
 jobs:
@@ -39,3 +39,13 @@ jobs:
       - run: |
           $OutputEncoding = [Console]::OutputEncoding = [Text.Encoding]::UTF8
           node test/windows/service.mjs C:\t\packs 'C:\t\Василь П\agent one'
+  login:
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - run: ./test/windows/login.ps1 -Bun (Get-Command bun).Source

@@ -27,8 +27,12 @@ Set-ItemProperty $k a1 'C:\Windows\System32\wscript.exe //B //Nologo //E:JScript
 Set-ItemProperty $k a2 'C:\Windows\System32\conhost.exe --headless "C:\t\bun.exe" "C:\t\p.mjs" conhost'
 Set-ItemProperty $k a3 'C:\t\bun.exe C:\t\p.mjs plainkey'
 '@ | Set-Content "$dir\keys.ps1"
+foreach ($k in 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce') { "$k : $((Get-Item $k).GetValueNames() | ForEach-Object { "$_ = $((Get-Item $k).GetValue($_))" })" }
+Get-ChildItem 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup' -Force | ForEach-Object Name
+# What the image itself starts at sign-in is not under test, and one of them waits for a person.
+foreach ($k in 'Run', 'RunOnce') { Get-Item "HKLM:\Software\Microsoft\Windows\CurrentVersion\$k" | Remove-ItemProperty -Name * -ErrorAction SilentlyContinue }
 $cred = [pscredential]::new("$env:COMPUTERNAME\plain", (ConvertTo-SecureString $pass -AsPlainText -Force))
-$p = Start-Process powershell.exe -Credential $cred -LoadUserProfile -WorkingDirectory C:\t -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File C:\t\keys.ps1' -Wait -PassThru; "keys: $($p.ExitCode)"
+$p = Start-Process powershell.exe -Credential $cred -LoadUserProfile -WorkingDirectory C:\t -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File C:\t\keys.ps1' -Wait -PassThru; "keys: $($p.ExitCode)"; $sid = (Get-LocalUser plain).SID.Value; reg load HKU\x C:\Users\plain\NTUSER.DAT; reg query HKU\x\Software\Microsoft\Windows\CurrentVersion\Run; [gc]::Collect(); reg unload HKU\x
 cmdkey /generic:TERMSRV/127.0.0.2 "/user:$env:COMPUTERNAME\plain" "/pass:$pass" | Out-Null
 $null = New-Item 'HKCU:\Software\Microsoft\Terminal Server Client' -Force; Set-ItemProperty 'HKCU:\Software\Microsoft\Terminal Server Client' AuthenticationLevelOverride 0 -Type DWord
 @"
@@ -46,9 +50,9 @@ function Words { $root = [Windows.Automation.AutomationElement]::RootElement
   foreach ($w in $root.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)) { if ((Get-Process -Id $w.Current.ProcessId -ErrorAction SilentlyContinue).ProcessName -notin 'mstsc', 'CredentialUIBroker', 'consent') { continue }
     "window '$($w.Current.Name)' $($w.Current.ClassName)"; foreach ($e in $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) { "  $($e.Current.ControlType.ProgrammaticName) '$($e.Current.Name)'" } } }
 foreach ($round in 1, 2) {
-  "--- sign-in $round"; $client = Start-Process mstsc.exe "/v:127.0.0.2 /w:1024 /h:700" -PassThru; Start-Sleep 6; Words
-  foreach ($n in 1..45) { Start-Sleep 1; if ((Session) -and (Test-Path "$dir\plainkey.log") -and $n -gt 25) { break } }
-  Words; query session
+  "--- sign-in $round"; $client = Start-Process mstsc.exe "/v:127.0.0.2 /w:1024 /h:700" -PassThru
+  foreach ($n in 1..75) { Start-Sleep 1; if ((Session) -and (Test-Path "$dir\plainkey.log") -and $n -gt 25) { break } }
+  query session
   Get-Process -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like '*\plain' | ForEach-Object { "$($_.Id) $($_.ProcessName) s$($_.SessionId) window '$($_.MainWindowTitle)'" }
   Get-ChildItem $dir\*.log | ForEach-Object { "== $($_.Name)"; Get-Content $_ | Where-Object { $_ -notmatch 'alive' } }
   $id = Session; if ($id) { "--- sign-out $id"; logoff $id; foreach ($n in 1..20) { Start-Sleep 1; if (-not (Session)) { break } }; "gone after $n s" }
