@@ -80,9 +80,10 @@ export function limitWords(prompt: InstallPrompt, doc: Document, template: Templ
 /** Said where the hard limit in agent.yaml is over what the model takes: the Host then lowers both limits, and the file stays as it is. */
 export function overModelLimit(doc: Document, template: TemplateDeclaration): string | undefined {
   const prompt = template.install?.prompts.find(each => each.validation?.model), key = prompt?.key.slice(9), takes = modelLimit(doc, template);
+  const soft = template.install?.prompts.some(each => each.validation?.below);
   const own = key === undefined ? undefined : field(doc, 'settings.' + key) ?? template.parameters?.[key]?.default;
   return takes === undefined || own === undefined || Number(own) <= takes ? undefined
-    : String(field(doc, 'agent.model') ?? template.agent.model) + ' takes ' + takes + ' tokens in one request at most, so that is the hard limit in place of ' + String(own) + ', and the soft limit is lower in proportion.';
+    : String(field(doc, 'agent.model') ?? template.agent.model) + ' takes ' + takes + ' tokens in one request at most, so that is the ' + (soft ? 'hard ' : '') + 'limit in place of ' + String(own) + (soft ? ', and the soft limit is lower in proportion.' : '.');
 }
 
 /**
@@ -169,6 +170,13 @@ export const newChoices = (former: Readonly<Record<string, unknown>>, template: 
   .filter(prompt => isBox(prompt, template) && !Object.hasOwn(former, prompt.key.slice(9)) && settingOf(prompt, template)!.default === 'off' && !(prompt.askOnUpdate && prompt.default === 'on'))
   .map(prompt => briefly(boxLabel(prompt, template)));
 
+/** A choice by the words that the template shows for each answer, where it has some. */
+async function choose(interview: Interview, { label, labels }: InstallPrompt, choices: readonly string[], fallback?: string): Promise<string | null | undefined> {
+  const shown = labels ?? choices, at = fallback === undefined ? -1 : choices.indexOf(fallback);
+  const picked = await interview.select(label, shown, shown[at] ?? fallback), index = picked == null ? -1 : shown.indexOf(picked);
+  return choices[index] ?? picked;
+}
+
 export async function askAnswer(interview: Interview, prompt: InstallPrompt, template: TemplateDeclaration,
   ui: KitchenUI, fallback?: string, turnedOn = false, limit?: string): Promise<string | undefined> {
   if (prompt.help && !turnedOn) ui.note(prompt.help);
@@ -179,7 +187,7 @@ export async function askAnswer(interview: Interview, prompt: InstallPrompt, tem
     fallback = undefined;
   }
   for (;;) {
-    const value = prompt.choices ? await interview.select(prompt.label, prompt.choices, fallback)
+    const value = prompt.choices ? await choose(interview, prompt, prompt.choices, fallback)
       : await interview.text(prompt.label, fallback);
     if (value === undefined && !prompt.required) return undefined;
     if (accepts(prompt, value, template)) return value;

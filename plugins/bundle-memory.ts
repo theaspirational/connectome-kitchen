@@ -601,9 +601,19 @@ function absent(file: string): boolean {
 /** `/session new`: the memory in use can be the conversation's own, beside the one the recipe names. The Host finds it through sessions.json. */
 const ofSession = (pack: string, installed: string): boolean => pack.startsWith(installed + '-') && /^[0-9a-f]{8}$/u.test(pack.slice(installed.length + 1));
 
+/** The strategies that keep the memory: alone, and beside the summaries that the autobiographical one writes. */
+const KEEPS_MEMORY: readonly unknown[] = ['bundle-memory', 'bundle-memory-autobiographical'];
+/** `config.pack: false`: an agent of this template without Bundle Memory. It has no pack, and nothing in its recipe may ask for one. */
+const withoutPack = (config: unknown): boolean => object(config)?.pack === false;
+
 function packChecks(request: CheckRequest): Check[] {
   const { recipe, externals, paths, git } = request;
   const r = object(recipe), a = object(r?.agent);
+  if (withoutPack(request.config)) {
+    const ok = object(a?.strategy)?.type === 'autobiographical' && !object(r?.extensions)?.['bundle-memory'] && !object(r?.mcpServers)?.memory && !externals.memory;
+    return [{ name: 'memory.recipe', ok, detail: ok ? 'the agent keeps summaries of its conversation alone, and no pack'
+      : 'an agent without a pack takes the autobiographical strategy alone, without the bundle-memory extension and its server', ...(ok ? {} : { code: 'recipe' }) }];
+  }
   const config = object(object(object(r?.extensions)?.['bundle-memory'])?.config);
   const server = object(object(r?.mcpServers)?.memory);
   const key = externals.memory?.data;
@@ -611,7 +621,7 @@ function packChecks(request: CheckRequest): Check[] {
   const fail = (detail: string): Check[] => [{ name: 'memory.recipe', ok: false, detail, code: 'recipe' }];
   if (!git || !key || !pack || !server || !Array.isArray(server.args)) return fail('externals.memory.data must select a declared Git pack and identity');
   if ((object(request.config)?.pack ?? 'pack') !== key) return fail('config.pack must name the same pack as externals.memory.data');
-  if (object(a?.strategy)?.type !== 'bundle-memory') return fail('agent.strategy.type must be bundle-memory');
+  if (!KEEPS_MEMORY.includes(object(a?.strategy)?.type)) return fail('agent.strategy.type must be bundle-memory or bundle-memory-autobiographical');
   if ((a?.systemPrompt ?? '') !== '') return fail('agent.systemPrompt must be empty (the pack owns the system prompt)');
   // In prepare, the selected path may be a scratch clone; the pinned effective recipe still names the live path.
   // The core has checked the actual positional external argument against the live path in the declaration.
@@ -870,6 +880,7 @@ export function state(request: StateRequest) {
   const pack = typeof key === 'string' && Object.hasOwn(request.copies, key) ? request.copies[key] : undefined;
   const store = checkStore(request.copies.data_dir!, request.build_app);
   const checks = [store.check];
+  if (withoutPack(request.config)) return { protocol: PROTOCOL, hook: 'state', checks: wireChecks(checks), values: store.check.code === 'inspection_budget' ? {} : store.values };
   let packDnaSha256: string | null = null;
   if (pack && directory(pack)) {
     try { packDnaSha256 = readDnaManifest(pack).sha256; } catch { /* red below */ }
