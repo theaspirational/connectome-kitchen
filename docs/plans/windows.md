@@ -1,6 +1,6 @@
 # Connectome on Windows: what was measured, and the plan
 
-Status: a plan. Read on 30 December 2026: pi 1.12.0, npm Host 0.33.0, chronicle 0.9.0, Bun 1.5.0, Host main at db07fd91. Measured on
+Status: a plan; steps 2 and 3 were written on 31 December, and nothing of them is in a release or upstream yet. Read on 30 December 2026: pi 1.12.0, npm Host 0.33.0, chronicle 0.9.0, Bun 1.5.0, Host main at db07fd91. Measured on
 GitHub's Windows Server 2022, 2025 and Windows 11 ARM machines, and in a container of Windows Server Core 2022 as a plain user, always
 against a stand-in model. Nobody has tried it on a person's own Windows 10 yet.
 
@@ -20,7 +20,7 @@ several agents on one machine, each with its own version of the Host.
 | Nobody's packages run scripts at install | The same: `--ignore-scripts`, hashes from the lock file |
 | Finds Git Bash by itself, PowerShell on request | The Host has no shell of its own, and term-sessions-mcp starts `wsl.exe -d Ubuntu`. Ours runs PowerShell, which every Windows has |
 | Passes a long Bash command in a variable, since Git Bash cuts long arguments | Ours passes PowerShell commands as base64, and long ones in a file |
-| Started by hand, no service | The same for now. The Host's `service install` knows systemd and launchd only |
+| Started by hand, no service | The installed agent the same for now. The Host's branch has a service for Windows |
 | Moves a locked native module aside to update itself | Not needed: each version has its own folder |
 | Data in the profile, private by its access list | The same. File modes mean nothing on Windows |
 | Named pipes as locks | The same for "one window per agent" |
@@ -42,8 +42,8 @@ system without losing what it had stored, `--headless` with the web page.
 | `EACCES: permission denied, lstat …\ipc.sock`: no fleet child starts | Host | Do without the file's identity there. Done on the same branch |
 | `quarantine socket unavailable` at every start, and stop-if-idle's likewise | Host | Listen at the path itself on Windows; the folder is private already |
 | Node cannot open `ipc.sock` (`EACCES`), Bun can | Node | Clients run on Bun, or `--socket-path \\.\pipe\…` |
-| `this runtime has no process.execve`: an install with releases never starts | Host | Start the Host as a child and pass its exit code on |
-| `service install` refuses | Host | Section 3, step 3 |
+| `this runtime has no process.execve`: an install with releases never starts | Host | Load the Host into the launcher's process: done, section 3, step 2 |
+| `service install` refuses | Host | Done, section 3, step 3 |
 | No shell without WSL | term-sessions-mcp | PowerShell, or Git Bash where it is found |
 
 The Host's own tests (main at db07fd91) say how much more there is. On Ubuntu 7,139 pass and 4 fail. On Windows 5,318 pass and 1,286 fail;
@@ -57,20 +57,17 @@ Sizes: S up to a day of one agent's work with tests, M a few days, L more.
 **1. Small fixes to offer upstream (S).** chronicle's two build lines; the Host's directory sync and fleet sockets (done); the two private
 sockets. Each is useful alone and changes nothing on Linux or macOS.
 
-**2. Releases, update and the way back in the Host (M).** `src/update/launcher.ts`, `contract.ts`, `data-swap.ts`.
-- The launcher stays as the parent and passes on the exit code, since a process cannot become another.
-- `current` is a link. Without an administrator or Developer Mode Windows refuses links; a junction is allowed, but nothing can be renamed
-  over it. On Windows `current` becomes a small file, written beside and renamed over, which is one step there too.
-- A folder with an open file cannot be renamed, and an antivirus opens new files for a moment: every rename tries again for some seconds.
-- The checks of modes, owners and mounts read an access list or are left out, and the messages say which.
+**2. Releases, update and the way back in the Host. Written**, on the fork's `feat/windows-service`.
+- `current` is a small file there, since Windows refuses links to an ordinary account, and moving a junction over another.
+- Windows has no execve, so the launcher loads the Host into its own process: the same pid for the lock, the same exit code for the service.
+- A sign-out leaves the lock behind, and its pid soon belongs to another program: the lock's holder is known by its name and its start.
+- A rename that Windows refuses, because an antivirus reads the new file, is tried again for some seconds.
 
-**3. A service in the Host (M to L).** `service-unit.ts`, `service-manager.ts`, `service.ts`, `doctor.ts`.
-- Measured as a plain user: the Task Scheduler refuses every task that starts at login ("Access is denied"). The account's own Run key in
-  the registry is allowed. So the start at login is a Run entry.
-- It starts a small supervisor without a window, which starts the Host, starts it again after exit 75 or 1, slows down when it keeps
-  failing, and writes the log. systemd and launchd do this for us; on Windows it is ours to write.
-- Stopping goes over `ipc.sock` (`shutdown`), then `taskkill /T` after a limit.
-- Still to measure: a program without a window from the Run key, and what Windows gives it when the person logs out.
+**3. A service in the Host. Written**, on the same branch: `connectome service install`, `start`, `stop`, `remove`.
+- The account's Run key starts a small script of Windows' own script host, which opens no window, and that a supervisor in Bun.
+- The supervisor starts the Host again after any exit but 0, waits longer each time it fails, and writes the log.
+- Stopping goes over `ipc.sock`, and after 90 seconds by force. When the supervisor ends, Windows ends the Host with it.
+- The resident runs while its user is signed in. A sign-out ends it at once, and the next sign-in starts it again.
 
 **4. Backup, restore and stop-if-idle in the Host (M).** Their guards compare the owner's number and the mode, which Windows does not have.
 They need the folder's access list read once, in one place.
@@ -101,12 +98,22 @@ anything:
 | Private files (`0600`, owner checks in some 40 files) | One function that asks the access list: M. Without it the checks refuse everything |
 | Questions (`prompt.ts`, `terminalPath`) | Its own reading of the console, as in `connectome.mjs`: S |
 | Paths (`/proc/self/fd`, `/.vol`, PATH with `:`) | Behind `platform.ts`: M |
-| Deployment by Cook, Python for OKFy, Bundle Memory | Not on Windows |
+| Deployment by Cook | Not on Windows |
+| Bundle Memory with OKFy | Step 6 |
 
 The engine (`deploy.ts`, `ops.ts`, about 6,000 lines) rests on systemd, owners and descriptors. Carrying it over would be L and would give
 what the Host will have by then. So Windows takes the general template's way only.
 
-**6. The rest.** Telegram and other connectors that are plain TypeScript should run as they are; each needs one run. Windows on ARM can go
+**6. Bundle Memory (M to L).** Probed on 31 December with the ninth build's sources.
+- OKFy does not load on Windows at all: `import fcntl` at the top of four of its modules. With stand-ins for `fcntl` and for four names
+  of `os`, 43 of its 44 tests pass there.
+- The Host's extension: 1,019 of 1,711 of its tests pass with those stand-ins; on Linux, in the same setup, 1,756 of 1,876. Four files
+  ran out of time there. Many of the failures are the tests' own (`PATH=/usr/bin:/bin`). What stops the extension itself: a check of owner
+  and mode before OKFy may write, a sync of a directory, and an environment for Git and Python without the variables that Windows needs.
+- Python 3.11 or newer has to come with it, as Bun does. Git the installer offers since 31 December.
+- Order: OKFy's locks and file calls behind one small module (S to M, offered to its author), the extension (M), Python in the installer (S).
+
+**7. The rest.** Telegram and other connectors that are plain TypeScript should run as they are; each needs one run. Windows on ARM can go
 native when chronicle has the module.
 
 ## 4. What Windows cannot be promised
@@ -129,8 +136,9 @@ interface there and advises Windows Terminal.
 
 1. chronicle: the C runtime inside the Windows module, and an ARM64 module.
 2. Host: directory sync and fleet sockets on Windows (fork branch `feat/windows`).
-3. Host: a file in the package that says what this release can do on which system (section 3, step 5).
-4. Host: the private sockets, then steps 2 to 4 above, each as a pull request of its own.
-5. term-sessions-mcp: PowerShell or Git Bash where there is no WSL.
-6. Host, on every system: in a plain terminal chat each answer leaves "discord send failed … had no channel to go to" in the
+3. Host: releases, update and the service on Windows (fork branch `feat/windows-service`).
+4. Host: a file in the package that says what this release can do on which system (section 3, step 5).
+5. Host: the private sockets, then step 4 above, each as a pull request of its own.
+6. term-sessions-mcp: PowerShell or Git Bash where there is no WSL.
+7. Host, on every system: in a plain terminal chat each answer leaves "discord send failed … had no channel to go to" in the
    conversation, where the agent reads it too.
