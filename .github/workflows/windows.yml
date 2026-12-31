@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency: { group: "windows-probe-${{ github.sha }}" }
 env:
-  HOST: 66c30c87a73817bd0ac72253959f1f4672147594
+  HOST: 14e9b381e80efd8a10f90ad38e024e84da17eb53
 jobs:
   pack:
     runs-on: ubuntu-24.04
@@ -43,14 +43,20 @@ jobs:
             curl.exe -sSLo C:\t\bun.zip https://github.com/oven-sh/bun/releases/download/bun-v1.5.0/bun-windows-x64.zip; Expand-Archive C:\t\bun.zip C:\t\b; $env:Path = "C:\t\b\bun-windows-x64;$env:Path" }
           node test/windows/service.mjs C:\t\packs 'C:\t\Василь П\agent one'
   login:
+    # A plain account signs in, out and in again, over this machine's own Remote Desktop.
+    needs: pack
     strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 20
     defaults: { run: { shell: pwsh } }
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }
+      - uses: actions/download-artifact@v4
+        with: { name: packs, path: 'C:\t\packs' }
       - run: ./test/windows/login.ps1 -Bun (Get-Command bun).Source
   tests:
     # The Host's own tests on Windows: before this work and with it.

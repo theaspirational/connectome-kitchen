@@ -26,4 +26,4 @@ const server = http.createServer(async (req, res) => {
     res.write('event: ' + e.type + '\ndata: ' + JSON.stringify(e) + '\n\n');
   res.end();
 });
-server.listen(0, '127.0.0.1', () => console.log(server.address().port));
+server.listen(Number(process.argv[3] ?? 0), '127.0.0.1', () => console.log(server.address().port));
