@@ -41,11 +41,14 @@ desktopwidth:i:1024
 desktopheight:i:700
 "@ | Set-Content "$dir\x.rdp"
 function Session { foreach ($l in (query session 2>$null)) { if ($l -match '\splain\s+(\d+)') { return $Matches[1] } } }
-function Shot($name) { Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = [Drawing.Bitmap]::new($b.Width, $b.Height); try { [Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save("$dir\$name.png") } catch { "shot: $_" } }
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+function Words { $root = [Windows.Automation.AutomationElement]::RootElement
+  foreach ($w in $root.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)) { if ((Get-Process -Id $w.Current.ProcessId -ErrorAction SilentlyContinue).ProcessName -notin 'mstsc', 'CredentialUIBroker', 'consent') { continue }
+    "window '$($w.Current.Name)' $($w.Current.ClassName)"; foreach ($e in $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) { "  $($e.Current.ControlType.ProgrammaticName) '$($e.Current.Name)'" } } }
 foreach ($round in 1, 2) {
-  "--- sign-in $round"; $client = Start-Process mstsc.exe "$dir\x.rdp" -PassThru
+  "--- sign-in $round"; $client = Start-Process mstsc.exe "/v:127.0.0.2 /w:1024 /h:700" -PassThru; Start-Sleep 6; Words
   foreach ($n in 1..45) { Start-Sleep 1; if ((Session) -and (Test-Path "$dir\plainkey.log") -and $n -gt 25) { break } }
-  Shot "in$round"; query session
+  Words; query session
   Get-Process -IncludeUserName -ErrorAction SilentlyContinue | Where-Object UserName -like '*\plain' | ForEach-Object { "$($_.Id) $($_.ProcessName) s$($_.SessionId) window '$($_.MainWindowTitle)'" }
   Get-ChildItem $dir\*.log | ForEach-Object { "== $($_.Name)"; Get-Content $_ | Where-Object { $_ -notmatch 'alive' } }
   $id = Session; if ($id) { "--- sign-out $id"; logoff $id; foreach ($n in 1..20) { Start-Sleep 1; if (-not (Session)) { break } }; "gone after $n s" }
