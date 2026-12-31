@@ -1,0 +1,19 @@
+name: Few tests
+on: { push: { branches: [probe/windows], paths: [.github/workflows/few.yml] } }
+permissions: { contents: read }
+jobs:
+  few:
+    strategy: { fail-fast: false, matrix: { ref: [base, new] } }
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/connectome-host, ref: "${{ matrix.ref == 'base' && 'ee89db7ce10591f18d1a26ceaf07b777c0167278' || 'feat/windows-service' }}", path: host, fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - run: bun install --frozen-lockfile --ignore-scripts
+        working-directory: host
+      - run: node test/windows/suite.mjs host 1/1 "^(cli-setup|cli-service|update-contract|update-host)\.test"

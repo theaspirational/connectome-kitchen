@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency: { group: "windows-probe-${{ github.sha }}" }
 env:
-  HOST: 0d696626fa580e9d96b44110a01e9a713f491064
+  HOST: e8246e91ca3de74586b050b79067c47a86b52d23
 jobs:
   pack:
     runs-on: ubuntu-24.04
