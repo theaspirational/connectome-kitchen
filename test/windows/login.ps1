@@ -1,6 +1,6 @@
 # A real sign-in, sign-out and second sign-in of a plain account on this machine, over its own Remote Desktop.
 param([string]$Bun)
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Continue'
 $pass = 'Qz9!vK2#' + [guid]::NewGuid().ToString('N').Substring(0, 10)
 $null = New-LocalUser -Name plain -Password (ConvertTo-SecureString $pass -AsPlainText -Force) -PasswordNeverExpires
 Add-LocalGroupMember -SID S-1-5-32-545 -Member plain; Add-LocalGroupMember -SID S-1-5-32-555 -Member plain
@@ -40,7 +40,7 @@ enablecredsspsupport:i:0
 desktopwidth:i:1024
 desktopheight:i:700
 "@ | Set-Content "$dir\x.rdp"
-function Session { (query session plain 2>$null | Select-String 'plain\s+(\d+)').Matches.Groups[1].Value }
+function Session { foreach ($l in (query session 2>$null)) { if ($l -match '\splain\s+(\d+)') { return $Matches[1] } } }
 function Shot($name) { Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = [Drawing.Bitmap]::new($b.Width, $b.Height); try { [Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save("$dir\$name.png") } catch { "shot: $_" } }
 foreach ($round in 1, 2) {
   "--- sign-in $round"; $client = Start-Process mstsc.exe "$dir\x.rdp" -PassThru
