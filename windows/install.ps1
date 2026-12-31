@@ -26,6 +26,9 @@ function Install-Connectome {
   # Microsoft's C++ runtime as PyPI's msvc-runtime package carries it: files with Microsoft's own signature, which is checked below.
   $runtime = @{ Name = 'the Microsoft C++ runtime'; Url = '@RUNTIME_URL@'; Hash = '89f70d1a37bb64164cdb09d02dd82d6b1400e1310be2995b4ed5a9f23efe2222' }
 
+  $git = @{ Name = 'Git for Windows 2.56.1'; Url = 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe'; Hash = '4666c08263a3d9e2b2631cc27a4b4b4fac67ce9815470b8fe10219dc09bd8b1f' }
+  $gitArm = @{ Name = $git.Name; Url = $git.Url.Replace('64-bit', 'arm64'); Hash = '5ff5bb442ad5cfead030b4a3e490dc7e7d74b83f3a6b1ed85c8e66529c36cbff' }
+
   # ---- this computer ----
   $os = [Environment]::OSVersion.Version
   if ($os.Major -lt 10 -or $os.Build -lt 17763) { throw "This needs Windows 10 version 1809 (build 17763) or newer. This is build $($os.Build)." }
@@ -46,6 +49,7 @@ function Install-Connectome {
   $null = New-Item -ItemType Directory -Force -Path (Join-Path $program 'builds'), $bin
   $drive = (Get-Item -LiteralPath $root).PSDrive
   if ($drive -and $drive.Free -and $drive.Free -lt 1GB) { throw "Drive $($drive.Name): has less than 1 GB free." }
+  Add-Git $(if ($cpu -eq 'ARM64') { $gitArm } else { $git }) (Join-Path $program 'no-git')
 
   if (-not (Test-Path -LiteralPath (Join-Path $build 'build.json'))) {
     $new = Join-Path $program ".new-$PID"
@@ -130,6 +134,47 @@ function Install-Connectome {
     & $cmd install
     if ($LASTEXITCODE -eq 0) { Write-Host "`nOpening its chat. Next time: connectome chat`n"; & $cmd chat }
   } else { Write-Host 'Talk to an agent: connectome chat <name>' }
+}
+
+# Offers Git where there is none. A no is kept, so that the question comes once, and without Git everything but what needs it works.
+function Add-Git([hashtable] $setup, [string] $declined) {
+  if (Find-Git) { return }
+  if ($env:CONNECTOME_ONLY_PROGRAM -or (Test-Path -LiteralPath $declined)) { return }
+  Write-Host "`nThis computer has no Git. With it the agent can work with code and keep the history of files."
+  $answer = ''
+  try { $answer = Read-Host "Install $($setup.Name) for this account? It is about 65 MB and needs no administrator [Y/n]" } catch { $answer = 'n' } # nobody to ask
+  if ($answer -notmatch '^\s*(y(es)?)?\s*$') {
+    [IO.File]::WriteAllText($declined, '')
+    Write-Host "Going on without Git. You can install it any time from https://git-scm.com`n"
+    return
+  }
+  $exe = Join-Path ([IO.Path]::GetTempPath()) "connectome-git-$PID.exe"
+  try {
+    Write-Host '  downloading Git'
+    Get-Checked $setup $exe
+    Write-Host '  installing Git'
+    # Its own installer, with its own defaults and no windows. Run by an ordinary account, it installs into that account's profile.
+    $ran = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /SP- /CURRENTUSER' -Wait -PassThru
+    $found = Find-Git
+    if ($ran.ExitCode -ne 0 -or -not $found) { throw "its installer ended with $($ran.ExitCode)" }
+    if (($env:Path -split ';') -notcontains $found) { $env:Path = "$env:Path;$found" } # new windows have it from the registry
+    Write-Host "  $(& (Join-Path $found 'git.exe') --version) is installed`n"
+  } catch {
+    Write-Host "  Git could not be installed: $($_.Exception.Message). Going on without it. You can install it any time from https://git-scm.com`n" -ForegroundColor Yellow
+  } finally { Remove-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue }
+}
+
+# The folder with git.exe, or nothing.
+function Find-Git {
+  $on = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($on) { return Split-Path -Parent $on.Source }
+  foreach ($key in 'HKCU:\Software\GitForWindows', 'HKLM:\Software\GitForWindows') {
+    $at = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
+    if ($at -and $at.PSObject.Properties['InstallPath']) {
+      $dir = Join-Path $at.InstallPath 'cmd'
+      if (Test-Path -LiteralPath (Join-Path $dir 'git.exe')) { return $dir }
+    }
+  }
 }
 
 function Test-Checked([string] $name, [string] $file, [string] $hash) {

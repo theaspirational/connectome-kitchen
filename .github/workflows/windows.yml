@@ -38,6 +38,7 @@ jobs:
           Push-Location C:\t\tools; npm i --silent --no-audit --no-fund node-pty@1.1.0 "@xterm/headless@5.5.0"; Pop-Location
           node test/windows/install.mjs C:\t\dist C:\t\tools ${{ matrix.shell }} 'C:\t\Василь П\connectome'
   clean:
+    strategy: { fail-fast: false, matrix: { git: [y, n] } }
     # A Windows with nothing added, no C++ runtime among the rest, and an account that is no administrator.
     needs: pack
     runs-on: windows-2022
@@ -53,4 +54,4 @@ jobs:
           $null = New-Item -ItemType Directory C:\t\node, C:\t\tools; Copy-Item (Get-Command node).Source C:\t\node\
           Push-Location C:\t\tools; npm i --silent --no-audit --no-fund node-pty@1.1.0 "@xterm/headless@5.5.0"; Pop-Location
           icacls C:\t /grant '*S-1-1-0:(OI)(CI)M' /T /Q
-          docker run --rm --user ContainerUser -v "${env:GITHUB_WORKSPACE}\test\windows:C:\test" -v C:\t:C:\t mcr.microsoft.com/windows/servercore:ltsc2022 powershell -NoProfile -Command "whoami; ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators'); Test-Path C:\Windows\System32\vcruntime140.dll; C:\t\node\node.exe C:\test\install.mjs C:\t\dist C:\t\tools powershell.exe C:\Users\ContainerUser\connectome; exit `$LASTEXITCODE"
+          docker run --rm -e TEST_GIT=${{ matrix.git }} --user ContainerUser -v "${env:GITHUB_WORKSPACE}\test\windows:C:\test" -v C:\t:C:\t mcr.microsoft.com/windows/servercore:ltsc2022 powershell -NoProfile -Command "whoami; ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators'); Test-Path C:\Windows\System32\vcruntime140.dll; C:\t\node\node.exe C:\test\install.mjs C:\t\dist C:\t\tools powershell.exe C:\Users\ContainerUser\connectome; exit `$LASTEXITCODE"

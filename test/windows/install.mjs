@@ -14,6 +14,7 @@ const site = http.createServer((q, s) => { const f = path.join(served, decodeURI
 await new Promise(r => site.listen(0, '127.0.0.1', r)); const from = 'http://127.0.0.1:' + site.address().port;
 // As on a person's own machine: no runner variables. PATH stays, for PowerShell itself.
 const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CI|GITHUB_|RUNNER_|ACTIONS_|BUN|npm_|NODE)/iu.test(k))), CONNECTOME_DIR: root, CONNECTOME_FROM: from, CONNECTOME_ENDPOINT: 'http://127.0.0.1:' + port };
+const git = process.env.TEST_GIT ?? ''; // the answer to give where the computer has no Git: y or n
 const KEY = 'sk-ant-probe-0123456789-abcdefgh', results = [];
 function open(file, args, extra = {}) {
   const term = new Terminal({ cols: 120, rows: 40, scrollback: 2000, allowProposedApi: true }), p = pty.spawn(file, args, { name: 'xterm-256color', cols: 120, rows: 40, cwd: path.dirname(root), env: { ...env, ...extra } });
@@ -33,6 +34,7 @@ const must = (ok, what) => { if (!ok) throw new Error(what); };
 
 await step('one line installs, asks and opens the chat', async () => {
   const t = Date.now(); shown = win ? open(shell, ['-c', 'irm ' + from + '/install.ps1 | iex']) : connectome('install');
+  if (win && git) { await shown.see(/has no Git[\s\S]*Install Git for Windows[^\n]*\[Y\/n\]/u, 30_000); await shown.type(git); await shown.see(git === 'y' ? /git version 2\.\d+\S*\.windows\S* is installed/u : /Going on without Git/u, 200_000); }
   await shown.see(/Which model[\s\S]*Number \[1\]:/u, 400_000); console.log('from the line to the first question: ' + ((Date.now() - t) / 1000).toFixed(0) + 's');
   await shown.type('9'); await shown.see(/Type a number from 1/u, 5000); await shown.type('2');
   await shown.see(/The model \[claude/u, 5000); await shown.type('no such!'); await shown.see(/A model is named like/u, 5000); await shown.type('');
@@ -49,6 +51,7 @@ await step('it answers, runs a command, and keeps files', async () => {
     await shown.type('CALL powershell--run {"command":"Get-Item C:\\\\no-such-thing"}'); await shown.see(/RESULT exit code 1[\s\S]*no-such-thing/u, 40_000);
     await shown.type('CALL powershell--run {"command":"ping -n 60 127.0.0.1","seconds":3}'); await shown.see(/RESULT ended after 3 seconds/u, 40_000); }
 });
+if (win && git === 'y') await step('the agent has the Git that was installed', async () => { await shown.type('CALL powershell--run {"command":"git --version"}'); await shown.see(/RESULT exit code 0[\s\S]*git version 2\./u, 40_000); });
 await step('a second window is refused', async () => { const first = shown, second = connectome('chat'); shown = second; try { await second.see(/open in another window/u, 15_000); must(await second.end(5000) === 1, 'exit code'); } finally { shown = first; } });
 await step('/quit ends it', async () => { await shown.type('/quit'); await shown.see(/agent is closed/u, 20_000); await shown.end(10_000); });
 await step('opened again, it remembers', async () => { shown = connectome('chat', 'agent'); await shown.see(/Type a message/u, 40_000); await shown.type('word-second'); await shown.see(/HEARD word-first word-second/u, 30_000); });
@@ -57,7 +60,7 @@ await step('a window closed on it loses nothing', async () => { shown = connecto
   shown = connectome('chat'); await shown.see(/Type a message/u, 40_000); await shown.type('word-fourth'); await shown.see(/HEARD word-first word-second word-third word-fourth/u, 30_000); await shown.type('/quit'); await shown.end(20_000); });
 if (win) {
   await step('an update of the program leaves the agent on its version', async () => {
-    served = newer; shown = connectome('update'); await shown.see(/Installed\. The command is: connectome[\s\S]*agent stays on \S+-ci\. Move it with/u, 200_000); must(await shown.end(20_000) === 0, 'exit');
+    served = newer; shown = connectome('update'); await shown.see(/Installed\. The command is: connectome[\s\S]*agent stays on \S+-ci\. Move it with/u, 200_000); must(await shown.end(20_000) === 0, 'exit'); must(!/has no Git/u.test(shown.all()), 'an update asked about Git');
     shown = connectome('list'); await shown.see(/agent {3}claude\S+ {3}\S+-ci$/mu, 10_000); await shown.end(5000);
     shown = connectome('chat'); await shown.see(/Type a message/u, 60_000); await shown.type('word-fifth'); await shown.see(/word-fourth word-fifth/u, 30_000); await shown.type('/quit'); await shown.see(/agent is closed/u, 20_000); must(await shown.end(20_000) === 0, 'exit'); });
   await step('the agent moves to the new version with its conversation', async () => {

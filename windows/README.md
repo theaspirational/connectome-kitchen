@@ -22,6 +22,9 @@ connectome\.program\    the program: Bun, the Host from npm, this command
 Several agents can live side by side: `connectome install` makes one more. Each stays on the version it was made with, its own Host and Bun
 included. `connectome update` brings a new program and moves nobody; `connectome update <name>` moves one agent.
 
+Where the computer has no Git, the installer offers to install Git for Windows first, for this account only. A no is kept, and
+everything but what needs Git works without it.
+
 ## What it needs
 
 - Windows 10 version 1809 or newer, 64-bit, or Windows 11 on ARM.
