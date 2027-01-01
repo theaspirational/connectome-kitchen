@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: theaspirational/telegram-bot-mcpl, ref: 592ca2109eed6d2fc952c4d9541b89d7f6e71df5, path: telegram }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: dcd205e5a02b1e56b2869c05a66926eb9f4cf80d, path: host }
+        with: { repository: theaspirational/connectome-host, ref: 7ac27db840620f60db917a4dad789c450a834f9f, path: host }
       - uses: actions/checkout@v4
         with: { repository: theaspirational/agent-framework, ref: 32a7b2b4195c4d33c034aa9fa93694b02974f0d1, path: agent-framework }
       - uses: actions/checkout@v4
@@ -44,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: dcd205e5a02b1e56b2869c05a66926eb9f4cf80d, path: host }
+        with: { repository: theaspirational/connectome-host, ref: 7ac27db840620f60db917a4dad789c450a834f9f, path: host }
       - uses: actions/checkout@v4
         with: { repository: theaspirational/agent-framework, ref: 32a7b2b4195c4d33c034aa9fa93694b02974f0d1, path: agent-framework }
       - uses: actions/checkout@v4
@@ -56,7 +56,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }
       - uses: astral-sh/setup-uv@v6 # builds OKFy's wheels
-      - run: bash test/install/own-releases.sh "$HOME/releases" 3b152d1e4ffa7ceaae84be669bf956221c4c42f6
+      - run: bash test/install/own-releases.sh "$HOME/releases" 1c452fad02e1aea03fae55f6d7af49c1094cfbc0
       - run: bash test/install/own-code.sh "$HOME/releases/next" "$HOME/releases/later"
       - if: always()
         run: bash test/install/own-tests.sh "$HOME/releases/next"
@@ -69,7 +69,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: dcd205e5a02b1e56b2869c05a66926eb9f4cf80d, path: host }
+        with: { repository: theaspirational/connectome-host, ref: 7ac27db840620f60db917a4dad789c450a834f9f, path: host }
       - uses: actions/checkout@v4
         with: { repository: theaspirational/agent-framework, ref: 32a7b2b4195c4d33c034aa9fa93694b02974f0d1, path: agent-framework }
       - uses: actions/checkout@v4
@@ -81,7 +81,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }
       - uses: astral-sh/setup-uv@v6 # builds OKFy's wheels
-      - run: bash test/install/own-releases.sh "$HOME/releases" 3b152d1e4ffa7ceaae84be669bf956221c4c42f6
+      - run: bash test/install/own-releases.sh "$HOME/releases" 1c452fad02e1aea03fae55f6d7af49c1094cfbc0
       - name: A screen on Linux, and the directories as a plain Ubuntu has them
         if: runner.os == 'Linux'
         run: |
