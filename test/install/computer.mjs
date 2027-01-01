@@ -14,7 +14,7 @@ const { computerServer, tools } = await import(path.resolve(folder, 'server.mjs'
 const { never, caution } = await import(path.resolve(folder, 'apps.mjs'));
 const state = fs.mkdtempSync(path.join(os.tmpdir(), 'computer-')), signal = new AbortController().signal;
 let answers = {}, asked = [], now = Date.now();
-const question = async (title, words) => { const name = /wants to work in (.+) \(/u.exec(words)[1]; asked.push(words); return answers[name]; };
+const question = async (title, words) => { const name = /wants to work in (.+) \(/u.exec(words)[1]; assert(!words.includes('undefined'), words); asked.push(words); return answers[name]; };
 const server = computerServer({ state, agent: 'Ada', driver }, { allowed: new Allowed(path.join(state, 'apps.json'), { question, clock: () => now }) });
 const text = result => result.content.map(block => block.text ?? '[' + block.type + ']').join('\n');
 const go = (name, args = {}) => server.call(name, args, signal).catch(error => ({ isError: true, content: [{ type: 'text', text: 'refused: ' + error.message }] }));
@@ -31,9 +31,9 @@ await check('the list has names and nothing of what the windows show', async () 
   assert(!/terminal/iu.test(said), said);
 });
 await check('a terminal, the settings and password managers are never opened, and nobody is asked', async () => {
-  for (const id of ['com.apple.Terminal', 'com.apple.systempreferences', 'com.1password.1password', 'com.trycua.driver', 'org.gnome.Terminal', 'org.gnome.Settings', 'dev.warp.Warp-Preview', 'dev.commandline.waveterm']) assert(never({ id }), id);
+  for (const id of ['com.apple.Terminal', 'com.apple.systempreferences', 'com.1password.1password', 'com.trycua.driver', 'org.gnome.Terminal', 'org.gnome.Settings', 'com.apple.Spotlight', 'dev.warp.Warp-Preview', 'dev.commandline.waveterm']) assert(never({ id }), id);
   for (const file of ['/usr/bin/xterm', '/usr/libexec/gnome-terminal-server', '/usr/bin/ptyxis', '/usr/bin/keepassxc', '/usr/bin/python3.12', '/usr/bin/gnome-control-center', '/usr/bin/zenity', '/usr/bin/deepin-terminal', '/usr/bin/sakura', '/snap/snap-store/1/bin/snap-store', '/usr/bin/gnome-calculator (deleted)']) assert(never({ id: 'x', file }), file);
-  assert.equal(never({ id: 'com.apple.Notes' }), undefined); assert.match(caution({ id: 'com.google.Chrome' }), /signed in/u); assert.match(caution({ id: 'com.apple.finder' }), /files/u); assert.match(caution({ id: 'code', file: '/usr/share/code/code' }), /commands/u);
+  assert(never({ id: 'byobu', name: 'Byobu Terminal' })); assert.equal(never({ id: 'com.apple.Notes' }), undefined); assert.match(caution({ id: 'com.google.Chrome' }), /signed in/u); assert.match(caution({ id: 'com.apple.finder' }), /files/u); assert.match(caution({ id: 'code', file: '/usr/share/code/code' }), /commands/u);
   assert.match(text(await go('open', { app: MAC ? 'Terminal' : 'XTerm' })), /stays closed|no program/u); assert.deepEqual(asked, []);
 });
 await check('without a yes nothing is seen', async () => {

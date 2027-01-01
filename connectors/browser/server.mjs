@@ -23,8 +23,8 @@ const SNAPSHOT_LIMIT = 24_000, IDLE_MS = 60 * 60_000;
 const EXTENSION = 'mmlmfjhmonkocbjadbfplnigmagldckm';
 const CHROME = process.platform === 'darwin' ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'] : ['/opt/google/chrome/chrome', '/usr/bin/google-chrome-stable'];
 
-/** What a yes is for: a host, and its port where that is not the usual one. */
-const hostOf = address => { try { const url = new URL(address); return /^https?:$/u.test(url.protocol) ? url.host.replace(/^www\./u, '') : undefined; } catch { return undefined; } };
+/** What a yes is for: a host, its port where that is not the usual one, and http:// before it where the connection is not encrypted. */
+const hostOf = address => { try { const url = new URL(address); return /^https?:$/u.test(url.protocol) ? (url.protocol === 'http:' ? 'http://' : '') + url.host.replace(/^www\./u, '') : undefined; } catch { return undefined; } };
 /** What the agent may open: the web, or an empty page. */
 export function webAddress(address) {
   const words = String(address).trim();
@@ -94,7 +94,7 @@ export async function browserServer({ profile, files, state, agent, chromium: pr
       return route.abort('blockedbyclient');
     });
   }
-  const needSite = (host, signal, url = '') => allowed.need(host, plain(host, 260), plain(agent) + ': the browser', `${plain(agent)} wants to use ${plain(host, 260)} in your own Chrome profile.\n\n${url.startsWith('http:') ? 'The connection to it is not encrypted, so others on the way can read and change it. ' : ''}It will see what you see there and can act as you, where you are signed in. A page can try to talk it into things.`, { signal, env });
+  const needSite = (host, signal) => allowed.need(host, plain(host, 260), plain(agent) + ': the browser', `${plain(agent)} wants to use ${plain(host, 260)} in your own Chrome profile.\n\n${host.startsWith('http:') ? 'The connection to it is not encrypted, so others on the way can read and change it. ' : ''}It will see what you see there, also parts of other sites that are built into its pages, and can act as you where you are signed in. A page can try to talk it into things.`, { signal, env });
   const strangers = () => [...new Set(open.context.pages().map(page => hostOf(page.url())).filter(host => host !== undefined && !allowed.has(host)))];
 
   async function connection() {
@@ -114,6 +114,14 @@ export async function browserServer({ profile, files, state, agent, chromium: pr
   const { tools, names } = agentTools((await listing.request('tools/list', {})).tools);
 
   async function call(name, args, signal) {
+    try { return await act(name, args, signal); } finally { tidy(); }
+  }
+  /** Playwright's own working files go, also those of a page that was not to be shown. Downloads and the pictures that were to be kept stay. */
+  function tidy() {
+    for (const file of fs.existsSync(out) ? fs.readdirSync(out) : [])
+      if (/^(?:page-[\dTZ:.-]+(?:-\d+)?\.(?:yml|png|jpe?g|webp)|console-.*\.log|\.gitignore)$/u.test(file)) fs.rmSync(path.join(out, file), { force: true });
+  }
+  async function act(name, args, signal) {
     if (name === 'close' && !open) return { content: [{ type: 'text', text: 'The browser is closed.' }] };
     const given = { ...args };
     let kept;
@@ -121,7 +129,7 @@ export async function browserServer({ profile, files, state, agent, chromium: pr
     if (given.url !== undefined) {
       given.url = webAddress(given.url);
       const host = hostOf(given.url);
-      if (mine && host !== undefined) await needSite(host, signal, given.url);
+      if (mine && host !== undefined) await needSite(host, signal);
     }
     if (name === 'screenshot') {
       const { save } = given; delete given.save;
@@ -139,7 +147,7 @@ export async function browserServer({ profile, files, state, agent, chromium: pr
     if (mine && blocked) {
       const { url, host, again } = blocked; blocked = undefined;
       if (host === undefined) return failed('The page wanted to open something that is not a web page. That was not done.');
-      await needSite(host, signal, url);
+      await needSite(host, signal);
       if (!again) return failed(`The page sends something to ${plain(host, 260)}, which your person has allowed just now. Nothing was sent yet: take the step again.`);
       result = await request('tools/call', { name: 'browser_navigate', arguments: { url } });
     }
@@ -166,11 +174,8 @@ export async function browserServer({ profile, files, state, agent, chromium: pr
         try { return '### Snapshot\n' + fs.readFileSync(at, 'utf8').trimEnd() + '\n'; } catch { return ''; }
       }).replace(/^- New console entries: .*\n?/gmu, '').replace(/^- \[Screenshot of .+?\]\(.+?\)\n?/gmu, kept ? 'Kept as ' + path.relative(files, kept) + ' in your folder of files.\n' : '');
       if (text.length > SNAPSHOT_LIMIT) text = text.slice(0, SNAPSHOT_LIMIT) + '\n[The page goes on. Read more of it with find, or with snapshot and a target or a depth.]';
-      return { type: 'text', text: quoted(text.trim() || 'Done.', where.length ? 'web pages (' + [...new Set(where)].slice(0, 5).join(', ') + ')' : 'the browser') };
+      return { type: 'text', text: quoted(text.trim() || 'Done.', where.length ? 'web pages (' + [...new Set(where.map(host => host.replace('http://', '')))].slice(0, 5).join(', ') + ')' : 'the browser') };
     });
-    // Playwright's own working files. Downloads and the pictures that were to be kept stay.
-    for (const file of fs.existsSync(out) ? fs.readdirSync(out) : [])
-      if (/^(?:page-[\dTZ:.-]+(?:-\d+)?\.(?:yml|png|jpe?g|webp)|console-.*\.log|\.gitignore)$/u.test(file)) fs.rmSync(path.join(out, file), { force: true });
     return { content, ...(result.isError && { isError: true }) };
   }
   return { tools, call, close: async () => { await open?.close(); proxy?.close(); }, context: () => open?.context };
