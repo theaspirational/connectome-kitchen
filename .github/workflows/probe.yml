@@ -6,13 +6,12 @@ jobs:
     timeout-minutes: 8
     steps:
       - run: |
-          cd "$(mktemp -d)"; curl -fsSLO https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.91.1/cua-driver-rs-0.91.1-darwin-arm64.tar.gz; tar -xzf *.gz; A=$(pwd)/cua-driver-rs-0.91.1-darwin-arm64/CuaDriver.app; D=$A/Contents/MacOS/cua-driver; S=/tmp/drv; mkdir $S
+          set +e; cd "$(mktemp -d)"; curl -fsSLO https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.91.1/cua-driver-rs-0.91.1-darwin-arm64.tar.gz; tar -xzf *.gz; A=$(pwd)/cua-driver-rs-0.91.1-darwin-arm64/CuaDriver.app; D=$A/Contents/MacOS/cua-driver; S=/tmp/drv; mkdir $S
           open -g -a Calculator; open -g -a TextEdit
           echo '{"version":3,"expires_after":"24h","idle_timeout":"20m","allow":{"tools":["list_apps","list_windows","check_permissions","get_window_state","apps","computer"]},"resources":{"apps":[{"bundle_id":"com.apple.calculator","launch":true,"windows":"all"}],"desktop":{"display":false}}}' >$S/m.json
           open -n -g --env CUA_DRIVER_RS_TELEMETRY_ENABLED=0 $A --args serve --socket $S/s --pid-file $S/pid --permission-mode bounded --capability-manifest $S/m.json --approve-capability-manifest --no-automation-prompts
           sleep 6; ls -la $S
           for t in check_permissions list_windows list_apps; do echo "== $t"; $D call --socket $S/s $t '{}' 2>&1 | head -c 600; echo; done
-          osascript -e 'tell application "System Events" to get {name, name of every window} of every process whose (count of windows) > 0' 2>&1
           osascript -e 'tell application "System Events" to tell (first process whose name contains "ua") to get entire contents of window 1' 2>&1 | head -c 3000
           osascript -e 'tell application "System Events" to tell (first process whose name contains "ua") to get value of every static text of window 1' 2>&1 | head -c 3000
           for service in kTCCServiceAccessibility kTCCServiceScreenCapture; do sudo sqlite3 '/Library/Application Support/com.apple.TCC/TCC.db' "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,flags) VALUES ('$service','com.trycua.driver',0,2,4,1,0);"; done; sudo pkill -x tccd || true
