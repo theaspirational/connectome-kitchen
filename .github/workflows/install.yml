@@ -32,7 +32,7 @@ jobs:
         with: { name: releases, path: releases, compression-level: 0, retention-days: 5 }
   mac:
     needs: pack
-    strategy: { fail-fast: false, matrix: { include: [{ os: macos-15, test: session, n: 1 }, { os: macos-15, test: session, n: 2 }, { os: macos-15, test: fork, n: 1 }, { os: macos-26, test: session, n: 1 }, { os: macos-26, test: session, n: 2 }] } }
+    strategy: { fail-fast: false, matrix: { include: [{ os: macos-15, test: session, n: 1 }, { os: macos-26, test: session, n: 1 }, { os: macos-15, test: slow, n: 1 }, { os: macos-15, test: slow, n: 2 }] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -48,7 +48,7 @@ jobs:
         run: bash test/install/screen.sh "$REL/next"
       - if: matrix.test == 'web'
         run: bash test/install/web.sh "$REL/next"
-      - if: contains(fromJSON('["update","many","route","full","own","fork","session","cut-first"]'), matrix.test)
+      - if: contains(fromJSON('["update","many","route","full","own","fork","session","slow","cut-first"]'), matrix.test)
         run: bash "$T/${{ matrix.test }}.sh"
       - uses: actions/upload-artifact@v4
         if: always() && matrix.test == 'screen'
