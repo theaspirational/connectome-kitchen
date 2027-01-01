@@ -10,7 +10,7 @@ jobs:
           open -g -a Calculator
           for service in kTCCServiceAccessibility kTCCServiceScreenCapture; do sudo sqlite3 '/Library/Application Support/com.apple.TCC/TCC.db' "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,flags) VALUES ('$service','com.trycua.driver',0,2,4,1,0);"; done; sudo pkill -x tccd || true
           echo '{"version":3,"expires_after":"24h","idle_timeout":"20m","allow":{"tools":["list_apps","list_windows","check_permissions","get_window_state","apps","computer"]},"resources":{"apps":[{"bundle_id":"com.apple.calculator","launch":true,"windows":"all"}],"desktop":{"display":false}}}' >$S/m.json
-          serve() { open -n -g --env CUA_DRIVER_RS_TELEMETRY_ENABLED=0 $A --args serve --socket $S/s --pid-file $S/pid --permission-mode bounded --capability-manifest $S/m.json --approve-capability-manifest --no-automation-prompts; sleep 7; }
+          serve() { open -n -g --env CUA_DRIVER_RS_TELEMETRY_ENABLED=0 --env CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT=1 $A --args serve --socket $S/s --pid-file $S/pid --permission-mode bounded --capability-manifest $S/m.json --approve-capability-manifest --no-automation-prompts; sleep 7; }
           serve
           dump() { echo "-- windows $1"; osascript -e 'set out to ""
           tell application "System Events"
@@ -28,9 +28,8 @@ jobs:
           end tell
           return out' 2>&1 | grep -v '^Finder' | cut -c1-900; }
           P=$($D call --socket $S/s list_windows '{}' | python3 -c "import json,sys; w=[w for w in json.load(sys.stdin)['windows'] if w['app_name']=='Calculator'][0]; print('{\"pid\":%d,\"window_id\":%d}'%(w['pid'],w['window_id']))"); echo "$P"
-          $D call --socket $S/s get_window_state "$P" 2>&1 | head -c 700; echo
-          ($D permissions grant >$S/grant.txt 2>&1; echo "grant ended $?" >>$S/grant.txt) &
-          for i in 1 2 3; do sleep 6; dump $i; cat $S/grant.txt; ps -axo pid,args | grep '[c]ua-driver' | cut -c1-200; done
+          ( time $D call --socket $S/s get_window_state "$P" >$S/first.txt 2>&1 ) 2>$S/time.txt &
+          for i in 1 2 3; do sleep 4; dump $i; done
           for b in Allow "Allow Once" "Allow once" Continue; do osascript -e 'on run argv
           tell application "System Events"
           repeat with p in (every process)
@@ -45,6 +44,6 @@ jobs:
           end repeat
           end tell
           end run' "$b" 2>&1; done
-          sleep 5; dump after; cat $S/grant.txt
-          $D call --socket $S/s get_window_state "$P" 2>&1 | head -c 900
-          $D stop --socket $S/s; serve; echo "== a new driver"; $D call --socket $S/s get_window_state "$P" 2>&1 | head -c 500
+          sleep 5; dump after; cat $S/time.txt; grep -v png $S/first.txt | cut -c1-300 | grep -A8 -i 'screenshot\|capture' | head -30
+          $D call --socket $S/s get_window_state "$P" 2>&1 | cut -c1-200 | grep -A8 -i 'screenshot\|capture' | head -20
+          $D stop --socket $S/s; serve; echo "== a new driver"; $D call --socket $S/s get_window_state "$P" 2>&1 | cut -c1-200 | grep -A8 -i 'screenshot\|capture' | head -20
