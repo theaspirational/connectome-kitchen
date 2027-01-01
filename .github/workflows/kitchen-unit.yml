@@ -1,0 +1,27 @@
+name: Kitchen tests
+on: { push: { branches: [probe/rc7-14-kit], paths: [.github/workflows/kitchen-unit.yml] } }
+permissions: { contents: read }
+jobs:
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [224dee63a137b68e781cee78e2baf822f7ab2d15, 73040d26f718ae13bd93bab52784aab416d314c1]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}", fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24.14.0 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - run: |
+          git log -1 --oneline; bun install --frozen-lockfile --ignore-scripts; bun run build >/dev/null
+          sudo install -m 755 "$(realpath "$(command -v bun)")" /usr/local/bin/bun; sudo apt-get install -y -q python3.12-venv >/dev/null
+          sudo chmod go-w /usr/local /usr/local/bin /opt; chmod go-w "$HOME" .; umask 022
+          sudo install -m 755 "$(realpath "$(command -v node)")" /usr/local/bin/node; rm -f ~/.gitconfig; sudo rm -f /etc/gitconfig; sudo chmod 644 /usr/share/common-licenses/* || true; sudo loginctl enable-linger "$(id -un)"; chmod go-w "$HOME"/.[a-z]* 2>/dev/null || true
+          D=$HOME/kt; cp -r . $D; rm -rf $D/.git; git clone -q --bare . $D/.git 2>/dev/null; git -C $D config core.bare false; cd $D; chmod -R go-w .
+          env -i HOME=$HOME USER=$USER LOGNAME=$USER XDG_RUNTIME_DIR=/run/user/$(id -u) PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 node --test --test-reporter=tap --test-concurrency=4 test/unit/*.test.js test/kitchen/claims.test.js > ~/tap.txt 2>&1 || true
+          for t in test/kitchen/claims.test.js test/unit/kitchen-new.test.js test/unit/kitchen-flow.test.js; do echo "== $t"; env -i HOME=$HOME USER=$USER LOGNAME=$USER XDG_RUNTIME_DIR=/run/user/$(id -u) PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 node $t 2>&1 | head -40; done
+          tail -12 ~/tap.txt; grep -n "^not ok" ~/tap.txt | sed 's/^[0-9]*:not ok [0-9]* - /FAIL /' | sort
