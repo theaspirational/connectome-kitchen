@@ -428,6 +428,35 @@ this mode. Omit the descriptor when no secrets are declared or when
 reusing a valid populated operator file. A descriptor must not be a
 terminal and must be supplied again on retry.
 
+### The questions: back, and the list of all answers
+
+For an agent whose Host looks after itself (`pins.host` an npm or a packed Host), and on Windows, nothing of the agent is made or changed until every
+question is answered (`src/kitchen/way-back.ts`):
+
+- **Back.** Shift+Tab goes to the question before, from every kind of question; in a list the left arrow does too, and where a console gives no
+  Shift+Tab, Tab. What was answered stays and is offered again. Where a changed answer makes a later one invalid, or brings up another question, only
+  that is asked. What was done meanwhile, as an installed prerequisite, is not gone back behind.
+- **The way to the model first** (`src/kitchen/way-in.ts`). Its key, its token or the sign-in to ChatGPT comes right after the model. An agent that
+  has a key keeps it with Enter alone. What is given stays in memory: a sign-in made once serves through every step back, and it is written down only
+  when the agent is wanted.
+- **The list.** At the end all answers are in one list, keys as `set`; picking a line opens that question.
+
+Without a terminal (`--answers`, `--secrets-fd`) nothing of this changes.
+
+### A Gate: one server for the models of both makers
+
+Two routes of a template can lead to one server of the person's own, the *Gate*: `openai-codex` with `CODEX_GATE_TOKEN` and `CODEX_BASE_URL`, and
+`anthropic` with `CLAUDE_GATE_TOKEN` and `CLAUDE_GATE_URL`. The installer offers them as one way, and the model says which is used.
+
+| Models | The agent asks | The server has to speak |
+|---|---|---|
+| Claude | `<address>/v1/messages`, the token as `x-api-key` | Anthropic's Messages API |
+| GPT | `<address>/responses`, the token as `Bearer` | OpenAI's Responses API, streaming; Chat Completions alone is not enough |
+
+The address is asked first and tried without a token. One that answers 404 or a web page there, that redirects, or that is Anthropic's or OpenAI's own is
+refused; where nothing answers, the person decides. The Host refuses to start with a token and no address, and follows no redirect of a Gate. The
+address is not secret: it is shown, and no credential may be part of it.
+
 ### Writing an install block
 
 Add this optional block to the **template**'s `template.yaml`, not to an
