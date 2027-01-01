@@ -1,7 +1,8 @@
 // A whole round as a person does it, in a real console, against a stand-in model:
-//   node round.mjs <folder with install.ps1> <that of a later build> <tools with node-pty and @xterm/headless> <powershell.exe|pwsh.exe> <folder for the install> [full|both|alone|nogit|telegram|make|say]
+//   node round.mjs <folder with install.ps1> <that of a later build> <tools with node-pty and @xterm/headless> <powershell.exe|pwsh.exe> <folder for the install> [full|rules|both|alone|nogit|telegram|make|say]
 // full: Bundle Memory alone, a Memory Review that writes notes and commits them, restarts, a crash, an update and the way back.
 // telegram: a bot of a stand-in for Telegram, TELEGRAM_CA its directory with ca.pem, k.key and k.pem; api.telegram.org has to be this computer.
+// rules: full, with facts and rules ticked, which the first start puts into the memory in a commit of its own.
 // both, alone: the two other ways to remember, each with its summaries. nogit: what is left where the person declines Git.
 // make, say: for login.ps1, with its stand-in model at GATE: the install alone, left running; then one chat, SAY: words and answers between ~.
 // TEST_GIT: the answer where the computer has no Git, y or n.
@@ -55,7 +56,10 @@ async function questions(kind) {
   await choose(/How does the agent get to its model/u, '4', 400_000);
   await choose(/Up and down or a number/u, '');
   await choose(/your agent called\?/u, 'Test');
-  await choose(/Space ticks a box/u, ''); await shown.see(/Space ticks a box/u, 20_000, true); await sleep(200); if (telegram) await shown.keys(' '); await shown.type('');
+  await shown.see(/Space ticks a box/u, 20_000, true); await sleep(200); const list = shown.all();
+  must(kind !== 1 ? !/Facts by date|Rules over facts/u.test(list) : /Facts by date/u.test(list) && /Rules over facts/u.test(list), 'facts and rules are offered where they are not, or not where they are'); must(!/Its own program|Computer Use/u.test(list), 'offered, and not for Windows');
+  if (mode === 'rules') { for (let i = 0; i < 14; i++) await shown.keys('\x1b[B'); await shown.keys(' '); await shown.keys('\x1b[B'); await shown.keys(' '); }
+  await shown.type(''); await shown.see(/Space ticks a box/u, 20_000, true); must(!/Computer Use/u.test(shown.all()), 'Computer Use is offered'); await sleep(200); if (telegram) await shown.keys(' '); await shown.type('');
   if (telegram) await choose(/Telegram user ID/u, '123456789');
   if (kind === 3 || !kind) { await choose(/at once, in tokens/u, '60000'); await choose(/Up and down or a number/u, ''); }
   else { await choose(/at once, in tokens/u, '100000'); await choose(/its memory, in tokens/u, '50000'); await choose(/Up and down or a number/u, ''); await choose(/Keep these settings\?/u, ''); }
@@ -64,7 +68,7 @@ async function questions(kind) {
   if (telegram) await choose(/\(hidden\):/u, telegram);
 }
 if (!process.env.GATE) server = spawn('bun', [path.join(import.meta.dirname, 'gate.mjs'), gate, '8765'], { stdio: 'inherit', shell: false });
-const kind = { full: 1, both: 2, alone: 3, telegram: 3, nogit: 0, make: 1 }[mode], telegram = mode === 'telegram' ? '123456789:AAplaceholder-not-a-real-token-xxxxx' : '';
+const kind = { full: 1, rules: 1, both: 2, alone: 3, telegram: 3, nogit: 0, make: 1 }[mode], telegram = mode === 'telegram' ? '123456789:AAplaceholder-not-a-real-token-xxxxx' : '';
 const bot = telegram && (fs.mkdirSync(gate, { recursive: true }), env.NODE_EXTRA_CA_CERTS = path.join(process.env.TELEGRAM_CA, 'ca.pem'), spawn('bun', [path.join(import.meta.dirname, 'telegram.mjs'), gate, telegram, process.env.TELEGRAM_CA], { stdio: 'inherit' }));
 
 if (mode === 'say') { await chat(...process.env.SAY.split('~')); process.exit(0); }
@@ -85,6 +89,11 @@ if (mode === 'make') process.exit(results.some(r => r[0] !== 'ok') ? 1 : 0);
 if (kind === 1 || kind === 2) await step('its memory is a clean repository with the template\'s history', async () => {
   console.log(memory('log', '--format=%h %an <%ae> %s')); must(memory('status', '--porcelain') === '', 'not clean'); must(memory('config', 'core.autocrlf') === 'false', 'line ends');
   must(!memory('grep', '-l', '-I', '--cached', '-e', 'zzz-none', '--or', '-e', 'name') .includes('\r'), 'carriage returns');
+});
+if (mode === 'rules') await step('facts and rules are in the memory by one commit of the Host, and a fact is written and found', async () => {
+  must(/^types: .*facts.*rules/mu.test(memory('show', 'HEAD:meta/extraction-plan.md')), 'the types'); console.log(memory('log', '--format=%h %an %s', '--', 'meta/extraction-plan.md'));
+  must(/Turn facts and rules on/u.test(memory('log', '--format=%s')), 'no commit'); must(memory('ls-tree', '--name-only', 'HEAD', 'core/memory/facts-and-rules.md', 'notes/memory/facts-and-rules.md').split('\n').length === 2, 'the pages');
+  await chat('CALL memory--facts {"subject":"nobody"}', 'GOT-AN-ANSWER'); console.log(fs.readFileSync(path.join(gate, 'got'), 'utf8').slice(0, 600)); await chat('CALL memory--rules {}', 'GOT-AN-ANSWER'); console.log(fs.readFileSync(path.join(gate, 'got'), 'utf8').slice(0, 600));
 });
 await step('it runs PowerShell, and keeps files', async () => {
   await chat('CALL powershell--run {"command":"Write-Output (6*7); Write-Output \'Привіт\'; whoami"}', 'GOT-AN-ANSWER'); console.log(fs.readFileSync(path.join(gate, 'got'), 'utf8')); must(/exit code 0[\s\S]*42[\s\S]*Привіт/u.test(fs.readFileSync(path.join(gate, 'got'), 'utf8')), 'not the answer of PowerShell');

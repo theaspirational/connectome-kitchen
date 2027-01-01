@@ -37,7 +37,8 @@ function Install-Connectome {
   elseif ($cpu -ne 'AMD64') { throw 'This needs a 64-bit Windows.' }
   else {
     $kernel = Add-Type -PassThru -Namespace Connectome -Name Cpu -MemberDefinition '[DllImport("kernel32.dll")] public static extern bool IsProcessorFeaturePresent(uint feature);'
-    if (-not $kernel::IsProcessorFeaturePresent(38)) { throw 'This processor is too old: Bun needs SSE4.2, which processors have since about 2009.' } # 38: PF_SSE4_2_INSTRUCTIONS_AVAILABLE
+    # Windows before version 2004 answers no to this question on every processor, so it is not asked there.
+    if ($os.Build -ge 19041 -and -not $kernel::IsProcessorFeaturePresent(38)) { throw 'This processor is too old: Bun needs SSE4.2, which processors have since about 2009.' } # 38: PF_SSE4_2_INSTRUCTIONS_AVAILABLE
   }
 
   $root = if ($env:CONNECTOME_DIR) { $env:CONNECTOME_DIR } else { Join-Path $env:USERPROFILE 'connectome' }

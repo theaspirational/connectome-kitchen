@@ -16,7 +16,7 @@ $null = New-Item -ItemType Directory -Force "$dir\bin"; Copy-Item $Bun "$dir\bin
 Copy-Item (Join-Path $PSScriptRoot '*.mjs') $dir
 $env:GATE = 'C:\t\gate'; $null = New-Item -ItemType Directory -Force $env:GATE; icacls $dir /grant '*S-1-5-32-545:(OI)(CI)M' /T /Q | Out-Null
 $serve = Start-Process "$dir\bin\bun.exe" "$dir\gate.mjs $env:GATE 8765" -PassThru -NoNewWindow
-$round12 = "`"$node`" C:\t\round.mjs C:\t\trial-12 C:\t\trial-13 C:\t\tools powershell.exe C:\Users\plain\connectome"
+$round13 = "`"$node`" C:\t\round.mjs C:\t\trial-13 C:\t\trial-14 C:\t\tools powershell.exe C:\Users\plain\connectome"
 foreach ($k in 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce') { "$k : $((Get-Item $k).GetValueNames() | ForEach-Object { "$_ = $((Get-Item $k).GetValue($_))" })" }
 Get-ChildItem 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup' -Force | ForEach-Object Name
 # What the image itself starts at sign-in is not under test, and one of them waits for a person.
@@ -33,7 +33,7 @@ function AsPlain($line, $seconds = 120) {
   "as plain: $line"; Get-Content C:\t\asplain.txt -Encoding utf8 }
 function Agents { @(Get-CimInstance Win32_Process -Filter "Name='bun.exe'" | Where-Object { $_.CommandLine -match 'supervise|headless' } | ForEach-Object { "$($_.ProcessId) session $($_.SessionId) " + $(if ($_.CommandLine -match 'supervise') { 'supervisor' } else { 'host' }) }) -join ', ' }
 AsPlain 'whoami /groups | findstr /i "Label Admin"'
-AsPlain "set GATE=C:\t\gate&& $round12 make" 600
+AsPlain "set GATE=C:\t\gate&& $round13 make" 600
 "as installed: [$(Agents)]"; Get-CimInstance Win32_Process -Filter "Name='bun.exe'" | Where-Object { $_.CommandLine -notmatch 'gate.mjs' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep 2; "ended: [$(Agents)]"
 foreach ($round in 1, 2) {
   "--- sign-in $round"; $client = Start-Process mstsc.exe "/v:127.0.0.2 /w:1024 /h:700" -PassThru
@@ -44,7 +44,7 @@ foreach ($round in 1, 2) {
     Get-WinEvent -LogName 'Microsoft-Windows-Shell-Core/Operational' -MaxEvents 60 -ErrorAction SilentlyContinue | Where-Object Id -in 9705, 9706, 9707, 9708 | ForEach-Object { "$($_.TimeCreated.ToString('T')) $($_.Id) $($_.Message)" }
   }
   Get-Process bun -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | ForEach-Object { "a window of $($_.Id)" }
-  AsPlain "set GATE=C:\t\gate&& set SAY=$(if ($round -eq 1) { 'said at the first sign-in~MOCK-REPLY-OK' } else { 'DO-YOU-KNOW said at the first sign-in~I-KNOW-THAT' })&& $round12 say"
+  AsPlain "set GATE=C:\t\gate&& set SAY=$(if ($round -eq 1) { 'said at the first sign-in~MOCK-REPLY-OK' } else { 'DO-YOU-KNOW said at the first sign-in~I-KNOW-THAT' })&& $round13 say"
   if (-not ((Agents) -match 'host')) { $bad = $true }; if ((Get-Content C:\t\asplain.txt -Raw) -match 'Error') { $bad = $true }
   $id = Session; "--- sign-out $id"; if ($id) { logoff $id; foreach ($n in 1..30) { Start-Sleep 1; if (-not (Session) -and -not (Agents)) { break } }; if (Agents) { $bad = $true }; "after $n s: [$(Agents)]" }
   Stop-Process $client -ErrorAction SilentlyContinue; Start-Sleep 3

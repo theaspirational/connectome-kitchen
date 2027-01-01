@@ -29,7 +29,7 @@ const curl = (url: string): string | null => {
   return out.status === 0 ? out.stdout : null;
 };
 /** The programs above this one: an agent's Shell runs a command below the agent's own Host. */
-function above(): string[] {
+export function above(): string[] {
   const out = spawnSync('/bin/ps', ['-axwwo', 'pid=,ppid=,args='], { encoding: 'utf8', maxBuffer: 16 << 20, env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' } });
   const rows = new Map((out.stdout ?? '').split('\n').flatMap(line => { const row = /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(line); return row ? [[Number(row[1]), { up: Number(row[2]), args: row[3]! }] as const] : []; }));
   const found: string[] = [];

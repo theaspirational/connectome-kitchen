@@ -36,9 +36,10 @@ import { bunVersion, nodeVersion, defaultPython, inspectSystemBun, inspectSystem
 import { probePython, rootControlled, cpythonTag, type PythonFacts } from './python-venv.js';
 import { systemCli } from './agent-cli.js';
 import { defaultBun } from './atomic.js';
+import { missingOf, programCommands, programNeeds, programPath, isPinned, type Missing, type ProgramNeed } from './programs.js';
 import { isSystemEngine, modelBindings, type Declaration, type PythonPin, type TemplateDeclaration } from './decl.js';
 
-export type Tool = 'node' | 'bun' | 'python' | 'codex';
+export type Tool = 'node' | 'bun' | 'python' | 'codex' | 'program';
 export type State = 'ok' | 'missing' | 'old' | 'unusable' | 'optional';
 
 /** What to check. `agent` also checks what the agent account runs (Kitchen's Bun, tools.bun/python/codex). */
@@ -52,6 +53,8 @@ export interface Need {
   python?: PythonPin;
   codex?: { min: string; required: boolean };
   tools?: { bun?: string; python?: string; codex?: string };
+  /** Programs of other makers that the enabled connectors drive (src/kitchen/programs.ts). */
+  programs?: readonly ProgramNeed[];
 }
 
 export interface Found {
@@ -70,6 +73,8 @@ export interface Found {
   path?: string;
   detail: string;
   notes?: string[];
+  /** A program of another maker, and what is missing of it. */
+  program?: ProgramNeed & { missing: Missing };
 }
 
 export interface Platform { id: string; versionId: string; name: string; arch: string; avx2: boolean }
@@ -235,6 +240,18 @@ function checkCodex(codex: NonNullable<Need['codex']>, need: Need, seams: CheckS
       : 'optional: ' + why + '; ' + found + '. connectome-kitchen checks it again once the route is chosen' };
 }
 
+/** A program that a connector drives: unpacked here, root's, with the packages of the system that it needs. */
+function checkProgram(need: ProgramNeed, seams: CheckSeams): Found {
+  const { title, source } = need, missing = missingOf(source), whole = !missing.files && !missing.packages.length && !missing.profile;
+  const version = isPinned(source) ? source.version : undefined, file = isPinned(source) ? programPath(source) : source.at;
+  const found: Found = { tool: 'program', title: title + (version ? ' ' + version : ''), minimum: version ?? '', required: true, state: whole ? 'ok' : 'missing', installable: !whole && (isPinned(source) || source.apt !== undefined),
+    detail: whole ? title + ' at ' + file : [missing.files && 'there is none at ' + file, missing.packages.length && 'packages of the system are missing: ' + missing.packages.join(', '), missing.profile && 'AppArmor does not let it make its own sandbox yet'].filter(Boolean).join('; ') +
+      (!isPinned(source) && source.from ? '. Install it from ' + source.from : ''),
+    ...(version && { version }), ...(whole && { path: file }), program: { ...need, missing } };
+  if (whole && isPinned(source)) try { rootControlled(file, seams.owner); } catch { Object.assign(found, { state: 'unusable', detail: file + ' is not root-owned, or a directory above it is writable by others' }); }
+  return found;
+}
+
 /** Checks every tool `need` names. Nothing is written or installed. */
 export function checkPrerequisites(need: Need, platform: Platform = readPlatform(), seams: CheckSeams = {}): Found[] {
   const found: Found[] = [];
@@ -242,6 +259,7 @@ export function checkPrerequisites(need: Need, platform: Platform = readPlatform
   if (need.node) found.push(checkNode(need.node, need, seams));
   if (need.python) found.push(checkPython(need.python, need, platform, seams));
   if (need.codex) found.push(checkCodex(need.codex, need, seams));
+  for (const program of need.programs ?? []) found.push(checkProgram(program, seams));
   return found;
 }
 
@@ -272,10 +290,17 @@ export function connectorNodeNeed(declaration: Pick<Declaration, 'externals'>): 
     nodeFor: 'the enabled connector' + (servers.length > 1 ? 's ' : ' ') + servers.map(([name]) => name).join(' and ') + ' run' + (servers.length > 1 ? '' : 's') + ' on it' };
 }
 
+/** The programs of other makers that the enabled connectors drive here; undefined if none. `own`: also one that the person has to install. */
+export function connectorProgramNeed(declaration: Parameters<typeof programNeeds>[0], own = false): Need | undefined {
+  const programs = programNeeds(declaration, own);
+  return programs.length ? { scope: 'system', programs } : undefined;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Plans
 
-export interface Fetch { url: string; sums: string; file: string; extract?: { member: string; to: string } }
+/** `sums` lists the SHA-256 of the file, or `sha256` is it. */
+export interface Fetch { url: string; sums?: string; sha256?: string; file: string; extract?: { member: string; to: string } }
 export interface Plan {
   tool: Tool;
   title: string;
@@ -324,6 +349,17 @@ function macPlan(found: Found, dir: string, sudo: string): Plan | Instructions {
   return { tool: found.tool, title: found.title, instructions: 'The connectors that run on Node are not part of the macOS release' };
 }
 
+const megabytes = (bytes: number) => Math.round(bytes / 1e6) + ' MB';
+function programPlan(found: Found, dir: string, sudo: string): Plan {
+  const { source, missing } = found.program!, packages = missing.packages.length ? 'the packages ' + missing.packages.join(', ') + ' of this system' : '';
+  if (!isPinned(source)) return { tool: 'program', title: found.title, source: packages, commands: programCommands(source, missing, ''), manual: programCommands(source, missing, '').map(argv => sudo + shellLine(argv)) };
+  const name = source.url.slice(source.url.lastIndexOf('/') + 1), commands = programCommands(source, missing, path.join(dir, name));
+  return { tool: 'program', title: found.title, source: [missing.files && megabytes(source.size) + ' from ' + new URL(source.url).hostname + ', checked against the SHA-256 in this release, unpacked into ' + path.dirname(programPath({ ...source, path: 'x' })),
+    packages, missing.profile && 'a line for AppArmor that lets it make its own sandbox'].filter(Boolean).join('; with '),
+    ...(missing.files && { fetch: { url: source.url, sha256: source.sha256, file: path.join(dir, name) } }), commands,
+    manual: [...(missing.files ? ['cd "$(mktemp -d)"', 'curl -fsSLO ' + source.url] : []), ...programCommands(source, missing, name).map(argv => sudo + shellLine(argv))] };
+}
+
 /** How to install the standard copy of `found.tool` here (`dir`: private scratch for downloads), or what to do instead. */
 export function planFor(found: Found, platform: Platform, dir: string, context: { root: boolean; bunPlanned?: boolean; dirs?: readonly string[] }): Plan | Instructions {
   const sudo = context.root ? '' : 'sudo ';
@@ -331,8 +367,10 @@ export function planFor(found: Found, platform: Platform, dir: string, context: 
   const minors = (found.tags ?? []).map(tag => '3.' + tag.slice(3)).join(' or ');
   const fetchLines = (url: string, sums: string, name: string) => ['cd "$(mktemp -d)"', 'curl -fsSLO ' + url, 'curl -fsSLO ' + sums,
     "grep '  " + name + "$' SHASUMS256.txt | sha256sum -c -"];
+  if (found.tool === 'program' && supported(platform)) return programPlan(found, dir, sudo);
   if (!supported(platform)) {
     const words: Record<Tool, string> = {
+      program: found.detail,
       node: 'Install Node.js ' + version + ' or newer from ' + NODE_DOWNLOAD + ', owned by root at /usr/local/bin/node or /usr/bin/node',
       bun: 'Install Bun ' + version + ' or newer from ' + BUN_DOWNLOAD + ', owned by root at /usr/local/bin/bun or /usr/bin/bun',
       python: 'Install CPython ' + minors + ' with its venv module (' + PYTHON_DOWNLOAD + ' or the system\'s packages), owned by root',
@@ -442,8 +480,7 @@ export function zipMember(zip: Buffer, name: string): Buffer {
 /** Downloads `fetch.url`, refuses it unless its SHA-256 is the one `fetch.sums` lists, and extracts the member asked for. */
 export async function fetchVerified(fetch: Fetch, transport: Transport): Promise<string> {
   const name = fetch.url.slice(fetch.url.lastIndexOf('/') + 1);
-  const sums = (await collect(fetch.sums, 1 << 20, transport)).toString('utf8');
-  const expected = listedSha256(sums, name);
+  const expected = fetch.sha256 ?? listedSha256((await collect(fetch.sums!, 1 << 20, transport)).toString('utf8'), name);
   if (!expected) throw new KitchenError('E_HOST_PREREQ', fetch.sums + ' lists no SHA-256 for ' + name + '; nothing was installed');
   const hash = createHash('sha256');
   const fd = fs.openSync(fetch.file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
@@ -457,7 +494,7 @@ export async function fetchVerified(fetch: Fetch, transport: Transport): Promise
   const actual = hash.digest('hex');
   if (actual !== expected) {
     fs.rmSync(fetch.file, { force: true });
-    throw new KitchenError('E_HOST_PREREQ', 'checksum mismatch for ' + name + ': ' + fetch.sums + ' lists ' + expected + ', the download is ' + actual +
+    throw new KitchenError('E_HOST_PREREQ', 'checksum mismatch for ' + name + ': ' + (fetch.sums ? fetch.sums + ' lists ' : 'this release takes ') + expected + ', the download is ' + actual +
       '; it was deleted and nothing was installed');
   }
   if (!fetch.extract) return fetch.file;
@@ -481,17 +518,18 @@ export interface OfferSeams extends CheckSeams {
   check?: (need: Need) => Found[];
 }
 
+const named = (f: Found) => f.title.replace(/ [0-9./]+$/u, '') + (f.version ? ' ' + f.version : '');
 /** One line for each tool: what is there, or what is missing and why the copy that is there does not do. */
 export function showFound(ui: KitchenUI, found: readonly Found[]): void {
   for (const f of found) {
-    if (f.state === 'ok') ui.note('✔ ' + f.title.replace(/ [0-9./]+$/u, '') + ' ' + f.version + ' at ' + f.path);
+    if (f.state === 'ok') ui.note('✔ ' + named(f) + ' at ' + f.path);
     else if (f.state !== 'optional') ui.note('✖ ' + (f.installable && f.state === 'missing' ? f.title + ' is not here yet' : f.installable && f.state === 'old' && f.version && !versionAtLeast(f.version, f.minimum) ? f.title + ': the one here is ' + f.version + (f.path ? ' (' + f.path + ')' : '') + ', and the agent needs ' + f.minimum + ' or newer' : f.title + ': ' + f.detail));
     for (const note of f.notes ?? []) ui.note(note);
   }
 }
 
 const isPlan = (p: Plan | Instructions): p is Plan => 'commands' in p;
-const ORDER: Tool[] = ['python', 'bun', 'node', 'codex'];
+const ORDER: Tool[] = ['python', 'bun', 'node', 'codex', 'program'];
 
 /** The commands (or instructions) for every required tool that is not usable: what a refusal prints. */
 export function installCommands(found: readonly Found[], platform: Platform, root: boolean, dirs?: readonly string[]): string[] {
@@ -548,7 +586,7 @@ export async function ensurePrerequisites(need: Need, ui: KitchenUI, seams: Offe
   ui.section('What the agent runs on');
   showFound(ui, found);
   const failing = found.filter(f => f.required && f.state !== 'ok').sort((a, b) => ORDER.indexOf(a.tool) - ORDER.indexOf(b.tool));
-  const ready = (all: readonly Found[]) => ui.success('Ready: ' + all.filter(f => f.state === 'ok').map(f => f.title.replace(/ [0-9./]+$/u, '') + ' ' + f.version).join(', '));
+  const ready = (all: readonly Found[]) => ui.success('Ready: ' + all.filter(f => f.state === 'ok').map(named).join(', '));
   if (!failing.length) { ready(found); return found; }
   const manual = installCommands(found, platform, root, seams.dirs);
   const questions = ui.inputUnavailable ? undefined : ui.interview;
@@ -563,7 +601,7 @@ export async function ensurePrerequisites(need: Need, ui: KitchenUI, seams: Offe
     if (!offers.length) throw refusal(found, 'connectome-kitchen cannot install what is missing here', manual, ui);
     const sudo = root ? [] : [seams.sudo ?? '/usr/bin/sudo'];
     const kept = (p: Plan) => {
-      const own = failing.find(f => f.tool === p.tool);
+      const own = failing.find(f => f.tool === p.tool && f.tool !== 'program');
       return own?.state === 'old' && own.path && !p.commands.flat().includes(own.path) ? (p.tool === 'codex' ? ' The agent uses this one.' : '') + ' Your own ' + own.version + ' at ' + own.path + ' stays as it is.' : '';
     };
     let accepted: Plan[] = [...offers];

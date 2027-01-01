@@ -290,10 +290,10 @@ export async function askModel(template: TemplateDeclaration, ui: KitchenUI, cur
   }
 }
 
-/** The name of a box. A connector's prompt may ask for something of it, as an ID: the box is called after the connector itself. */
+/** The name of a box. A connector's question may ask for something of it, as an ID: that box is called after the connector itself. */
 const boxLabel = (prompt: InstallPrompt, template: TemplateDeclaration): string => {
-  const { connector } = settingOf(prompt, template)!;
-  return connector && !prompt.label.startsWith(connectorName(connector) + ': ') ? connectorName(connector) : prompt.label;
+  const { connector } = settingOf(prompt, template)!, name = connector && connectorName(connector);
+  return name && !(prompt.label.startsWith(name) && prompt.label.includes(': ')) ? name : prompt.label;
 };
 
 /** What an agent has of a box that nobody answered for it: what the template says of an agent without the setting, never what a new one is offered. */

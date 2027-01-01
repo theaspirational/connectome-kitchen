@@ -42,6 +42,8 @@ dependencies.
   passes the exact pair to plugin verification. Kitchen does not project
   history or infer Review compatibility.
 - `plugins/`: independently pinned plugin sources.
+- `windows/`: what the zip for Windows has beside the program, made by `scripts/build-windows.mjs`: the installer, its `README.txt` and the
+  PowerShell connector.
   `plugins/bundle-memory.ts` compiles to `dist/plugins/bundle-memory.mjs`.
   It is not linked into the CLI. `src/kitchen/plugin.ts` verifies its bytes
   and runs the out-of-process protocol; neither the runner nor readback
@@ -110,7 +112,8 @@ The tracked `scripts/` tools, by purpose:
 - `scripts/build-release.mjs` (with `scripts/release-template.mjs`) makes a release of this checkout for macOS (Apple silicon) or Ubuntu from an unpacked
   Linux one: the Host, its stack and OKFy from checkouts of their commits, the recipe and the questions from the template's
   repository, Kitchen and its plugin from this one, and for macOS the platform binaries of the same versions. `connectors/`: the launchers it puts into the Shell
-  and Telegram packages, which are the same bytes on both systems. What ships beside them:
+  and Telegram packages, which are the same bytes on both systems. `connectors/browser` and `connectors/computer`: the two connectors that only a release has, each a
+  small MCP server of this repository around Playwright MCP or CuaDriver, with the limits that the agent cannot move. `programs.json` beside each pins what it drives. What ships beside them:
   `scripts/macos/install-prerequisites.sh`, `scripts/macos/kitchen-store` and `scripts/macos/README.md`, and
   `scripts/ubuntu/install-prerequisites.sh` and `scripts/ubuntu/README.md`.
   `--profile-step <n>`: the builds given to people since that Linux one, this one included. An agent updates from a trial build only to a higher profile version.
@@ -120,7 +123,8 @@ The tracked `scripts/` tools, by purpose:
   whole life as a service, the same steps under launchd and under systemd, from a clean machine (on Ubuntu from the
   published release) through chat, Shell, a crash, a refused start and updates that are cut off, fail and succeed, to its
   removal; then a terminal agent that becomes a service. `test/install/connectors.mjs` runs the two connector packages
-  without an agent.
+  without an agent. `test/install/browser.mjs` and `test/install/computer.mjs` do the same for the browser, with hostile pages, and for Computer Use.
+  `test/install/screen.sh <release>` runs both in an installed agent on a machine with a screen, with a model that stands in.
   What the two systems name differently is in `src/io/platform.ts`; launchd in place of systemd is `src/io/launchd.ts`.
 - The CLI tests keep the reference manager policy in `scripts/takeover/systemctl-guard`.
   The pre-CLI migration runners and private corpus importers were retired.

@@ -19,6 +19,8 @@ export class DeclError extends Error {
 }
 
 export const SHARED_STORE = '/opt/connectome/store/sha256';
+/** Programs of other makers that a connector drives, each unpacked from the archive that its template pins (src/kitchen/programs.ts). */
+export const PROGRAM_STORE = '/opt/connectome/programs';
 export interface InputPin { input: string; sha256: string; }
 const ACCOUNT = /^[a-z_][a-z0-9_-]{0,31}$/u;
 const COMMIT = /^[0-9a-f]{40}$/u;
@@ -303,6 +305,45 @@ const PIN_FIELDS = ['input', 'sha256'] as const;
 function inputRecord(value: Json | undefined, at: string) {
   return pinnedInput(closed(value, at, PIN_FIELDS, ['url']), at);
 }
+/** The machines that a connector's program is named for. One that is not among a program's has it not. */
+export const PROGRAM_SYSTEMS = ['macos-arm64', 'linux-x64'] as const;
+const packages = (value: Json, at: string) => unique(list(value, at, (each, i) => string(each, i, /^[a-z0-9][a-z0-9+.-]{1,99}$/u, 'the name of a package of the system')), at);
+/**
+ * A program that a connector drives and that the release does not carry (externals.<id>.programs.<name>). `systems` says for each
+ * machine where it comes from: an archive at an https address, by its SHA-256 (`path` is the program in it), or a program of the
+ * machine itself (`at`), which apt has (`apt`) or which the person installs (`from` is where). `when`: only with that answer to a setting.
+ */
+function program(value: Json, at: string) {
+  const record = closed(value, at, ['title', 'systems'], ['when']);
+  const title = string(record.title, join(at, 'title'), /^[A-Za-z][A-Za-z0-9 .()-]{0,59}$/u, 'a short name');
+  const when = optional(record.when, join(at, 'when'), (v, k) => {
+    const rule = closed(v, k, ['setting', 'is']);
+    return { setting: parameterName(string(rule.setting, join(k, 'setting')), join(k, 'setting')), is: unique(list(rule.is, join(k, 'is'), word), join(k, 'is')) };
+  });
+  const systems = map(record.systems!, join(at, 'systems'), (entry, pointer, key) => {
+    choices(key, pointer, PROGRAM_SYSTEMS);
+    const has = mapping(entry, pointer);
+    if (Object.hasOwn(has, 'at')) {
+      const own = closed(entry, pointer, ['at'], ['apt', 'from']);
+      const file = string(own.at, join(pointer, 'at'), /^(?:\/[A-Za-z0-9_+@-][A-Za-z0-9 _.+@-]*)+$/u, 'an absolute path');
+      if ((own.apt === undefined) === (own.from === undefined)) throw new DeclError(pointer, 'says which packages have it, or where the person gets it');
+      return { at: file, ...(own.apt !== undefined && { apt: packages(own.apt, join(pointer, 'apt')) }), ...(own.from !== undefined && { from: httpsUrl(own.from, join(pointer, 'from')) }) };
+    }
+    const pin = closed(entry, pointer, ['url', 'sha256', 'size', 'version', 'path'], ['apt', 'userns', 'min_system']);
+    if (typeof pin.size !== 'number' || !Number.isSafeInteger(pin.size) || pin.size < 1) throw new DeclError(join(pointer, 'size'), 'must be a number of bytes');
+    if (pin.userns !== undefined && pin.userns !== true) throw new DeclError(join(pointer, 'userns'), 'must be true');
+    const url = httpsUrl(pin.url!, join(pointer, 'url'));
+    if (!/\.(?:zip|tar\.gz)$/u.test(url)) throw new DeclError(join(pointer, 'url'), 'must name a .zip or a .tar.gz');
+    return { url, sha256: sha256(pin.sha256, join(pointer, 'sha256')), size: pin.size, version: string(pin.version, join(pointer, 'version'), /^[0-9][A-Za-z0-9.+-]{0,39}$/u, 'a version'),
+      path: string(pin.path, join(pointer, 'path'), /^[A-Za-z0-9][A-Za-z0-9 _.+-]*(?:\/[A-Za-z0-9][A-Za-z0-9 _.+-]*){0,7}$/u, 'a path in the archive'), ...(pin.apt !== undefined && { apt: packages(pin.apt, join(pointer, 'apt')) }), ...(pin.userns === true && { userns: true as const }),
+      ...(pin.min_system !== undefined && { min_system: string(pin.min_system, join(pointer, 'min_system'), /^[0-9]{1,3}$/u, 'the first number of a version') }) };
+  });
+  if (!Object.keys(systems).length) throw new DeclError(join(at, 'systems'), 'must name a machine');
+  return { title, systems, ...(when && { when }) };
+}
+export type ConnectorProgram = ReturnType<typeof program>;
+export type ProgramSource = ConnectorProgram['systems'][string];
+export type PinnedProgram = Extract<ProgramSource, { url: string }>;
 function commitPin(value: Json | undefined, at: string) {
   const record = closed(value, at, [...PIN_FIELDS, 'commit'], ['url']);
   return { ...pinnedInput(record, at), commit: commit(record.commit, join(at, 'commit')) };
@@ -567,9 +608,9 @@ function parameter(value: Json, at: string, key: string) {
     throw new DeclError(at, 'an optional connector takes a toggle or an optional numeric ID');
   const module = optional(record.module, join(at, 'module'), (v, k) => choices(v, k, MODULES));
   if (module && (kind !== 'toggle' || connector)) throw new DeclError(at, 'a Host module takes a toggle of its own');
-  // Something that works only with another toggle on: installParameters checks that it is there.
+  // Something that works only with another toggle on, or a word that means something only then.
   const needs = optional(record.needs, join(at, 'needs'), (v, k) => parameterName(string(v, k), k));
-  if (needs && kind !== 'toggle') throw new DeclError(at, 'only a toggle needs another one');
+  if (needs && kind !== 'toggle' && kind !== 'word') throw new DeclError(at, 'only a toggle or a word needs another one');
   const from = optional(record.from, join(at, 'from'), (v, k) => formerSetting(v, k, kind));
   return { kind, ...(connector && { connector }), ...(module && { module }), ...(needs && { needs }), ...(from && { from }),
     ...(record.default === undefined ? {} : { default: parameterValue(record.default, join(at, 'default'), kind) }) };
@@ -579,7 +620,7 @@ function binding(value: Json, at: string) {
   const record = closed(value, at, ['at', 'value'], ['map', 'filename', 'folder', 'text']);
   const pointer = string(record.at, join(at, 'at'), /^(?:\/(?:[^~/]|~[01])*)*$/u, 'a JSON pointer');
   const source = string(record.value, join(at, 'value'));
-  const external = /^externals\.(.+)\.(?:command|script)$/u.exec(source);
+  const external = /^externals\.(.+?)\.(?:command|script|programs\.[a-z][a-z0-9-]{0,31})$/u.exec(source);
   if (!['name', 'agent.provider', 'agent.model', 'agent.model_limit', 'paths.data_dir'].includes(source)) {
     if (source.startsWith('state.')) stateKey(source.slice('state.'.length), join(at, 'value'));
     else if (source.startsWith('parameters.')) parameterName(source.slice('parameters.'.length), join(at, 'value'));
@@ -845,10 +886,16 @@ function templateFields(top: Obj, stored: boolean) {
     if ((entry as { init?: unknown }).init !== undefined && !pins.python && !storedPython) throw new DeclError('state.' + key + '.init', 'requires pins.python');
   const externals = optional(top.externals, 'externals', (value, at) => map(value, at, (entry, pointer, key) => {
     if (!external_name(key)) throw new DeclError(pointer, 'must be an external server name');
-    const record = closed(entry, pointer, ['command', 'sha256', 'commit'], ['script', 'data', 'package', 'node']);
+    const record = closed(entry, pointer, ['command', 'sha256', 'commit'], ['script', 'data', 'package', 'node', 'programs']);
     // `node: {min_version}`: the server runs on the machine's root-owned Node at /usr/local/bin/node (its command or
     // its launcher's interpreter). Kitchen then checks that Node, and offers it, only while the connector is enabled.
     const node = optional(record.node, join(pointer, 'node'), systemEngine);
+    const programs = optional(record.programs, join(pointer, 'programs'), (value, at) => map(value, at, (entry, where, name) => {
+      string(name, where, /^[a-z][a-z0-9-]{0,31}$/u, 'the short name of a program');
+      const made = program(entry, where), rule = made.when && Object.hasOwn(parameters ?? {}, made.when.setting) ? parameters![made.when.setting] : undefined;
+      if (made.when && rule?.kind !== 'word') throw new DeclError(join(where, 'when'), 'must name a setting of kind word');
+      return made;
+    }));
     const command = absolute(record.command, join(pointer, 'command'));
     const pkg = optional(record.package, join(pointer, 'package'), (value, at) => {
       const pin = closed(value, at, [...PIN_FIELDS, 'tree_sha256'], ['url']);
@@ -862,7 +909,7 @@ function templateFields(top: Obj, stored: boolean) {
       throw new DeclError(pointer, 'the packaged launcher must be under ' + SHARED_STORE + '/<tree_sha256>/');
     return { command, ...(pkg && { package: pkg }), ...(script === undefined ? {} : { script }),
       sha256: sha256(record.sha256, join(pointer, 'sha256')), commit: commit(record.commit, join(pointer, 'commit')),
-      ...(data === undefined ? {} : { data }), ...(node === undefined ? {} : { node }) };
+      ...(data === undefined ? {} : { data }), ...(node === undefined ? {} : { node }), ...(programs === undefined ? {} : { programs }) };
   }));
   const connector_secrets = optional(top.connector_secrets, 'connector_secrets', (v, at) => connectorSecrets(v, at, externals ?? {}));
   const module_secrets = optional(top.module_secrets, 'module_secrets', moduleSecrets);
@@ -1099,8 +1146,11 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
     const menu = optional(p.menu, join(pointer, 'menu'), promptMenu);
     if (menu && parameter?.kind !== 'toggle' && !(parameter?.kind === 'optional_id' && parameter.connector)) throw new DeclError(join(pointer, 'menu'), 'belongs to something that is on or off');
     if (p.askOnUpdate && parameter?.kind !== 'toggle') throw new DeclError(join(pointer, 'askOnUpdate'), 'belongs to a toggle');
+    // A word that needs a box is asked once that box is ticked, by itself.
+    if (parameter?.needs && parameter.kind === 'word' && !prompts.slice(0, prompts.findIndex(each => each[0] === key)).some(each => each[0] === 'settings.' + parameter.needs))
+      throw new DeclError(pointer, 'what it needs, ' + parameter.needs + ', must be asked before it');
     // A box waits for the one it needs, so where both are asked about they are on one list.
-    if (parameter?.needs) {
+    if (parameter?.needs && parameter.kind === 'toggle') {
       const other = mapping(record.prompts, 'install.prompts')['settings.' + parameter.needs];
       if (other !== undefined && (mapping(other, pointer).menu ?? 'tools') !== (menu ?? 'tools')) throw new DeclError(pointer, 'what it needs, ' + parameter.needs + ', must be asked on the same list');
     }
@@ -1398,7 +1448,7 @@ export function resolveDeclarations(instance: InstanceDeclaration, authored: Tem
   const isOff = (key: string) => (instance.settings?.[key] ?? fields.parameters?.[key]?.default) === 'off';
   for (const [key, spec] of Object.entries(fields.parameters ?? {})) {
     const id = spec.connector, off = isOff(key);
-    if (spec.needs && !off && isOff(spec.needs)) throw new DeclError('settings.' + key, 'works only with ' + spec.needs + ' on: turn that on too, or this off');
+    if (spec.needs && spec.kind === 'toggle' && !off && isOff(spec.needs)) throw new DeclError('settings.' + key, 'works only with ' + spec.needs + ' on: turn that on too, or this off');
     if (spec.module && off) {
       if (fields.module_secrets) delete fields.module_secrets[spec.module];
       if (agent.bindings) agent.bindings = agent.bindings.filter(b => !b.at.startsWith('/modules/' + spec.module + '/'));

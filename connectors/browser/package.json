@@ -1,0 +1,10 @@
+{
+  "name": "connectome-browser",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "dependencies": {
+    "@playwright/mcp": "0.0.88"
+  }
+}

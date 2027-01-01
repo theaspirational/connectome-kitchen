@@ -1,0 +1,92 @@
+{
+  "chromium": {
+    "title": "Chromium",
+    "when": {
+      "setting": "browser_profile",
+      "is": [
+        "chromium"
+      ]
+    },
+    "systems": {
+      "macos-arm64": {
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.19/mac-arm64/chrome-mac-arm64.zip",
+        "sha256": "37691c711e0ed456563003c0cb073508ad9785b5f79b2485c0a83c0df98e0a0b",
+        "size": 201738660,
+        "version": "160.0.8195.19",
+        "path": "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+      },
+      "linux-x64": {
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.19/linux64/chrome-linux64.zip",
+        "sha256": "ba295919382ff9695960754ef033405f1143183b7e2801aeafa73371850e7e88",
+        "size": 216166618,
+        "version": "160.0.8195.19",
+        "path": "chrome-linux64/chrome",
+        "userns": true,
+        "apt": [
+          "ca-certificates",
+          "fonts-liberation",
+          "fonts-noto-color-emoji",
+          "libasound2t64",
+          "libatk-bridge2.0-0t64",
+          "libatk1.0-0t64",
+          "libatspi2.0-0t64",
+          "libcairo2",
+          "libcups2t64",
+          "libdbus-1-3",
+          "libexpat1",
+          "libgbm1",
+          "libglib2.0-0t64",
+          "libnspr4",
+          "libnss3",
+          "libpango-1.0-0",
+          "libudev1",
+          "libx11-6",
+          "libxcb1",
+          "libxcomposite1",
+          "libxdamage1",
+          "libxext6",
+          "libxfixes3",
+          "libxkbcommon0",
+          "libxrandr2"
+        ]
+      }
+    }
+  },
+  "chrome": {
+    "title": "Google Chrome",
+    "when": {
+      "setting": "browser_profile",
+      "is": [
+        "chrome",
+        "mine"
+      ]
+    },
+    "systems": {
+      "macos-arm64": {
+        "at": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "from": "https://www.google.com/chrome/"
+      },
+      "linux-x64": {
+        "at": "/opt/google/chrome/chrome",
+        "from": "https://www.google.com/chrome/"
+      }
+    }
+  },
+  "questions": {
+    "title": "Zenity (asks you on the screen)",
+    "when": {
+      "setting": "browser_profile",
+      "is": [
+        "mine"
+      ]
+    },
+    "systems": {
+      "linux-x64": {
+        "at": "/usr/bin/zenity",
+        "apt": [
+          "zenity"
+        ]
+      }
+    }
+  }
+}

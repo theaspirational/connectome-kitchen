@@ -68,4 +68,4 @@ trap 'rm -rf "$work"' EXIT
 commit=$(cat COMMIT)
 cut -d' ' -f1 PACKAGES | while read -r name; do /usr/bin/env -i PATH=/usr/bin:/bin HOME="$work" git -C "$work/media" cat-file blob "$commit:$name"; done |
   /usr/local/sbin/kitchen-store install --python "$python" $(cut -d' ' -f2 PACKAGES) >"$work/said" || die 'The shared packages could not be installed.'
-if [ -n "$yes" ]; then echo 'OKFy, Shell and Telegram are in /opt/connectome.'; else cat "$work/said"; fi
+if [ -n "$yes" ]; then echo 'The memory'"'"'s programs and the connectors are in /opt/connectome.'; else cat "$work/said"; fi

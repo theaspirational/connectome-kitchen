@@ -12,7 +12,7 @@ import { defaultBun } from './atomic.js';
 import { isSystemEngine, templateFor, unitName } from './decl.js';
 import { MAC } from '../io/platform.js';
 import { onBun, requireSystemBun, requireSystemPython, runtimeCheck } from './system-tools.js';
-import { checkPrerequisites, connectorNodeNeed, ensurePrerequisites, showInstallCommands, templateNeed, withInstallCommands, type OfferSeams } from './prerequisites.js';
+import { checkPrerequisites, connectorNodeNeed, connectorProgramNeed, ensurePrerequisites, showInstallCommands, templateNeed, withInstallCommands, type OfferSeams } from './prerequisites.js';
 import { bindCodex, chooseCodexAuth, type LoginChoice } from './login.js';
 import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclarationDirectory,
   type DeclarationSnapshot } from './decl-edit.js';
@@ -32,6 +32,7 @@ import { annotateContext, fetchCheckpoint, operationFailure, receiptLine, writeA
 import { locatorPath, readCurrentRelease } from './release.js';
 import { activationSecrets, readKitchenSecrets, deployedSecrets, storedSecrets, type SecretScrubber } from './secrets.js';
 import { occupied, renameNoReplace, requireAncestors } from './state.js';
+import { absentChoices, programSystem, runsHere } from './programs.js';
 import { choosePort, makePassword, showWeb } from './web.js';
 
 export interface InstallArgs {
@@ -149,6 +150,28 @@ export async function askKind(doc: Document, result: Document, authored: Templat
   return template;
 }
 
+/**
+ * The questions as this machine allows them. A connector that drives a program which the machine cannot have is not offered, nor is
+ * what is asked of it (`left`). Of the answers to a question, those that stand for a program of the person's own which is not here go,
+ * and `absent` says why.
+ */
+export function interviewPrompts(all: readonly InstallPrompt[], template: TemplateDeclaration, system = programSystem(), there?: (file: string) => boolean): { prompts: InstallPrompt[]; left: InstallPrompt[]; absent: Map<string, string> } {
+  const settingOf = (key: string) => key.startsWith('settings.') ? template.parameters?.[key.slice(9)] : undefined;
+  const elsewhere = (key: string): boolean => {
+    const parameter = settingOf(key), external = parameter?.connector === undefined ? undefined : template.externals?.[parameter.connector];
+    return (external !== undefined && !runsHere(external, system)) || (parameter?.needs !== undefined && elsewhere('settings.' + parameter.needs));
+  };
+  const absent = new Map<string, string>();
+  const prompts = all.filter(prompt => !elsewhere(prompt.key)).map(prompt => {
+    const without = prompt.choices && prompt.key.startsWith('settings.') ? absentChoices(template, prompt.key.slice(9), there) : undefined;
+    const stays = prompt.choices?.filter(choice => !without?.has(choice));
+    if (!without?.size || !stays?.length) return prompt;
+    absent.set(prompt.key, [...new Map([...without.values()].map(each => [each.title, each.title + ' is not on this computer (' + each.from + ')'])).values()].join(', '));
+    return { ...prompt, choices: stays, ...(prompt.labels && { labels: prompt.labels.filter((_, at) => stays.includes(prompt.choices![at]!)) }) };
+  });
+  return { prompts, left: all.filter(prompt => elsewhere(prompt.key)), absent };
+}
+
 export async function interview(doc: Document, authored: TemplateDeclaration, starter: boolean, args: Pick<InstallArgs, 'answers'>,
   options: Pick<InstallOptions, 'ui'>, retained: string[], folder: string | undefined, installed: Installed = {
     stands: standsAt, setting: (at, setting) => deployedSetting(field(at, 'paths.root') as string, setting), taken: nameTaken }): Promise<Document> {
@@ -156,7 +179,9 @@ export async function interview(doc: Document, authored: TemplateDeclaration, st
   const { ui } = options;
   const ask = args.answers === null ? ui.interview : undefined;
   const template = await askKind(doc, result, authored, answers, ask, ui, starter, setting => installed.setting(doc, setting), installed.stands);
-  const prompts = promptsFor(doc, template).filter(prompt => prompt.key !== 'settings.' + authored.variants?.setting);
+  const settingFor = (prompt: InstallPrompt) => prompt.key.startsWith('settings.') ? template.parameters?.[prompt.key.slice(9)] : undefined;
+  const { prompts, left, absent } = interviewPrompts(promptsFor(doc, template).filter(prompt => prompt.key !== 'settings.' + authored.variants?.setting), template);
+  for (const prompt of ask ? left.filter(each => isBox(each, template)) : []) ui.note(briefly(prompt.label) + ': this does not run on this computer, so it is not among the questions.');
   if (modelBindings(template)) {
     const previous = field(doc, 'agent.model');
     const was = field(doc, 'agent.binding');
@@ -210,12 +235,12 @@ export async function interview(doc: Document, authored: TemplateDeclaration, st
   const explicit = new Set<string>();
   // Asked together: what it may use on two lists of boxes, its tools and its connectors, and the settings that have a good answer already as one question.
   // A number with bounds is worth a thought of its own.
-  const parameter = (prompt: InstallPrompt) => prompt.key.startsWith('settings.') ? template.parameters?.[prompt.key.slice(9)] : undefined;
+  const parameter = settingFor;
   const boxes = prompts.filter(prompt => isBox(prompt, template));
   const deployed = installed.stands(doc);
   const usual = (prompt: InstallPrompt) => offeredFor(prompt, doc, result, template, starter, deployed);
   const settings = prompts.filter(prompt => /^(?:settings|git)\./u.test(prompt.key) && !boxes.includes(prompt) &&
-    parameter(prompt)?.kind !== 'title' && prompt.validation?.min === undefined && !prompt.alone && accepts(prompt, usual(prompt), template));
+    parameter(prompt)?.kind !== 'title' && prompt.validation?.min === undefined && !prompt.alone && parameter(prompt)?.needs === undefined && accepts(prompt, usual(prompt), template));
   const on = new Map<string, boolean>();
   let keep: boolean | undefined;
   // The agent is called what the person types (`title`, where the template has such a setting); the name of its folder
@@ -266,6 +291,12 @@ export async function interview(doc: Document, authored: TemplateDeclaration, st
       if (!on.get(key)) value = 'off';
       else if (parameter(prompt)!.kind === 'toggle') value = 'on';
       else value = await askAnswer(ask, { ...prompt, required: true }, template, ui, fallback === 'off' ? undefined : fallback, true);
+    } else if (ask && parameter(prompt)?.needs !== undefined && !on.get('settings.' + parameter(prompt)!.needs)) {
+      // What it is about is off.
+      value = accepted ?? parameter(prompt)!.default;
+    } else if (ask && absent.has(key) && prompt.choices!.length === 1) {
+      value = prompt.choices![0]!;
+      ui.note(absent.get(key) + ', so this is: ' + (prompt.labels?.[0] ?? value) + '. Once it is, run the install command again for the other answers.');
     } else if (ask && settings.length > 1 && settings.includes(prompt)) {
       if (keep === undefined) {
         ui.note('Good to start with, and you can change it later:');
@@ -705,18 +736,19 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     } catch (error) { declarationFailure(error, 'invalid install answers'); }
     // Connectors that run on the machine's Node (the template's externals.<id>.node), now that the answers say which
     // are enabled: its root-owned Node at /usr/local/bin is checked, and at a terminal offered like the other tools.
-    const nodeNeed = connectorNodeNeed(declaration);
-    if (nodeNeed) {
+    // The same for the programs of other makers that an enabled connector drives (externals.<id>.programs).
+    for (const need of [connectorNodeNeed(declaration), connectorProgramNeed(declaration, true)]) {
+      if (!need) continue;
       const seams = options.prerequisiteSeams ?? {};
-      const missing = () => checkPrerequisites(nodeNeed, seams.platform, seams).find(f => f.state !== 'ok');
+      const missing = () => (seams.check ?? (n => checkPrerequisites(n, seams.platform, seams)))(need).find(f => f.state !== 'ok');
       let problem = missing();
       if (problem && questions && !ui.inputUnavailable) {
         step = 'prerequisites';
-        await ensurePrerequisites(nodeNeed, ui, options.prerequisiteSeams);
+        await ensurePrerequisites(need, ui, options.prerequisiteSeams);
         step = 'secrets';
         problem = missing();
       }
-      if (problem) throw withInstallCommands(new KitchenError('E_HOST_PREREQ', problem.detail), nodeNeed, options.prerequisiteSeams);
+      if (problem) throw withInstallCommands(new KitchenError('E_HOST_PREREQ', problem.detail), need, options.prerequisiteSeams);
     }
     // A template whose Host runs the Codex CLI: the CLI found (PATH, or tools.codex) is checked now and written into the
     // declaration. A Host that signs in itself has no policy for one.

@@ -56,6 +56,6 @@ python=$home/bin/python3.12
 commit=$(cat COMMIT)
 cut -d' ' -f1 PACKAGES | while read -r name; do /usr/bin/env -i PATH=/usr/bin:/bin HOME="$work" git -C "$work/media" cat-file blob "$commit:$name"; done |
   "$home/sbin/kitchen-store" install --python "$python" $(cut -d' ' -f2 PACKAGES) >"$work/said" || die 'the shared packages could not be installed'
-[ -z "$yes" ] || { echo 'OKFy, Shell and Telegram are in /opt/connectome.'; exit 0; }
+[ -z "$yes" ] || { echo 'The memory'"'"'s programs and the connectors are in /opt/connectome.'; exit 0; }
 cat "$work/said"
 echo "Ready. Next, without sudo: sh kitchen-bootstrap.sh \"\$HOME/.local/share/connectome\""

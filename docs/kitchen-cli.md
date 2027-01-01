@@ -109,13 +109,14 @@ the empty lock directory with `rmdir`. Keep the digest-named installations.
 `kitchen` is the command of connectome-kitchen. A person names an agent by its folder's name in `~/connectome`:
 `connectome chat my-agent`. With only one agent there the name can be left out. `stop` is another word for `remove`. The
 name stands for `--decl ~/connectome/<name>/agent.yaml`, the form below, which scripts and receipts use; it works for
-`chat`, `web`, `start`, `stop`, `remove`, `readback`, `verify`, `update`, `remote`, `login` and `delete` (which always wants the name), and a link in that folder is
+`chat`, `web`, `code`, `start`, `stop`, `remove`, `readback`, `verify`, `update`, `remote`, `login` and `delete` (which always wants the name), and a link in that folder is
 followed. `connectome help` lists the commands in words.
 
 ```
 connectome new <name> --from <source> [--commit <commit>] [--out <absolute path>] [--model <id>] [--human]
 connectome chat [--decl <absolute agent.yaml>] [--secrets-fd <n>]
 connectome web [--decl <absolute agent.yaml>]
+connectome code [back] [--decl <absolute agent.yaml>]
 connectome remote [--decl <absolute agent.yaml>]
 connectome install --from <source> [--commit <commit>] [--bundle <absolute file>] [--dir <directory>] [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
 connectome install --decl <absolute agent.yaml> [--bundle <absolute file>] [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
@@ -238,6 +239,30 @@ Node is checked only where something needs it. The Git form, which runs connecto
 `externals.<id>.node: {min_version}` in the template; once the interview enables it, connectome-kitchen checks the root-owned
 `/usr/local/bin/node` (the path such a connector's command or launcher names) and offers it the same way, and `verify`
 reports it as `host.external.<id>.node`. A disabled connector needs nothing.
+
+#### Programs a connector drives
+
+A connector may drive a program that is too large to ship with every agent, or that the person has anyway: a browser, for
+example. `externals.<id>.programs.<name>` names it, with a record for each system (`macos-arm64`, `linux-x64`):
+
+| Key | What it says |
+| --- | --- |
+| `title` | What the installer calls it |
+| `when?: {setting, is: […]}` | It is needed only with one of these answers to that setting |
+| `systems.<system>` with `url`, `sha256`, `size`, `version`, `path` | connectome-kitchen downloads exactly this archive (`.zip` or `.tar.gz`), and `path` is the program in it. `min_system` is the oldest macOS, `userns: true` a program whose own sandbox needs user namespaces |
+| `systems.<system>` with `at`, and `apt` or `from` | The person's own program at that root-owned path. `apt` names the Ubuntu packages that bring it. `from` is where the person gets it: connectome-kitchen does not install it |
+| `apt?` | Ubuntu packages that either form needs |
+
+A downloaded program lies in `/opt/connectome/programs/<sha256 of the archive>`, belongs to root, and is shared by the agents of the
+machine. The digest is checked after the download and once more by root, on its own copy, before it is unpacked. Where Ubuntu
+restricts user namespaces, a program with `userns` gets an AppArmor profile (`/etc/apparmor.d/connectome-chromium`) that lets it
+make its sandbox. `uninstall` removes both.
+
+The installer gets a program after the questions and before it asks for keys, and only for a box that is ticked. On a system
+without a record for it the box is not offered, and an answer that stands for a program of the person's own that is not there is
+left out, with a line that says so. An update gets the programs of its target before it touches the agent. `verify` reports
+`host.external.<id>.program`. The source `externals.<id>.programs.<name>` gives a binding its path, or an empty text where that
+program is not needed.
 
 For each missing or older tool, on Ubuntu or Debian (x86-64), connectome-kitchen shows the exact commands and runs nothing until the
 user chooses *Install all of them* or answers yes per tool (the default answer installs nothing):
@@ -1112,6 +1137,9 @@ keeps the answer in `settings`. Without a terminal it asks nothing, leaves it
 off and says so (`left_off` in the receipt). An update back to a template that
 does not have a setting takes it out of `agent.yaml`.
 
+A `word` may have `needs: <box>`, which names a toggle: it is asked only when that box is ticked, and its prompt
+comes after the box's.
+
 A setting may take the place of one that an earlier template had. Its `from`
 says which one, and what an agent with that one gets here:
 
@@ -1274,6 +1302,24 @@ no connector gets this one.
 - **Going back** to a release whose template has no Web UI is refused while it is
   on. Turn it off first.
 - For a terminal profile (`launch: tui`) the page is there while the chat is open.
+
+### The agent's own program
+
+With `modules.ownCode` in the recipe (an object, `{on, alone?}`, which a template binds to toggles) the agent may change a copy
+of the Host, Agent Framework and Context Manager, and the Host may restart into it. The build stays as it is and is checked at
+every start as ever. Its `run.sh` starts `app/src/own-code/start.ts` in place of `app/src/index.ts`. That file, of the
+build, decides which program runs, the build's own or a sealed one of the agent's, and becomes it. Everything of the agent's is in
+`<paths.root>/own-code`. An agent with `launch: tui` has no service, so for it the setting is off. A recipe without that object, and one where it is off and never was on, starts `index.ts` as before.
+
+`connectome code` shows what the agent wants to change, in its own words and as a diff, and asks at a terminal whether it may run.
+`connectome code <name> back` returns to the build's program: it waits up to 30 seconds for the agent to stop by itself, and
+ends it where it does not; the service starts it again. It also takes a change out that waits or has a yes. Both are refused inside the agent, which Kitchen tells by the programs above
+the command. That keeps the agent from answering for the person by mistake. It is no boundary: a program that the agent starts
+has the account's rights.
+
+`readback` and `verify` are about the build; where the agent runs its own program they say so (`own_code` in the receipt).
+
+An update to another build starts that build's program. The agent's change stays in its folder and waits for a new yes.
 
 ## State ownership and prepare
 

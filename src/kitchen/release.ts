@@ -35,7 +35,7 @@ export function profileOf(decl: Declaration) {
   // A Git-form Host is its commit and tree; the URL, like a bundle's input name and url, is only where it came from.
   const semantic = { pins: { ...(node && { node }), bun: isSystemEngine(bun) ? bun : stackPin(bun), host: isGitHost(host) ? { commit: host.commit, tree: host.tree } : stackPin(host), ...(cook && { cook: stackPin(cook) }),
     packages: Object.values(packages ?? {}).map(stackPin).sort((a, b) => a.name < b.name ? -1 : a.name === b.name ? 0 : 1) },
-    externals: Object.fromEntries(Object.entries(decl.externals ?? {}).map(([name, { data: _data, package: pkg, node: _node, ...pin }]) =>
+    externals: Object.fromEntries(Object.entries(decl.externals ?? {}).map(([name, { data: _data, package: pkg, node: _node, programs: _programs, ...pin }]) =>
       [name, { ...pin, ...(pkg && { package: stackPin(pkg) }) }])) };
   return { id: decl.profile?.id ?? null, version: decl.profile?.version ?? null, sha256: sha256(canonicalJson(semantic)) };
 }

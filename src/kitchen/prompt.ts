@@ -48,6 +48,8 @@ export interface KitchenUI {
   warning?(text: string): void;
   /** Outside the frame, so that a line with a command in it can be copied whole. */
   plain(text: string): void;
+  /** Text of somebody else as it is, in its own lines: nothing in it is wrapped, rewritten or left out. The caller has taken the keys out. */
+  verbatim?(text: string): void;
   success(text: string): void;
   failure(text: string): void;
   /** The way in to something, with its password: at a terminal only, and past the check that keeps secrets off the screen. */
@@ -104,13 +106,16 @@ class Display implements KitchenUI {
   section(title: string): void {
     this.emit(title, safe => (this.rich ? tint(36, '┌─ ◆ ') + safe + tint(36, ' ─') : '== ' + safe + ' ==') + '\n');
   }
-  note(text: string): void { this.emit(text, safe => this.framed(safe) + '\n'); }
+  /** Between the frames of a spinner it takes the spinner's line, and the next frame comes below. */
+  note(text: string): void { this.emit(text, safe => (this.spinning ? repaint : '') + this.framed(safe) + '\n'); }
+  private spinning = false;
   warning = (text: string): void => {
     this.emit(text, safe => {
       const lines = ['', ...wrap((this.rich ? '⚠  ' : '') + 'WARNING: ' + safe, columns() - 4), ''];
       return lines.map(line => this.rich ? tint(36, '│') + '  ' + (line && '\x1b[1;33m' + line + '\x1b[0m') : line && this.label(line)).join('\n') + '\n';
     });
   };
+  verbatim(text: string): void { for (const line of text.split('\n')) process.stderr.write('  ' + line.replaceAll('\t', '    ').replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '?') + '\n'); }
   plain(text: string): void { this.emit(text, safe => (safe.startsWith(' ') ? safe : wrap(safe, columns() - 1).join('\n')) + '\n'); }
   private result(text: string, ok: boolean): void {
     this.emit(text, safe => (this.rich
@@ -124,6 +129,7 @@ class Display implements KitchenUI {
     let timer: ReturnType<typeof setInterval> | undefined;
     let done = false;
     if (this.rich) {
+      this.spinning = true;
       const frames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
       let n = 0;
       const draw = (clear: boolean) => this.emit(label, safe => (clear ? repaint : '') +
@@ -136,6 +142,7 @@ class Display implements KitchenUI {
     return ok => {
       if (done) return;
       done = true;
+      this.spinning = false;
       if (timer) clearInterval(timer);
       if (!this.rich) this.result(label, ok);
       else this.emit(label, safe => repaint + this.label(tint(ok ? 32 : 31, ok ? '✔ ' : '✖ ') + safe) + '\n');
