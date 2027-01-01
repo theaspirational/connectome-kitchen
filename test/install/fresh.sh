@@ -29,7 +29,7 @@ said() { grep -q "$2" "$1" || fail "$1 does not say: $2"; }
 step 'the one command, to the first words with the agent, everything as it is offered but Shell'
 # Its Web UI is offered ticked; where there is a browser, the installer asks whether to open it.
 browser=(); [ "$(uname)" != Darwin ] || [ -n "${SSH_CONNECTION-}" ] || browser=('in your browser now? [Y/n]' n)
-installer first.log 'Continue?' '' 'then Enter' 4 'then Enter' '' 'your agent called?' 'Мій Mac' 'Enter goes on' ' ' 'Enter goes on' '' 'in tokens [272000]' 90000 'in tokens [272000]' '' 'in tokens [160000]' '' 'then Enter' '' \
+installer first.log 'Continue?' '' 'then Enter' '' 'then Enter' 4 'then Enter' '' 'your agent called?' 'Мій Mac' 'Enter goes on' ' ' 'Enter goes on' '' 'in tokens [272000]' 90000 'in tokens [272000]' '' 'in tokens [160000]' '' 'then Enter' '' \
   'Keep these settings?' '' '(hidden): ' placeholder-not-a-real-token '(hidden): ' http://localhost:8765/codex ${browser[@]+"${browser[@]}"} 'Mac now? [Y/n]' '' \
   'idle' 'WHO-ARE-YOU' 'I-AM' '/detach' || fail "it ended with $?"
 strip first.log 400 | grep -v '^ *│ *$' | head -150

@@ -68,7 +68,7 @@ installer() { # <release> <log> <cues>... -- <options>...: its install.sh, with 
 missing=(); [ -z "$mac" ] || missing=('Install the missing prerequisites?' 1)
 interview=('Trust this pinned template' y 'Agent model' 1 'Agent name' "$name" 'Name for the memory' Test 'Email for' test@users.noreply.example
   'Reasoning effort' '' 'Maximum context' '' 'Shell access' 2 'nable telegram?' '' 'Model binding' 2 CODEX_GATE_TOKEN placeholder-not-a-real-token CODEX_BASE_URL http://localhost:8765/codex)
-questions=('then Enter' 4 'then Enter' '' 'your agent called?' "$name" 'Enter goes on' '' 'Enter goes on' '' 'in tokens [272000]' '' 'in tokens [160000]' '' 'then Enter' '' 'Keep these settings?' '' '(hidden): ' placeholder-not-a-real-token '(hidden): ' http://localhost:8765/codex)
+questions=('then Enter' '' 'then Enter' 4 'then Enter' '' 'your agent called?' "$name" 'Enter goes on' '' 'Enter goes on' '' 'in tokens [272000]' '' 'in tokens [160000]' '' 'then Enter' '' 'Keep these settings?' '' '(hidden): ' placeholder-not-a-real-token '(hidden): ' http://localhost:8765/codex)
 again=('then Enter' '' 'then Enter' '' 'your agent called?' '' 'Enter goes on' '' 'Enter goes on' '' 'in tokens [' '' 'in tokens [' '' 'then Enter' '' 'Keep these settings?' '')
 # A service with a Web UI on a computer with a browser is asked about once more.
 browser=(); [ -z "$mac" ] || [ -n "${SSH_CONNECTION-}" ] || browser=('in your browser now? [Y/n]' n)
@@ -129,7 +129,7 @@ installer "$b" plan.log 'Number [1]' '' 'Continue?' y 'Turn it on for this agent
 strip plan.log 12
 [ "$(main_pid)" = "$third" ] || fail 'a plan touched the running agent'
 was=$a/release
-bn=/opt/connectome/releases/$(basename "$b")/connectome-agent
+bn=/opt/connectome/releases/v0.1.0-rc.7/connectome-agent
 to=(--bundle "$bn/agent.bundle" --to "$(cat "$bn/COMMIT")")
 now() { echo "release $(release), was $old; Host $(main_pid); $(hosts) Hosts"; }
 cut_when() { # <condition>: an update that is killed, with everything it started, once the condition holds
@@ -210,7 +210,7 @@ chat last.log 'DO-YOU-KNOW hello from the service' I-KNOW-THAT
 kitchen remove
 
 name=terminal label=connectome-terminal d=$HOME/terminal/agent.yaml root=$HOME/terminal/system/program/terminal
-questions[5]=$name
+questions[7]=$name
 step 'a new agent that runs only in its terminal'
 # Everything of root's is there since the update, so an account without sudo can do this.
 mkdir nosudo; printf '#!/bin/sh\necho sudo was called >&2; exit 1\n' >nosudo/sudo; chmod 755 nosudo/sudo

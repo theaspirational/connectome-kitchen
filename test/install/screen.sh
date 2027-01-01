@@ -60,9 +60,10 @@ chromes() { ps -axww -o args= | grep -i '[c]hrome' | grep -- '--user-data-dir' |
 
 step 'a new agent, with the browser and Computer Use ticked; a separate Chromium'
 if [ -n "$mac" ]; then there='/Applications/Google Chrome.app'; else there=/opt/google/chrome/chrome; fi; [ -e "$there" ] || fail 'this machine has no Google Chrome'
-installer first.log 'Continue?' '' 'then Enter' '' 'then Enter' 4 'then Enter' '' 'your agent called?' Screen 'Enter goes on' ' ' 'Enter goes on' "$down$down $down " 'then Enter' 1 "${sizes[@]}" 'Enter goes on' '' "${keys[@]}" ${browser[@]+"${browser[@]}"} 'now? [Y/n]' n
+installer first.log 'Continue?' '' 'then Enter' '' 'then Enter' 4 'then Enter' '' 'your agent called?' Screen 'Enter goes on' " $(for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do printf %s "$down"; done) $down $down$down $down " 'Enter goes on' "$down$down $down " 'then Enter' 1 "${sizes[@]}" 'Enter goes on' '' "${keys[@]}" ${browser[@]+"${browser[@]}"} 'now? [Y/n]' n
 strip first.log 400 | sed -n '/Which connectors/,$p' | grep -v '^ *│ *$' | sed -n '1,150p'
 grep -q 'WARNING: In your own profile' first.log || fail 'no warning'
+for each in facts rules own_code own_code_alone browser computer; do grep "\"$each\": \"on\"" "$folder/agent.yaml" || { cat "$folder/agent.yaml"; fail "$each is not on"; }; done
 ls -la /opt/connectome/programs/*
 [ -z "$(find /opt/connectome/programs \( ! -user root -o -perm -020 -o -perm -002 \) ! -type l | head -3)" ] || fail 'not only root can change it'
 program() { node -e 'const t=JSON.parse(require("fs").readFileSync(process.argv[1])),[s]=process.platform==="darwin"?["macos-arm64"]:["linux-x64"],p=t[process.argv[2]].systems[s];console.log("/opt/connectome/programs/"+p.sha256+"/"+p.path)' "$repo/connectors/$1/programs.json" "$2"; }
