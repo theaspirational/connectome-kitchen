@@ -92,7 +92,7 @@ if (telegram) {
   await step('Telegram: a message is answered there', async () => { await until(60_000, 'getMe', () => /getMe/u.test(calls())); await write('said by Telegram', 'MOCK-REPLY-OK'); });
   await step('Telegram: stopped and started, and after a kill, it answers again', async () => { quiet('stop', agent); console.log(fs.readdirSync(path.join(home, 'conversation')).join(' ')); quiet('start', agent); await write('DO-YOU-KNOW said by Telegram', 'I-KNOW-THAT');
     console.log(spawnSync('powershell.exe', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'telegram' -and $_.Name -eq 'bun.exe' -and $_.CommandLine -notmatch 'telegram.mjs' } | ForEach-Object { $_.ProcessId; Stop-Process -Id $_.ProcessId -Force }"], { encoding: 'utf8' }).stdout.trim()); await sleep(3000); await write('after the kill', 'MOCK-REPLY-OK'); });
-  await step('Telegram: a file goes there', () => write('CALL telegram--send_document {"channelId":"telegram:123456789","content":{"data":"YWhveQ==","name":"a.txt"}}', 'sendDocument'));
+  await step('Telegram: a file goes there', () => write('CALL telegram--send_document {"channelId":"telegram:123456789:123456789:0","content":{"data":"YWhveQ==","name":"a.txt"}}', 'sendDocument'));
 }
 if (kind === 1) {
   const pressure = async name => {
