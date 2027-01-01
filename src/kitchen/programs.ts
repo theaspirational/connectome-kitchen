@@ -89,11 +89,11 @@ function debian(name: string): boolean {
 /** Root's part, in one line to run by hand too: its own copy of the archive, checked again, unpacked beside its place and then put there. */
 function unpackScript(source: PinnedProgram): string {
   const zip = source.url.endsWith('.zip');
-  return ['set -eu', 'umask 022', 'PATH=/usr/bin:/bin:/usr/sbin:/sbin', '[ ! -e "$3" ] || exit 0', 'mkdir -p "${3%/*}"', 'find "${3%/*}" -mindepth 1 -maxdepth 1 -name ".install.*" -mtime +0 -exec rm -rf {} +', 't=$(mktemp -d "${3%/*}/.install.XXXXXX")', 'trap \'rm -rf "$t"\' EXIT',
+  return ['set -eu', 'umask 022', 'PATH=/usr/bin:/bin:/usr/sbin:/sbin', '[ ! -e "$3" ] || exit 0', 'mkdir -p "${3%/*}"', 'find "${3%/*}" -mindepth 1 -maxdepth 1 -name ".install.*" -mtime +0 -exec rm -rf {} + || :', 't=$(mktemp -d "${3%/*}/.install.XXXXXX")', 'trap \'rm -rf "$t"\' EXIT',
     'cp "$1" "$t/archive"', 'got=$(' + (MAC ? 'shasum -a 256' : 'sha256sum') + ' "$t/archive")',
     '[ "${got%% *}" = "$2" ] || { echo "The archive does not match its SHA-256" >&2; exit 1; }', 'mkdir "$t/tree"',
     zip ? MAC ? 'ditto -x -k "$t/archive" "$t/tree"' : 'unzip -q "$t/archive" -d "$t/tree"' : 'tar -xzf "$t/archive" -C "$t/tree" --no-same-owner --no-same-permissions',
-    'chown -R 0:0 "$t/tree"', 'chmod -R u+rwX,go+rX,go-w "$t/tree"', 'mv "$t/tree" "$3"',
+    'chown -R 0:0 "$t/tree"', 'chmod -R u+rwX,go+rX,go-w "$t/tree"', 'mv "$t/tree" "$3" || [ -e "$3" ]',
     // Two at once: the second finds the folder there and would leave its copy inside.
     '[ ! -e "$3/tree" ] || rm -rf "$3/tree"'].join('; ');
 }

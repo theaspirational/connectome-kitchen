@@ -2,7 +2,11 @@
 // where a machine gets it, when it is needed at all, and what the installer asks and shows for it. Nothing is downloaded or installed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { DECL_SCHEMA, resolveDeclarations, validateInstanceDeclaration, validateTemplateDeclaration } from '../../dist/kitchen/decl.js';
 import { absentChoices, boundProgram, missingOf, profileText, programCommands, programNeeds, programPath, programSystem, runsHere, sourceHere } from '../../dist/kitchen/programs.js';
 import { checkPrerequisites, connectorProgramNeed, ensurePrerequisites, installCommands, planFor } from '../../dist/kitchen/prerequisites.js';
@@ -84,11 +88,23 @@ test('root unpacks its own copy, checked again, beside its place; Ubuntu gets th
   const commands = programCommands(source, whole, '/scratch/browser.zip');
   assert.deepEqual(commands.slice(0, 2).map(argv => argv.slice(1)), [['DEBIAN_FRONTEND=noninteractive', '/usr/bin/apt-get', 'update'], ['DEBIAN_FRONTEND=noninteractive', '/usr/bin/apt-get', 'install', '-y', '--no-install-recommends', 'libtwo']]);
   assert.deepEqual(commands[2].slice(3), ['connectome-program', '/scratch/browser.zip', pinned.sha256, '/opt/connectome/programs/' + pinned.sha256]);
-  assert.match(commands[2][2], /cp "\$1".*sha(?:256sum|sum -a 256) "\$t\/archive".*chown -R 0:0.*go-w.*mv "\$t\/tree" "\$3"$/u);
+  assert.match(commands[2][2], /cp "\$1".*sha(?:256sum|sum -a 256) "\$t\/archive".*chown -R 0:0.*go-w.*mv "\$t\/tree" "\$3"/u);
   assert.match(profileText('a/b'), /profile connectome-chromium \/opt\/connectome\/programs\/\*\/a\/b flags=\(unconfined\) \{\n {2}userns,\n\}/u);
   assert.equal(programCommands(source, { files: false, packages: [], profile: false }, '').length, 0);
   assert.deepEqual(missingOf({ at: '/nowhere', apt: ['zenity'] }, () => false), { files: true, packages: ['zenity'], profile: false });
   assert.deepEqual(missingOf({ at: process.execPath, apt: ['zenity'] }, () => false), { files: false, packages: [], profile: false }, 'a program that is there needs no package');
+});
+
+test('that command, run: a wrong archive leaves nothing, two at once leave one copy, and what an old run left goes', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'programs-')), store = path.join(dir, 'store'), archive = path.join(dir, 'x.tar.gz');
+  fs.mkdirSync(path.join(dir, 'in/app'), { recursive: true }); fs.writeFileSync(path.join(dir, 'in/app/run'), 'x'); fs.mkdirSync(path.join(store, '.install.old'), { recursive: true });
+  fs.utimesSync(path.join(store, '.install.old'), 1, 1); execFileSync('tar', ['-czf', archive, '-C', path.join(dir, 'in'), 'app']);
+  const script = programCommands({ ...pinned, url: 'https://example.org/x.tar.gz' }, { files: true, packages: [], profile: false }, archive)[0][2].replace('chown -R 0:0', 'true');
+  const sum = createHash('sha256').update(fs.readFileSync(archive)).digest('hex'), run = (digest, to) => new Promise(done => execFile('/bin/sh', ['-c', script, 'x', archive, digest, path.join(store, to)], error => done(error?.code ?? 0)));
+  assert.equal(await run('0'.repeat(64), 'bad'), 1); assert.deepEqual(fs.readdirSync(store), []);
+  assert.deepEqual(await Promise.all([run(sum, 'good'), run(sum, 'good'), run(sum, 'good')]), [0, 0, 0]);
+  assert.deepEqual(fs.readdirSync(store), ['good']); assert.deepEqual(fs.readdirSync(path.join(store, 'good')), ['app']); assert.equal(await run(sum, 'good'), 0);
+  fs.rmSync(dir, { recursive: true });
 });
 
 const UBUNTU = { id: 'ubuntu', versionId: '24.04', name: 'Ubuntu 24.04.5 LTS', arch: 'x64', avx2: true };

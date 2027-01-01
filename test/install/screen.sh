@@ -18,8 +18,8 @@ trap 's=$?; [ $s = 0 ] || { set +e; picture failed; for each in $(ls -t ./*.log 
 bun "$here/mock-gate.mjs" "$work/gate.log" 8765 & gate=$!
 drive() { python3 -I "$repo/test/kitchen/pty-drive.py" "$@"; }
 installer() { local to=$1; shift; CONNECTOME_RELEASE_URL="file://$b" drive "$to" 500 "$@" -- sh -c "stty rows 50 cols 110; $(cat "$b/install.sh")" install || fail "the installer ended with $?"; }
-n=0; call() { # <tool> <arguments>: the answer is in `got`
-  n=$((n+1)); rm -f gate.log.got; drive "call$n.log" 200 idle "CALL-TOOL $1 $2" TOOL-HAS-SAID /detach -- sh -c 'stty rows 40 cols 150; exec "$0" chat screen' "$k" || fail "the chat ended with $?"
+n=100; call() { # <tool> <arguments>: the answer is in `got`
+  n=$((n+1)); rm -f gate.log.got; drive "call$n.log" 200 idle "CALL-TOOL-$n $1 $2" "TOOL-HAS-SAID-$n" /detach -- sh -c 'stty rows 40 cols 150; exec "$0" chat screen' "$k" || fail "the chat ended with $?"
   mv gate.log.got got; echo "--- $1 $2"; cut -c1-300 got | head -${3:-25}; }
 said() { grep -q -- "$1" got || fail "it does not say: $1"; }
 answer() { # <Don't Allow|Allow for an Hour|Always Allow>: presses it in the window that asks, once that is there
