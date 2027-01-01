@@ -69,6 +69,8 @@ export interface HostAdmissionRequest {
   /** DATA_DIR: the working directory of the check, as of the service; a canonical absolute directory (its realpath is
    *  the same value for both). */
   readonly dataDir: string;
+  /** Where the Host will run, when that is not DATA_DIR: an absolute directory. */
+  readonly cwd?: string;
   /** The runtime recipe, `runtimeRecipePath(root, id)`: canonical absolute path of a regular file. */
   readonly recipe: string;
   /** The verdict schema of that Host CLI, as the agent's plugin names it. */
@@ -292,7 +294,7 @@ function admit(request: HostAdmissionRequest): HostAdmissionVerdict {
   let done;
   try {
     done = spawnSync(command!, args, {
-      cwd: normal.dataDir, env: hostAdmissionEnv(normal), stdio: ['ignore', 'pipe', 'ignore'],
+      cwd: normal.cwd ?? normal.dataDir, env: hostAdmissionEnv(normal), stdio: ['ignore', 'pipe', 'ignore'],
       timeout: request.timeoutMs ?? HOST_ADMISSION_TIMEOUT_MS, killSignal: 'SIGTERM', maxBuffer: MAX_OUTPUT, encoding: 'utf8',
     });
   } catch {

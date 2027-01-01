@@ -33,7 +33,7 @@ import { canonical, dict } from '../pylike/pydump.js';
 import { loads } from '../pylike/pyjson.js';
 import type { PyDict, PyValue } from '../pylike/py.js';
 import { cliChecks, codexHome, provisionAgentClis, resolveAgentClis, type CliFacts, type CliSystemSkips } from './agent-cli.js';
-import { DeclError, chosenBinding, isGitHost, isSystemEngine, directSecretNames, fileSecretNames, implicitBinding, secretValueRules, offersCodexLogin, readCallerDeclaration, readTemplateDeclaration, resolveDeclarations, resourcePath, secretFiles, secretNames, unitName } from './decl.js';
+import { DeclError, chosenBinding, isGitHost, isNpmHost, isSystemEngine, directSecretNames, fileSecretNames, implicitBinding, secretValueRules, offersCodexLogin, readCallerDeclaration, readTemplateDeclaration, resolveDeclarations, resourcePath, secretFiles, secretNames, unitName } from './decl.js';
 import type { Declaration } from './decl.js';
 import { KitchenError, REVERSE_ADOPTION_HINT } from './errors.js';
 import { releaseSecretsLeft, removeOwnedBuildEnvironment, sweepBuildEnvironments } from './owned-build.js';
@@ -501,7 +501,7 @@ function hostChecks(ctx: Context, withLinger: boolean): Check[] {
   const { decl } = ctx;
   const checks: Check[] = [];
   // On macOS the service manager runs the stable unit only (src/io/launchd.ts): a build-bound one has no equivalent there.
-  checks.push({ name: 'host.platform', ok: MAC ? process.arch === 'arm64' && decl.launch !== undefined : process.platform === 'linux' && process.arch === 'x64',
+  checks.push({ name: 'host.platform', ok: MAC ? process.arch === 'arm64' && (decl.launch !== undefined || isNpmHost(decl.pins.host)) : process.platform === 'linux' && process.arch === 'x64',
     detail: process.platform + ' ' + process.arch + (MAC && decl.launch === undefined ? ': a service on macOS needs launch: stable' : '') });
   // Kitchen's own runtime: Bun; Node for the Git form (whose archive reader is verified on Node only) and older releases.
   checks.push({ name: runtimeCheckName(), ...runtimeCheck(decl) });
@@ -1825,11 +1825,11 @@ const HOST_SERVERS_LIMIT = 1 << 20;
  * src/mcpl-config.ts:78-188). The working directory is the data directory (the unit's and the launcher's). Red when the
  * file defines any recipe server, or cannot be read as strict JSON; nothing of the file is shown.
  */
-function hostServersFileCheck(decl: Declaration, uid: number): Check[] {
+function hostServersFileCheck(decl: Declaration, uid: number, cwd = decl.paths.data_dir): Check[] {
   if (!Object.keys(decl.connector_secrets ?? {}).length) return [];
   const servers = [...Object.keys(decl.externals ?? {}),
     ...Object.entries(decl.connector_secrets ?? {}).filter(([, entry]) => entry.token !== undefined).map(([name]) => name)];
-  const file = path.join(decl.paths.data_dir, 'mcpl-servers.json');
+  const file = path.join(cwd, 'mcpl-servers.json');
   const red = (detail: string): Check[] => [{ name: 'host.mcpl_servers', ok: false, detail }];
   let bytes: Buffer;
   try {
@@ -2213,6 +2213,42 @@ export function switchPreflight(ctx: Context, deployed: Deployed, previewStore?:
     results.push({ side, status: 'ok' });
   }
   return results.length ? { switch_preflight: results } : {};
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What an agent whose Host looks after itself takes from here (src/kitchen/packed-host.ts): its inputs, its state and its checks
+
+/** Everything that stops a change before it writes anything: the shared packages, this machine, the recipe and the plugin. */
+export function packedInputs(ctx: Context): { recipe: RecipeFacts; plugin: Buffer | null } {
+  const { decl, uid } = ctx;
+  requireShared(decl);
+  const plugin = readPluginObject(decl, uid, PLUGIN_LIMIT);
+  requireInputs(decl, uid, plugin?.row);
+  if (plugin?.bytes === null) throw new KitchenError('E_STATE_CHECK', 'template.plugin: digest', { checks: [pluginFailure('digest')] });
+  const recipe = checkRecipe(decl), host = hostChecks(ctx, false), bad = host.find(check => !check.ok);
+  if (bad) throw new KitchenError('E_HOST_PREREQ', bad.detail, { host });
+  requireLaunchers(ctx);
+  return { recipe, plugin: plugin?.bytes ?? null };
+}
+/** Makes the memory and the folder of the conversation where they are not there yet, and checks those that are. The caller holds the lock. */
+export function packedState(ctx: Context, { recipe, plugin }: ReturnType<typeof packedInputs>): void {
+  const { decl, uid, changes } = ctx, log = privateLog(ctx);
+  prepareState(decl, uid, preparePreflight(ctx), view => [...checkPlugin(ctx, plugin, recipe, 'prepare', view), ...(ctx.stateSeams?.duringCheck?.(view) ?? [])],
+    { note: change => changes.push(change), log, host: ctx.host ?? realHost, ...(ctx.stateSeams && { seams: ctx.stateSeams }) });
+  const bad = externalChecks(ctx, recipe).find(check => !check.ok);
+  if (bad) throw new KitchenError('E_RECIPE', bad.detail, { checks: [bad] });
+}
+/** The Host's own check of a recipe over the conversation as it is, without a start: why it would refuse, or null. `cwd`: where it will run. */
+export function packedAdmission(ctx: Context, plugin: Buffer | null, start: { bun: string; app: string; recipe: string; cwd: string; env: Record<string, string> }): string | null {
+  const { decl } = ctx, preflight = namedPreflight(decl, plugin);
+  if (preflight === null) return null;
+  const verdict = runHostAdmission({ prebuilt: true, ...start, script: preflight.script, schema: preflight.schema, dataDir: decl.paths.data_dir,
+    env: { USER: decl.user, LOGNAME: decl.user, PATH: UNIT_PATH, ...start.env, HOME: decl.home } });
+  return verdict.ok ? null : lostConversation(decl, false) ?? 'the Host\'s check before the start ' + admissionWords(verdict);
+}
+/** What can be told of the agent from outside its Host: its memory, its connectors and its backup. */
+export function packedChecks(ctx: Context, cwd: string): Check[] {
+  return [...stateChecks(ctx.decl, ctx.uid, ctx.host ?? realHost), ...hostServersFileCheck(ctx.decl, ctx.uid, cwd), ...externalChecks(ctx, checkRecipe(ctx.decl)), ...backupChecks(ctx.decl)];
 }
 
 /** Check the same transition before update can publish its candidate declaration. Start

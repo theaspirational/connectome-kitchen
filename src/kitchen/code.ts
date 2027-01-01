@@ -6,14 +6,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import type { Declaration } from './decl.js';
+import { isPackedHost } from './decl.js';
 import { KitchenError } from './errors.js';
+import { bunOf, current, keptSecrets, PACKAGE, recipeOf, rootOf, workOf } from './host-agent.js';
 import { above } from './newest.js';
 import { hostBun } from './prebuilt.js';
 import type { Context, Outcome } from './ops.js';
 import { terminalInputUnavailable, type KitchenUI } from './prompt.js';
+import { isObj, type Obj } from './recipe.js';
 import { storedSecrets } from './secrets.js';
 import { agentCommand, typed } from './typed.js';
+import { parseJson } from './yaml.js';
 
 interface Change { changed: string[]; diff: string }
 /** What `cli.ts show` prints. */
@@ -45,21 +48,33 @@ export function ownBuild(root: string): string | null {
   try { return /\/(own-[0-9a-f]{16})$/u.exec(fs.readlinkSync(path.join(folderOf(root), 'current')))?.[1] ?? null; } catch { return null; }
 }
 
+/** The same for an agent whose Host looks after itself (src/kitchen/packed-host.ts): the release that it runs, or that its own build was made from. */
+function packedCli(ctx: Context): CodeSeams['cli'] {
+  const work = workOf(ctx.decl), release = current(work), folder = path.join(rootOf(work), 'own-code');
+  if (release === null || !fs.existsSync(path.join(folder, 'install.json'))) return undefined;
+  const { modules } = parseJson(fs.readFileSync(recipeOf(work, release), 'utf8'), { numbers: 'finite' }) as Obj;
+  if (!isObj(modules) || !isObj(modules.ownCode) || modules.ownCode.on !== true) return undefined;
+  return runCli(bunOf(ctx), path.join(rootOf(work), 'releases', release, PACKAGE), folder);
+}
+const runCli = (bun: string, app: string, folder: string): CodeSeams['cli'] => argv => spawnSync(bun, ['--no-install', '--no-env-file', '--config=/dev/null', path.join(app, 'src/own-code/cli.ts'), folder, ...argv],
+  { cwd: '/', encoding: 'utf8', maxBuffer: 64 << 20, timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: '/usr/bin:/bin', LC_ALL: 'C.UTF-8' } });
+
 /** The Host's command, from the released program. */
-function hostCli(decl: Declaration): CodeSeams['cli'] {
+function hostCli(ctx: Context): CodeSeams['cli'] {
+  const { decl } = ctx;
+  if (isPackedHost(decl.pins.host)) return packedCli(ctx);
   const build = releasedBuild(decl.paths.root);
   if (build === null || !fs.existsSync(path.join(folderOf(decl.paths.root), 'install.json'))) return undefined;
-  return argv => spawnSync(hostBun(decl, build), ['--no-install', '--no-env-file', '--config=/dev/null', path.join(build, 'app/src/own-code/cli.ts'), folderOf(decl.paths.root), ...argv],
-    { cwd: '/', encoding: 'utf8', maxBuffer: 64 << 20, timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: '/usr/bin:/bin', LC_ALL: 'C.UTF-8' } });
+  return runCli(hostBun(decl, build), path.join(build, 'app'), folderOf(decl.paths.root));
 }
 
 const LET = 'Let it run', LATER = 'Not now', NO = 'No, take it out';
 
-export async function ownCode({ decl, scrubber, uid }: Context, file: string, back: boolean, ui: KitchenUI, seams: CodeSeams = {}): Promise<Outcome> {
-  const { root } = decl.paths;
-  if ((seams.above ?? above)().some(args => ['/builds/', '/current/', '/own-code/'].some(part => args.includes(root + part))))
+export async function ownCode(ctx: Context, file: string, back: boolean, ui: KitchenUI, seams: CodeSeams = {}): Promise<Outcome> {
+  const { decl, scrubber, uid } = ctx, { root } = decl.paths, packed = isPackedHost(decl.pins.host);
+  if ((seams.above ?? above)().some(args => ['/builds/', '/current/', '/own-code/'].some(part => args.includes(root + part)) || (packed && args.includes(rootOf(workOf(decl)) + '/'))))
     throw new KitchenError('E_CONTRACT', 'this runs inside the agent, and only the person decides about its program. Nothing was changed. The person runs it in a terminal of their own');
-  const cli = seams.cli ?? hostCli(decl);
+  const cli = seams.cli ?? hostCli(ctx);
   if (!cli) throw new KitchenError('E_CONTRACT', decl.launch === 'tui' ? 'an agent that runs only while its chat is open cannot change its own program. It runs the program as released'
     : 'this agent may not change its own program, or was not started since that was turned on. It runs the program as released. To turn it on, run the install command again and go through the questions');
   const run = (...argv: string[]): string => {
@@ -78,7 +93,7 @@ export async function ownCode({ decl, scrubber, uid }: Context, file: string, ba
   // The agent's words and lines are for the screen alone: nothing may drop or rewrite them, but for the agent's keys.
   const own_code = { running: running === 'release' ? 'release' : running.build, waiting: waiting && { build: waiting.build, at: waiting.at, runs: waiting.problem === null }, starting, last: last && { build: last.build, at: last.at } };
   let keys: string[] = [];
-  try { keys = [...storedSecrets(decl.paths.secrets_file, uid, scrubber).values()].filter((each): each is string => typeof each === 'string' && each.length >= 8); } catch { /* no keys of its own */ }
+  try { keys = [...(packed ? keptSecrets(decl) : storedSecrets(decl.paths.secrets_file, uid, scrubber)).values()].filter((each): each is string => typeof each === 'string' && each.length >= 8); } catch { /* no keys of its own */ }
   const says = (text: string): void => (ui.verbatim ?? ui.plain).call(ui, keys.reduce((shown, key) => shown.replaceAll(key, '[one of its keys]'), text));
   const changes = ({ changed, diff }: Change): void => {
     ui.note('What it changes, in ' + changed.length + (changed.length === 1 ? ' file' : ' files') + ' (- as released, + its own):');

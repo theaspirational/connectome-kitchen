@@ -13,7 +13,7 @@ import { homely } from './typed.js';
 import type { Outcome } from './ops.js';
 
 /** Where an installer without administrator rights keeps the releases, as the others are in /opt/connectome/releases. */
-export const OWN_RELEASES = '.local/share/connectome/.releases';
+export const OWN_RELEASES = '.local/share/connectome/.releases', SHARED_RELEASES = '/opt/connectome/releases';
 
 /** `get` a text over https, `run` the installer, the `releases` that are installed, and the command lines above this process. */
 export interface NewestSeams { get?: (url: string) => string | null; run?: (script: string, argv: readonly string[]) => number; releases?: string; above?: () => readonly string[] }
@@ -61,20 +61,20 @@ function installed(dir: string): Installed[] {
  * `host`: of an agent whose Host looks after itself (src/kitchen/host-agent.ts). Its releases are the account's own, its template names their repository, and `again`
  * says that it went back or was cut off, so that the release it had is offered again though it is not new.
  */
-export interface NewestAgent { file: string; root: string; commit: string; runs: string | null; tui: boolean; host?: { repository: string | undefined; again: boolean } }
+export interface NewestAgent { file: string; root: string; commit: string; runs: string | null; tui: boolean; host?: { repository: string | undefined; again: boolean; /** One whose programs an administrator installs: its releases are with those. */ shared?: boolean } }
 
 /** `terminal`: the person's, for the installer's questions. */
 export function updateToNewest(agent: NewestAgent, terminal: number | undefined, term: string, seams: NewestSeams = {}): Outcome {
   const { file, root, commit, tui, host } = agent, folder = path.dirname(file), whole = agent.runs === commit;
-  const all = installed(seams.releases ?? (host ? path.join(accountInfo().homedir, OWN_RELEASES) : '/opt/connectome/releases')), own = all.find(each => each.commit === commit);
-  const repository = host ? host.repository : all.find(each => each.repository !== undefined)?.repository;
+  const all = installed(seams.releases ?? (host && !host.shared ? path.join(accountInfo().homedir, OWN_RELEASES) : SHARED_RELEASES)), own = all.find(each => each.commit === commit);
+  const repository = host?.repository ?? (host && !host.shared ? undefined : all.find(each => each.repository !== undefined)?.repository);
   // One that is not there any more was replaced by another build of its name: nothing earlier than what is there is newer than it.
   const least = own ?? all[0] ?? (host && { tag: 'v0.0.0' }), releases = repository && 'https://github.com/' + repository + '/releases';
   const by = 'This agent is updated with the install command of a newer release, which shows what would change and asks first' + (releases ? ': ' + releases : '');
   if ((seams.above ?? above)().some(args => [root + '/builds/', root + '/current/', ...(host ? [folder + '/connectome-host/'] : [])].some(part => args.includes(part))))
     throw new KitchenError('E_CONTRACT', 'this runs inside the agent, and an update stops the agent. Nothing was changed. The person runs connectome update in a terminal of their own');
   if (terminal === undefined) throw new KitchenError('E_CONTRACT', 'it asks questions, so it needs a terminal. Nothing was changed. ' + by);
-  if (!releases || !least) throw new KitchenError('E_CONTRACT', (host ? 'the agent\'s template does not say' : 'the releases in /opt/connectome do not say') + ' where the next one is. Nothing was changed. ' + by);
+  if (!releases || !least) throw new KitchenError('E_CONTRACT', (host && !host.shared ? 'the agent\'s template does not say' : 'the releases in /opt/connectome do not say') + ' where the next one is. Nothing was changed. ' + by);
   if (path.basename(file) !== 'agent.yaml') throw new KitchenError('E_CONTRACT', 'its settings file is not called agent.yaml, so the installer would not find it. ' + by);
   const get = seams.get ?? curl;
   process.stderr.write('Looking for a newer release\n');

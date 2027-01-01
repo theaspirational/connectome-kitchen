@@ -9,7 +9,7 @@ import { chosenBinding, directSecretNames, fileSecretNames, secretFiles, implici
 import { resolveLatest, trackingNames } from './cli-pins.js';
 import { authFile, checkCodexHome, systemCli, systemCliRefusal, type CliFacts, type CliSystemSkips } from './agent-cli.js';
 import { defaultBun, OWN_BUNS, ownBun } from './atomic.js';
-import { isNpmHost, isSystemEngine, readTemplateDeclaration, templateFor, unitName } from './decl.js';
+import { isNpmHost, isPackedHost, isSystemEngine, readTemplateDeclaration, templateFor, unitName } from './decl.js';
 import { MAC } from '../io/platform.js';
 import { onBun, requireSystemBun, requireSystemPython, runtimeCheck } from './system-tools.js';
 import { checkPrerequisites, connectorNodeNeed, connectorProgramNeed, ensurePrerequisites, showInstallCommands, templateNeed, withInstallCommands, type OfferSeams } from './prerequisites.js';
@@ -19,7 +19,8 @@ import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclara
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
 import { accepts, askAnswer, askBoxes, boxName, askModel, boundedFor, carriedSettings, chooseBinding, droppedSettings, field, fitted, limitWords, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, isBox, whyNot, type Document, boxNow, boxUnasked, menuOf } from './install-answers.js';
-import { installedIn, newer, OWN_RELEASES } from './newest.js';
+import { installedIn, newer, OWN_RELEASES, SHARED_RELEASES } from './newest.js';
+import { applyPackedHost } from './packed-host.js';
 import { applyHostAgent, isHostAgent, keepAfterLogout, keptSecrets, rememberSecrets, serviceOf, unfinished, wentBackTo, whatIsNew, workOf } from './host-agent.js';
 import { readBoundedFd, readTemplateObject, templateView } from './inputs.js';
 import { remote } from './remote.js';
@@ -589,7 +590,7 @@ async function existingAgent(args: InstallArgs, ui: KitchenUI, options: CallerOp
   const of = (file: string) => { try { const caller = loadCaller(file, options, true), { layer } = caller; return 'extends' in layer && layer.extends.source === args.source && isHostAgent(caller) ? file : undefined; } catch { return undefined; } };
   const over = (file: string): InstallArgs => {
     // The installer of an older release, as from an npm package of before: the agent keeps the template that it has.
-    const { layer } = loadCaller(file, options, true), has = 'extends' in layer ? layer.extends.commit : null, own = path.join(accountInfo().homedir, OWN_RELEASES);
+    const { layer } = loadCaller(file, options, true), has = 'extends' in layer ? layer.extends.commit : null, own = [path.join(accountInfo().homedir, OWN_RELEASES), SHARED_RELEASES].find(dir => installedIn(dir, args.commit!)) ?? '';
     const now = has ? installedIn(own, has) : null, this_ = installedIn(own, args.commit!), kept = now && this_ && newer(now.tag, this_.tag) ? path.join(own, now.tag, 'connectome-agent/agent.bundle') : null;
     if (kept && occupied(kept)) { ui.note('This installer is of ' + this_!.tag + ', and the agent has the newer ' + now!.tag + ', which it keeps.'); return { ...args, source: null, commit: null, dir: null, decl: file, bundle: kept, to: has! }; }
     return { ...args, source: null, commit: null, dir: null, decl: file, to: args.commit! };
@@ -969,7 +970,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
         }
         step = 'start';
         const given = descriptor ?? new Map(Object.entries('content' in secrets ? JSON.parse(secrets.content) as Record<string, string> : {}));
-        steps.start = await applyHostAgent(ctx, { ui, secrets: given as ReadonlyMap<string, string>, template: 'extends' in current.layer ? current.layer.extends.commit : null, publish: () => { if (afterwards) publish(); },
+        steps.start = await (isPackedHost(ctx.decl.pins.host) ? applyPackedHost : applyHostAgent)(ctx, { ui, secrets: given as ReadonlyMap<string, string>, template: 'extends' in current.layer ? current.layer.extends.commit : null, publish: () => { if (afterwards) publish(); },
           unchanged: () => {
             assertDeclaration(snapshot!);
             if (afterwards && JSON.stringify([...known!]) !== JSON.stringify([...keptSecrets(declaration)])) throw new KitchenError('E_DECL', 'the agent\'s keys were changed from another terminal meanwhile. Nothing was changed here. Run this again');

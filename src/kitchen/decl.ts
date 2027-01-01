@@ -356,10 +356,13 @@ export type PrebuiltHostPin = BundleHostPin & { tree_sha256: string };
 /**
  * A release of the Host as npm has it, which looks after itself (src/kitchen/host-agent.ts): `input` is the list of the parts it
  * is put together from (src/kitchen/assemble.ts), `tree_sha256` the digest of the result, and `commit` its source's, for people.
+ * `packed`: a build of the template's own, which no registry has. `input` is then the release itself as a package of Kitchen's
+ * (src/kitchen/store.ts), laid out as npm lays one out, and its `version` names this build alone (0.33.0-memory.14).
  */
-export type NpmHostPin = PrebuiltHostPin & { version: string };
+export type NpmHostPin = PrebuiltHostPin & { version: string; packed?: true };
 export type HostPin = BundleHostPin | GitHostPin | PrebuiltHostPin;
 export const isNpmHost = (pin: HostPin | undefined): pin is NpmHostPin => !!pin && Object.hasOwn(pin, 'version');
+export const isPackedHost = (pin: HostPin | undefined): pin is NpmHostPin & { packed: true } => isNpmHost(pin) && pin.packed === true;
 export const isPrebuilt = (pin: HostPin | undefined): pin is PrebuiltHostPin => !!pin && Object.hasOwn(pin, 'tree_sha256') && !isNpmHost(pin);
 /** The connectors of an npm Host: one tree, put together from the list `input` as the Host is. */
 export type ConnectorsPin = { input: string; sha256: string; tree_sha256: string };
@@ -397,16 +400,19 @@ function pinsOf(value: Json | undefined) {
   const node: NodePin | undefined = top.node === undefined ? undefined : nodePin(top.node);
   const engines = { ...(node === undefined ? {} : { node }), bun: bunPin(top.bun), ...(python === undefined ? {} : { python }) };
   if (prebuilt) {
-    const pin = closed(host, 'pins.host', [...PIN_FIELDS, 'commit', 'tree_sha256'], ['version']);
-    const version = optional(pin.version, 'pins.host.version', exactVersion);
+    const pin = closed(host, 'pins.host', [...PIN_FIELDS, 'commit', 'tree_sha256'], ['version', 'packed']);
+    if (pin.packed !== undefined && pin.packed !== true) throw new DeclError('pins.host.packed', 'must be true');
+    const packed = pin.packed === true;
+    const version = optional(pin.version, 'pins.host.version', packed ? (v, at) => string(v, at, /^(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}-[a-z]+\.(?:0|[1-9][0-9]*)$/u, 'a version of a build of its own, as 1.2.3-name.4') : exactVersion);
+    if (packed && version === undefined) throw new DeclError('pins.host.version', 'required for a packed Host');
     const connectors = optional(top.connectors, 'pins.connectors', (value, at): ConnectorsPin => {
-      if (version === undefined) throw new DeclError(at, 'needs pins.host.version: only an npm Host has its connectors apart');
+      if (version === undefined || packed) throw new DeclError(at, 'only a Host from npm has its connectors apart');
       const tree = closed(value, at, [...PIN_FIELDS, 'tree_sha256']);
       return { ...pinnedInput(tree, at), tree_sha256: sha256(tree.tree_sha256, join(at, 'tree_sha256')) };
     });
     const result: typeof engines & { host: PrebuiltHostPin | NpmHostPin; connectors?: ConnectorsPin; cook?: never; packages?: never } = {
       ...engines, host: { ...pinnedInput(pin, 'pins.host'), commit: commit(pin.commit, 'pins.host.commit'),
-        tree_sha256: sha256(pin.tree_sha256, 'pins.host.tree_sha256'), ...(version !== undefined && { version }) }, ...(connectors && { connectors }),
+        tree_sha256: sha256(pin.tree_sha256, 'pins.host.tree_sha256'), ...(version !== undefined && { version }), ...(packed && { packed: true as const }) }, ...(connectors && { connectors }),
     };
     return result;
   }

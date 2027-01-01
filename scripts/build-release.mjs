@@ -5,13 +5,15 @@
  * everything else is the same on both systems.
  *
  *   bun scripts/build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> --template <checkout>
- *     [--host <checkout> --agent-framework <checkout> [--context-manager <checkout>]] [--okfy <checkout>] [--telegram <checkout>] [--release <name>]
+ *     [--host <checkout> --agent-framework <checkout> [--context-manager <checkout>]] [--okfy <checkout>] [--telegram <checkout>] [--release <name>] [--host-build <n>]
  *                                                                                                     (after bun run build)
  * - recipe.json, seed.bundle, those of the other kinds of agent (variants) and template.yaml's settings, what binds them (for each route its own) and questions, the agent's own name and
  *   its first note: from --template, the template's repository (recipe.json, template.yaml and setup.json). A recipe names the Git form's copy of the extension; here it is the Host's;
  * - host.gz: with --host, --agent-framework and --context-manager, their committed sources in place of those in the tree.
  *   The Host runs from its TypeScript, so of it only its web pages (dist/web) are built, with npm. Chronicle is the version of the Host's package-lock.json;
  *   every other dependency has to be in the tree already, in a version that their package.json take;
+ * - host.gz is laid out as npm lays out a release of the Host, under the version <the Host's>-memory.<n>: the Host's own updater
+ *   takes it as any other. <n> is --host-build, or the profile step: each build that people get needs a higher one.
  * - host.gz (macOS): Chronicle's addon and OpenTUI's library, from the npm tarballs of the versions already in the tree,
  *   each checked against the registry's integrity value;
  * - okfy.gz: with --okfy, the wheels of OKFy and its MCP adapter from that checkout (needs uv); its other dependencies
@@ -34,13 +36,15 @@ import { zipMember } from '../dist/kitchen/prerequisites.js';
 import { parseVenvSpec } from '../dist/kitchen/python-venv.js';
 import { addConnectors, followRepository, releaseRecipe, releaseVariants } from './release-template.mjs';
 
-const { values: options, positionals: [platform, ...given] } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['template', 'host', 'agent-framework', 'context-manager', 'okfy', 'telegram', 'release', 'profile-step'].map(name => [name, { type: 'string' }])) });
+const { values: options, positionals: [platform, ...given] } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['template', 'host', 'agent-framework', 'context-manager', 'okfy', 'telegram', 'release', 'profile-step', 'host-build'].map(name => [name, { type: 'string' }])) });
 const [source, out] = given.map(word => path.resolve(word)), mac = platform === 'macos-arm64';
-if (!out || !options.template || given.length !== 2 || (!mac && platform !== 'ubuntu-24.04-x86_64')) throw new Error('usage: build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> --template <checkout> [--host <checkout> --agent-framework <checkout> [--context-manager <checkout>]] [--okfy <checkout>] [--telegram <checkout>] [--release <name>] [--profile-step <n>]');
+if (!out || !options.template || given.length !== 2 || (!mac && platform !== 'ubuntu-24.04-x86_64')) throw new Error('usage: build-release.mjs <macos-arm64|ubuntu-24.04-x86_64> <unpacked linux release> <new output directory> --template <checkout> [--host <checkout> --agent-framework <checkout> [--context-manager <checkout>]] [--okfy <checkout>] [--telegram <checkout>] [--release <name>] [--profile-step <n>] [--host-build <n>]');
 // Kitchen takes no other stack under the same profile version, so an agent goes from a trial build to the next one only if that has a higher one:
 // how many builds have been given to people since the unpacked release, this one included.
 const step = Number(options['profile-step'] ?? 1);
 if (!Number.isSafeInteger(step) || step < 1) throw new Error('--profile-step: a whole number from 1');
+const hostBuild = Number(options['host-build'] ?? step);
+if (!Number.isSafeInteger(hostBuild) || hostBuild < 1) throw new Error('--host-build: a whole number from 1');
 const here = path.dirname(fileURLToPath(import.meta.url)), repo = path.resolve(here, '..');
 const release = path.join(out, 'connectome-agent'), work = path.join(out, 'work');
 fs.mkdirSync(out); fs.mkdirSync(release); fs.mkdirSync(work);
@@ -62,6 +66,7 @@ const linux = { commit: fs.readFileSync(path.join(source, 'COMMIT'), 'utf8').tri
 must(git(media, 'rev-parse', 'HEAD') === linux.commit, 'agent.bundle is not at COMMIT');
 let template = fs.readFileSync(path.join(media, 'template.yaml'), 'utf8');
 const spec = JSON.parse(template);
+const HOST = 'node_modules/@animalabs/connectome-host';
 
 /** Repacks `name`.gz after `change(tree)` and returns its new pins. */
 async function repack(name, pin, change) {
@@ -182,7 +187,23 @@ function webPages(checkout, tree) {
 let webNotices = [];
 must(!options.host === !options['agent-framework'] && (options.host || !options['context-manager']), '--host and --agent-framework go together, and --context-manager with them');
 const sources = {};
-const host = (mac || options.host) && await repack('host', spec.pins.host, async tree => {
+let hostVersion;
+const host = await repack('host', spec.pins.host, async release => {
+  // The source release's: the program alone, or laid out as below already.
+  const app = path.join(work, 'host-app'), laid = path.join(release, HOST);
+  fs.renameSync(fs.existsSync(laid) ? laid : release, app);
+  const changed = await hostProgram(app);
+  fs.rmSync(release, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(laid), { recursive: true, mode: 0o755 });
+  for (let dir = path.dirname(laid); dir !== path.dirname(release); dir = path.dirname(dir)) fs.chmodSync(dir, 0o755);
+  const manifest = path.join(app, 'package.json'), text = fs.readFileSync(manifest, 'utf8'), { version } = JSON.parse(text);
+  hostVersion = version.replace(/-.*$/u, '') + '-memory.' + hostBuild;
+  must(text.split('"version": "' + version + '"').length === 2, 'the Host names its version once');
+  fs.writeFileSync(manifest, text.replace('"version": "' + version + '"', '"version": "' + hostVersion + '"'));
+  fs.renameSync(app, laid);
+  return changed;
+});
+async function hostProgram(tree) {
   if (options.host) {
     const checkout = path.resolve(options.host), before = dependencies(tree);
     sources.host = exchange(checkout, tree, ['src', 'extensions', 'scripts', 'tsconfig.json', 'package.json']);
@@ -224,7 +245,7 @@ const host = (mac || options.host) && await repack('host', spec.pins.host, async
   const left = files(tree).filter(file => isElf(path.join(tree, file)));
   must(!left.length, 'Linux binaries are left in the Host: ' + left.join(', '));
   return changed;
-});
+}
 
 const okfyPin = spec.externals.memory.package;
 const okfy = (mac || options.okfy) && await repack('okfy', okfyPin, async tree => {
@@ -314,6 +335,7 @@ for (const name of Object.keys(setup.connectors ?? {})) {
 }
 
 const next = JSON.parse(template);
+Object.assign(next.pins.host, { version: hostVersion, packed: true });
 // One that an earlier release had, and this one has not.
 for (const name of Object.keys(next.externals)) if (!connectors[name] && name !== 'memory') throw new Error('the source release has a connector that nothing here builds: ' + name);
 Object.assign(next.externals, ownConnectors);
@@ -409,10 +431,9 @@ if (ownNotices.length) {
 const from = JSON.parse(fs.readFileSync(path.join(source, 'RELEASE.json'), 'utf8'));
 const name = options.release ?? from.release;
 // What the first screen of install.sh lists (scripts/build-installer.sh).
-const hostTree = path.join(work, 'host');
-if (!fs.existsSync(hostTree)) { fs.mkdirSync(hostTree); await unpack(path.join(media, next.pins.host.input), hostTree); }
+const hostTree = path.join(work, 'host', HOST);
 const versions = Object.fromEntries([['host', '.'], ...['agent-framework', 'context-manager', 'membrane', 'chronicle'].map(id => [id, 'node_modules/@animalabs/' + id])]
-  .map(([id, dir]) => [id, JSON.parse(fs.readFileSync(path.join(hostTree, dir, 'package.json'), 'utf8')).version]));
+  .map(([id, dir]) => [id, JSON.parse(fs.readFileSync(path.join(hostTree, dir, 'package.json'), 'utf8')).version.replace(/-.*$/u, '')]));
 const okfyTree = path.join(work, 'okfy');
 if (!fs.existsSync(okfyTree)) { fs.mkdirSync(okfyTree); await unpack(path.join(media, okfyPin.input), okfyTree); }
 versions.okfy = files(okfyTree).map(file => /(?:^|\/)okfy-([0-9.]+)-py3-none-any\.whl$/u.exec(file)?.[1]).find(Boolean);

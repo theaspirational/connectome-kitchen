@@ -83,6 +83,25 @@ export function runtimePin(decl: Declaration) {
   return { commit: pin.commit, sha256: pin.sha256, tree_sha256: pin.tree_sha256 };
 }
 
+/**
+ * A copy of the machine's Bun for an agent alone, in a folder of `store` that is called after it, in the form above: a later Bun
+ * on the machine does not change what the agent runs, and macOS keeps what the person allowed. Returns the program.
+ */
+export function copyBun(decl: Declaration, store: string): string {
+  const { path: from } = requireSystemBun(decl), digest = sha256(fs.readFileSync(from)), dir = path.join(store, 'bun-' + digest.slice(0, 16)), program = ownBun(dir);
+  const whole = () => { try { return fs.lstatSync(program).isFile() && sha256(fs.readFileSync(program)) === digest; } catch { return false; } };
+  if (whole()) return program;
+  const made = path.join(store, '.bun.new'), copy = ownBun(made);
+  for (const each of [made, dir]) fs.rmSync(each, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(copy), { recursive: true, mode: 0o700 });
+  fs.copyFileSync(from, copy);
+  fs.chmodSync(copy, 0o500);
+  if (path.dirname(copy) !== made) fs.writeFileSync(path.join(made, APP, 'Info.plist'), appInfo(), { mode: 0o600 });
+  fs.renameSync(made, dir);
+  if (!whole()) throw new KitchenError('E_INPUT_DIGEST', 'the agent\'s copy of Bun is not the Bun at ' + from);
+  return program;
+}
+
 function checkTree(app: string, decl: Declaration) {
   if (treeDigest(app) !== runtimePin(decl).tree_sha256 || !fs.lstatSync(path.join(app, 'src/index.ts')).isFile())
     throw new Error('invalid Host tree');
@@ -191,9 +210,9 @@ export function hostLaunch(decl: Pick<Declaration, 'name' | 'paths' | 'launch'>,
     : ["if [ -e '" + folder + "/install.json' ]; then", '  ' + host('own-code/start.ts', "off '" + folder + "' "), 'fi', host('index.ts')];
 }
 
-function artifacts(decl: Declaration, build: string, bytes: Buffer, createdAt: string, runtimeBun?: RuntimeBun, runtimePython?: RuntimePython[]) {
-  const id = path.basename(build), root = decl.paths.root, state = decl.paths.data_dir;
-  const recipe = JSON.parse(bytes.toString()) as Obj;
+/** The effective recipe as the Host in `app` reads it: its extensions are that Host's, and nothing in it is Kitchen's own. */
+export function hostRecipe(decl: Declaration, app: string, bytes: Buffer): Obj {
+  const root = decl.paths.root, recipe = JSON.parse(bytes.toString()) as Obj;
   delete recipe.requirements;
   const modules = (recipe.modules ??= {}) as Obj;
   if (modules.workspace !== false && !isObj(modules.workspace)) modules.workspace = { mounts: [
@@ -202,15 +221,20 @@ function artifacts(decl: Declaration, build: string, bytes: Buffer, createdAt: s
   ] };
   for (const entry of Object.values((recipe.extensions ?? {}) as Obj)) {
     const extension = entry as Obj;
-    extension.path = path.join(build, 'app', extension.path as string);
+    extension.path = path.join(app, extension.path as string);
     if (!fs.lstatSync(extension.path).isFile()) throw new Error('missing packaged extension');
   }
-  const external = Object.keys(decl.externals ?? {}).sort().map(name => {
-    const pin = decl.externals![name]!, server = (recipe.mcpServers as Obj)[name] as Obj;
+  for (const [name, pin] of Object.entries(decl.externals ?? {})) {
+    const server = (recipe.mcpServers as Obj)[name] as Obj;
     delete server.source;
     if (pin.script) server.sourceMeta = { external: true };
-    return { name, command: pin.command };
-  });
+  }
+  return recipe;
+}
+
+function artifacts(decl: Declaration, build: string, bytes: Buffer, createdAt: string, runtimeBun?: RuntimeBun, runtimePython?: RuntimePython[]) {
+  const id = path.basename(build), root = decl.paths.root, state = decl.paths.data_dir, recipe = hostRecipe(decl, path.join(build, 'app'), bytes);
+  const external = Object.keys(decl.externals ?? {}).sort().map(name => ({ name, command: decl.externals![name]!.command }));
   const script = path.join(build, 'run.sh'), unit = path.join(build, unitName(decl));
   const runtime = runtimeRecipePath(root, id), bun = hostBun(decl, build);
   const files = [

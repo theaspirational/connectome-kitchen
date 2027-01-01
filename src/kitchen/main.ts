@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { VERSION } from '../contract.js';
-import { readTemplateDeclaration, validateTemplateCommit, type TemplateReference } from './decl.js';
+import { isPackedHost, readTemplateDeclaration, validateTemplateCommit, type TemplateDeclaration, type TemplateReference } from './decl.js';
 import { readTemplateObject } from './inputs.js';
 import { KITCHEN_CODES, KitchenError, lateFailureStatus } from './errors.js';
 import { readSecretDescriptor, SecretScrubber } from './secrets.js';
@@ -33,7 +33,7 @@ import { listAgents } from './list.js';
 import { login, loginHostAgent } from './login.js';
 import { ownBuild, ownCode, type CodeSeams } from './code.js';
 import { showHostWeb, showWeb } from './web.js';
-import { chatHostAgent, hostCommand, isHostAgent, startHostAgent, stopHostAgent, unfinished, wentBackTo } from './host-agent.js';
+import { chatHostAgent, checkHostAgent, hostCommand, installed, isHostAgent, startHostAgent, stopHostAgent, unfinished, wentBackTo } from './host-agent.js';
 import { install, type InstallArgs } from './install.js';
 import { openKitchenUI, type KitchenUI } from './prompt.js';
 import { launchCheck, launcherEnvironment } from './launch-check.js';
@@ -284,22 +284,26 @@ export async function main(argv: readonly string[], options: MainOptions = {}): 
 }
 
 /** The commands of an agent whose Host looks after itself. */
-async function hostOp(op: Args['op'], caller: Caller, file: string, ui: KitchenUI | undefined, terminal: number | undefined): Promise<Outcome> {
+async function hostOp({ op, back }: Pick<Args, 'op' | 'back'>, caller: Caller, file: string, ui: KitchenUI | undefined, terminal: number | undefined, term: string, codeSeams?: CodeSeams): Promise<Outcome> {
   if (op === 'start') return startHostAgent(caller);
   if (op === 'remove') return stopHostAgent(caller);
   if (op === 'web') return showHostWeb(resolveCaller(caller), file, ui!);
   if (op === 'login') return loginHostAgent(caller, ui!);
+  if (op === 'remote' || op === 'code') {
+    const ctx = installed(caller); // of a template with a memory in Git, or with an agent that may change its program
+    if (isPackedHost(ctx.decl.pins.host)) return op === 'remote' ? remote(ctx, ui!) : ownCode(ctx, file, back === true, ui!, codeSeams);
+  }
   if (op !== 'chat') throw new KitchenError('E_CONTRACT', op + ' is not for this agent, whose Connectome looks after itself. The install command, connectome update and connectome doctor do what it needs');
   if (terminal === undefined) throw new KitchenError('E_CONTRACT', 'connectome chat needs an interactive terminal');
   process.stderr.write('\nOpening the chat. /detach leaves it, and the agent keeps running.\n\n');
-  const outcome = await chatHostAgent(caller, file, terminal);
+  const outcome = await chatHostAgent(caller, file, terminal, term);
   process.stderr.write('\nThe agent keeps running. Come back to it with:\n  ' + typed(agentCommand('chat', file)) + '\n');
   return outcome;
 }
 
-/** The repository that the agent's own template names for its releases; undefined where it names none, or is not there. */
-function releasesNamed(caller: Caller, from: TemplateReference): string | undefined {
-  try { return readTemplateDeclaration(readTemplateObject(caller.layer, from, caller.uid).bytes.toString()).install?.releases; }
+/** The agent's own template; undefined where it is not there. */
+function templateOf(caller: Caller, from: TemplateReference): TemplateDeclaration | undefined {
+  try { return readTemplateDeclaration(readTemplateObject(caller.layer, from, caller.uid).bytes.toString()); }
   catch { return undefined; }
 }
 
@@ -353,7 +357,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
       return worst;
     }
     if (args.op === 'host') return hostCommand(loadCaller(args.decl!, withScrubber), args.hostArgs!);
-    if (ofHost && (args.op === 'verify' || args.op === 'readback')) return hostCommand(loadCaller(args.decl!, withScrubber), ['doctor']);
+    if (ofHost && (args.op === 'verify' || args.op === 'readback')) return checkHostAgent(loadCaller(args.decl!, withScrubber));
     if (args.op === 'help') outcome = { core: { usage: HELP }, status: 0 };
     else if (args.op === 'list') outcome = listAgents(withScrubber);
     else if (args.op === 'version') outcome = { core: { version: VERSION, contract: CLI_CONTRACT }, status: 0 };
@@ -386,8 +390,9 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
         { callerOptions: options, scrubber, ui: ui!, ...(options.fetchSeams && { fetchSeams: options.fetchSeams }), ...(descriptor && { descriptor }) });
       else if (plain && from?.source.startsWith('bundle:')) {
         ui?.interview?.close();
+        const named = ofHost ? templateOf(caller, from) : undefined;
         outcome = updateToNewest({ file: args.decl!, root: caller.layer.paths.root, commit: from.commit, runs: ofHost ? from.commit : runningCommit(caller), tui: caller.layer.launch === 'tui',
-          ...(ofHost && { host: { repository: releasesNamed(caller, from), again: wentBackTo(caller, path.dirname(args.decl!)) !== undefined || unfinished(caller) } }) }, terminal, term, options.newestSeams);
+          ...(ofHost && { host: { repository: named?.install?.releases, again: wentBackTo(caller, path.dirname(args.decl!)) !== undefined || unfinished(caller), shared: isPackedHost(named?.pins.host) } }) }, terminal, term, options.newestSeams);
       }
       else outcome = await update(caller, original, { to: args.to ?? null, ...(args.bundle && { bundle: args.bundle }), planOnly: args.planOnly === true, ...(args.answers !== undefined && { answers: args.answers }), ...(args.model !== undefined && { model: args.model }), ...(args.binding !== undefined && { binding: args.binding }),
         ...(ui && { ui }),
@@ -396,7 +401,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
         ...(options.updateCheckpoint ? { checkpoint: options.updateCheckpoint } : {}) });
     } else {
       caller = loadCaller(args.decl!, withScrubber, args.op === 'remove');
-      if (ofHost) outcome = await hostOp(args.op, caller, args.decl!, ui, terminal);
+      if (ofHost) outcome = await hostOp(args, caller, args.decl!, ui, terminal, term, options.codeSeams);
       else if (args.localOnly) outcome = verifyLocal(locatorPath(caller.keep), caller.host, scrubber);
       else if (args.op === 'readback') outcome = await readback(caller);
       else if (args.op === 'chat') {
