@@ -62,13 +62,18 @@ export async function browserServer({ profile, files, state, agent, chromium: pr
       : 'Google Chrome is not installed here. Your person can install it, or run the install command of the agent again and choose the separate browser.');
     return found;
   }
+  /** The profile of the person's Chrome to work in. What is missing for that is said before the person is asked about a site. */
+  function theirs() {
+    if (!hasScreen(env)) throw new Error('There is no screen here, so there is no Chrome of your person\'s to work in.');
+    executable();
+    const name = profileWithExtension();
+    if (!name) throw new Error('To work in their Chrome, your person first adds the extension "Playwright Extension" by Microsoft to it, from https://chromewebstore.google.com/detail/playwright-extension/' + EXTENSION + '. Tell them, and try again after that.');
+    return name;
+  }
   async function launch() {
     if (connect) return connect(playwright);
     if (mine) {
-      if (!hasScreen(env)) throw new Error('There is no screen here, so there is no Chrome of your person\'s to work in.');
-      executable();
-      const name = profileWithExtension();
-      if (!name) throw new Error('To work in their Chrome, your person first adds the extension "Playwright Extension" by Microsoft to it, from https://chromewebstore.google.com/detail/playwright-extension/' + EXTENSION + '. Tell them, and try again after that.');
+      const name = theirs();
       Object.assign(process.env, env);
       // No token: Chrome asks the person about every connection, and shows them which tabs the agent has.
       return (await playwright.chromium.connectOverCDP('extension://chrome/' + encodeURIComponent(name), { timeout: 120_000 })).contexts()[0];
@@ -126,6 +131,7 @@ export async function browserServer({ profile, files, state, agent, chromium: pr
     const given = { ...args };
     let kept;
     for (const key of Object.keys(given)) if (!Object.hasOwn(tools.find(tool => tool.name === name).inputSchema.properties, key)) throw new Error('This tool has no argument called ' + plain(key, 40) + '.');
+    if (mine && !open && !connect) theirs();
     if (given.url !== undefined) {
       given.url = webAddress(given.url);
       const host = hostOf(given.url);
