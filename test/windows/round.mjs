@@ -57,9 +57,9 @@ async function questions(kind) {
   await choose(/Up and down or a number/u, '');
   await choose(/your agent called\?/u, 'Test');
   await shown.see(/Space ticks a box/u, 20_000, true); await sleep(200); const list = shown.all();
-  must(kind !== 1 ? !/Facts by date|Rules over facts/u.test(list) : /Facts by date/u.test(list) && /Rules over facts/u.test(list), 'facts and rules are offered where they are not, or not where they are'); must(!/Its own program|Computer Use/u.test(list), 'offered, and not for Windows');
+  must(kind !== 1 ? !/Facts by date|Rules over facts/u.test(list) : /Facts by date/u.test(list) && /Rules over facts/u.test(list), 'facts and rules are offered where they are not, or not where they are'); must(!/\[.\] Its own program/u.test(list), 'offered, and not for Windows');
   if (mode === 'rules') { for (let i = 0; i < 14; i++) await shown.keys('\x1b[B'); await shown.keys(' '); await shown.keys('\x1b[B'); await shown.keys(' '); }
-  await shown.type(''); await shown.see(/Space ticks a box/u, 20_000, true); must(!/Computer Use/u.test(shown.all()), 'Computer Use is offered'); await sleep(200); if (telegram) await shown.keys(' '); await shown.type('');
+  await shown.type(''); await shown.see(/Space ticks a box/u, 20_000, true); must(!/\[.\] (Computer Use|Browser)/u.test(shown.all()), 'Computer Use or Browser is offered'); await sleep(200); if (telegram) await shown.keys(' '); await shown.type('');
   if (telegram) await choose(/Telegram user ID/u, '123456789');
   if (kind === 3 || !kind) { await choose(/at once, in tokens/u, '60000'); await choose(/Up and down or a number/u, ''); }
   else { await choose(/at once, in tokens/u, '100000'); await choose(/its memory, in tokens/u, '50000'); await choose(/Up and down or a number/u, ''); await choose(/Keep these settings\?/u, ''); }
