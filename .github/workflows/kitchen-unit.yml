@@ -20,5 +20,8 @@ jobs:
           git log -1 --oneline; bun install --frozen-lockfile --ignore-scripts; bun run build >/dev/null
           sudo install -m 755 "$(realpath "$(command -v bun)")" /usr/local/bin/bun; sudo apt-get install -y -q python3.12-venv >/dev/null
           sudo chmod go-w /usr/local /usr/local/bin /opt; chmod go-w "$HOME" .; umask 022
-          node --test --test-reporter=tap test/unit/*.test.js test/kitchen/claims.test.js > ~/tap.txt 2>&1 || true
+          sudo install -m 755 "$(realpath "$(command -v node)")" /usr/local/bin/node; rm -f ~/.gitconfig; sudo rm -f /etc/gitconfig; sudo loginctl enable-linger "$(id -un)"; chmod go-w "$HOME"/.[a-z]* 2>/dev/null || true
+          D=$HOME/kt; cp -r . $D; rm -rf $D/.git; git clone -q --bare . $D/.git 2>/dev/null; git -C $D config core.bare false; cd $D; chmod -R go-w .
+          env -i HOME=$HOME USER=$USER LOGNAME=$USER XDG_RUNTIME_DIR=/run/user/$(id -u) PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 node --test --test-reporter=tap --test-concurrency=3 test/unit/*.test.js test/kitchen/claims.test.js > ~/tap.txt 2>&1 || true
+          grep -A14 "^not ok" ~/tap.txt | head -60
           tail -12 ~/tap.txt; grep -n "^not ok" ~/tap.txt | sed 's/^[0-9]*:not ok [0-9]* - /FAIL /' | sort
