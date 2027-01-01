@@ -10,7 +10,7 @@ m=/opt/connectome/releases/v0.1.0-rc.7/connectome-agent; kitchen=$(sed -n 's/.* 
 installer() { local to=$2; shift 2; drive "$to" 150 "$@" -- sh -c 'stty rows 44 cols 110; exec "$@"' sh "$bun" --preload "$T/trust.mjs" --no-install --no-env-file --config=/dev/null "$kitchen" install --from bundle:main --commit "$(cat $m/COMMIT)" --accept-pin --bundle $m/agent.bundle || fail "$to ended with $?"; }
 step 'signed in, back to the model and on, another way and this one again: one sign-in'
 installer next first.log 'agent remember' 1 'get to its model' 1 'Model' '' "$now" '' 'Signed in to ChatGPT' RAW: 'your agent called?' "$back" "$now" "$back" 'Model' 2 'your agent called?' test "${rest[@]}" \
-  "$yes" 3 'get to its model' 2 'Model' '' '(hidden): ' sk-ant-placeholder-not-real "$yes" 3 'get to its model' 1 'Model' 2 "$yes" '' 'now? [Y/n]' n
+  "$yes" 3 '1) ChatGPT subscription' 2 '2) claude-fable-5-2' '' '(hidden): ' sk-ant-placeholder-not-real "$yes" 3 '1) ChatGPT subscription' 1 '3) gpt-6.1-terra' 2 "$yes" '' 'now? [Y/n]' n
 strip first.log 300 | grep -A9 'Open this page' | head -12; sort auth.log | uniq -c; [ "$(grep -c usercode auth.log)" = 1 ] || fail 'more than one sign-in'
 auth=$(find "$(home test)" -name auth.json); ls -l "$auth"; grep -q refresh-token-of-the-rehearsal "$auth"; [ "$(ls -l "$auth" | cut -c1-10)" = -rw------- ]; if grep -q 'refresh-token-of\|sk-ant-placeholder' ./*.log "$(home test)/.env" "$(home test)/agent.yaml"; then fail 'a key was shown or kept'; fi
 grep -E '"(model|binding)"' "$(home test)/agent.yaml"; grep -o '"credential": *"[a-zA-Z_]*"' "$(home test)/recipe.json"; [ "$(hosts test)" = 1 ]

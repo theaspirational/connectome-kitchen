@@ -8,7 +8,7 @@ installer next first.log 'Continue?' '' 'agent remember' 1 'get to its model' 2 
   '(hidden): ' "$back" "$gate_at" '' '(hidden): ' "$token" 'your agent called?' "$back" 'Enter keeps the one you gave (hidden): ' '' \
   'your agent called?' Tset 'its memory?' "$left" 'called? [Tset]' test 'its memory?' "$(press files "${tools[@]}")" 'this chat?' "$back" 'its memory?' '' 'this chat?' '' \
   'in tokens [' 200000 'in tokens [' "$back" 'in tokens [200000]' 190000 'in tokens [' '' 'then Enter' '' 'Keep these settings?' "$back" 'then Enter' '' 'Keep these settings?' '' \
-  "$yes" 4 'Model' 1 "$gate_at" "$g/codex" "$yes" '' ${browser[@]+"${browser[@]}"} 'now? [Y/n]' n
+  "$yes" 4 '3) gpt-6.1-terra' 1 "$gate_at" "$g/codex" "$yes" '' ${browser[@]+"${browser[@]}"} 'now? [Y/n]' n
 strip first.log 400 | grep -A14 'Is all of this right\|Look through' | tail -16; grep -E '"(model|binding|files|context_hard_limit)"|^  (model|binding)' "$(home test)/agent.yaml"; names_of test; echo
 grep -q gpt-6.3-astra "$(home test)/agent.yaml" && grep -q 190000 "$(home test)/agent.yaml" && [ "$(names_of test)" = 'CODEX_BASE_URL CODEX_GATE_TOKEN ' ] || fail 'not what was answered'
 if grep -q "$token" ./*.log; then fail 'the token was shown'; fi; [ ! -e "$gate/beyond.log" ] || fail 'a request was sent on'
