@@ -529,6 +529,8 @@ function initialize(decl: Declaration, t: Target, root: string, nonce: string): 
       throw new KitchenError('E_STATE_SEED', 'state.' + t.key + ': HEAD is not the pinned seed commit');
     inRoot(['config', '--local', 'user.name', decl.git!.name], 'the declared identity cannot be set');
     inRoot(['config', '--local', 'user.email', decl.git!.email], 'the declared identity cannot be set');
+    // Git tidies up after a commit before it ends, and not behind the back of whoever copies the memory next.
+    for (const key of ['maintenance.autoDetach', 'gc.autoDetach']) inRoot(['config', '--local', key, 'false'], 'the work tree cannot be set up');
   }
   fs.writeFileSync(originPath(t, root), nonce + '\n', { flag: 'wx', mode: 0o400 });
 }

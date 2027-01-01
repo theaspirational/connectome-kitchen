@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: e63deddb80a98a61600da7b206e002898328ee27, path: host }
+        with: { repository: theaspirational/connectome-host, ref: 02e8ff0ea0b55481ca2a991838bb6e3388f7e3c1, path: host }
       - uses: actions/checkout@v4
         with: { repository: theaspirational/connectome-host, ref: probe/rc7-14-bad, path: host-bad }
       - uses: actions/checkout@v4
@@ -32,7 +32,7 @@ jobs:
         with: { name: releases, path: releases, compression-level: 0, retention-days: 5 }
   mac:
     needs: pack
-    strategy: { fail-fast: false, matrix: { include: [{ os: macos-15, test: session, n: 1 }, { os: macos-26, test: session, n: 1 }, { os: macos-15, test: slow, n: 1 }, { os: macos-15, test: slow, n: 2 }] } }
+    strategy: { fail-fast: false, matrix: { include: [{ os: macos-15, test: fork, n: 1 }, { os: macos-15, test: slow, n: 1 }, { os: macos-26, test: slow, n: 1 }, { os: macos-15, test: session, n: 1 }, { os: macos-26, test: session, n: 1 }, { os: macos-26, test: fork, n: 1 }, { os: macos-15, test: fork, n: 2 }, { os: macos-26, test: update, n: 1 }, { os: macos-26, test: route, n: 1 }, { os: macos-15, test: full, n: 1 }, { os: macos-26, test: cut-first, n: 1 }, { os: macos-26, test: own, n: 1 }] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
