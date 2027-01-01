@@ -113,7 +113,7 @@ const reference = () => ({ source: 'bundle:main', commit: build.commit, sha256: 
 
 /** The agent's declaration, by Kitchen's own rules. Those know POSIX paths only, so they are given such, and the real ones take their place. */
 function resolve(doc: Document, template: TemplateDeclaration): ResolvedDeclaration {
-  const name = doc['name'] as string, { version: _version, home: _home, paths: _paths, ...own } = doc;
+  const name = doc['name'] as string, { version: _version, user: _user, home: _home, paths: _paths, ...own } = doc;
   const usual = starterInstance(reference(), templateFor(doc['settings'] as Record<string, string> | undefined, template).state, name, 'agent', '/home/agent', '/home/agent/connectome/' + name);
   return resolveDeclarations(validateInstanceDeclaration({ ...usual, ...own } as never), template);
 }
