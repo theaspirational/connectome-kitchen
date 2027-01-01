@@ -271,6 +271,8 @@ async function run(file: string, rest: string[]): Promise<void> {
     process.env[env] = at;
   }
   if (offersCodexLogin(decl)) process.env['CODEX_HOME'] = signIn(name);
+  // A connector of an agent that was ended, not stopped, left this. The supervisor runs one Host at a time, so it is nobody's now.
+  fs.rmSync(path.join(folder(name), 'conversation', 'telegram-state.json.lock'), { recursive: true, force: true });
   const git = findGit();
   process.env['PATH'] = [...(git ? [path.dirname(git)] : []), process.env['PATH'] ?? ''].join(path.delimiter);
   process.env['PYTHONUTF8'] = '1';
