@@ -96,6 +96,7 @@ jobs:
           $null = New-Item -ItemType Directory C:\t\node, C:\t\tools; Copy-Item (Get-Command node).Source, (Get-Command bun).Source C:\t\node\
           Push-Location C:\t\tools; npm i --silent --no-audit --no-fund node-pty@1.1.0 "@xterm/headless@5.5.0"; Pop-Location
           icacls C:\t /grant '*S-1-1-0:(OI)(CI)M' /T /Q
+          Start-Service docker
           docker run --rm -e TEST_GIT=${{ matrix.git }} --user ContainerUser -v "${env:GITHUB_WORKSPACE}\test\windows:C:\test" -v C:\t:C:\t mcr.microsoft.com/windows/servercore:ltsc2022 powershell -NoProfile -Command "whoami; ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators'); Test-Path C:\Windows\System32\vcruntime140.dll; `$env:PATH += ';C:\t\node'; C:\t\node\node.exe C:\test\round.mjs C:\t\trial-12 C:\t\trial-13 C:\t\tools powershell.exe C:\Users\ContainerUser\connectome ${{ matrix.mode }}; exit `$LASTEXITCODE"
   login:
     # A plain account signs in, out and in again, over this machine's own Remote Desktop.
