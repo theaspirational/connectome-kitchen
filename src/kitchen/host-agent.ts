@@ -139,16 +139,17 @@ export function hostCommand(caller: Caller, args: readonly string[]): number {
 /** `update back`: the Host answers that it goes back before it has, so this waits until it is done. */
 export async function hostBack(caller: Caller, args: readonly string[]): Promise<number> {
   const ctx = resolveCaller(caller), work = workOf(ctx.decl), before = journal(work).length, status = hostCommand(caller, args);
-  if (status !== 0) return status;
+  // Without one of the two words it is only said what is offered.
+  if (status !== 0 || !args.some(word => word === 'keep' || word === 'restore')) return status;
   // One that does not run goes back with its next start, which is now.
   if (!running(work)) { const lock = lockKitchen(ctx); try { bringUp(ctx); } catch (error) { process.stderr.write((error instanceof KitchenError ? error.detail : String(error)) + '\n'); } finally { fs.closeSync(lock); } }
   for (const end = Date.now() + SWITCH_MS; Date.now() < end; await wait(300)) {
     const news = journal(work).slice(before), failed = news.find(each => each.step === 'fallback' || each.outcome === 'refused' || each.outcome === 'failed');
     if (failed) { process.stderr.write('It did not go back' + (failed.reason ? ': ' + failed.reason : '') + '. It has Connectome ' + current(work) + ' still.\n'); return 1; }
-    const done = news.find(each => each.step === 'commit' && each.outcome === 'ok');
-    if (done) {
+    if (news.some(each => each.step === 'commit' && each.outcome === 'ok')) {
+      const mark = news.find(each => each.step === 'go-back' && each.mark)?.mark ?? '';
       process.stdout.write('\nIt is done: the agent runs Connectome ' + current(work) + ' again.\n');
-      if (isPackedHost(ctx.decl.pins.host)) for (const line of memoryPlaces(ctx.decl).flatMap(each => rejoinBackup(ctx.decl, each, done.mark ?? ''))) process.stdout.write(line + '\n');
+      if (isPackedHost(ctx.decl.pins.host)) for (const line of memoryPlaces(ctx.decl).flatMap(each => rejoinBackup(ctx.decl, each, mark))) process.stdout.write(line + '\n');
       return 0;
     }
   }
