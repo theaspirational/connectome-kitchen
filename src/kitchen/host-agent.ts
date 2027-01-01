@@ -145,10 +145,10 @@ export async function hostBack(caller: Caller, args: readonly string[]): Promise
   for (const end = Date.now() + SWITCH_MS; Date.now() < end; await wait(300)) {
     const news = journal(work).slice(before), failed = news.find(each => each.step === 'fallback' || each.outcome === 'refused' || each.outcome === 'failed');
     if (failed) { process.stderr.write('It did not go back' + (failed.reason ? ': ' + failed.reason : '') + '. It has Connectome ' + current(work) + ' still.\n'); return 1; }
-    const done = news.find(each => each.step === 'commit' && each.outcome === 'ok');
-    if (done) {
+    if (news.some(each => each.step === 'commit' && each.outcome === 'ok')) {
+      const mark = news.find(each => each.step === 'go-back' && each.mark)?.mark ?? '';
       process.stdout.write('\nIt is done: the agent runs Connectome ' + current(work) + ' again.\n');
-      if (isPackedHost(ctx.decl.pins.host)) for (const line of memoryPlaces(ctx.decl).flatMap(each => rejoinBackup(ctx.decl, each, done.mark ?? ''))) process.stdout.write(line + '\n');
+      if (isPackedHost(ctx.decl.pins.host)) for (const line of memoryPlaces(ctx.decl).flatMap(each => rejoinBackup(ctx.decl, each, mark))) process.stdout.write(line + '\n');
       return 0;
     }
   }
