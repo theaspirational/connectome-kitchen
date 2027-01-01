@@ -3,7 +3,7 @@ on: { push: { branches: [probe/rc7-12], paths: [.github/workflows/okfy.yml] } }
 permissions: { contents: read }
 env:
   PYTHONUTF8: '1'
-  OKFY: e6ed26cfe2ab5cda9c5131151afc5c90a1231194
+  OKFY: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8
 jobs:
   tests:
     strategy:
