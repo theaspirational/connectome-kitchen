@@ -17,7 +17,7 @@ kitchen "$HOME/kitchen-given" aa90ce21562bf71fee5f77ca671a4dd228809a8d
 kitchen "$HOME/kitchen-before" 2cc3341356ac688783d1a00a5efd64d43a0c6b6e
 git clone -q https://github.com/theaspirational/connectome-bundle-memory-agent-template.git "$HOME/template-before"; git -C "$HOME/template-before" checkout -q 03a983b978de7fcbcfcee9a9109150e6eee810e3
 for each in "$@"; do
-  name=${each%%=*} from=${each#*=} given=$HOME/kitchen-given template=$repo/template level=12
+  name=${each%%=*} from=${each#*=} given=$HOME/kitchen-given template=$repo/template level=13
   [ "$name" != before ] || { given=$HOME/kitchen-before template=$HOME/template-before level=11; }
   mkdir "$out/$name"
   case $from in v0.1.0-rc.[3-5]) program=connectome-bundle-memory ;; *) program=connectome-agent ;; esac
