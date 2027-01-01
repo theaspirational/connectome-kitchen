@@ -4,7 +4,7 @@ import { exactCliVersion } from '../agent-cli-record.js';
 import path from 'node:path';
 import { credential_shaped, external_name, repository } from '../lock.js';
 import { DeclSyntaxError, parseDeclaration, type Json } from './yaml.js';
-import type { ValueRules } from '../io/secret-environment.js';
+import { routeAddress, type ValueRules } from '../io/secret-environment.js';
 import { MAC } from '../io/platform.js';
 import { UNSET_NAMES } from '../stable-launch.js';
 
@@ -141,7 +141,7 @@ const CHILD_SET = ['AGENT_TIMEZONE', 'DISCORD_SUPPRESSED_REACTIONS_BASELINE'] as
  */
 const HOST_READS = new Set<string>([
   'MCPL_AGENT_OVERLAY_FILE', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_OAUTH_AUTO_REFRESH',
-  'ANTHROPIC_OAUTH_CREDENTIALS_FILE', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'BEDROCK_BASE_URL',
+  'ANTHROPIC_OAUTH_CREDENTIALS_FILE', 'CLAUDE_GATE_TOKEN', 'CLAUDE_GATE_URL', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN', 'BEDROCK_BASE_URL',
   'CODEX_BASE_URL', 'CODEX_BINARY', 'CODEX_GATE_TOKEN', 'CODEX_HOME', 'CONTEXT_MANAGER_COMPRESSION_LOG', 'COUNT_TOKENS_MODEL',
   'DATA_DIR', 'IDENTITY_HOME', 'IDENTITY_KEY_FILE', 'LLM_CALLS_FULL_PAYLOADS', 'MODEL', 'OBSERVERS_FILE', 'OPENAI_API_KEY',
   'OPENAI_BASE_URL', 'OPENAI_COMPATIBLE_API_KEY', 'OPENROUTER_API_KEY', 'SLEEP_PRIVILEGED_FILE', 'GATE_TELEMETRY',
@@ -160,7 +160,7 @@ const hostOwned = (name: string): boolean => childPassed(name) || hostReads(name
  * these only on its own route.
  */
 const PROVIDER_INPUTS: Readonly<Record<string, readonly string[]>> = {
-  anthropic: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_OAUTH_CREDENTIALS_FILE', 'ANTHROPIC_OAUTH_AUTO_REFRESH'],
+  anthropic: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_OAUTH_CREDENTIALS_FILE', 'ANTHROPIC_OAUTH_AUTO_REFRESH', 'CLAUDE_GATE_TOKEN', 'CLAUDE_GATE_URL'],
   'openai-responses': ['OPENAI_API_KEY', 'OPENAI_BASE_URL'],
   'openai-codex': ['CODEX_GATE_TOKEN', 'CODEX_BASE_URL'],
   'openai-compatible': ['OPENAI_COMPATIBLE_API_KEY'],
@@ -752,6 +752,21 @@ export const fileSecretNames = (decl: SecretRoutes): string[] => secretFiles(dec
 
 /** The openai-codex Gate inputs (connectome-host 0d316aaa src/index.ts:966, src/codex-subscription-adapter.ts:387-396). */
 export const GATE_INPUTS = ['CODEX_GATE_TOKEN', 'CODEX_BASE_URL'] as const;
+/** The same for Claude models: the Host takes the token only with an address, and then uses no other Anthropic credential (src/claude-gate.ts). */
+export const CLAUDE_GATE_INPUTS = ['CLAUDE_GATE_TOKEN', 'CLAUDE_GATE_URL'] as const;
+/** The agent gets at its model through a gateway of the person's own, which has the accounts. */
+export const isGateway = (route: { secrets?: readonly string[] }): boolean => ['CODEX_GATE_TOKEN', 'CLAUDE_GATE_TOKEN'].some(name => route.secrets?.includes(name));
+/** What is wrong with a gateway's address. Its token may never go to a maker of models itself. */
+export function gatewayFault(name: string, value: string): string | undefined {
+  if (!hostPresent(value)) return 'Nothing arrived.';
+  const claude = name === 'CLAUDE_GATE_URL';
+  if (!routeAddress(value)) return 'That is not a plain web address, like https://gate.example.com/' + (claude ? 'anthropic' : 'codex') + '.';
+  const url = new URL(value);
+  if (/(?:^|\.)(?:anthropic\.com|claude\.com|claude\.ai|openai\.com|chatgpt\.com)\.?$/iu.test(url.hostname)) return url.hostname + ' is no gateway, and the token of one must not go there.';
+  // The Host adds /v1/messages.
+  if (claude && /\/v1\/*$/u.test(url.pathname)) return 'Leave out the /v1 at its end: the agent adds that itself.';
+  return undefined;
+}
 type ValueRoutes = { agent: { provider: string; secrets?: readonly string[] }; connector_secrets?: ConnectorSecrets };
 /** The selected route is the Codex Gate beside connector secrets: both Gate inputs declared (validateResolvedDeclaration). */
 export const gateRoute = (decl: ValueRoutes): boolean => decl.connector_secrets !== undefined &&
@@ -764,21 +779,6 @@ export const gateRoute = (decl: ValueRoutes): boolean => decl.connector_secrets 
  * String.prototype.trim is the same predicate here (ECMAScript WhiteSpace and LineTerminator).
  */
 export const hostPresent = (value: string): boolean => value.trim() !== '';
-/**
- * The Gate's base URL is a route address, not a confidential value: the pinned Host names the whole endpoint in its
- * credential source (connectome-host 0d316aaa src/codex-subscription-adapter.ts:461-466), which reaches auth-failure
- * messages, ops alerts and the framework's failures.log (src/credential-state.ts:169-184, :438-466; src/index.ts:1192-1218).
- * So no credential may ride in it: an absolute http(s) URL in printable ASCII without spaces, with no userinfo (no `@`
- * at all, and no backslash, which the URL parser reads as a slash), no query and no fragment (no `?` or `#` at all,
- * since an empty one still parses away). The path is the operator's: the docs say it must not hold a secret either.
- */
-export function routeAddress(value: string): boolean {
-  if (!/^[\x21-\x7e]+$/u.test(value) || /[@\\?#]/u.test(value)) return false;
-  try {
-    const url = new URL(value);
-    return (url.protocol === 'https:' || url.protocol === 'http:') && url.host !== '' && url.username === '' && url.password === '';
-  } catch { return false; }
-}
 /**
  * Whether an `Authorization: Bearer` header carries a token as configured: printable ASCII with no space at either end.
  * The pinned framework's own predicate (agent-framework aa134e75 src/mcpl/protocol-family.ts:833-835), which refuses a
@@ -793,10 +793,9 @@ export const headerCarries = (value: string): boolean => /^[\x21-\x7e](?:[\x20-\
  */
 export function secretValueRules(decl: ValueRoutes): ValueRules {
   const rules = new Map<string, (value: string) => boolean>();
-  if (gateRoute(decl)) {
-    rules.set('CODEX_GATE_TOKEN', hostPresent);
-    rules.set('CODEX_BASE_URL', value => hostPresent(value) && routeAddress(value));
-  }
+  const names = decl.agent.secrets ?? [];
+  if (gateRoute(decl) || names.includes('CLAUDE_GATE_TOKEN'))
+    for (const name of [...GATE_INPUTS, ...CLAUDE_GATE_INPUTS]) if (names.includes(name)) rules.set(name, name.endsWith('_URL') ? value => gatewayFault(name, value) === undefined : hostPresent);
   for (const entry of Object.values(decl.connector_secrets ?? {})) if (entry.token !== undefined) rules.set(entry.token, headerCarries);
   return rules;
 }
@@ -1442,6 +1441,8 @@ function parseResolvedFields(data: Json, stored: boolean) {
     if (template.connector_secrets && agent.provider === 'openai-codex' &&
         GATE_INPUTS.some(name => agent.secrets?.includes(name)) && !GATE_INPUTS.every(name => agent.secrets?.includes(name)))
       throw new DeclError('agent.secrets', 'with connector secrets declared, the Codex Gate takes CODEX_GATE_TOKEN and CODEX_BASE_URL together');
+    if (agent.secrets?.includes('CLAUDE_GATE_TOKEN') && !(agent.provider === 'anthropic' && agent.secrets.includes('CLAUDE_GATE_URL')))
+      throw new DeclError('agent.secrets', 'CLAUDE_GATE_TOKEN is for the provider anthropic, together with CLAUDE_GATE_URL, the address of the gateway');
     checkCliRoute(agent, template.agent_clis);
 
     for (const name of CLI_NAMES) {

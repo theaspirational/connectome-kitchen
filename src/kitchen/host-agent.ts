@@ -238,9 +238,11 @@ function envLine(name: string, value: string): string {
 export const read = (file: string): string => { try { return fs.readFileSync(file, 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''; throw error; } };
 export const keyFile = (work: string, name: string) => path.join(work, 'secrets/connectors', name);
 
+/** What its .env says, lines of the person's own too. */
+export const keptLines = (decl: Pick<Declaration, 'paths'>): Map<string, string> => new Map(Object.entries(parseEnv(read(path.join(workOf(decl), '.env'))) as Record<string, string>));
 /** The keys that this agent has now, by their names, for a question that is then not asked. */
 export function keptSecrets(decl: Declaration): Map<string, string> {
-  const work = workOf(decl), env = parseEnv(read(path.join(work, '.env'))), found = new Map<string, string>();
+  const work = workOf(decl), env = Object.fromEntries(keptLines(decl)), found = new Map<string, string>();
   for (const name of directSecretNames(decl)) if (env[name]) found.set(name, env[name]);
   for (const { secret } of secretFiles(decl)) { const value = read(keyFile(work, secret)); if (value) found.set(secret, value); }
   return found;

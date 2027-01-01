@@ -1,5 +1,5 @@
 /** Shared collection/validation for install and update. Only closed prompt keys reach the editor. */
-import { AmbiguousBinding, filled, limitOf, matchesModel, modelBindings, selectAgent, validateInstallAnswer, type AgentRoute, type InstanceDeclaration, type InstallPrompt, type TemplateDeclaration } from './decl.js';
+import { AmbiguousBinding, filled, gatewayFault, isGateway, limitOf, matchesModel, modelBindings, selectAgent, validateInstallAnswer, type AgentRoute, type InstanceDeclaration, type InstallPrompt, type TemplateDeclaration } from './decl.js';
 import { accountInfo } from '../io/account.js';
 import { KitchenError } from './errors.js';
 import { briefly, type Interview, type KitchenUI } from './prompt.js';
@@ -242,17 +242,78 @@ export const connectorName = (id: string) => id[0]!.toUpperCase() + id.slice(1);
 export function routeLabel(id: string, route: AgentRoute): string {
   const secrets = route.secrets ?? [];
   if (route.provider === 'openai-codex' && !secrets.length) return 'ChatGPT subscription (sign in with a code in your browser)';
-  if (secrets.includes('CODEX_GATE_TOKEN')) return 'Codex gateway (its address and your token)';
+  if (isGateway(route)) return 'Gate (its address and your token)';
   if (secrets.includes('ANTHROPIC_API_KEY')) return 'Claude API key';
   if (secrets.includes('ANTHROPIC_AUTH_TOKEN')) return 'Claude auth token';
   if (secrets.includes('OPENAI_API_KEY')) return 'OpenAI API key';
   return id + ' (' + route.provider + ')';
 }
 
+const ABOUT_KEY = 'What Anthropic offers for an agent like this one: you make the key in Claude Console, and pay by use.';
+/** What the Gate is, and which gateway of somebody else's will do: what the Host sends, and where (its src/index.ts and src/codex-subscription-adapter.ts). */
+const ABOUT_GATE = 'A server of your own or of your team between the agent and its model: it has the accounts or keys, and the agent only its address and a token. ' +
+  'Another gateway works too if it speaks Anthropic\'s Messages API for Claude models, and OpenAI\'s Responses API for GPT ones. One with Chat Completions alone does not.';
+const fit = new Set<string>();
+/**
+ * Whether what answers at a gateway's address takes the requests of the agent, asked without a token and without following it to another
+ * address. `fault`: it does not. `silent`: nothing answered, so it is not known.
+ */
+export async function knock(name: string, address: string): Promise<{ fault?: string; silent?: string }> {
+  const { makes, ask, speaks } = LEGS[name]!, url = address.replace(/\/+$/u, '') + ask, { host } = new URL(address);
+  // Asked once: a question gone through again after a step back knocks no second time.
+  if (fit.has(url)) return {};
+  let answer: Response;
+  try { answer = await fetch(url, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10_000), body: '{}', headers: { 'content-type': 'application/json', ...(name === 'CLAUDE_GATE_URL' && { 'anthropic-version': '2023-06-01' }) } }); }
+  catch { return { silent: 'Nothing answers at ' + host + ' from this computer now. Check the address, and whether it starts with https. If the Gate is inside a private network, as Tailscale or a VPN, connect to that first.' }; }
+  void answer.body?.cancel().catch(() => undefined);
+  if (answer.status >= 300 && answer.status < 400 || answer.type === 'opaqueredirect') return { fault: host + ' sends requests on to another address, and your token would go there too. Give the address that answers itself.' };
+  if (answer.status === 404 || answer.status === 405 || /^text\/html\b/iu.test(answer.headers.get('content-type') ?? '')) return { fault: 'There is no gateway for ' + makes + ' models at this address: it has to speak ' + speaks + ' at ' + url + '.' };
+  fit.add(url);
+  return {};
+}
+
+/** One gateway can have the accounts of both makers, each under a path of its own: `other` is the same thing of its other side. */
+const LEGS: Readonly<Record<string, { makes: string; path: string; ask: string; speaks: string; other: string; token: string } | undefined>> = {
+  CLAUDE_GATE_URL: { makes: 'Claude', path: '/anthropic', ask: '/v1/messages', speaks: 'Anthropic\'s Messages API', other: 'CODEX_BASE_URL', token: 'CLAUDE_GATE_TOKEN' },
+  CODEX_BASE_URL: { makes: 'GPT', path: '/codex', ask: '/responses', speaks: 'OpenAI\'s Responses API', other: 'CLAUDE_GATE_URL', token: 'CODEX_GATE_TOKEN' },
+};
+/**
+ * The address of a gateway and, where it is the one that the agent uses already (`before`), for either maker's models, the token that it
+ * has for it.
+ */
+export async function askGateway(interview: Interview, ui: KitchenUI, name: string, before: ReadonlyMap<string, unknown>): Promise<{ address: string; token?: string }> {
+  const leg = LEGS[name]!, other = LEGS[leg.other]!, was = before.get(leg.other), token = before.get(other.token);
+  const fine = (at: string, address: unknown, token: unknown) => typeof address === 'string' && typeof token === 'string' && gatewayFault(at, address) === undefined ? { address, token } : undefined;
+  const own = fine(name, before.get(name), before.get(leg.token)), had = own ?? fine(leg.other, was, token), bare = had?.address.replace(/\/+$/u, '');
+  const usual = own?.address ?? (bare?.endsWith(other.path) ? bare.slice(0, -other.path.length) + leg.path : undefined);
+  ui.note('For ' + leg.makes + ' models the Gate has an address like https://gate.example.com' + leg.path + '. The agent sends its requests there with ' + leg.ask + ' after it, in the form of ' + leg.speaks + '.');
+  for (;;) {
+    let address = (await interview.text(secretLabel(name), usual) ?? '').trim();
+    const fault = gatewayFault(name, address);
+    if (fault !== undefined) { ui.note(fault); continue; }
+    const { origin, pathname } = new URL(address);
+    if (pathname === '/') {
+      const whole = origin + leg.path, picked = await interview.select('Most gateways have ' + leg.makes + ' models under ' + leg.path + '. Which address is it?', [whole, origin], whole);
+      if (picked == null) { ui.note('Choose one of the two.'); continue; }
+      address = picked;
+    }
+    const { fault: unfit, silent } = await knock(name, address);
+    if (unfit !== undefined) { ui.note(unfit); continue; }
+    if (silent !== undefined) {
+      ui.note(silent);
+      if (await interview.select('Keep this address?', ['Type it again', 'Keep it: ' + address], 'Type it again') !== 'Keep it: ' + address) continue;
+    }
+    return had && new URL(had.address).origin === origin ? { address, token: had.token } : { address };
+  }
+}
+
 /** What to call a credential when asking for it; the name in the declaration follows in brackets. */
 export function secretLabel(name: string): string {
+  if (name === 'CODEX_GATE_TOKEN' || name === 'CLAUDE_GATE_TOKEN') return 'Your token for the Gate';
+  const leg = LEGS[name];
+  if (leg) return 'The address of the Gate for ' + leg.makes + ' models';
   const words = { ANTHROPIC_API_KEY: 'Your Claude API key', ANTHROPIC_AUTH_TOKEN: 'Your Claude auth token', OPENAI_API_KEY: 'Your OpenAI API key',
-    CODEX_GATE_TOKEN: 'Your Codex gateway token', CODEX_BASE_URL: 'The address of the Codex gateway', TELEGRAM_BOT_TOKEN: 'The bot token from @BotFather', WEBUI_PASSWORD: 'The password of its Web UI' }[name];
+    TELEGRAM_BOT_TOKEN: 'The bot token from @BotFather', WEBUI_PASSWORD: 'The password of its Web UI' }[name];
   return words ? words + ' (' + name + ')' : 'Secret ' + name;
 }
 
@@ -265,27 +326,31 @@ export async function askModel(template: TemplateDeclaration, ui: KitchenUI, cur
   const offers = (id: string, model: string | undefined) => model !== undefined && table[id]!.models.some(m => m.endsWith('*') ? model.startsWith(m.slice(0, -1)) : m === model);
   // `fixed`: an agent that runs keeps its route here (`connectome update --model` changes it).
   const ids = fixed && binding !== undefined && Object.hasOwn(table, binding) ? [binding] : Object.keys(table), wanted = current ?? template.agent.model;
-  let id = ids[0]!;
+  const id = ids[0]!;
+  let group = [id];
   if (ids.length > 1) {
     const labels = ids.map(key => routeLabel(key, table[key]!));
-    // Two routes with one name are told apart by their ids.
-    const names = labels.map((label, i) => labels.indexOf(label) === labels.lastIndexOf(label) ? label : label + ' (' + ids[i] + ')');
+    // One gateway for the models of several makers is one way. Other routes with one name are told apart by their ids.
+    const names = labels.map((label, i) => isGateway(table[ids[i]!]!) || labels.indexOf(label) === labels.lastIndexOf(label) ? label : label + ' (' + ids[i] + ')');
     const before = binding !== undefined && ids.includes(binding) ? binding : ids.find(key => offers(key, wanted)) ?? id;
     for (;;) {
-      const answer = await interview.select('How does the agent get to its model?', names, names[ids.indexOf(before)]);
-      if (typeof answer === 'string') { id = ids[names.indexOf(answer)]!; break; }
+      // A line under a way that needs one.
+      const about = Object.fromEntries(ids.flatMap((key, i) => isGateway(table[key]!) ? [[names[i]!, ABOUT_GATE]] : table[key]!.secrets?.includes('ANTHROPIC_API_KEY') ? [[names[i]!, ABOUT_KEY]] : []));
+      const answer = await interview.select('How does the agent get to its model?', [...new Set(names)], names[ids.indexOf(before)], about);
+      if (typeof answer === 'string') { group = ids.filter((_, i) => names[i] === answer); break; }
       ui.note('Choose one of the ways listed.');
     }
   }
-  const models = table[id]!.models, exact = models.filter(model => !model.endsWith('*')), patterns = models.filter(model => model.endsWith('*'));
+  const offering = (model: string | undefined) => group.find(key => offers(key, model));
+  const models = [...new Set(group.flatMap(key => table[key]!.models))], exact = models.filter(model => !model.endsWith('*')), patterns = models.filter(model => model.endsWith('*'));
   const other = 'Another model' + (patterns.length ? ' (' + patterns.join(', ') + ')' : '');
   const choices = patterns.length ? [...exact, other] : exact;
-  const fallback = offers(id, wanted) ? wanted : exact[0];
+  const fallback = offering(wanted) ? wanted : exact[0];
   const prompt: InstallPrompt = { key: 'agent.model', label: 'Model', required: true };
   for (;;) {
     const selected = await interview.select(prompt.label, choices, exact.includes(fallback ?? '') ? fallback : patterns.length ? other : undefined);
     const model = selected === other ? await interview.text('Model ID', fallback) : selected;
-    if (typeof model === 'string' && accepts(prompt, model, template) && offers(id, model)) return { model, ...(ids.length > 1 && { binding: id }) };
+    if (typeof model === 'string' && accepts(prompt, model, template) && offering(model)) return { model, ...(ids.length > 1 && { binding: offering(model)! }) };
     ui.note('Choose a listed model, or enter the ID of one this route takes.');
   }
 }

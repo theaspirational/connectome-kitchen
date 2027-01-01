@@ -10,7 +10,7 @@ export function followRepository(next, kept, setup) {
   next.agent.bindings = kept.agent.bindings;
   if (kept.module_secrets) next.module_secrets = kept.module_secrets; else delete next.module_secrets;
   for (const [id, route] of Object.entries(next.agent.model_bindings)) {
-    const from = kept.agent.model_bindings[id === 'claude-api' ? 'claude' : id];
+    const from = kept.agent.model_bindings[id === 'claude-api' || id === 'gate-claude' ? 'claude' : id];
     if (!from) throw new Error('the template repository has no route ' + id);
     route.bindings = from.bindings;
     route.models = from.models;

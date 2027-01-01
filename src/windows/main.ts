@@ -15,9 +15,11 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { directSecretNames, fileSecretNames, madeSecretNames, offersCodexLogin, readTemplateDeclaration, resolveDeclarations, secretFiles, secretNames, secretValueRules,
   templateFor, validateInstanceDeclaration, webUi, type ResolvedDeclaration, type TemplateDeclaration } from '../kitchen/decl.js';
-import { ChatGptLoginError, finishDeviceLogin, requestDeviceCode, signInDocument } from '../kitchen/chatgpt-login.js';
+import { signInDocument, type ChatGptTokens } from '../kitchen/chatgpt-login.js';
 import { KitchenError } from '../kitchen/errors.js';
 import { collectSecrets, interview, type Installed } from '../kitchen/install.js';
+import { WayBack } from '../kitchen/way-back.js';
+import { signInToChatGpt, WayIn } from '../kitchen/way-in.js';
 import { field, setField, type Document } from '../kitchen/install-answers.js';
 import { starterInstance } from '../kitchen/new.js';
 import { openKitchenUI, type KitchenUI } from '../kitchen/prompt.js';
@@ -214,29 +216,14 @@ async function askKeys(decl: ResolvedDeclaration, have: Record<string, string>, 
   const needed = secretNames(decl), missing = needed.filter(name => have[name] === undefined), made: Record<string, string> = {};
   for (const name of needed) if (have[name] !== undefined) made[name] = have[name];
   if (missing.length) {
-    const given = await collectSecrets(path.join(PROGRAM, 'none'), 0, missing, { scrubber, ui, multiline: fileSecretNames(decl), made: madeSecretNames(decl), rules: secretValueRules(decl) }, true);
+    if (missing.some(name => !madeSecretNames(decl).includes(name))) ui.section('The keys of its connectors');
+    const given = await collectSecrets(path.join(PROGRAM, 'none'), 0, missing, { scrubber, ui, multiline: fileSecretNames(decl), made: madeSecretNames(decl), rules: secretValueRules(decl), former: () => new Map(Object.entries(have)) }, true);
     if ('content' in given) Object.assign(made, JSON.parse(given.content) as Record<string, string>);
   }
   return made;
 }
-/** Shows the page and the code, waits for the person, and keeps the tokens where the Host reads them. */
-async function signInToChatGpt(name: string, ui: KitchenUI): Promise<void> {
-  const stop = new AbortController(), cancel = () => stop.abort();
-  process.on('SIGINT', cancel);
-  try {
-    const device = await requestDeviceCode(stop.signal);
-    ui.note('Open this page, sign in to ChatGPT there, and type this code:');
-    ui.plain('  ' + device.page); ui.plain('  ' + device.userCode);
-    ui.note('Do it only if you started this yourself, and give the code to nobody. Waiting for you there, for up to 15 minutes.');
-    openPage(device.page);
-    const tokens = await finishDeviceLogin(device, { signal: stop.signal });
-    writeWhole(path.join(signIn(name), 'auth.json'), JSON.stringify(signInDocument(tokens), null, 2) + '\n');
-    ui.success('Signed in to ChatGPT');
-  } catch (error) {
-    if (!(error instanceof ChatGptLoginError)) throw error;
-    throw new Say(error.problem === 'cancelled' ? 'The sign-in was cancelled.' : 'The sign-in did not finish: ' + error.message + '. If ChatGPT refused the code, allow device codes for Codex in its security settings.');
-  } finally { process.removeListener('SIGINT', cancel); }
-}
+/** Keeps the tokens where the Host reads them. */
+const keepSignIn = (name: string, tokens: ChatGptTokens): void => writeWhole(path.join(signIn(name), 'auth.json'), JSON.stringify(signInDocument(tokens), null, 2) + '\n');
 /** In the person's own browser. The address holds no password. */
 const openPage = (url: string): void => { if (!process.env['CONNECTOME_NO_BROWSER']) spawn(system('rundll32.exe'), ['url.dll,FileProtocolHandler', url], { stdio: 'ignore', detached: true }).once('error', () => {}).unref(); };
 
@@ -302,37 +289,48 @@ const installed: Installed = {
   taken: (_home, name, own) => DEVICE.test(name) || (folder(name) !== own && fs.existsSync(folder(name))),
 };
 
-async function install(given: string | undefined, ui: KitchenUI, scrubber: SecretScrubber): Promise<void> {
+async function install(given: string | undefined, shown: KitchenUI, scrubber: SecretScrubber): Promise<void> {
+  const way = new WayBack(shown), { ui } = way, wayIn = new WayIn(ui, () => way.live(), scrubber, openPage);
   if (!ui.interview) throw new Say('The questions need a terminal. Run connectome install in a window of its own.');
-  const all = agents(), ask = ui.interview, template = readTemplate(), git = findGit();
-  let old: string | undefined;
-  if (given !== undefined) { if (all.includes(given)) old = given; else if (!NAME.test(given) || DEVICE.test(given) || fs.existsSync(folder(given))) throw new Say(given + ': use up to 31 small Latin letters, digits and hyphens, from a letter, and a name that is free.'); }
-  else if (all.length) {
-    const other = 'A new agent beside ' + (all.length > 1 ? 'them' : 'it'), choices = [...all.map(name => name + ': change its settings'), other];
-    const picked = await ask.select('What do you want to set up?', choices, choices[0]);
-    if (picked == null) throw new Say('Nothing was changed.');
-    old = picked === other ? undefined : all[choices.indexOf(picked)];
-  }
-  if (old) await byItsOwn(old, 'install');
-  const was = old ? settings(old) : undefined, name = old ?? given ?? 'agent', at = (who: string) => folder(who);
-  const base = { ...starterInstance(reference(), template.state, name, '', path.dirname(ROOT), at(name)), ...was } as unknown as Document;
-  // Bundle Memory is a Git repository. Without Git the one way to remember that needs none is left.
-  const kinds = template.variants, plain = kinds && Object.entries(kinds.of).find(([, each]) => !Object.values(each.state ?? {}).some(state => state.kind === 'git'))?.[0];
-  const narrowed = !old && !git && kinds && plain !== undefined;
-  if (narrowed) {
-    (ui.warning ?? ui.note)('This computer has no Git, and Bundle Memory, the memory of notes, is a Git repository. So this agent remembers by summaries alone. To choose, press Ctrl+C, install Git from https://git-scm.com and run connectome install again. An agent keeps the memory that it was made with.');
-    setField(base, 'settings.' + kinds.setting, plain);
-  }
-  ui.section(old ? 'Change ' + old : 'A new agent');
-  const chosen = narrowed ? templateFor({ [kinds.setting]: plain }, template) : template;
-  const asked = narrowed && chosen.install ? { ...chosen, install: { ...chosen.install, prompts: chosen.install.prompts.filter(each => each.key !== 'settings.' + kinds.setting) } } : chosen;
-  const answers = await interview(base, asked, !old, { answers: null }, { ui }, [], old && at(old), installed);
-  if (narrowed) setField(answers, 'settings.' + kinds.setting, plain);
-  const called = given ?? answers['name'] as string, doc: Document = { ...answers, name: called, version: build.version };
-  await choosePort(doc, templateFor(doc['settings'] as Record<string, string>, template), old && path.join(at(old), 'agent.yaml'));
-  const decl = resolve(doc, template);
-  ui.section('Keys and passwords');
-  const have = old ? keys(old) : {}, next = await askKeys(decl, have, ui, scrubber), dir = at(called);
+  const all = agents(), ask = ui.interview, template = readTemplate(), git = findGit(), at = (who: string) => folder(who);
+  // Nothing is made or changed until everything is answered, so a person can go back to any of the questions.
+  const { old, was, called, doc, decl, have, next } = await way.through(async () => {
+    let old: string | undefined;
+    if (given !== undefined) { if (all.includes(given)) old = given; else if (!NAME.test(given) || DEVICE.test(given) || fs.existsSync(folder(given))) throw new Say(given + ': use up to 31 small Latin letters, digits and hyphens, from a letter, and a name that is free.'); }
+    else if (all.length) {
+      const other = 'A new agent beside ' + (all.length > 1 ? 'them' : 'it'), choices = [...all.map(name => name + ': change its settings'), other];
+      const picked = await ask.select('What do you want to set up?', choices, choices[0]);
+      if (picked == null) throw new Say('Nothing was changed.');
+      old = picked === other ? undefined : all[choices.indexOf(picked)];
+    }
+    if (old) await byItsOwn(old, 'install');
+    const was = old ? settings(old) : undefined, name = old ?? given ?? 'agent';
+    const base = { ...starterInstance(reference(), template.state, name, '', path.dirname(ROOT), at(name)), ...was } as unknown as Document;
+    // Bundle Memory is a Git repository. Without Git the one way to remember that needs none is left.
+    const kinds = template.variants, plain = kinds && Object.entries(kinds.of).find(([, each]) => !Object.values(each.state ?? {}).some(state => state.kind === 'git'))?.[0];
+    const narrowed = !old && !git && kinds && plain !== undefined;
+    if (narrowed) {
+      (ui.warning ?? ui.note)('This computer has no Git, and Bundle Memory, the memory of notes, is a Git repository. So this agent remembers by summaries alone. To choose, press Ctrl+C, install Git from https://git-scm.com and run connectome install again. An agent keeps the memory that it was made with.');
+      setField(base, 'settings.' + kinds.setting, plain);
+    }
+    ui.section(old ? 'Change ' + old : 'A new agent');
+    const chosen = narrowed ? templateFor({ [kinds.setting]: plain }, template) : template;
+    const asked = narrowed && chosen.install ? { ...chosen, install: { ...chosen.install, prompts: chosen.install.prompts.filter(each => each.key !== 'settings.' + kinds.setting) } } : chosen;
+    return await way.through(async () => {
+      const first = way.asked, answers = await interview(structuredClone(base), asked, !old, { answers: null }, { ui, connect: route => wayIn.ask(route, new Map(Object.entries(old ? keys(old) : {})), old !== undefined && fs.existsSync(path.join(signIn(old), 'auth.json'))) }, [], old && at(old), installed);
+      if (narrowed) setField(answers, 'settings.' + kinds.setting, plain);
+      const called = given ?? answers['name'] as string, doc: Document = { ...answers, name: called, version: build.version };
+      await choosePort(doc, templateFor(doc['settings'] as Record<string, string>, template), old && path.join(at(old), 'agent.yaml'));
+      const decl = resolve(doc, template);
+      const have = old ? keys(old) : {}, next = await askKeys(decl, { ...have, ...Object.fromEntries(wayIn.keys) }, ui, scrubber);
+      ui.success('That is all there is to answer');
+      ui.section('Look through your answers');
+      await way.review(first, old ? 'Yes, change it so' : 'Yes, set it up');
+      return { old, was, called, doc, decl, have, next };
+    });
+  });
+  way.end();
+  const dir = at(called);
   ui.success(Object.keys(next).length ? 'Kept in ' + keysFile(called) + ', which only your account can read' : 'Ready');
 
   ui.section(old ? 'Start it with its new settings' : 'Make it and start it');
@@ -348,7 +346,10 @@ async function install(given: string | undefined, ui: KitchenUI, scrubber: Secre
   }
   writeWhole(keysFile(called), JSON.stringify(next) + '\n');
   save(called, doc);
-  if (offersCodexLogin(decl) && !fs.existsSync(path.join(signIn(called), 'auth.json'))) await signInToChatGpt(called, ui);
+  if (offersCodexLogin(decl)) {
+    if (wayIn.signedIn) keepSignIn(called, wayIn.signedIn);
+    else if (!fs.existsSync(path.join(signIn(called), 'auth.json'))) { keepSignIn(called, await signInToChatGpt(ui, openPage)); ui.success('Signed in to ChatGPT'); }
+  }
   const wait = ui.spinner('Start it, and have Windows start it whenever you sign in');
   try { await start(called); wait(true); } catch (error) {
     wait(false);
@@ -543,7 +544,7 @@ async function main([verb = 'help', ...rest]: string[]): Promise<void> {
     case 'start': { const one = pick(name); await byItsOwn(one, 'start'); await start(one); return out(one + ' runs.'); }
     case 'stop': { const one = pick(name); await stop(one); return out(one + ' is stopped, and does not start when you sign in. Start it with: connectome start ' + one); }
     case 'web': { const one = pick(name); await byItsOwn(one, 'web'); return withUi(ui => showWeb(one, ui)); }
-    case 'login': { const one = pick(name); if (!offersCodexLogin(resolve(settings(one), readTemplate()))) throw new Say(one + ' does not use ChatGPT.'); return withUi(ui => signInToChatGpt(one, ui)); }
+    case 'login': { const one = pick(name); if (!offersCodexLogin(resolve(settings(one), readTemplate()))) throw new Say(one + ' does not use ChatGPT.'); return withUi(async ui => { keepSignIn(one, await signInToChatGpt(ui, openPage)); ui.success('Signed in to ChatGPT'); }); }
     case 'list': case 'status': return list();
     case 'update': return move(pick(name));
     case 'back': return back(pick(name));

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isatty } from 'node:tty';
 import { boundedSecretBytes, openSecretFile, SecretReadError } from '../io/secret-files.js';
-import { environmentValues, SECRET_LIMIT, SecretValueError, usableValues } from '../io/secret-environment.js';
+import { confidential, environmentValues, SECRET_LIMIT, SecretValueError, usableValues } from '../io/secret-environment.js';
 import type { KitchenSecretsPolicy, ValueRules } from '../io/secret-environment.js';
 import { MAC } from '../io/platform.js';
 import { credential_shaped } from '../lock.js';
@@ -37,7 +37,7 @@ function jsonMap(bytes: Buffer, policy: KitchenSecretsPolicy): Map<string, unkno
     const value = parseJson(utf8.decode(bytes));
     if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error();
     const values = new Map(Object.entries(value));
-    for (const entry of values.values()) if (typeof entry === 'string') policy.register(entry);
+    for (const [name, entry] of values) if (typeof entry === 'string' && confidential(name, entry)) policy.register(entry);
     return values;
   } catch { throw new SecretError('not_json'); }
 }

@@ -347,7 +347,14 @@ for (const [name, { tree_sha256 }] of Object.entries(connectors)) {
 const routes = next.agent.model_bindings;
 if (routes.claude && !Object.values(routes).some(r => r.secrets?.includes('ANTHROPIC_API_KEY')))
   next.agent.model_bindings = Object.fromEntries(Object.entries(routes).flatMap(([id, route]) =>
-    id === 'claude' ? [[id, route], ['claude-api', { ...route, secrets: ['ANTHROPIC_API_KEY'] }]] : [[id, route]]));
+    id === 'claude' ? [['claude-api', { ...structuredClone(route), secrets: ['ANTHROPIC_API_KEY'] }], [id, route]] : [[id, route]]));
+// The API key first: it is what Anthropic offers for an agent like this one.
+{ const { claude, 'claude-api': api, ...rest } = next.agent.model_bindings, first = Object.keys(next.agent.model_bindings)[0];
+  next.agent.model_bindings = { [first]: next.agent.model_bindings[first], ...(api && { 'claude-api': api }), ...(claude && { claude }), ...rest }; }
+// The person's own gateway for Claude too: the template has that way for GPT alone.
+const ways = next.agent.model_bindings;
+if (ways.claude && Object.values(ways).some(r => r.secrets?.includes('CODEX_GATE_TOKEN')) && !Object.values(ways).some(r => r.secrets?.includes('CLAUDE_GATE_TOKEN')))
+  ways['gate-claude'] = { ...structuredClone(ways.claude), secrets: ['CLAUDE_GATE_URL', 'CLAUDE_GATE_TOKEN'] };
 for (const route of Object.values(next.agent.model_bindings)) if (route.profile) route.profile.version += step;
 // The plugin that knows this release's Host.
 const plugin = fs.readFileSync(path.join(repo, 'dist/plugins/bundle-memory.mjs'));

@@ -6,7 +6,8 @@ import { realHost } from '../io/host.js';
 import { openSecretFile } from '../io/secret-files.js';
 import { isStopped, pidGone, showUnitProperties } from '../io/unit-state.js';
 import { authFile, checkCodexHome, cliChecks, type CliFacts } from './agent-cli.js';
-import { ChatGptLoginError, finishDeviceLogin, requestDeviceCode, signInDocument } from './chatgpt-login.js';
+import { signInDocument, type ChatGptTokens } from './chatgpt-login.js';
+import { signInToChatGpt } from './way-in.js';
 import { offersCodexLogin, unitName } from './decl.js';
 import { KitchenError } from './errors.js';
 import { restartHostAgent } from './host-agent.js';
@@ -68,27 +69,16 @@ function confirmStopped(ctx: Context): void {
     throw new KitchenError('E_UNIT', 'stop the agent unit and confirm it is stopped before changing its ChatGPT sign-in');
 }
 
-/** Shows the page and the code, waits for the person, and keeps the tokens where the Host reads them. */
+/** Keeps a sign-in where the Host reads it: an earlier one of the agent stays good until then. What OpenAI gave out is written whatever is pressed now. */
+export function keepSignIn(file: string, tokens: ChatGptTokens): void {
+  try { atomic_write(file, JSON.stringify(signInDocument(tokens), null, 2) + '\n', 0o600, true); }
+  catch { throw authError('the sign-in could not be written to ' + file); }
+}
 export async function deviceCode(ctx: Context, ui: KitchenUI): Promise<void> {
-  const file = authFile(ctx.decl), stop = new AbortController(), cancel = () => stop.abort();
-  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGTSTP'] as const;
-  for (const signal of signals) process.on(signal, cancel);
-  try {
-    const device = await requestDeviceCode(stop.signal);
-    ui.note('Open this page, sign in to ChatGPT there, and type this code:');
-    ui.plain('  ' + device.page);
-    ui.plain('  ' + device.userCode);
-    ui.note('Do it only if you started this yourself, and give the code to nobody. Waiting for you there, for up to 15 minutes.');
-    // An earlier sign-in of the agent stays good until the new one is written.
-    const tokens = await finishDeviceLogin(device, { signal: stop.signal });
-    // What OpenAI gave out is written whatever is pressed now.
-    try { atomic_write(file, JSON.stringify(signInDocument(tokens), null, 2) + '\n', 0o600, true); }
-    catch { throw authError('the sign-in could not be written to ' + file); }
-  } catch (error) {
-    if (!(error instanceof ChatGptLoginError)) throw error;
-    throw authError(error.problem === 'cancelled' ? 'the sign-in was cancelled'
-      : 'the sign-in did not finish: ' + error.message + '. If ChatGPT refused the code, allow device codes for Codex in its security settings, and try again');
-  } finally { for (const signal of signals) process.removeListener(signal, cancel); }
+  let tokens;
+  try { tokens = await signInToChatGpt(ui); }
+  catch (error) { throw error instanceof KitchenError && error.code === 'E_ABORTED' ? authError(error.detail) : error; }
+  keepSignIn(authFile(ctx.decl), tokens);
 }
 
 function confirmStatus(ctx: Context): void {

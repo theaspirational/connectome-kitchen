@@ -22,7 +22,7 @@ function open(file, args) {
   let raw = ''; p.onData(d => { raw += d; term.write(d); }); term.onData(d => { try { p.write(d); } catch {} });
   const all = () => { const b = term.buffer.active; let s = ''; for (let i = 0; i < b.length; i++) s += (b.getLine(i)?.translateToString(true) ?? '') + '\n'; return s.replace(/\n+$/u, ''); };
   let from = 0; // what was seen before is not what is waited for
-  const o = { p, exit: null, all, raw: () => raw, keys: async t => { p.write(t); await sleep(250); }, type: async t => { from = raw.length; for (const c of t) { p.write(c); await sleep(8); } await sleep(150); p.write('\r'); },
+  const o = { p, exit: null, all, raw: () => raw, keys: async t => { p.write(t); await sleep(250); }, type: async t => { from = raw.length; for (const c of t) { p.write(c); await sleep(8); } await sleep(150); p.write('\r'); }, press: async key => { from = raw.length; p.write(key); await sleep(400); },
     see: async (what, ms, fresh = false) => { const end = Date.now() + ms; while (Date.now() < end) { if (what.test(fresh ? raw.slice(from).replace(/\x1b\[[0-9;?]*[a-zA-Z]/gu, '') : all())) return; if (o.exit) break; await sleep(100); } throw new Error('did not see ' + what + (o.exit ? ' (ended ' + JSON.stringify(o.exit) + ')' : '')); },
     end: async ms => { const end = Date.now() + ms; while (!o.exit && Date.now() < end) await sleep(100); if (!o.exit) throw new Error('did not end'); return o.exit.exitCode; } };
   p.onExit(e => { o.exit = e; }); return o;
@@ -53,8 +53,14 @@ const choose = async (what, answer, ms = 20_000) => { await shown.see(what, ms, 
 /** The questions, from the first one; `kind`: 1, 2 or 3 for how it remembers, or nothing where that is not asked. */
 async function questions(kind) {
   if (kind) { await shown.see(/How should the agent remember/u, 400_000); must(/WARNING: Turning on both memories[\s\S]*NOT RECOMMENDED/u.test(shown.all()), 'no warning about both memories'); await sleep(300); await shown.type(String(kind)); }
+  // The key comes right after the model. A wrong address is refused, and with Shift+Tab, Tab or the left arrow each question is gone back from.
+  const back = async (what, key) => { await shown.see(what, 20_000, true); await sleep(300); await shown.press(key); }, GATE = /address of the Gate for GPT models/u;
   await choose(/How does the agent get to its model/u, '4', 400_000);
-  await choose(/Up and down or a number/u, '');
+  await back(/Model[\s\S]*Up and down or a number/u, '\x1b[D'); await choose(/How does the agent get to its model/u, '4');
+  await choose(/gpt-6[\s\S]*Up and down or a number/u, '');
+  await choose(GATE, 'http://localhost:8765/nothing'); await shown.see(/There is no gateway for GPT models/u, 20_000, true); await sleep(300); await shown.type('http://localhost:8765/codex');
+  await back(/token for the Gate at localhost:8765 \(hidden\):/u, '\x1b[Z'); await choose(/address of the Gate for GPT models \[http:\/\/localhost:8765\/codex\]/u, '');
+  await choose(/\(hidden\):/u, KEY); await back(/your agent called\?/u, '\t'); await choose(/Enter keeps the one you gave \(hidden\):/u, '');
   await choose(/your agent called\?/u, 'Test');
   await shown.see(/Space ticks a box/u, 20_000, true); await sleep(200); const list = shown.all();
   must(kind !== 1 ? !/Facts by date|Rules over facts/u.test(list) : /Facts by date/u.test(list) && /Rules over facts/u.test(list), 'facts and rules are offered where they are not, or not where they are'); must(!/\[.\] Its own program/u.test(list), 'offered, and not for Windows');
@@ -64,8 +70,8 @@ async function questions(kind) {
   if (kind === 3 || !kind) { await choose(/at once, in tokens/u, '60000'); await choose(/Up and down or a number/u, ''); }
   else { await choose(/at once, in tokens/u, '100000'); await choose(/its memory, in tokens/u, '50000'); await choose(/Up and down or a number/u, ''); await choose(/Keep these settings\?/u, ''); }
   must(kind || !/How should the agent remember/u.test(shown.all()), 'a way to remember is named that it does not have');
-  await choose(/\(hidden\):/u, KEY); await choose(/address of the Codex gateway.*\(hidden\):/u, 'http://localhost:8765/codex');
   if (telegram) await choose(/\(hidden\):/u, telegram);
+  await shown.see(/Is all of this right\?/u, 20_000, true); must(/Your token for the Gate at localhost:8765: set/u.test(shown.all()) && /called: Test/u.test(shown.all()), 'the answers are not all there'); await sleep(300); await shown.type('');
 }
 if (!process.env.GATE) server = spawn('bun', [path.join(import.meta.dirname, 'gate.mjs'), gate, '8765'], { stdio: 'inherit', shell: false });
 const kind = { full: 1, rules: 1, both: 2, alone: 3, telegram: 3, nogit: 0, make: 1 }[mode], telegram = mode === 'telegram' ? '123456789:AAplaceholder-not-a-real-token-xxxxx' : '';
@@ -141,6 +147,14 @@ await step('the install command again: other settings', async () => {
   shown = connectome('install', agent); if (kind) await shown.see(/Bundle Memory|Autobiographical/u, 30_000); await choose(/Up and down or a number/u, '', 30_000);
   for (let i = 0, ticked = false; i < 30 && !/Talk to|does not come up/u.test(shown.all()); i++) { const screen = shown.all(); if (shown.exit) break; if (!ticked && /Space ticks a box/u.test(screen.split('\n').slice(-3).join('\n'))) { ticked = true; await shown.keys(' '); } await shown.type(''); await sleep(1500); }
   await shown.see(/Talk to (?!it)\S+ now\?/u, 240_000); await shown.type('n'); await shown.end(20_000); console.log(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')); await chat('hello after the change', 'MOCK-REPLY-OK'); });
+if (mode === 'alone') await step('from the list of its answers over to Claude at the same Gate, and back to GPT', async () => {
+  const over = async (model, answer) => {
+    shown = connectome('install', agent);
+    for (let i = 0; i < 20 && !/Is all of this right\?/u.test(shown.all()); i++) { await sleep(1200); if (/Is all of this right\?/u.test(shown.all())) break; await shown.type(''); }
+    const row = shown.all().split('\n').findLast(line => /\d+\) Model: /u.test(line)); must(row, 'no line for the model'); await sleep(300); await shown.type(/(\d+)\) Model: /u.exec(row)[1]);
+    await shown.see(/Another model/u, 20_000, true); await sleep(300); await shown.type(model); await choose(/address of the Gate for (?:Claude|GPT) models \[http:\/\/localhost:8765\/(?:anthropic|codex)\]/u, '');
+    await choose(/Is all of this right\?/u, ''); await shown.see(/Talk to (?!it)\S+ now\?/u, 240_000, true); await shown.type('n'); await shown.end(20_000); await chat('hello', answer); };
+  await over('5', 'STAND-IN-REPLY'); console.log(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')); await over('1', 'MOCK-REPLY-OK'); });
 if (kind === 1 || (kind === 3 && !telegram)) {
   const version = () => JSON.parse(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')).version;
   await step('a later build beside it, and the agent moves to it', async () => { const was = version(), head = kind === 1 && memory('rev-parse', 'HEAD');

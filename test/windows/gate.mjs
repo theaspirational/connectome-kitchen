@@ -141,8 +141,20 @@ function call(k, said, request, tokens) {
     ['response.output_item.done', { output_index: 0, item }], ['response.completed', { response }]];
   return new Response(events.map(([type, data], i) => `event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: i, ...data })}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
 }
+/** The other side of the Gate, in Anthropic's form: one short answer. */
+function claude(model, tokens) {
+  const said = 'STAND-IN-REPLY', message = { id: 'msg_' + n, type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: tokens, output_tokens: 1 } };
+  const events = [['message_start', { message }], ['content_block_start', { index: 0, content_block: { type: 'text', text: '' } }], ['content_block_delta', { index: 0, delta: { type: 'text_delta', text: said } }],
+    ['content_block_stop', { index: 0 }], ['message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }], ['message_stop', {}]];
+  return new Response(events.map(([type, data]) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } });
+}
 Bun.serve({ port: +port, hostname: 'localhost', idleTimeout: 120, async fetch(req) {
-  const body = await req.text();
+  const body = await req.text(), { pathname } = new URL(req.url), token = req.headers.get('x-api-key') ?? req.headers.get('authorization')?.replace(/^Bearer /u, '');
+  if (!['/codex/responses', '/codex/models', '/anthropic/v1/messages', '/anthropic/v1/messages/count_tokens'].includes(pathname)) return Response.json({ error: { type: 'not_found' } }, { status: 404 });
+  if (token !== 'placeholder-not-a-real-token') return Response.json({ error: { type: 'authentication_error' } }, { status: 401 });
+  if (pathname.startsWith('/anthropic/')) {
+    const { model } = JSON.parse(body), tokens = Math.ceil(body.length / 4); if (pathname.endsWith('count_tokens')) return Response.json({ input_tokens: tokens });
+    fs.appendFileSync(dir + '/log', `${new Date().toISOString()} ${++n} TALK ${tokens} -> Claude\n`); return claude(model, tokens); }
   if (req.method !== 'POST') return Response.json({ models: [], data: [] });
   const request = JSON.parse(body), k = ++n; fs.writeFileSync(`${dir}/${k}.json`, body);
   const [kind, said] = answer(request), tokens = Math.ceil(body.length / 4);

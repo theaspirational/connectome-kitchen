@@ -27,13 +27,16 @@ function toggle(items: readonly CheckItem[], ticked: boolean[], i: number): void
 
 export interface Interview {
   text(label: string, fallback?: string): Promise<string | undefined>;
-  /** A missing value is a skip; null is an invalid choice. */
-  select(label: string, choices: readonly string[], fallback?: string): Promise<string | null | undefined>;
+  /** A missing value is a skip; null is an invalid choice. `details`: a line or two about some of the choices, by their names. */
+  select(label: string, choices: readonly string[], fallback?: string, details?: Readonly<Record<string, string>>): Promise<string | null | undefined>;
   /** Boxes to tick (Space) and one Enter for all of them: which are ticked, in the order of `items`. */
   checklist(label: string, items: readonly CheckItem[]): Promise<boolean[]>;
-  password(label: string): Promise<string>;
+  /** `kept`: what Enter alone keeps, as "the one it has"; the answer is then empty. */
+  password(label: string, kept?: string): Promise<string>;
   /** Enter alone means `fallback` (no). */
   confirm(label: string, fallback?: boolean): Promise<boolean>;
+  /** Whether there is a question to go back to now. Then the key for it ends a question with WentBack. */
+  mayGoBack?: boolean;
   /** Hands the terminal to a child (sudo's password prompt): line mode until the returned function restores it. */
   release?(): () => void;
   close(): void;
@@ -59,6 +62,9 @@ export interface KitchenUI {
 
 /** The name in a label such as "Files: a folder of its own", for a line that lists several. */
 export const briefly = (label: string): string => label.split(': ')[0]!;
+
+/** The person wants the question before this one again (way-back.ts). */
+export class WentBack extends Error {}
 
 const aborted = () => new KitchenError('E_ABORTED', 'the interview was cancelled');
 const repaint = '\r\x1b[2K';
@@ -174,7 +180,7 @@ export function terminalInputUnavailable(alternative?: string): KitchenError {
     (alternative ? ' or use ' + alternative : '') + ')');
 }
 
-type Key = { name?: string };
+type Key = { name?: string; shift?: boolean };
 
 /**
  * Bun's terminal stream keeps a read pending once a question is answered, even while paused: it takes the keys meant for a
@@ -193,6 +199,8 @@ class TerminalInterview implements Interview {
   private closed = false;
   private listening = false;
   private cancel?: () => void;
+  mayGoBack = false;
+  private told = false;
 
   constructor(private terminal: number, private display: Display) {
     if (!QUESTION_STREAMS) this.input = this.open(terminal);
@@ -255,28 +263,51 @@ class TerminalInterview implements Interview {
       throw new KitchenError('E_DECL', 'the question cannot be displayed safely');
     const reader = this.reader ??= this.begin();
     const input = this.input!;
+    let went = false;
+    // Shift+Tab, which comes in one piece where Esc alone has to wait for more, and in a list the left arrow too. What a Windows
+    // console gives for Shift+Tab can be a plain Tab, which has no other use here.
+    const back = (_input: string, key?: Key) => {
+      if (went || !this.mayGoBack || !(key?.name === 'tab' && (key.shift || WINDOWS)) && !(handle && key?.name === 'left')) return;
+      went = true;
+      this.echo = false;
+      for (const each of [{ ctrl: true, name: 'e' }, { ctrl: true, name: 'u' }, { name: 'return' }]) reader.write(null as unknown as string, each);
+    };
+    input.on('keypress', back);
     if (handle) input.on('keypress', handle);
     try {
-      return await new Promise((resolve, reject) => {
+      const answer = await new Promise<string>((resolve, reject) => {
         this.cancel = () => { process.stderr.write('\n'); reject(aborted()); };
         this.echo = echo;
         if (!echo) process.stderr.write(prompt);
         reader.question(echo ? prompt : '', value => {
           this.echo = false;
           delete this.cancel;
+          input.off('keypress', back);
           if (handle) input.off('keypress', handle);
           if (QUESTION_STREAMS) this.endQuestion();
-          if (secret) this.display.scrubber.register(value);
-          if (!echo && prompt) process.stderr.write('\n');
+          if (secret && !went) this.display.scrubber.register(value);
+          if ((!echo || went) && prompt) process.stderr.write('\n');
           resolve(value);
         });
       });
+      if (went) throw new WentBack();
+      return answer;
     } finally {
+      input.off('keypress', back);
       if (handle) input.off('keypress', handle);
     }
   }
 
+  /** The lists say it under them; before the first answer that is typed it is said once. */
+  private tell(): void {
+    if (!this.mayGoBack || this.told) return;
+    this.told = true;
+    this.display.note('Shift+Tab goes back to the question before.');
+  }
+  private keys(text: string): string { return text + (this.mayGoBack ? '. ← or Shift+Tab goes back' : ''); }
+
   async text(label: string, fallback?: string): Promise<string | undefined> {
+    this.tell();
     const value = await this.ask(label + hint(fallback) + ': ', true);
     return value === '' ? fallback : value;
   }
@@ -312,7 +343,7 @@ class TerminalInterview implements Interview {
           if (kept.length && kept.length < detail.length) kept.push(kept.pop()!.slice(0, width - 7) + '…');
           lines.push(...kept.map(line => tint(2, '      ' + line)));
         }
-        return [...lines, tint(2, cut(keys))];
+        return [...lines, ...wrap(keys, width).map(line => tint(2, line))];
       };
       // What is taller than the terminal cannot be redrawn in place: there only the row it stands on is explained, and where
       // that is too tall as well, only the rows around it are shown.
@@ -330,7 +361,7 @@ class TerminalInterview implements Interview {
       process.stderr.write(lines.map(line => this.display.label(line) + '\n').join(''));
     };
     draw();
-    await this.ask('', false, false, (input, key) => {
+    try { await this.ask('', false, false, (input, key) => {
       const name = key?.name;
       if (name === 'up' || name === 'down') {
         typed = '';
@@ -343,8 +374,7 @@ class TerminalInterview implements Interview {
         if (row in items) focus = row;
       } else return;
       draw();
-    });
-    clear();
+    }); } finally { clear(); }
     return { focus, typed };
   }
   /** The one line that stays of an answered list. */
@@ -352,16 +382,20 @@ class TerminalInterview implements Interview {
     process.stderr.write(this.display.label(label.replace(/[?:]$/u, '') + ': ' + tint(36, answer)) + '\n');
   }
 
-  async select(label: string, choices: readonly string[], fallback?: string): Promise<string | null | undefined> {
+  async select(label: string, choices: readonly string[], fallback?: string, details: Readonly<Record<string, string>> = {}): Promise<string | null | undefined> {
     const at = fallback === undefined ? -1 : choices.indexOf(fallback);
     if (this.display.rich) {
-      const { focus, typed } = await this.menu(label, choices.map(choice => ({ label: choice, checked: false })), at, 'Up and down or a number, then Enter');
+      const { focus, typed } = await this.menu(label, choices.map(choice => ({ label: choice, checked: false, ...(details[choice] && { detail: details[choice] }) })), at, this.keys('Up and down or a number, then Enter'));
       const picked = typed && !(Number(typed) - 1 in choices) ? null : focus < 0 ? fallback : choices[focus]!;
       if (picked) this.answered(label, picked);
       return picked;
     }
+    this.tell();
     this.display.note(label);
-    for (const [i, choice] of choices.entries()) this.display.note('  ' + (i + 1) + ') ' + choice);
+    for (const [i, choice] of choices.entries()) {
+      this.display.note('  ' + (i + 1) + ') ' + choice);
+      if (details[choice]) this.display.note(details[choice]);
+    }
     const value = (await this.ask('Number' + (at < 0 ? '' : ' [' + (at + 1) + ']') + ': ', true)).trim();
     if (value === '') return fallback;
     return /^[1-9][0-9]*$/u.test(value) ? choices[Number(value) - 1] ?? null : null;
@@ -371,10 +405,11 @@ class TerminalInterview implements Interview {
     const ticked = items.map(item => item.checked && (item.needs === undefined || items[item.needs]!.checked));
     const names = () => items.filter((_, i) => ticked[i]).map(item => briefly(item.label)).join(', ') || 'none';
     if (this.display.rich) {
-      await this.menu(label, items, 0, 'Space ticks a box, up and down move, Enter goes on', ticked);
+      await this.menu(label, items, 0, this.keys('Space ticks a box, up and down move, Enter goes on'), ticked);
       this.answered(label, names());
       return ticked;
     }
+    this.tell();
     this.display.note(label);
     for (const [i, item] of items.entries()) {
       this.display.note('  ' + (i + 1) + ') [' + (ticked[i] ? 'x' : ' ') + '] ' + item.label + (item.needs === undefined ? '' : ' (needs ' + (item.needs + 1) + ')'));
@@ -392,9 +427,10 @@ class TerminalInterview implements Interview {
     }
   }
 
-  password(label: string): Promise<string> { return this.ask(label + ' (hidden): ', false, true); }
+  password(label: string, kept?: string): Promise<string> { this.tell(); return this.ask(label + (kept ? ', Enter keeps ' + kept : '') + ' (hidden): ', false, true); }
 
   async confirm(label: string, fallback = false): Promise<boolean> {
+    this.tell();
     const value = (await this.ask(label + (fallback ? ' [Y/n] ' : ' [y/N] '), true)).trim();
     return value === '' ? fallback : /^y(?:es)?$/iu.test(value);
   }

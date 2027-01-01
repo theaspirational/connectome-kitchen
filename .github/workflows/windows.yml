@@ -6,11 +6,11 @@ permissions:
   contents: read
 concurrency: { group: windows-rc7, cancel-in-progress: true }
 env:
-  HOST: 27dd54808b88c08144fd996efaa555638316b7c2
+  HOST: e3ad420a4e29aa2fea1e18da9a9a13f74ca9ccad
   AF: a04bf074148203f0f022a3c7ebd29229e2b27029
   CM: dff3828c1d4f9c6baac969355350b863c46a9918
   OKFY: fd5722d7eb992e1731d1061c0068b4cd667de839
-  TEMPLATE: 47a53d5701ad74789ad249420485a19706bbb688
+  TEMPLATE: ab93e8e754029ac4d06c4b639352a2e1be930272
   TELEGRAM: bb77366e1e799bdbad2ce84c66bbd490b7a5f1bd
 jobs:
   pack:

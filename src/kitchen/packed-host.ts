@@ -16,7 +16,7 @@ import path from 'node:path';
 import { parseEnv } from 'node:util';
 import { provisionAgentClis, resolveAgentClis } from './agent-cli.js';
 import { rejoinBackup, renewBackups } from './backup.js';
-import { isPackedHost, type Declaration } from './decl.js';
+import { isPackedHost, offersCodexLogin, type Declaration } from './decl.js';
 import { KitchenError } from './errors.js';
 import { applied, bringDown, bringUp, call, command, current, environmentFor, host, interruption, journal, keepAfterLogout, keyFile, list, logOf, own, PACKAGE, PENDING, put, read, recipeOf,
   recordOf, restore, rootOf, running, said, serviceOf, SwitchError, switchTo, takeBack, workOf, write, type Applied, type ApplyOptions, type Before, type Files } from './host-agent.js';
@@ -81,6 +81,9 @@ const placesKnown = (ctx: Context): boolean => {
 /** What the Host reads. `others`: the names in .env of the releases that stay for the way back, whose keys stay with them. `mine`: those of this release alone. */
 function filesFor(ctx: Context, secrets: ReadonlyMap<string, string>, recipe: Buffer, app: string, codex: string | undefined, others: readonly string[]): Files & { mine: string[] } {
   const { decl } = ctx, work = workOf(decl), made = hostRecipe(decl, app, recipe), ownCode = isObj(made.modules) ? made.modules.ownCode : undefined;
+  // Its .env has the keys of the release before too, and that one may have had another way to its model: the recipe says which is this one's.
+  const credential = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_GATE_TOKEN', 'CODEX_GATE_TOKEN'].find(name => decl.agent.secrets?.includes(name)) ?? (offersCodexLogin(decl) ? 'login' : undefined);
+  if (credential !== undefined && isObj(made.agent)) made.agent.credential = credential;
   const files = environmentFor(ctx, secrets, codex, [['CONNECTOME_UPDATE_CHECK', '0'],
     ...(isObj(ownCode) && ownCode.on === true ? [['CONNECTOME_OWN_CODE_COMMAND', '~/.local/bin/connectome code ' + path.basename(work)] as const] : [])]);
   const now = read(path.join(work, '.env')).split('\n'), before = [...new Set(others)].filter(name => !files.names.includes(name));

@@ -15,6 +15,24 @@ export class SecretValueError extends Error {
  */
 export type ValueRules = ReadonlyMap<string, (value: string) => boolean>;
 
+/**
+ * The Gate's base URL is a route address, not a confidential value: the pinned Host names the whole endpoint in its
+ * credential source (connectome-host 0d316aaa src/codex-subscription-adapter.ts:461-466), which reaches auth-failure
+ * messages, ops alerts and the framework's failures.log (src/credential-state.ts:169-184, :438-466; src/index.ts:1192-1218).
+ * So no credential may ride in it: an absolute http(s) URL in printable ASCII without spaces, with no userinfo (no `@`
+ * at all, and no backslash, which the URL parser reads as a slash), no query and no fragment (no `?` or `#` at all,
+ * since an empty one still parses away). The path is the operator's: the docs say it must not hold a secret either.
+ */
+export function routeAddress(value: string): boolean {
+  if (!/^[\x21-\x7e]+$/u.test(value) || /[@\\?#]/u.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && url.host !== '' && url.username === '' && url.password === '';
+  } catch { return false; }
+}
+/** An address is shown where it helps, unless a credential may ride in it. */
+export const confidential = (name: string, value: string): boolean => !(/_(?:BASE|GATE)_URL$/u.test(name) && routeAddress(value));
+
 /** Opt-in kitchen policy. The engine's unopted callers keep their existing value semantics. */
 export interface KitchenSecretsPolicy {
   register(value: string): void;
@@ -26,7 +44,7 @@ export interface KitchenSecretsPolicy {
  */
 export function usableValues(values: ReadonlyMap<string, unknown>, names: readonly string[], policy: KitchenSecretsPolicy,
   multiline: readonly string[] = [], rules: ValueRules = new Map()): Map<string, string> {
-  for (const value of values.values()) if (typeof value === 'string') policy.register(value);
+  for (const [name, value] of values) if (typeof value === 'string' && confidential(name, value)) policy.register(value);
   if (values.size !== names.length || names.some(name => !values.has(name))) throw new SecretValueError('names');
   for (const [name, value] of values) {
     if (typeof value !== 'string' || !value.isWellFormed() || (multiline.includes(name) ? /[\u0000\r]/u : /[\u0000\r\n]/u).test(value) ||
@@ -53,7 +71,7 @@ export function checkSecretEnvironment(bytes: Buffer, names: readonly string[], 
     const value = match[2]!.replace(/\\(["\\])/gu, '$1');
     if (values.has(match[1]!) || files.has(match[1]!)) valid = false;
     if (paths.has(match[1]!)) { files.set(match[1]!, value); continue; }
-    policy.register(value);
+    if (confidential(match[1]!, value)) policy.register(value);
     values.set(match[1]!, value);
   }
   if (!valid) throw new SecretValueError('not_json');
