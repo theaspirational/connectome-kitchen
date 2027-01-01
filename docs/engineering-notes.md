@@ -42,6 +42,8 @@ dependencies.
   passes the exact pair to plugin verification. Kitchen does not project
   history or infer Review compatibility.
 - `plugins/`: independently pinned plugin sources.
+- `windows/`: what the zip for Windows has beside the program, made by `scripts/build-windows.mjs`: the installer, its `README.txt` and the
+  PowerShell connector.
   `plugins/bundle-memory.ts` compiles to `dist/plugins/bundle-memory.mjs`.
   It is not linked into the CLI. `src/kitchen/plugin.ts` verifies its bytes
   and runs the out-of-process protocol; neither the runner nor readback
