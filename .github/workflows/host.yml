@@ -24,7 +24,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
         what:
-          - { os: windows-2025, host: 4c90ea28f72f617569afca736ac73055c3279492, okfy: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, name: windows }
+          - { os: windows-2025, host: 0f337c61ce37ddd630b1806a6260f200646a708a, okfy: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, name: windows }
     name: ${{ matrix.what.name }} ${{ matrix.shard }}
     runs-on: ${{ matrix.what.os }}
     timeout-minutes: 60
