@@ -79,13 +79,14 @@ call browser--navigate '{"url":"file:///etc/passwd"}'; said 'web pages only'
 if [ -n "$mac" ]; then
   step 'Computer Use before macOS gave its permissions'
   call computer--open '{"app":"Calculator"}'; picture permissions
-  grep -q 'permissions yet' got || echo 'NOTE: it answered otherwise'
-  pkill -f CuaDriver.app || true
+  said 'two permissions yet'
   # What the person does in System Settings. A runner lets root write it down.
   for service in kTCCServiceAccessibility kTCCServiceScreenCapture; do
     sudo sqlite3 '/Library/Application Support/com.apple.TCC/TCC.db' "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,flags) VALUES ('$service','com.trycua.driver',0,2,4,1,0);"; done
-  sudo pkill -x tccd || true; sleep 2
+  sudo pkill -x tccd || true
   open -g -a Calculator; open -g -a TextEdit; yes=Calculator no=TextEdit
+  # The driver that waits goes on by itself once they are there.
+  for _ in $(seq 10); do sleep 3; call computer--apps '{}' 3; grep -q 'two permissions yet' got || break; done; said $yes
 else gnome-calculator 2>/dev/null & gedit 2>/dev/null & yes=Calculator no=gedit; fi; sleep 4
 step 'Computer Use against windows that it may not touch'
 bun "$here/computer.mjs" "$(store computer)" "$driver" $yes $no || fail 'the windows'
