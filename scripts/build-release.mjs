@@ -300,7 +300,7 @@ for (const name of Object.keys(setup.connectors ?? {})) {
     // npm's own notes and links, and scripts that install browsers as root: nothing here uses them.
     for (const part of ['.bin', '.package-lock.json', 'playwright-core/bin']) fs.rmSync(path.join(tree, 'node_modules', part), { recursive: true, force: true });
     for (const file of files(path.join(tree, 'node_modules'))) { const at = path.join(tree, 'node_modules', file); must(fs.lstatSync(at).isFile(), 'not a plain file: ' + file); fs.chmodSync(at, 0o644); }
-    for (const manifest of files(tree).filter(file => /^node_modules\/(?:@[^/]+\/)?[^/]+\/package\.json$/u.test(file))) {
+    for (const manifest of files(tree).filter(file => /^node_modules\/(?:@[^/]+\/)?[^/]+\/package\.json$/u.test(file)).sort()) {
       const { name: part, version, license } = JSON.parse(fs.readFileSync(path.join(tree, manifest), 'utf8')), dir = path.join(tree, path.dirname(manifest));
       const text = fs.readdirSync(dir).filter(leaf => /^(?:licen[cs]e|notice|thirdpartynotices)(?:[.-]|$)/iu.test(leaf)).sort().map(leaf => fs.readFileSync(path.join(dir, leaf), 'utf8').trim()).join('\n\n');
       must(license && text, part + ' has no license');
