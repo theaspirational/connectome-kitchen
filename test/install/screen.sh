@@ -20,7 +20,7 @@ drive() { python3 -I "$repo/test/kitchen/pty-drive.py" "$@"; }
 installer() { local to=$1; shift; CONNECTOME_RELEASE_URL="file://$b" drive "$to" 500 "$@" -- sh -c "stty rows 50 cols 110; $(cat "$b/install.sh")" install || fail "the installer ended with $?"; }
 n=100; call() { # <tool> <arguments>: the answer is in `got`
   n=$((n+1)); rm -f gate.log.got; drive "call$n.log" 200 idle "CALL-TOOL-$n $1 $2" "TOOL-HAS-SAID-$n" /detach -- sh -c 'stty rows 40 cols 150; exec "$0" chat screen' "$k" || fail "the chat ended with $?"
-  mv gate.log.got got; echo "--- $1 $2"; cut -c1-300 got | head -${3:-25}; }
+  mv gate.log.got got; echo "--- $1 $2"; cut -c1-300 got | sed -n "1,${3:-25}p"; }
 said() { grep -q -- "$1" got || fail "it does not say: $1"; }
 answer() { # <Don't Allow|Allow for an Hour|Always Allow>: presses it in the window that asks, once that is there
   for _ in $(seq 80); do
@@ -53,7 +53,7 @@ chromes() { ps -axww -o args= | grep -i '[c]hrome' | grep -- '--user-data-dir' |
 step 'a new agent, with the browser and Computer Use ticked; a separate Chromium'
 if [ -n "$mac" ]; then there='/Applications/Google Chrome.app'; else there=/opt/google/chrome/chrome; fi; [ -e "$there" ] || fail 'this machine has no Google Chrome'
 installer first.log 'Continue?' '' 'then Enter' '' 'then Enter' 4 'then Enter' '' 'your agent called?' Screen 'Enter goes on' ' ' 'Enter goes on' "$down$down $down " 'then Enter' 1 "${sizes[@]}" 'Enter goes on' '' "${keys[@]}" ${browser[@]+"${browser[@]}"} 'now? [Y/n]' n
-strip first.log 400 | sed -n '/Which connectors/,$p' | grep -v '^ *│ *$' | head -150
+strip first.log 400 | sed -n '/Which connectors/,$p' | grep -v '^ *│ *$' | sed -n '1,150p'
 grep -q 'WARNING: In your own profile' first.log || fail 'no warning'
 ls -la /opt/connectome/programs/*
 [ -z "$(find /opt/connectome/programs \( ! -user root -o -perm -020 -o -perm -002 \) ! -type l | head -3)" ] || fail 'not only root can change it'
@@ -79,13 +79,14 @@ call browser--navigate '{"url":"file:///etc/passwd"}'; said 'web pages only'
 if [ -n "$mac" ]; then
   step 'Computer Use before macOS gave its permissions'
   call computer--open '{"app":"Calculator"}'; picture permissions
-  grep -q 'permissions yet' got || echo 'NOTE: it answered otherwise'
-  pkill -f CuaDriver.app || true
+  said 'two permissions yet'
   # What the person does in System Settings. A runner lets root write it down.
   for service in kTCCServiceAccessibility kTCCServiceScreenCapture; do
     sudo sqlite3 '/Library/Application Support/com.apple.TCC/TCC.db' "INSERT OR REPLACE INTO access (service,client,client_type,auth_value,auth_reason,auth_version,flags) VALUES ('$service','com.trycua.driver',0,2,4,1,0);"; done
-  sudo pkill -x tccd || true; sleep 2
+  sudo pkill -x tccd || true
   open -g -a Calculator; open -g -a TextEdit; yes=Calculator no=TextEdit
+  # The driver that waits goes on by itself once they are there.
+  for _ in $(seq 10); do sleep 3; call computer--apps '{}' 3; grep -q 'two permissions yet' got || break; done; said $yes
 else gnome-calculator 2>/dev/null & gedit 2>/dev/null & yes=Calculator no=gedit; fi; sleep 4
 step 'Computer Use against windows that it may not touch'
 bun "$here/computer.mjs" "$(store computer)" "$driver" $yes $no || fail 'the windows'

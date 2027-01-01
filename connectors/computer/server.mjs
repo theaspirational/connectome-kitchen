@@ -26,6 +26,9 @@ const DRIVER_TOOLS = ['apps', 'computer', 'list_apps', 'list_windows', 'check_pe
 const DRIVER_ENV = { CUA_DRIVER_RS_TELEMETRY_ENABLED: '0', CUA_TELEMETRY_ENABLED: '0' };
 /** Whether somebody listens there: a socket of a program that has ended may still lie in its folder. */
 const answers = socket => new Promise(done => { const to = net.connect(socket, () => { to.destroy(); done(true); }).on('error', () => done(false)); });
+const PERMISSIONS = 'macOS has not given CuaDriver its two permissions yet: Accessibility, and Screen & System Audio Recording. A window on the screen, "Set up Cua Driver", leads your person through them (System Settings > Privacy & Security). Tell them, and try again when they say that it is done.';
+/** The driver's own words for that. */
+const PENDING = /^permissions_pending/u;
 const pause = ms => new Promise(done => setTimeout(done, ms));
 const schema = JSON.parse(fs.readFileSync(new URL('./computer.json', import.meta.url), 'utf8'));
 
@@ -45,7 +48,10 @@ export function computerServer({ state, agent, driver }, { allowed = new Allowed
 
   const once = (args, signal) => new Promise((yes, no) => execFile(program, args, { env: childEnv, timeout: 30_000, maxBuffer: 32 << 20, signal }, (error, stdout, stderr) =>
     error ? no(new Error(plain(String(stderr).trim().split('\n').pop() || error.message, 300))) : yes(String(stdout))));
-  const ask = async (tool, args = {}) => JSON.parse(await once(['call', '--socket', running.socket, tool, JSON.stringify(args)]));
+  const ask = async (tool, args = {}) => {
+    try { return JSON.parse(await once(['call', '--socket', running.socket, tool, JSON.stringify(args)])); }
+    catch (error) { throw PENDING.test(error.message) ? new Error(PERMISSIONS) : error; }
+  };
 
   async function start(signal) {
     if (!hasScreen(env)) throw new Error('There is no screen on this computer, so there is nothing to see or work in here.');
@@ -66,7 +72,6 @@ export function computerServer({ state, agent, driver }, { allowed = new Allowed
     for (let waited = 0; !await answers(socket); waited += 100) {
       if (running !== made) throw new Error('The program that works in windows stopped right after its start.');
       if (signal?.aborted || waited > 20_000) {
-        if (MAC) throw new Error('macOS has not given CuaDriver its two permissions yet: Accessibility, and Screen & System Audio Recording. A window of CuaDriver on the screen leads your person through them (System Settings > Privacy & Security). Tell them, and try again after that.');
         await stop(); throw new Error('The program that works in windows does not answer.');
       }
       await pause(100);
@@ -89,15 +94,22 @@ export function computerServer({ state, agent, driver }, { allowed = new Allowed
   /** The driver's own tools for a window, over MCP. */
   async function drive(name, args) {
     const client = running.client ??= driverClient(program, ['mcp', '--socket', running.socket], childEnv);
-    return client.call(name, args);
+    const result = await client.call(name, args);
+    if (result.isError && PENDING.test(textOf(result))) throw new Error(PERMISSIONS);
+    return result;
   }
   /** Every program that somebody can work in, each once: the running ones with their number. */
   async function programs() {
     const { apps } = await ask('list_apps');
+    // On a Mac its list of programs says nothing of their windows.
+    if (MAC) {
+      const { windows } = await ask('list_windows');
+      for (const app of apps) app.windows = app.pid ? windows.filter(each => each.pid === app.pid && each.layer === 0) : [];
+    }
     return apps.filter(app => app.name && (app.windows?.length || app.launch_path || (MAC && app.bundle_id))).map(app => {
       let file;
       if (!MAC && app.pid) try { file = fs.readlinkSync('/proc/' + app.pid + '/exe'); } catch { /* it ended, or is another account's */ }
-      return { name: plain(app.name, 80), id: app.bundle_id ?? file, pid: app.pid || undefined, windows: app.windows?.length ?? 0, file };
+      return { name: plain(app.name, 80), id: app.bundle_id ?? file, pid: app.pid || undefined, windows: app.windows?.length ?? 0, file, where: file ?? (MAC ? app.launch_path : undefined) ?? app.id };
     }).filter(app => app.id);
   }
   const key = ({ id }) => String(id);
@@ -113,7 +125,7 @@ export function computerServer({ state, agent, driver }, { allowed = new Allowed
   const needApp = async (app, signal) => {
     if (isAllowed(app)) return undefined;
     const warning = caution(app);
-    return allowed.need(grant(app), app.name, plain(agent) + ': this computer', `${plain(agent)} wants to work in ${app.name} (${plain(app.file ?? app.id)}).\n\nIt will see the windows of this program, and can click and type there as you.${warning ? '\n\n' + warning : ''}`, { signal, env });
+    return allowed.need(grant(app), app.name, plain(agent) + ': this computer', `${plain(agent)} wants to work in ${app.name} (${plain(app.where)}).\n\nIt will see the windows of this program, and can click and type there as you.${warning ? '\n\n' + warning : ''}`, { signal, env });
   };
   const refuse = app => { const why = never(app); if (why) throw new Error(app.name + ' stays closed to you. ' + why + ' Do not look for a way around it.'); };
 
