@@ -109,7 +109,7 @@ export async function browserServer({ profile, files, state, agent, chromium: pr
     if (name === 'close' && !open) return { content: [{ type: 'text', text: 'The browser is closed.' }] };
     const given = { ...args };
     let kept;
-    for (const key of Object.keys(given)) if (!Object.hasOwn(tools.find(tool => tool.name === name).inputSchema.properties, key)) throw new Error('There is no ' + key + ' here.');
+    for (const key of Object.keys(given)) if (!Object.hasOwn(tools.find(tool => tool.name === name).inputSchema.properties, key)) throw new Error('This tool has no argument called ' + plain(key, 40) + '.');
     if (given.url !== undefined) {
       given.url = webAddress(given.url);
       const host = hostOf(given.url);

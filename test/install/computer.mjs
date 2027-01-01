@@ -32,8 +32,8 @@ await check('the list has names and nothing of what the windows show', async () 
 });
 await check('a terminal, the settings and password managers are never opened, and nobody is asked', async () => {
   for (const id of ['com.apple.Terminal', 'com.apple.systempreferences', 'com.1password.1password', 'com.trycua.driver']) assert(never({ id }), id);
-  for (const file of ['/usr/bin/xterm', '/usr/libexec/gnome-terminal-server', '/usr/bin/ptyxis', '/usr/bin/keepassxc', '/usr/bin/python3.12', '/usr/bin/gnome-control-center']) assert(never({ id: 'x', file }), file);
-  assert.equal(never({ id: 'com.apple.Notes' }), undefined); assert.match(caution({ id: 'com.google.Chrome' }), /signed in/u); assert.match(caution({ id: 'code', file: '/usr/share/code/code' }), /commands/u);
+  for (const file of ['/usr/bin/xterm', '/usr/libexec/gnome-terminal-server', '/usr/bin/ptyxis', '/usr/bin/keepassxc', '/usr/bin/python3.12', '/usr/bin/gnome-control-center', '/usr/bin/zenity']) assert(never({ id: 'x', file }), file);
+  assert.equal(never({ id: 'com.apple.Notes' }), undefined); assert.match(caution({ id: 'com.google.Chrome' }), /signed in/u); assert.match(caution({ id: 'com.apple.finder' }), /files/u); assert.match(caution({ id: 'code', file: '/usr/share/code/code' }), /commands/u);
   assert.match(text(await go('open', { app: MAC ? 'Terminal' : 'XTerm' })), /stays closed|no program/u); assert.deepEqual(asked, []);
 });
 await check('without a yes nothing is seen', async () => {
