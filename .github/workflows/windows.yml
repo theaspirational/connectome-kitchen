@@ -1,16 +1,16 @@
 name: Windows
 on:
   push:
-    branches: [trial/rc7-12]
+    branches: [trial/rc7-13]
 permissions:
   contents: read
 concurrency: { group: windows-rc7, cancel-in-progress: true }
 env:
-  HOST: a699bcd9c949d207f5ca0484acae0285f1a86a38
+  HOST: 191a2d4a9743ff3e2c859c1a8c564b018aed8b93
   AF: 32a7b2b4195c4d33c034aa9fa93694b02974f0d1
   CM: 23a85d85e7bcdb8640ab67ac719eee2e7fd08aee
   OKFY: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8
-  TEMPLATE: b37053f11ae037215214d06d89e31ed26cf82265
+  TEMPLATE: 1972bbdf5c3f1d50835bdbd383f1529440683dc9
   TELEGRAM: bb77366e1e799bdbad2ce84c66bbd490b7a5f1bd
 jobs:
   pack:
@@ -31,11 +31,11 @@ jobs:
           get connectome-host $HOST; get agent-framework $AF; get context-manager $CM; get okfy $OKFY; get connectome-bundle-memory-agent-template $TEMPLATE
           from=v0.1.0-rc.6; mkdir ../from; curl -fsSL "https://github.com/theaspirational/connectome-bundle-memory-agent-template/releases/download/$from/connectome-agent-$from-ubuntu-24.04-x86_64.tar.gz" | tar -xzf - -C ../from
           bun scripts/build-release.mjs ubuntu-24.04-x86_64 ../from/connectome-agent ../made --template ../connectome-bundle-memory-agent-template --host ../connectome-host --agent-framework ../agent-framework \
-            --context-manager ../context-manager --okfy ../okfy --release v0.1.0-rc.7 --profile-step 13
+            --context-manager ../context-manager --okfy ../okfy --release v0.1.0-rc.7 --profile-step 14
           mv ../made/connectome-agent release
       - run: |
           git clone -q https://github.com/theaspirational/telegram-bot-mcpl.git ../telegram; (cd ../telegram && git checkout -q --detach $TELEGRAM && npm ci --no-audit --no-fund --silent && npm run -s build)
-          for each in 12 13; do bun scripts/build-windows.mjs release ../windows-$each --build v0.1.0-rc.7-trial-$each --telegram ../telegram; mkdir -p out; mv ../windows-$each/connectome-agent out/trial-$each; done
+          for each in 13 14; do bun scripts/build-windows.mjs release ../windows-$each --build v0.1.0-rc.7-trial-$each --telegram ../telegram; mkdir -p out; mv ../windows-$each/connectome-agent out/trial-$each; done
       - uses: actions/upload-artifact@v4
         with: { name: windows, path: out, compression-level: 0 }
   round:
@@ -47,6 +47,7 @@ jobs:
         include:
           - { os: windows-2022, shell: powershell.exe, mode: full }
           - { os: windows-2025, shell: pwsh.exe, mode: full }
+          - { os: windows-2025, shell: powershell.exe, mode: rules }
           - { os: windows-2025, shell: powershell.exe, mode: both }
           - { os: windows-2025, shell: powershell.exe, mode: alone }
           - { os: windows-2025, shell: powershell.exe, mode: telegram }
@@ -76,7 +77,7 @@ jobs:
             # The agent starts as at a sign-in, with the variables that this account has then.
             setx NODE_EXTRA_CA_CERTS C:\t\ca\ca.pem
           }
-          node test/windows/round.mjs C:\t\trial-12 C:\t\trial-13 C:\t\tools ${{ matrix.shell }} 'C:\t\Василь П\connectome' ${{ matrix.mode }}
+          node test/windows/round.mjs C:\t\trial-13 C:\t\trial-14 C:\t\tools ${{ matrix.shell }} 'C:\t\Василь П\connectome' ${{ matrix.mode }}
   clean:
     # A Windows with nothing added, neither Git nor the C++ runtime, and an account that is no administrator. With y it gets Git from the installer, and a whole round; with n it goes on without.
     needs: pack
@@ -97,7 +98,7 @@ jobs:
           Push-Location C:\t\tools; npm i --silent --no-audit --no-fund node-pty@1.1.0 "@xterm/headless@5.5.0"; Pop-Location
           icacls C:\t /grant '*S-1-1-0:(OI)(CI)M' /T /Q
           Start-Service docker
-          docker run --rm -e TEST_GIT=${{ matrix.git }} --user ContainerUser -v "${env:GITHUB_WORKSPACE}\test\windows:C:\test" -v C:\t:C:\t mcr.microsoft.com/windows/servercore:ltsc2022 powershell -NoProfile -Command "whoami; ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators'); Test-Path C:\Windows\System32\vcruntime140.dll; `$env:PATH += ';C:\t\node'; C:\t\node\node.exe C:\test\round.mjs C:\t\trial-12 C:\t\trial-13 C:\t\tools powershell.exe C:\Users\ContainerUser\connectome ${{ matrix.mode }}; exit `$LASTEXITCODE"
+          docker run --rm -e TEST_GIT=${{ matrix.git }} --user ContainerUser -v "${env:GITHUB_WORKSPACE}\test\windows:C:\test" -v C:\t:C:\t mcr.microsoft.com/windows/servercore:ltsc2022 powershell -NoProfile -Command "whoami; ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators'); Test-Path C:\Windows\System32\vcruntime140.dll; `$env:PATH += ';C:\t\node'; C:\t\node\node.exe C:\test\round.mjs C:\t\trial-13 C:\t\trial-14 C:\t\tools powershell.exe C:\Users\ContainerUser\connectome ${{ matrix.mode }}; exit `$LASTEXITCODE"
   login:
     # A plain account signs in, out and in again, over this machine's own Remote Desktop.
     needs: pack

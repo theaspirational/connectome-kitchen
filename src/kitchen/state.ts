@@ -750,6 +750,9 @@ export interface Inventory { entries: number; sha256: string; content: string; }
  */
 const privateMode = (mode: number) => (mode & 0o7022) === 0;
 
+/** The browser's profile in the data folder (connectors/browser): sign-ins, caches, and links while Chromium runs or after it was killed. Nothing of it is read back, so it is neither looked through nor copied. */
+const BROWSER_PROFILE = 'browser';
+
 /** Metadata binds the entry itself; content equivalence includes the modes the frozen manifest hashes. */
 export function treeInventory(root: string, uid = process.geteuid!()): Inventory {
   const rows: string[] = [], content: string[] = [];
@@ -765,7 +768,7 @@ export function treeInventory(root: string, uid = process.geteuid!()): Inventory
       ' ' + info.dev + ' ' + info.ino + ' ' + digest);
     content.push(JSON.stringify(relative || '.') + ' ' + mode.toString(8) + ' ' + (info.isFile() ? 'f ' + info.size + ' ' + digest : 'd'));
     if (info.isDirectory()) {
-      for (const leaf of fs.readdirSync(full).sort()) walk(relative ? relative + '/' + leaf : leaf);
+      for (const leaf of fs.readdirSync(full).sort()) if (relative || leaf !== BROWSER_PROFILE) walk(relative ? relative + '/' + leaf : leaf);
       const again = fs.lstatSync(full, { bigint: true });
       if (again.dev !== info.dev || again.ino !== info.ino || again.ctimeNs !== info.ctimeNs || again.mtimeNs !== info.mtimeNs)
         throw new KitchenError('E_DATA_DIR', 'a directory changed while being inventoried');
@@ -791,7 +794,7 @@ export function snapshot(live: string, copy: string, uid: number): void {
     if (before.isDirectory()) {
       if (before.uid !== uid || before.dev !== root.dev) throw new KitchenError('E_DATA_DIR', 'unexpected directory');
       fs.mkdirSync(to, { mode: 0o700 });
-      const leaves = fs.readdirSync(from).sort();
+      const leaves = fs.readdirSync(from).sort().filter(leaf => from !== live || leaf !== BROWSER_PROFILE);
       const again = fs.lstatSync(from);
       if (!again.isDirectory() || again.ino !== before.ino || again.dev !== before.dev) throw new KitchenError('E_DATA_DIR', 'a directory changed while it was copied');
       for (const leaf of leaves) walk(path.join(from, leaf), path.join(to, leaf));
