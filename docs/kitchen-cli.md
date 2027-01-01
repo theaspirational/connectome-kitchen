@@ -239,6 +239,30 @@ Node is checked only where something needs it. The Git form, which runs connecto
 `/usr/local/bin/node` (the path such a connector's command or launcher names) and offers it the same way, and `verify`
 reports it as `host.external.<id>.node`. A disabled connector needs nothing.
 
+#### Programs a connector drives
+
+A connector may drive a program that is too large to ship with every agent, or that the person has anyway: a browser, for
+example. `externals.<id>.programs.<name>` names it, with a record for each system (`macos-arm64`, `linux-x64`):
+
+| Key | What it says |
+| --- | --- |
+| `title` | What the installer calls it |
+| `when?: {setting, is: […]}` | It is needed only with one of these answers to that setting |
+| `systems.<system>` with `url`, `sha256`, `size`, `version`, `path` | connectome-kitchen downloads exactly this archive (`.zip` or `.tar.gz`), and `path` is the program in it. `min_system` is the oldest macOS, `userns: true` a program whose own sandbox needs user namespaces |
+| `systems.<system>` with `at`, and `apt` or `from` | The person's own program at that root-owned path. `apt` names the Ubuntu packages that bring it. `from` is where the person gets it: connectome-kitchen does not install it |
+| `apt?` | Ubuntu packages that either form needs |
+
+A downloaded program lies in `/opt/connectome/programs/<sha256 of the archive>`, belongs to root, and is shared by the agents of the
+machine. The digest is checked after the download and once more by root, on its own copy, before it is unpacked. Where Ubuntu
+restricts user namespaces, a program with `userns` gets an AppArmor profile (`/etc/apparmor.d/connectome-chromium`) that lets it
+make its sandbox. `uninstall` removes both.
+
+The installer gets a program after the questions and before it asks for keys, and only for a box that is ticked. On a system
+without a record for it the box is not offered, and an answer that stands for a program of the person's own that is not there is
+left out, with a line that says so. An update gets the programs of its target before it touches the agent. `verify` reports
+`host.external.<id>.program`. The source `externals.<id>.programs.<name>` gives a binding its path, or an empty text where that
+program is not needed.
+
 For each missing or older tool, on Ubuntu or Debian (x86-64), connectome-kitchen shows the exact commands and runs nothing until the
 user chooses *Install all of them* or answers yes per tool (the default answer installs nothing):
 
@@ -1111,6 +1135,9 @@ before it once at a terminal (`--interactive`), after the prompt's help, and
 keeps the answer in `settings`. Without a terminal it asks nothing, leaves it
 off and says so (`left_off` in the receipt). An update back to a template that
 does not have a setting takes it out of `agent.yaml`.
+
+A `word` may have `needs: <box>`, which names a toggle: it is asked only when that box is ticked, and its prompt
+comes after the box's.
 
 A setting may take the place of one that an earlier template had. Its `from`
 says which one, and what an agent with that one gets here:
