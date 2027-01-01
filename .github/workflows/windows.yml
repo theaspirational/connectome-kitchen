@@ -6,7 +6,7 @@ permissions:
   contents: read
 concurrency: { group: windows-rc7, cancel-in-progress: true }
 env:
-  HOST: 0ddfc55821bec8d420131ee0047bb432403bfb22
+  HOST: febf8a6f07c51077df30c2b2fad533c3ba9f7281
   AF: 32a7b2b4195c4d33c034aa9fa93694b02974f0d1
   CM: 23a85d85e7bcdb8640ab67ac719eee2e7fd08aee
   OKFY: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8
@@ -36,6 +36,7 @@ jobs:
       - run: |
           git clone -q https://github.com/theaspirational/telegram-bot-mcpl.git ../telegram; (cd ../telegram && git checkout -q --detach $TELEGRAM && npm ci --no-audit --no-fund --silent && npm run -s build)
           for each in 12 13; do bun scripts/build-windows.mjs release ../windows-$each --build v0.1.0-rc.7-trial-$each --telegram ../telegram; mkdir -p out; mv ../windows-$each/connectome-agent out/trial-$each; done
+          sha256sum out/trial-12/*
       - uses: actions/upload-artifact@v4
         with: { name: windows, path: out, compression-level: 0 }
   round:
