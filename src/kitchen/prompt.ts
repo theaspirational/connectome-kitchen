@@ -104,7 +104,9 @@ class Display implements KitchenUI {
   section(title: string): void {
     this.emit(title, safe => (this.rich ? tint(36, '┌─ ◆ ') + safe + tint(36, ' ─') : '== ' + safe + ' ==') + '\n');
   }
-  note(text: string): void { this.emit(text, safe => this.framed(safe) + '\n'); }
+  /** Between the frames of a spinner it takes the spinner's line, and the next frame comes below. */
+  note(text: string): void { this.emit(text, safe => (this.spinning ? repaint : '') + this.framed(safe) + '\n'); }
+  private spinning = false;
   warning = (text: string): void => {
     this.emit(text, safe => {
       const lines = ['', ...wrap((this.rich ? '⚠  ' : '') + 'WARNING: ' + safe, columns() - 4), ''];
@@ -124,6 +126,7 @@ class Display implements KitchenUI {
     let timer: ReturnType<typeof setInterval> | undefined;
     let done = false;
     if (this.rich) {
+      this.spinning = true;
       const frames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
       let n = 0;
       const draw = (clear: boolean) => this.emit(label, safe => (clear ? repaint : '') +
@@ -136,6 +139,7 @@ class Display implements KitchenUI {
     return ok => {
       if (done) return;
       done = true;
+      this.spinning = false;
       if (timer) clearInterval(timer);
       if (!this.rich) this.result(label, ok);
       else this.emit(label, safe => repaint + this.label(tint(ok ? 32 : 31, ok ? '✔ ' : '✖ ') + safe) + '\n');
