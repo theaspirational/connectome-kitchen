@@ -2,14 +2,14 @@ name: OKFy
 on: { push: { branches: [probe/rc7-12], paths: [.github/workflows/okfy.yml] } }
 permissions: { contents: read }
 env:
-  OKFY: c14d810631f4f8b0d13b84ddcb085ae534ab08ec
+  PYTHONUTF8: '1'
+  OKFY: e6ed26cfe2ab5cda9c5131151afc5c90a1231194
 jobs:
   tests:
     strategy:
       fail-fast: false
       matrix:
         os: [windows-2025, ubuntu-24.04]
-        include: [{ os: ubuntu-24.04, files: adapters/mcp/tests/test_publication_ledger.py, ref: 5961617accb9f383e597cb7d313ac83e95db370c, at: base }]
         files: [core/tests, adapters/mcp/tests/test_plan.py, adapters/mcp/tests/test_publication_ledger.py, adapters/mcp/tests/test_publication_host.py, "adapters/mcp/tests --ignore=adapters/mcp/tests/test_plan.py --ignore=adapters/mcp/tests/test_publication_ledger.py --ignore=adapters/mcp/tests/test_publication_host.py"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
