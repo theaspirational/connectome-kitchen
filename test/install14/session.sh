@@ -9,7 +9,7 @@ step 'the update'; update next2 up.log; tell test; fine test; chat test b.log 'D
 page late; by_hand test late
 step 'back, as it was then'; quietly "$k" update test back restore; tail -3 quiet.txt; [ "$(version test)" = 0.33.0-memory.14 ] && [ "$(m2 rev-parse HEAD)" = "$was" ] && [ "$(memory test rev-parse HEAD)" = "$was1" ] || { m2 log --oneline | head -3; memory test log --oneline | head -3; fail 'a memory is not as it was'; }
 [ "$(grep -c 'is kept in' quiet.txt)" = 2 ] || { cat quiet.txt; fail 'not both are named'; }
-chat test c.log 'DO-YOU-KNOW The pelican is home' I-KNOW-THAT '/session switch 1' 'witch' ; fine test
+chat test c.log 'DO-YOU-KNOW The pelican is home' I-KNOW-THAT '/session switch 1' 'Session switched' ; fine test
 step 'forward and back with what was written'; update next2 up2.log; page later; quietly "$k" update test back keep; [ "$(m2 log -1 --format=%s)" = later ]; fine test
 gone test gone.log; [ -z "$(ls -A "$HOME/connectome" 2>/dev/null)" ] || fail 'something is left'
 step DONE

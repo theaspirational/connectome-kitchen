@@ -21,10 +21,10 @@ saved() { git -C "$HOME/test/${1:-backup}.git" for-each-ref --format='%(refname:
 unit() { if [ -n "$mac" ]; then ls "$HOME/Library/LaunchAgents" | grep kitchen-backup | sed 's/\.plist$//'; else ls "$HOME/.config/systemd/user" | grep 'kitchen-backup.*service$' | sed 's/\.service$//'; fi; }
 send() { # every schedule there is, now
   for each in $(unit); do if [ -n "$mac" ]; then launchctl kickstart "gui/$(id -u)/$each"; sleep 5; else systemctl --user start "$each.service"; [ "$(systemctl --user show -p Result --value "$each.service")" = success ] || fail 'the push failed'; fi; done; }
-all_saved() { local each now= # launchd starts a job again after ten seconds at the earliest
-  for each in $(memory test for-each-ref --format='%(refname:short)' refs/heads/main 'refs/heads/memory-*'); do
-    for now in $(seq 12); do [ "$(git -C "$HOME/test/backup.git" rev-parse -q --verify "refs/heads/$each" || true)" = "$(memory test rev-parse "$each")" ] && { echo "in the backup: $each"; continue 2; }; send; [ -z "$mac" ] || sleep 2; done
-    saved; memory test for-each-ref; fail "$each is not in the backup"; done; }
+all_saved() { local ref now= # launchd starts a job again after ten seconds at the earliest
+  for ref in $(memory test for-each-ref --format='%(refname:short)' refs/heads/main 'refs/heads/memory-*'); do
+    for now in $(seq 12); do [ "$(git -C "$HOME/test/backup.git" rev-parse -q --verify "refs/heads/$ref" || true)" = "$(memory test rev-parse "$ref")" ] && { echo "in the backup: $ref"; continue 2; }; send; [ -z "$mac" ] || sleep 2; done
+    saved; memory test for-each-ref; fail "$ref is not in the backup"; done; }
 backup() { drive "$1" 60 'Private repository' "$2" 'Enable automatic Git push?' y -- "$k" remote test || { strip "$1" 20; fail remote; }; strip "$1" 5; }
 
 step 'an agent, a Review, and the backup through its own questions'
