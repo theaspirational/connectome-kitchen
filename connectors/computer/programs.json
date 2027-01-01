@@ -18,6 +18,7 @@
         "path": "cua-driver-rs-0.91.1-linux-x86_64/cua-driver",
         "apt": [
           "at-spi2-core",
+          "libgtk-3-bin",
           "libx11-6",
           "libxcb1",
           "libxext6",

@@ -10,8 +10,11 @@ const MAC = process.platform === 'darwin';
 /** How long a question stands. A tool call of the Host waits longer than that (requestTimeoutMs in the recipe). */
 export const ASK_SECONDS = 120;
 
-/** One line, without what could make it look like something else. */
-export const plain = (text, limit = 120) => String(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim().slice(0, limit);
+/** One line, without what could make it look like something else. What is too long loses its middle, and shows that: the end says most about a host and a program. */
+export function plain(text, limit = 120) {
+  const line = String(text).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim(), part = Math.floor((limit - 3) / 2);
+  return line.length <= limit ? line : line.slice(0, part) + ' … ' + line.slice(-part);
+}
 
 const run = (file, args, signal, env) => new Promise(done => execFile(file, args, { timeout: (ASK_SECONDS + 10) * 1000, signal, env }, (error, stdout) =>
   done({ code: error ? typeof error.code === 'number' ? error.code : undefined : 0, missing: error?.code === 'ENOENT', stdout: String(stdout).trim() })));
@@ -36,7 +39,8 @@ export async function ask(title, text, { signal, env = process.env } = {}) {
     said = stdout;
   } else {
     if (!env.DISPLAY && !env.WAYLAND_DISPLAY) throw new Error('there is no screen here to ask on');
-    const escaped = text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    // Zenity reads both markup and backslashes in it.
+    const escaped = text.replaceAll('\\', '\\\\').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
     const { code, missing, stdout } = await run('/usr/bin/zenity', ['--question', '--icon-name=dialog-warning', '--width=460', '--timeout=' + ASK_SECONDS, '--title=' + title, '--text=' + escaped,
       '--ok-label=' + NOW, '--cancel-label=' + NO, '--extra-button=' + ALWAYS, '--default-cancel'], signal, env);
     if (missing) throw new Error('zenity, which shows the question, is not installed here');
@@ -48,10 +52,10 @@ export async function ask(title, text, { signal, env = process.env } = {}) {
 }
 
 /**
- * What the person allowed: some things for an hour, others for good, in `file` (an object from a name to the day it was allowed). A no holds for ten minutes, so that the agent cannot ask until somebody gives in.
+ * What the person allowed: some things for an hour, others for good, in `file` (an object from a name to the day it was allowed). A no holds for ten minutes, so that the agent cannot ask until somebody gives in. After a question that nobody answered there is none at all for three.
  */
 export class Allowed {
-  #now = new Map(); #refused = new Map();
+  #now = new Map(); #refused = new Map(); #unanswered = -Infinity;
   constructor(file, { question = ask, clock = Date.now } = {}) { this.file = file; this.question = question; this.clock = clock; }
   #kept() {
     try {
@@ -60,11 +64,14 @@ export class Allowed {
     } catch { return {}; } // None yet, or damaged: then everything is asked about again.
   }
   has(key) { return (this.#now.get(key) ?? 0) > this.clock() || Object.hasOwn(this.#kept(), key); }
-  /** Asks where nothing is known yet. Throws, with words for the agent, unless it is allowed. */
+  /** Whether something that starts so was allowed for good or is allowed now. */
+  hasAny(start) { return [...this.#now.keys(), ...Object.keys(this.#kept())].some(key => key.startsWith(start) && this.has(key)); }
+  /** Asks where nothing is known yet, and gives back the answer, or nothing where it was allowed before. Throws, with words for the agent, unless it is allowed. */
   async need(key, name, title, text, how = {}) {
     if (this.has(key)) return;
     const refused = this.#refused.get(key);
     if (refused !== undefined && this.clock() - refused < 600_000) throw new Error(`Your person has just said no to ${name}. Do not ask again now, and do not look for a way around it.`);
+    if (this.clock() - this.#unanswered < 180_000) throw new Error(`${name} needs your person's yes, and a minute ago nobody answered on their screen. Tell them in the chat, and try again when they say that they are at the computer.`);
     let answer;
     try { answer = await this.question(title, text, how); }
     catch (error) { throw new Error(`${name} needs your person's yes, and they could not be asked: ${error.message}.`); }
@@ -72,7 +79,12 @@ export class Allowed {
       this.#refused.set(key, this.clock());
       throw new Error(`Your person said no to ${name}. Go on without it, and do not look for a way around it.`);
     }
+    if (answer === undefined) this.#unanswered = this.clock();
     if (answer === undefined) throw new Error(`${name} needs your person's yes. A window on their screen asked for ${ASK_SECONDS / 60} minutes and nobody answered. Tell them, and try again when they are at the computer.`);
+    this.give(key, answer);
+    return answer;
+  }
+  give(key, answer) {
     if (answer === 'always') {
       fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
       const next = this.file + '.' + process.pid;

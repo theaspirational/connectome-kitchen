@@ -8,6 +8,7 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
@@ -23,6 +24,8 @@ const DRIVER_TOOLS = ['apps', 'computer', 'list_apps', 'list_windows', 'check_pe
   'drag', 'hover', 'invoke_menu', 'run_steps', 'start_session', 'end_session', 'get_session'];
 // No report of its use goes to its makers.
 const DRIVER_ENV = { CUA_DRIVER_RS_TELEMETRY_ENABLED: '0', CUA_TELEMETRY_ENABLED: '0' };
+/** Whether somebody listens there: a socket of a program that has ended may still lie in its folder. */
+const answers = socket => new Promise(done => { const to = net.connect(socket, () => { to.destroy(); done(true); }).on('error', () => done(false)); });
 const pause = ms => new Promise(done => setTimeout(done, ms));
 const schema = JSON.parse(fs.readFileSync(new URL('./computer.json', import.meta.url), 'utf8'));
 
@@ -47,9 +50,9 @@ export function computerServer({ state, agent, driver }, { allowed = new Allowed
   async function start(signal) {
     if (!hasScreen(env)) throw new Error('There is no screen on this computer, so there is nothing to see or work in here.');
     if (!fs.existsSync(program)) throw new Error('What this needs is not installed. Your person gets it by running the install command of the agent again.');
-    if (running) return;
+    if (running) { if (await answers(running.socket)) return; await stop(); }
     const folder = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'agent-computer-')), socket = path.join(folder, 's'), manifest = path.join(folder, 'manifest.json');
-    fs.writeFileSync(manifest, JSON.stringify({ version: 3, expires_after: '24h', idle_timeout: '24h', allow: { tools: DRIVER_TOOLS },
+    fs.writeFileSync(manifest, JSON.stringify({ version: 3, expires_after: '24h', idle_timeout: '20m', allow: { tools: DRIVER_TOOLS },
       resources: { apps: [...opened.values()].map(({ id, file }) => ({ ...(MAC ? { bundle_id: id, launch: true } : { executable: file }), windows: 'all' })), desktop: { display: false } } }), { mode: 0o600 });
     const args = ['serve', '--socket', socket, '--pid-file', path.join(folder, 'pid'), '--permission-mode', 'bounded', '--capability-manifest', manifest, '--approve-capability-manifest', '--no-automation-prompts'];
     const made = { folder, socket };
@@ -57,10 +60,10 @@ export function computerServer({ state, agent, driver }, { allowed = new Allowed
     if (MAC) await new Promise((yes, no) => execFile('/usr/bin/open', ['-n', '-g', ...Object.entries(DRIVER_ENV).flatMap(([name, value]) => ['--env', name + '=' + value]), driver, '--args', ...args], error => error ? no(new Error('CuaDriver could not be started.')) : yes()));
     else {
       made.child = spawn(program, args, { env: childEnv, stdio: 'ignore' });
-      made.child.on('error', () => {}).on('exit', () => { if (running === made) running = undefined; });
+      made.child.on('error', () => {}).on('exit', () => { if (running === made) { running = undefined; current = undefined; made.client?.end(); } fs.rmSync(folder, { recursive: true, force: true }); });
     }
     running = made;
-    for (let waited = 0; !fs.existsSync(socket); waited += 100) {
+    for (let waited = 0; !await answers(socket); waited += 100) {
       if (running !== made) throw new Error('The program that works in windows stopped right after its start.');
       if (signal?.aborted || waited > 20_000) {
         if (MAC) throw new Error('macOS has not given CuaDriver its two permissions yet: Accessibility, and Screen & System Audio Recording. A window of CuaDriver on the screen leads your person through them (System Settings > Privacy & Security). Tell them, and try again after that.');
@@ -74,7 +77,11 @@ export function computerServer({ state, agent, driver }, { allowed = new Allowed
     if (!was) return;
     was.client?.end();
     if (was.child) { was.child.kill(); await Promise.race([new Promise(done => was.child.exitCode === null && was.child.signalCode === null ? was.child.once('exit', done) : done()), pause(3000)]); }
-    else await once(['stop', '--socket', was.socket]).catch(() => {});
+    else {
+      await once(['stop', '--socket', was.socket]).catch(() => {});
+      // One that still waits for its permissions listens nowhere. Its folder is in its command line, and in no other.
+      await new Promise(done => execFile('/usr/bin/pkill', ['-f', was.folder], () => done()));
+    }
     fs.rmSync(was.folder, { recursive: true, force: true });
   }
   const rest = () => { clearTimeout(idle); idle = setTimeout(() => { opened.clear(); void stop(); }, IDLE_MS); idle.unref?.(); };
@@ -100,9 +107,13 @@ export function computerServer({ state, agent, driver }, { allowed = new Allowed
     if (!app) throw new Error('There is no program called ' + plain(name, 60) + ' here. Take a name from apps.');
     return app;
   }
-  const needApp = (app, signal) => {
+  // On Linux a window names its program itself, so a yes is for the name together with the file that runs.
+  const grant = app => !MAC && app.file ? key(app) + ' ' + app.file : key(app);
+  const isAllowed = app => allowed.has(grant(app)) || (!MAC && !app.file && allowed.hasAny(key(app) + ' '));
+  const needApp = async (app, signal) => {
+    if (isAllowed(app)) return undefined;
     const warning = caution(app);
-    return allowed.need(key(app), app.name, plain(agent) + ': this computer', `${plain(agent)} wants to work in ${app.name} (${plain(app.file ?? app.id)}).\n\nIt will see the windows of this program, and can click and type there as you.${warning ? '\n\n' + warning : ''}`, { signal, env });
+    return allowed.need(grant(app), app.name, plain(agent) + ': this computer', `${plain(agent)} wants to work in ${app.name} (${plain(app.file ?? app.id)}).\n\nIt will see the windows of this program, and can click and type there as you.${warning ? '\n\n' + warning : ''}`, { signal, env });
   };
   const refuse = app => { const why = never(app); if (why) throw new Error(app.name + ' stays closed to you. ' + why + ' Do not look for a way around it.'); };
 
@@ -110,7 +121,8 @@ export function computerServer({ state, agent, driver }, { allowed = new Allowed
     await start(signal);
     let app = await find(name);
     refuse(app);
-    await needApp(app, signal);
+    if (!MAC && app.pid && !app.file) throw new Error(app.name + ' cannot be told apart from other programs here, so it stays closed to you.');
+    const started = await needApp(app, signal);
     if (!app.windows) {
       // Started as the person would start it. What it is on Linux shows only once it runs.
       if (MAC) await new Promise((yes, no) => execFile('/usr/bin/open', ['-g', '-b', app.id], error => error ? no(new Error(app.name + ' could not be started.')) : yes()));
@@ -120,12 +132,15 @@ export function computerServer({ state, agent, driver }, { allowed = new Allowed
     }
     refuse(app);
     if (!MAC && !app.file) throw new Error(app.name + ' cannot be told apart from other programs here, so it stays closed to you.');
+    // What was started on a yes just now is what the yes was for. Anything else that goes by that name is asked about.
+    if (started) allowed.give(grant(app), started);
+    await needApp(app, signal);
     const before = opened.get(key(app));
     opened.set(key(app), app);
     // The driver takes its manifest once, at its start.
     if (!before || before.file !== app.file) { await stop(); await start(signal); }
     const chosen = await drive('apps', { select: app.pid });
-    if (chosen.isError) throw new Error(textOf(chosen));
+    if (chosen.isError) throw new Error(quoted(textOf(chosen), 'the window of ' + app.name));
     current = app;
     return look({}, signal);
   }
@@ -141,7 +156,7 @@ export function computerServer({ state, agent, driver }, { allowed = new Allowed
     if (name === 'open') { if (typeof args.app !== 'string') throw new Error('Which program?'); return open(args.app, signal); }
     if (name === 'use') { if (args.stop !== undefined || args.replay !== undefined) throw new Error('There is no such field here.'); return look(args, signal); }
     await start(signal);
-    const all = (await programs()).filter(app => !never(app)), names = list => [...new Set(list.map(app => app.name + (allowed.has(key(app)) ? ' (allowed)' : '')))].sort((a, b) => a.localeCompare(b));
+    const all = (await programs()).filter(app => !never(app)), names = list => [...new Set(list.map(app => app.name + (isAllowed(app) ? ' (allowed)' : '')))].sort((a, b) => a.localeCompare(b));
     const open_ = all.filter(app => app.windows), others = names(all.filter(app => !open_.some(each => each.name === app.name)));
     return said('With a window now: ' + (names(open_).join(', ') || 'none') + '\nInstalled: ' + (others.slice(0, 200).join(', ') || 'none') + (others.length > 200 ? ' and ' + (others.length - 200) + ' more' : ''));
   }

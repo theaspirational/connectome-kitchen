@@ -1,4 +1,4 @@
-/** Which addresses are on the public internet. The same ranges as the Host's own reader of web pages has (its src/modules/fetch-http.ts). */
+/** Which addresses are on the public internet, and not in a network that this computer itself is in. The same ranges as the Host's own reader of web pages has (its src/modules/fetch-http.ts). */
 import { BlockList, isIP } from 'node:net';
 import { networkInterfaces } from 'node:os';
 
@@ -25,6 +25,14 @@ export function isPublicAddress(address, interfaces = networkInterfaces()) {
     const all = groups(bare), v4 = `${all[6] >> 8}.${all[6] & 255}.${all[7] >> 8}.${all[7] & 255}`;
     if (EMBEDS_IPV4.check(bare, 'ipv6') || (all.slice(0, 5).every(group => group === 0) && all[5] === 0xffff)) return isPublicAddress(v4, interfaces);
   }
-  const own = Object.values(interfaces).flat().some(entry => entry.address.split('%')[0] === bare);
-  return !own && !NOT_PUBLIC.check(bare, family === 4 ? 'ipv4' : 'ipv6');
+  // With IPv6 the devices of a home have public addresses, beside this computer's own.
+  const kind = family === 4 ? 'ipv4' : 'ipv6', near = new BlockList();
+  for (const entry of Object.values(interfaces).flat()) {
+    const own = entry.address.split('%')[0], size = Number(entry.cidr?.split('/')[1]);
+    if (isIP(own) !== family) continue;
+    near.addAddress(own, kind);
+    // A tunnel may say that the whole internet is its network.
+    if (size >= (family === 4 ? 8 : 32)) near.addSubnet(own, size, kind);
+  }
+  return !near.check(bare, kind) && !NOT_PUBLIC.check(bare, kind);
 }

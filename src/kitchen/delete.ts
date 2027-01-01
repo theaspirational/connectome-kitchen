@@ -495,6 +495,7 @@ const ROOT = [
   'rm -f "$kept"',
   // On a Mac kitchen itself runs on what is in bin: with that last, a deletion that was cut off can be run again.
   'for each; do [ ! -d "$each" ] || find "$each" -mindepth 1 -maxdepth 1 ! -name bin -exec rm -rf -- {} +; done',
+  'for each; do case $each in /etc/apparmor.d/*) apparmor_parser -R "$each" 2>/dev/null || :;; esac; done',
   'for each; do rm -rf -- "$each"; done',
   'for each in /usr/local/libexec /root/.bun/install/cache /root/.bun/install /root/.bun /nonexistent/.bun/install/cache /nonexistent/.bun/install /nonexistent/.bun /nonexistent $([ "$mac" = no ] || echo /opt); do',
   '  [ ! -d "$each" ] || rmdir -- "$each" 2>/dev/null || :',
