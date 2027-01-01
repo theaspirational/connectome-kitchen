@@ -1,0 +1,53 @@
+name: Few
+on: { push: { branches: [probe/rc7-12], paths: [.github/workflows/few.yml, test/windows/git.ts] } }
+permissions: { contents: read }
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/agent-framework, ref: 32a7b2b4195c4d33c034aa9fa93694b02974f0d1, path: af }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/context-manager, ref: 23a85d85e7bcdb8640ab67ac719eee2e7fd08aee, path: cm }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - run: |
+          (cd cm && bun install --ignore-scripts && node_modules/.bin/tsc || true); (cd af && bun install --ignore-scripts)
+          cp -r cm/dist/. af/node_modules/@animalabs/context-manager/dist/; (cd af && node_modules/.bin/tsc || true)
+          mkdir -p out/context-manager out/agent-framework; cp -r cm/{src,dist,package.json} out/context-manager; cp -r af/{src,dist,package.json} out/agent-framework; tar -cf forks.tar -C out .
+      - uses: actions/upload-artifact@v4
+        with: { name: forks, path: forks.tar }
+  few:
+    needs: pack
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { bail: 2, files: "bundle-memory-first-start bundle-memory-lost-turn-branch bundle-memory-stored-state bundle-memory-earlier-history bundle-memory-lost-reviews" }
+          - { bail: 2, files: "bundle-memory-idle-split-witness bundle-memory-publication-scratch-loss bundle-memory-workspace bundle-memory-window-core bundle-memory-gap-retry session-reselect-bundle-memory" }
+          - { bail: 9, files: "bundle-memory-startup-baseline bundle-memory-confirmed-reads bundle-memory-main-reads bundle-memory-lost-conversation own-settings-memory-host" }
+          - { bail: 3, files: "bundle-memory-reviewed-boundary bundle-memory-native-review" }
+    defaults: { run: { shell: bash } }
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/connectome-host, ref: 0f337c61ce37ddd630b1806a6260f200646a708a, path: host }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/okfy, ref: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, path: okfy }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - uses: actions/download-artifact@v4
+        with: { name: forks }
+      - run: |
+          (cd host && bun install --frozen-lockfile --ignore-scripts)
+          rm -rf host/node_modules/@animalabs/{agent-framework,context-manager}/{src,dist}; tar -xf forks.tar -C host/node_modules/@animalabs
+          python -m pip -q install ./okfy/core ./okfy/adapters/mcp
+          bun test/windows/git.ts "$PWD/host"
+          export PYTHONUTF8=1 OKFY_PYTHON="$(python -c 'import sys; print(sys.executable)')" OKFY_REPO="$PWD/okfy"; export OKFY_PUBLICATION_PYTHON="$OKFY_PYTHON"
+          cd host
+          for f in ${{ matrix.files }}; do echo "##### $f"; timeout 400 bun test "test/$f.test.ts" --timeout 120000 --bail=${{ matrix.bail }} 2>&1 | grep -v '^(skip\|^(pass' | tail -n 230 | cut -c1-600 || true; done
