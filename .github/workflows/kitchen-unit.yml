@@ -1,0 +1,24 @@
+name: Kitchen tests
+on: { push: { branches: [probe/rc7-12], paths: [.github/workflows/kitchen-unit.yml] } }
+permissions: { contents: read }
+jobs:
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [1cc450b92c22ab7515c20d8e7065450802f2bf27, trial/rc7-13]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ matrix.ref }}", fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - run: |
+          git log -1 --oneline; bun install --frozen-lockfile --ignore-scripts; bun run build >/dev/null
+          sudo install -m 755 "$(realpath "$(command -v bun)")" /usr/local/bin/bun; sudo apt-get install -y -q python3.12-venv >/dev/null
+          sudo chmod go-w /usr/local /usr/local/bin /opt; chmod go-w "$HOME" .; umask 022
+          node --test --test-reporter=tap test/unit/*.test.js test/kitchen/claims.test.js > ~/tap.txt 2>&1 || true
+          tail -12 ~/tap.txt; grep -n "^not ok" ~/tap.txt | sed 's/^[0-9]*:not ok [0-9]* - /FAIL /' | sort
