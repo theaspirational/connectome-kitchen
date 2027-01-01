@@ -13,7 +13,8 @@ import { homely } from './typed.js';
 import type { Outcome } from './ops.js';
 
 /** Where an installer without administrator rights keeps the releases, as the others are in /opt/connectome/releases. */
-export const OWN_RELEASES = '.local/share/connectome/.releases', SHARED_RELEASES = '/opt/connectome/releases';
+export const OWN_RELEASES = '.local/share/connectome/.releases';
+export const SHARED_RELEASES = '/opt/connectome/releases';
 
 /** `get` a text over https, `run` the installer, the `releases` that are installed, and the command lines above this process. */
 export interface NewestSeams { get?: (url: string) => string | null; run?: (script: string, argv: readonly string[]) => number; releases?: string; above?: () => readonly string[] }

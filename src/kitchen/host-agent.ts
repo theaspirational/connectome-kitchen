@@ -47,7 +47,8 @@ import { parseJson } from './yaml.js';
 export const PACKAGE = 'node_modules/@animalabs/connectome-host';
 /** The first Host whose own command, service and switch do what is asked of them here; tried with it and with every one pinned since. */
 export const OLDEST = '0.32.0';
-export const RECORD = 'host-agent.json', PENDING = 'host-agent.before.json', SCHEMA = 'connectome.host-agent/v1';
+const RECORD = 'host-agent.json', SCHEMA = 'connectome.host-agent/v1';
+export const PENDING = 'host-agent.before.json';
 /** How long the Host's own switch may take: the turns under way get two minutes, then the copy and the trial. */
 const SWITCH_MS = 6 * 60_000;
 
