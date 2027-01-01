@@ -2,7 +2,7 @@
  * A stand-in Codex gate for the installation test: answers every Responses request with one short message, and a
  * message that holds `RUN-SHELL <command>` with a call of the Shell connector first, whose output it then repeats. To
  * `DO-YOU-KNOW <words>` it says whether an earlier message of the conversation it was sent holds the words.
- * `CALL-TOOL <name> <arguments>` is a call of that tool, whose answer goes to `<log>.got` whole.
+ * `CALL-TOOL <name> <arguments>` is a call of that tool, whose answer goes to `<log>.got` whole. `CALL-TOOL-7` is answered with TOOL-HAS-SAID-7.
  * To `WHO-ARE-YOU` it says the name that the agent's own notes give it.
  * usage: mock-gate.mjs <log> [port]; prints its port
  */
@@ -15,13 +15,13 @@ function answer({ input = [], tools = [], instructions }) {
     const name = /Your name is ([^\n]*?)\. The person/u.exec(text(instructions) + text(input.map(item => text(item.content)).join(' ')))?.[1];
     return { type: 'message', id: 'msg_1', role: 'assistant', text: name ? 'I-AM ' + name : 'NO-NAME' };
   }
-  const calling = input.findLastIndex(item => item.role === 'user'), call = /CALL-TOOL (\S+) (\{.*\})(?=\s|$|<)/u.exec(text(input[calling]?.content));
+  const calling = input.findLastIndex(item => item.role === 'user'), call = /CALL-TOOL(-\d+)? (\S+) (\{.*\})(?=\s|$|<)/u.exec(text(input[calling]?.content));
   if (call) {
     const output = input.slice(calling + 1).findLast(item => item.type === 'function_call_output');
-    if (!output) return { type: 'function_call', id: 'fc_1', call_id: 'call_' + Date.now(), name: tools.some(entry => entry.name === call[1]) ? call[1] : 'NO-TOOL-' + call[1], arguments: call[2] };
+    if (!output) return { type: 'function_call', id: 'fc_1', call_id: 'call_' + Date.now(), name: tools.some(entry => entry.name === call[2]) ? call[2] : 'NO-TOOL-' + call[2], arguments: call[3] };
     const pictures = JSON.stringify(input.slice(calling + 1)).match(/data:image\/[a-z]+;base64,/gu)?.length ?? 0;
     fs.writeFileSync(log + '.got', text(output.output) + '\nPICTURES ' + pictures + '\n');
-    return { type: 'message', id: 'msg_1', role: 'assistant', text: 'TOOL-HAS-SAID' };
+    return { type: 'message', id: 'msg_1', role: 'assistant', text: 'TOOL-HAS-SAID' + (call[1] ?? '') };
   }
   const at = input.findLastIndex(item => item.role === 'user' && /RUN-SHELL /u.test(text(item.content)));
   const later = at < 0 ? [] : input.slice(at + 1);
