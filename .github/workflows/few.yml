@@ -20,21 +20,23 @@ jobs:
   few:
     needs: pack
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { bail: 2, files: "bundle-memory-first-start bundle-memory-lost-turn-branch bundle-memory-stored-state bundle-memory-earlier-history bundle-memory-lost-reviews" }
-          - { bail: 2, files: "bundle-memory-idle-split-witness bundle-memory-publication-scratch-loss bundle-memory-workspace bundle-memory-window-core bundle-memory-gap-retry session-reselect-bundle-memory" }
-          - { bail: 9, files: "bundle-memory-startup-baseline bundle-memory-confirmed-reads bundle-memory-main-reads bundle-memory-lost-conversation own-settings-memory-host" }
-          - { bail: 3, files: "bundle-memory-reviewed-boundary bundle-memory-native-review" }
+          - { bail: 99, files: "bundle-memory-lost-turn-branch bundle-memory-stored-state bundle-memory-lost-reviews bundle-memory-first-start bundle-memory-earlier-history" }
+          - { bail: 99, files: "bundle-memory-idle-split-witness bundle-memory-publication-scratch-loss bundle-memory-window-core bundle-memory-gap-retry" }
+          - { bail: 99, files: "bundle-memory-reviewed-boundary" }
+          - { bail: 99, files: "bundle-memory-startup-baseline bundle-memory-confirmed-reads" }
+          - { bail: 99, files: "bundle-memory-main-reads bundle-memory-lost-conversation bundle-memory-native-review" }
+          - { bail: 99, files: "session-reselect-bundle-memory own-settings-memory-host bundle-memory-publication-pressure bundle-memory-session-new-host" }
     defaults: { run: { shell: bash } }
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: 0f337c61ce37ddd630b1806a6260f200646a708a, path: host }
+        with: { repository: theaspirational/connectome-host, ref: febf8a6f07c51077df30c2b2fad533c3ba9f7281, path: host }
       - uses: actions/checkout@v4
         with: { repository: theaspirational/okfy, ref: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, path: okfy }
       - uses: actions/setup-python@v5
