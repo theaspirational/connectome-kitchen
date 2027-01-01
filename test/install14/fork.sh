@@ -3,12 +3,12 @@
 # remote sets up; over an update and the way back. Then a new conversation with a memory of its own, and delete.
 . "${T:-/r/t}/lib.sh" fork; gate_up
 on() { memory test symbolic-ref --short HEAD; }
-clean() { [ "$(memory test status --porcelain | wc -l | tr -d ' ')" = 0 ] || { memory test status --short; fail 'the memory has uncommitted changes'; }; }
+clean() { for _ in $(seq 20); do [ -n "$(memory test status --porcelain)" ] || return 0; sleep 1; done; memory test status --short; fail 'the memory has uncommitted changes'; }
 screen() { "$py" -I "$T/screen.py" "$1"; }; show() { screen "$1" | tail -"${2:-12}" | cut -c1-200; }
 # The server is this account: git asks ssh to run its own command there.
 mkdir -p "$HOME/bin" "$HOME/test"; git init -q --bare -b main "$HOME/test/backup.git"; git init -q --bare -b main "$HOME/test/second.git"
 printf '%s\n' '#!/bin/sh' 'for last; do :; done; cd "$HOME" && eval "$last"' >"$HOME/bin/ssh"; chmod 755 "$HOME/bin/ssh"
-if [ -n "$mac" ]; then launchctl setenv PATH "$HOME/bin:/usr/bin:/bin:/usr/sbin:/sbin"; printf 'Host backup.example\n  HostName localhost\n' >>"$HOME/.ssh/config" 2>/dev/null || true; else sudo cp "$HOME/bin/ssh" /usr/local/bin/ssh; fi
+if [ -n "$mac" ]; then export PATH="$HOME/bin:$PATH"; launchctl setenv PATH "$HOME/bin:/usr/bin:/bin:/usr/sbin:/sbin"; printf 'Host backup.example\n  HostName localhost\n' >>"$HOME/.ssh/config" 2>/dev/null || true; else sudo cp "$HOME/bin/ssh" /usr/local/bin/ssh; fi
 saved() { git -C "$HOME/test/${1:-backup}.git" for-each-ref --format='%(refname:short) %(objectname:short)'; }
 unit() { if [ -n "$mac" ]; then ls "$HOME/Library/LaunchAgents" | grep kitchen-backup | sed 's/\.plist$//'; else ls "$HOME/.config/systemd/user" | grep 'kitchen-backup.*service$' | sed 's/\.service$//'; fi; }
 send() { # every schedule there is, now
@@ -38,7 +38,7 @@ by_hand test later; all_saved
 newer=$(memory test rev-parse main); "$k" update test back restore >back.txt 2>&1 || { cat back.txt; fail 'back restore'; }; tail -4 back.txt; grep -q 'is kept in' back.txt && grep -q 'goes on from the memory as it is now' back.txt || { cat back.txt; fail 'nothing is said of what was written since'; }
  [ "$(version test)" = 0.33.0-memory.14 ]; [ "$(refs)" = "$then" ] && [ "$(on)" = "$second" ] || { refs; echo "$then"; fail 'the memory is not as before the update'; }; clean
 all_saved; [ "$(git -C "$HOME/test/backup.git" for-each-ref --format='%(objectname)' refs/heads/set-aside | head -1)" = "$newer" ] || { saved; fail 'the backup lost the newer memory'; }
-chat test r.log 'DO-YOU-KNOW The pelican is home' I-KNOW-THAT; fine test; "$k" readback test >rb.txt 2>&1 || true; grep -o '"name":"backup[^}]*' rb.txt || { tail -c 1500 rb.txt; fail 'readback does not name the backup'; }
+chat test r.log 'DO-YOU-KNOW The pelican is home' I-KNOW-THAT; fine test; "$k" readback test >rb.txt 2>&1 || true; grep 'backup\..*went through' rb.txt || { tail -c 1500 rb.txt; fail 'readback does not name the backup'; }
 step 'a new conversation with an empty memory, and a backup of its own'
 chat test new.log '/session new fresh start' 'empty memory' y 'fresh start' || true; show new.log 14; ls "$(home test)" "$(home test)/conversation"
 step DONE

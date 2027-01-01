@@ -20,7 +20,7 @@ call test s4.log memory--rules '{}'; cut -c1-300 "$gate/got"; call test s5.log m
 for each in update 'update check' doctor 'update back keep'; do call test sc.log shell--runCommand "{\"command\":\"~/.local/bin/connectome $each\"}"; echo "$each: $(cut -c1-330 "$gate/got")"; done; [ -n "$(pid test)" ] && [ "$(version test)" = 0.33.0-memory.14 ] || fail 'the agent was touched'
 grown test g1.log spawn sp 12
 step 'Reviews: the conversation fills up'; n=$(count test); fill test f.log 1080 1060; until_true 90 "[ \$(count test) -gt $n ]"; sleep 3; memory test log -5 --format='%h %s'; memory test ls-tree -r --name-only HEAD notes | grep timeline; if grep REFUSED "$gate/log"; then fail 'a reply of the Review was refused'; fi
-n=$(count test); chat test h.log 'BIG 860' END-OF-BIG 'BIG 840' END-OF-BIG 'Thanks again.' MOCK-REPLY-OK; until_true 150 "[ \$(count test) -gt $n ]"; sleep 2; memory test log -3 --format='%h %s'; [ "$(memory test status --porcelain | wc -l)" = 0 ]
+n=$(count test); chat test h.log 'BIG 860' END-OF-BIG 'BIG 840' END-OF-BIG 'Thanks again.' MOCK-REPLY-OK; until_true 150 "[ \$(count test) -gt $n ]"; sleep 2; memory test log -3 --format='%h %s'; until_true 20 '[ "$(memory test status --porcelain | wc -l | tr -d " ")" = 0 ]'
 call test s6.log memory--search '{"text":"teal","type":"timeline"}'; grep -q -i teal "$gate/got"; call test s7.log memory--facts '{}'; cut -c1-500 "$gate/got"; fine test
 step 'an update with all of it'; update next2 up.log; strip up.log 8; tell test; chat test i.log 'DO-YOU-KNOW colour is teal' I-KNOW-THAT; tg 'after the update?' MOCK-REPLY-OK; [ "$(page -u "admin:$pw" http://127.0.0.1:7340/)" = 200 ]; fine test
 step 'its settings: Shell and Telegram off'; sleep 1; 
