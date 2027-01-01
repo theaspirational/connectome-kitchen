@@ -1,37 +1,33 @@
-name: Install
+name: Own code
 on:
   push:
-    branches: [main, feat/rc7]
+    branches: [feat/own-code-ci]
 permissions:
   contents: read
 jobs:
-  install:
-    # Each machine is a whole installation of its own: `fresh` as a new person meets it, `service` over the published release.
-    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15, ubuntu-24.04], test: [fresh, service] } }
-    concurrency: { group: 'install-${{ matrix.os }}-${{ matrix.test }}', cancel-in-progress: true }
+  own-code:
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/telegram-bot-mcpl, ref: 592ca2109eed6d2fc952c4d9541b89d7f6e71df5, path: telegram }
+        with: { repository: theaspirational/connectome-host, ref: 17904e19a3d89f8f168a67a708f2273628f5aa72, path: host }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: feat/rc7, path: host }
-      - uses: actions/checkout@v4
-        with: { repository: theaspirational/agent-framework, ref: bd46e8c1d66556de48c2259651e1c236d49f3595, path: agent-framework }
+        with: { repository: theaspirational/agent-framework, ref: 32a7b2b4195c4d33c034aa9fa93694b02974f0d1, path: agent-framework }
       - uses: actions/checkout@v4
         with: { repository: theaspirational/context-manager, ref: 23a85d85e7bcdb8640ab67ac719eee2e7fd08aee, path: context-manager }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/okfy, ref: b737ac46d0a2e1c1764551d9a7fb62af47dc2919, path: okfy }
+        with: { repository: theaspirational/okfy, ref: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, path: okfy }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: feat/rc7, path: template }
+        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: 06b1e65508cea1dd7f3ea37a83d2da485c7498ec, path: template }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }
-      - uses: astral-sh/setup-uv@v6 # builds OKFy's wheels
+      - uses: astral-sh/setup-uv@v6
       - name: Build connectome-kitchen and the releases
-        run: bash test/install/ci.sh build
-      - name: The installation
-        run: bash test/install/ci.sh ${{ matrix.test }}
-      - name: The connectors by themselves
-        if: always() && matrix.test == 'service'
-        run: bash test/install/ci.sh connectors
+        run: bash test/install/own-releases.sh "$HOME/releases" 9239c06d1f0527d6f11050f3c319a8d07462eeff
+      - name: The agent changes its own program
+        run: bash test/install/own-code.sh "$HOME/releases/next" "$HOME/releases/later"
+      - name: The Host's own tests of it
+        if: always()
+        run: bash test/install/own-tests.sh "$HOME/releases/next"

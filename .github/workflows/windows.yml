@@ -1,16 +1,16 @@
 name: Windows
 on:
   push:
-    branches: [trial/rc7-12]
+    branches: [feat/own-code-ci-windows]
 permissions:
   contents: read
-concurrency: { group: windows-rc7, cancel-in-progress: true }
+concurrency: { group: windows-own-code, cancel-in-progress: true }
 env:
-  HOST: a699bcd9c949d207f5ca0484acae0285f1a86a38
+  HOST: cc4e24dcb30d6e56cbac1d4863001940aab7ad50
   AF: 32a7b2b4195c4d33c034aa9fa93694b02974f0d1
   CM: 23a85d85e7bcdb8640ab67ac719eee2e7fd08aee
   OKFY: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8
-  TEMPLATE: b37053f11ae037215214d06d89e31ed26cf82265
+  TEMPLATE: 06b1e65508cea1dd7f3ea37a83d2da485c7498ec
   TELEGRAM: bb77366e1e799bdbad2ce84c66bbd490b7a5f1bd
 jobs:
   pack:
