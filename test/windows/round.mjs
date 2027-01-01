@@ -1,6 +1,7 @@
 // A whole round as a person does it, in a real console, against a stand-in model:
-//   node round.mjs <folder with install.ps1> <that of a later build> <tools with node-pty and @xterm/headless> <powershell.exe|pwsh.exe> <folder for the install> [full|both|alone|nogit]
+//   node round.mjs <folder with install.ps1> <that of a later build> <tools with node-pty and @xterm/headless> <powershell.exe|pwsh.exe> <folder for the install> [full|both|alone|nogit|telegram]
 // full: Bundle Memory alone, a Memory Review that writes notes and commits them, restarts, a crash, an update and the way back.
+// telegram: a bot of a stand-in for Telegram, TELEGRAM_CA its directory with ca.pem, k.key and k.pem; api.telegram.org has to be this computer.
 // both, alone: the two other ways to remember, each with its summaries. nogit: what is left where the person declines Git.
 // TEST_GIT: the answer where the computer has no Git, y or n.
 import { spawn, spawnSync } from 'node:child_process';
@@ -28,7 +29,7 @@ async function step(name, run) { const t = Date.now(); let error; try { await ru
   results.push([error ? 'FAIL' : 'ok', name, ((Date.now() - t) / 1000).toFixed(1) + 's']);
   console.log('\n=== ' + results.at(-1).join('  ') + (error ? '\n' + error.stack : '') + '\n' + (shown?.all().split('\n').slice(error ? -60 : -14).join('\n') ?? ''));
   if (error) { const at = path.join(root, agent, 'system', 'host.log'); if (fs.existsSync(at)) console.log('--- host.log\n' + fs.readFileSync(at, 'utf8').slice(-6000)); console.log('--- gate\n' + log().slice(-3000)); try { shown?.p.kill(); } catch {} if (error.stop || results.length < 3) done(); } }
-function done() { console.log('\n' + results.map(r => r.join('  ')).join('\n')); spawnSync(cmd, ['/d', '/s', '/c', '""' + command + '" stop ' + agent + '"'], { env, windowsVerbatimArguments: true }); server?.kill(); process.exit(results.some(r => r[0] !== 'ok') ? 1 : 0); }
+function done() { console.log('\n' + results.map(r => r.join('  ')).join('\n')); spawnSync(cmd, ['/d', '/s', '/c', '""' + command + '" stop ' + agent + '"'], { env, windowsVerbatimArguments: true }); server?.kill(); bot && bot.kill(); process.exit(results.some(r => r[0] !== 'ok') ? 1 : 0); }
 const cmd = process.env.ComSpec, command = path.join(root, '.program', 'bin', 'connectome.cmd'), agent = 'test', home = path.join(root, agent);
 const connectome = (...words) => open(cmd, '/d /s /c ""' + command + '" ' + words.join(' ') + '"');
 const say = (...words) => { const r = spawnSync(cmd, ['/d', '/s', '/c', '""' + command + '" ' + words.join(' ') + '"'], { env, encoding: 'utf8', windowsVerbatimArguments: true }); return { status: r.status, text: r.stdout + r.stderr }; };
@@ -51,14 +52,17 @@ async function questions(kind) {
   await choose(/How does the agent get to its model/u, '4', 400_000);
   await choose(/Up and down or a number/u, '');
   await choose(/your agent called\?/u, 'Test');
-  await choose(/Space ticks a box/u, ''); await choose(/Space ticks a box/u, '');
+  await choose(/Space ticks a box/u, ''); await shown.see(/Space ticks a box/u, 20_000, true); await sleep(200); if (telegram) await shown.keys(' '); await shown.type('');
+  if (telegram) await choose(/Telegram user ID/u, '123456789');
   if (kind === 3 || !kind) await choose(/at once, in tokens/u, '60000');
   else { await choose(/at once, in tokens/u, '100000'); await choose(/its memory, in tokens/u, '50000'); await choose(/Up and down or a number/u, ''); }
   await choose(/Keep these settings\?/u, '');
   await choose(/\(hidden\):/u, KEY); await choose(/address of the Codex gateway.*\(hidden\):/u, 'http://localhost:8765/codex');
+  if (telegram) await choose(/\(hidden\):/u, telegram);
 }
 server = spawn('bun', [path.join(import.meta.dirname, 'gate.mjs'), gate, '8765'], { stdio: 'inherit', shell: false });
-const kind = { full: 1, both: 2, alone: 3, nogit: 0 }[mode];
+const kind = { full: 1, both: 2, alone: 3, telegram: 3, nogit: 0 }[mode], telegram = mode === 'telegram' ? '123456789:AAplaceholder-not-a-real-token-xxxxx' : '';
+const bot = telegram && (fs.mkdirSync(gate, { recursive: true }), env.NODE_EXTRA_CA_CERTS = path.join(process.env.TELEGRAM_CA, 'ca.pem'), spawn('bun', [path.join(import.meta.dirname, 'telegram.mjs'), gate, telegram, process.env.TELEGRAM_CA], { stdio: 'inherit' }));
 
 await step('the installer: Bun, Python, the program, and the questions', async () => {
   const t = Date.now(); shown = open(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(dist, 'install.ps1')]);
@@ -83,6 +87,13 @@ await step('it runs PowerShell, and keeps files', async () => {
 });
 await step('its Web UI', async () => { const config = JSON.parse(fs.readFileSync(path.join(home, 'system', 'recipe.json'), 'utf8')).modules.webui, key = JSON.parse(fs.readFileSync(path.join(home, 'secrets', 'keys', 'keys.json'), 'utf8')).WEBUI_PASSWORD;
   const at = 'http://127.0.0.1:' + config.port + '/', ok = await fetch(at, { headers: { authorization: 'Basic ' + Buffer.from('admin:' + key).toString('base64') } }), no = await fetch(at); console.log(at, ok.status, no.status, (await ok.text()).length); must(ok.status === 200 && no.status === 401, 'not the page'); });
+if (telegram) {
+  const calls = () => { try { return fs.readFileSync(path.join(gate, 'tg.log'), 'utf8'); } catch { return ''; } }, write = async (text, answer) => { const at = calls().length; fs.appendFileSync(path.join(gate, 'tg-in'), text + '\n'); await until(60_000, answer + ' in Telegram', () => calls().slice(at).includes(answer)); console.log(calls().slice(at).slice(0, 600)); };
+  await step('Telegram: a message is answered there', async () => { await until(60_000, 'getMe', () => /getMe/u.test(calls())); await write('said by Telegram', 'MOCK-REPLY-OK'); });
+  await step('Telegram: stopped and started, and after a kill, it answers again', async () => { quiet('stop', agent); console.log(fs.readdirSync(path.join(home, 'conversation')).join(' ')); quiet('start', agent); await write('DO-YOU-KNOW said by Telegram', 'I-KNOW-THAT');
+    console.log(spawnSync('powershell.exe', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'telegram' -and $_.Name -eq 'bun.exe' -and $_.CommandLine -notmatch 'telegram.mjs' } | ForEach-Object { $_.ProcessId; Stop-Process -Id $_.ProcessId -Force }"], { encoding: 'utf8' }).stdout.trim()); await sleep(3000); await write('after the kill', 'MOCK-REPLY-OK'); });
+  await step('Telegram: a file goes there', () => write('CALL telegram--send_document {"channelId":"telegram:123456789","content":{"data":"YWhveQ==","name":"a.txt"}}', 'sendDocument'));
+}
 if (kind === 1) {
   const pressure = async name => {
     const before = count(), asked = (log().match(/REVIEW lookup/gu) ?? []).length; fs.writeFileSync(path.join(gate, 'slow'), '');
@@ -116,7 +127,7 @@ await step('the install command again: other settings', async () => {
   shown = connectome('install', agent); if (kind) await shown.see(/Bundle Memory|Autobiographical/u, 30_000); await choose(/Up and down or a number/u, '', 30_000);
   for (let i = 0, ticked = false; i < 30 && !/Talk to|does not come up/u.test(shown.all()); i++) { const screen = shown.all(); if (shown.exit) break; if (!ticked && /Space ticks a box/u.test(screen.split('\n').slice(-3).join('\n'))) { ticked = true; await shown.keys(' '); } await shown.type(''); await sleep(1500); }
   await shown.see(/Talk to (?!it)\S+ now\?/u, 240_000); await shown.type('n'); await shown.end(20_000); console.log(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')); await chat('hello after the change', 'MOCK-REPLY-OK'); });
-if (kind === 1 || kind === 3) {
+if (kind === 1 || (kind === 3 && !telegram)) {
   const version = () => JSON.parse(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')).version;
   await step('a later build beside it, and the agent moves to it', async () => { const was = version(), head = kind === 1 && memory('rev-parse', 'HEAD');
     shown = open(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(later, 'install.ps1')]); await shown.see(/test is on \S+\. Move it to this version now\?/u, 300_000); await shown.type(''); await shown.see(/test is on \S+ and runs\. To go back/u, 240_000); await shown.end(20_000);
