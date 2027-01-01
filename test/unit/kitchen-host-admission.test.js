@@ -51,7 +51,7 @@ const SCHEMA = {
       'recipe-env-unset', 'recipe-guidance-env-reference', 'recipe-invalid', 'recipe-strategy', 'recipe-system-prompt',
       'recipe-context-unfit', 'recipe-extensions', 'recipe-extension-kind', 'recipe-extension-path', 'build-extension-missing'],
     { 'recipe-extensions': [['extensions'], []] }),
-    'host-isolation': codes(['ok', 'bundle-memory-config-invalid', 'legacy-store', 'session-layout-refused', 'session-not-reselectable',
+    'host-isolation': codes(['ok', 'bundle-memory-config-invalid', 'legacy-store', 'session-layout-refused', 'session-not-reselectable', 'facts-not-turned-on',
       'session-index-not-regular',
       'session-index-unreadable', 'session-id-not-plain', 'sessions-symlink', 'sessions-not-directory', 'sessions-outside',
       'sessions-symlink-inside', 'sessions-special-file', 'sessions-mount-point', 'sessions-changed', 'server-file-not-regular',
