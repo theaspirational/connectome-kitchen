@@ -1,0 +1,7 @@
+import { spawnSync } from 'node:child_process'; import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path';
+const { programEnv } = await import(process.argv[2] + '/extensions/bundle-memory/files.ts');
+const d = realpathSync(mkdtempSync(join(tmpdir(), 'g-'))); const run = (env: any, ...a: string[]) => { const r = spawnSync('git', a, { env, input: '', encoding: 'utf8', windowsHide: true }); console.log(JSON.stringify([a.slice(-4), r.status, r.stdout?.slice(0, 200), r.stderr?.slice(0, 400), r.error?.message])); };
+run(process.env, 'init', '-q', d); writeFileSync(join(d, 'a'), 'x\n'); run(process.env, '-C', d, 'add', '-A'); run(process.env, '-C', d, '-c', 'user.name=a', '-c', 'user.email=a@b', 'commit', '-qm', 'x');
+const base = { ...programEnv(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
+for (const env of [{ ...base, GIT_ALLOW_PROTOCOL: '' }, base, { ...base, GIT_CONFIG_GLOBAL: 'NUL' }, { ...base, USERPROFILE: process.env.USERPROFILE }]) { console.log('---', Object.keys(env).join(' '));
+  run(env, '--no-replace-objects', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-C', d, 'for-each-ref', '--format=%(objectname)', 'refs/okfy/epoch'); run(env, '--no-replace-objects', '-C', d, 'rev-list', '--first-parent', 'HEAD'); run(env, '-C', d, 'rev-parse', '--show-toplevel'); run(env, '-C', d, 'log', '-1', '--format=%(trailers:key=Okfy-Operation,valueonly)', 'HEAD', '--', 'core/'); }

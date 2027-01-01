@@ -1,0 +1,50 @@
+name: Few
+on: { push: { branches: [probe/rc7-12], paths: [.github/workflows/few.yml, test/windows/git.ts] } }
+permissions: { contents: read }
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/agent-framework, ref: 32a7b2b4195c4d33c034aa9fa93694b02974f0d1, path: af }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/context-manager, ref: 23a85d85e7bcdb8640ab67ac719eee2e7fd08aee, path: cm }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - run: |
+          (cd cm && bun install --ignore-scripts && node_modules/.bin/tsc || true); (cd af && bun install --ignore-scripts)
+          cp -r cm/dist/. af/node_modules/@animalabs/context-manager/dist/; (cd af && node_modules/.bin/tsc || true)
+          mkdir -p out/context-manager out/agent-framework; cp -r cm/{src,dist,package.json} out/context-manager; cp -r af/{src,dist,package.json} out/agent-framework; tar -cf forks.tar -C out .
+      - uses: actions/upload-artifact@v4
+        with: { name: forks, path: forks.tar }
+  few:
+    needs: pack
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/connectome-host, ref: a1e5af1720f228de552206ae2e20cf0f0e020f5b, path: host }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/okfy, ref: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, path: okfy }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - uses: actions/download-artifact@v4
+        with: { name: forks }
+      - run: |
+          (cd host && bun install --frozen-lockfile --ignore-scripts)
+          rm -rf host/node_modules/@animalabs/{agent-framework,context-manager}/{src,dist}; tar -xf forks.tar -C host/node_modules/@animalabs
+          python -m pip -q install ./okfy/core ./okfy/adapters/mcp
+          bun test/windows/git.ts "$PWD/host"
+          export PYTHONUTF8=1 OKFY_PYTHON="$(python -c 'import sys; print(sys.executable)')" OKFY_REPO="$PWD/okfy"; export OKFY_PUBLICATION_PYTHON="$OKFY_PYTHON"
+          cd host
+          one() { echo "##### $1"; timeout 200 bun test "test/bundle-memory-$1.test.ts" -t "$2" --timeout 60000 2>&1 | grep -v '^(skip' | head -170 | cut -c1-500 || true; }
+          one publication-plan 'writes, a move and a delete'
+          one idle-two-steps 'step 1 records and is credited'
+          one publication-recovery 'after-intent: no effect'
+          one window-core 'a draft in core'
+          one git-locked 'gone after nine'
+          one reviewed-boundary 'the same for a Review that gave no record'
