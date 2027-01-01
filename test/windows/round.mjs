@@ -41,7 +41,9 @@ const until = async (ms, what, test) => { const end = Date.now() + ms; while (Da
 /** One chat: words and what has to come back after each. */
 async function chat(...pairs) {
   shown = connectome('chat', agent); await shown.see(/Type a message/u, 90_000);
-  for (let i = 0; i < pairs.length; i += 2) { await shown.type(pairs[i]); await shown.see(new RegExp(pairs[i + 1], 'u'), 90_000, true); await sleep(400); }
+  // A message that waits for a Review goes with the next one into one turn, so none is typed before the last has reached the model.
+  const talks = () => (log().match(/ TALK /gu) ?? []).length;
+  for (let i = 0; i < pairs.length; i += 2) { const was = talks(); await shown.type(pairs[i]); await until(120_000, 'the model hears: ' + pairs[i], () => talks() > was); await shown.see(new RegExp(pairs[i + 1], 'u'), 90_000, true); await sleep(400); }
   await shown.type('/detach'); await shown.see(/goes on running/u, 30_000); await shown.end(10_000);
 }
 const choose = async (what, answer, ms = 20_000) => { await shown.see(what, ms, true); await sleep(200); await shown.type(answer); };
