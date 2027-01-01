@@ -17,10 +17,11 @@ jobs:
               if [ -n "$mac" ]; then
                 if osascript -e 'on run argv
                   tell application "System Events"
-                    repeat with each in (every process whose name is "osascript")
+                    repeat with each in (every process whose name is "UserNotificationCenter")
                       try
                         tell window 1 of each
-                          set said to {frontmost of each, name, value of every static text}
+                          set said to value of every static text
+                          if (said as text) does not contain "Ada" and (said as text) does not contain "Screen" then error "another"
                           click button (item 1 of argv)
                         end tell
                         return said
@@ -38,5 +39,5 @@ jobs:
                 fi
               fi; sleep 0.5; done; picture "nobody$n"; return 1; }
           for b in "Don't Allow" "Allow for an Hour" "Always Allow"; do
-            bun -e 'const {ask}=await import(process.cwd()+"/connectors/common/ask.mjs"); console.log("answer:", await ask("Ada: this computer", "Ada wants to work in Calculator (/System/Applications/Calculator.app).\n\nIt will see \"this\" & <b>that</b> \\n."))' & sleep 3; time answer "$b"; wait %1; wait
+            bun -e 'const {ask}=await import(process.cwd()+"/connectors/common/ask.mjs"); console.log("answer:", await ask("Ada: this computer", "Ada wants to work in Calculator (/System/Applications/Calculator.app).\n\nIt will see \"this\" & <b>that</b> \\n."))' & sleep 3; osascript -e 'tell application "System Events" to get {name, name of every button, value of every static text} of every window of process "UserNotificationCenter"'; time answer "$b"; wait %1; wait
           done
