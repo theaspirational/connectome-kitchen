@@ -56,7 +56,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }
       - uses: astral-sh/setup-uv@v6 # builds OKFy's wheels
-      - run: bash test/install/own-releases.sh "$HOME/releases" 77fdd0cc4b312c2a491c6a0c4c2361137aaf4cbb
+      - run: bash test/install/own-releases.sh "$HOME/releases" b4bc3427a052eae248c8e3245c674a771627ea3d
       - run: bash test/install/own-code.sh "$HOME/releases/next" "$HOME/releases/later"
       - if: always()
         run: bash test/install/own-tests.sh "$HOME/releases/next"
@@ -81,7 +81,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }
       - uses: astral-sh/setup-uv@v6 # builds OKFy's wheels
-      - run: bash test/install/own-releases.sh "$HOME/releases" 77fdd0cc4b312c2a491c6a0c4c2361137aaf4cbb
+      - run: bash test/install/own-releases.sh "$HOME/releases" b4bc3427a052eae248c8e3245c674a771627ea3d
       - name: A screen on Linux, and the directories as a plain Ubuntu has them
         if: runner.os == 'Linux'
         run: |
