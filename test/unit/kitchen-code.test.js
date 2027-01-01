@@ -9,7 +9,7 @@ import { hostLaunch } from '../../dist/kitchen/prebuilt.js';
 import { humanOutcome } from '../../dist/kitchen/human.js';
 import { SecretScrubber } from '../../dist/kitchen/secrets.js';
 
-const root = '/fixture/account/base/example', build = root + '/builds/' + 'a'.repeat(64), decl = { name: 'example', paths: { root, secrets_file: '/fixture/none' } };
+const root = '/fixture/account/base/example', build = root + '/builds/' + 'a'.repeat(64), decl = { name: 'example', pins: { host: {} }, paths: { root, secrets_file: '/fixture/none' } };
 const change = { changed: ['host/src/index.ts'], diff: '--- released\n+++ changed\n+\tconst token = take();\n+  connectome update  now\n+const a = 1;' };
 const shown = (more = {}) => ({ running: 'release', starting: null, last: null, waiting: { build: 'own-0123456789abcdef', at: '2027-01-01T00:00:00.000Z', why: 'The Telegram token: it was read too late.\nIt is right now.', problem: null, ...change }, ...more });
 /** The command with a stand-in Host and person; gives what the Host was told and what the screen shows. */

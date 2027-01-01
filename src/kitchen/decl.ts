@@ -406,7 +406,8 @@ function pinsOf(value: Json | undefined) {
     const version = optional(pin.version, 'pins.host.version', packed ? (v, at) => string(v, at, /^(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}-[a-z]+\.(?:0|[1-9][0-9]*)$/u, 'a version of a build of its own, as 1.2.3-name.4') : exactVersion);
     if (packed && version === undefined) throw new DeclError('pins.host.version', 'required for a packed Host');
     const connectors = optional(top.connectors, 'pins.connectors', (value, at): ConnectorsPin => {
-      if (version === undefined || packed) throw new DeclError(at, 'only a Host from npm has its connectors apart');
+      if (version === undefined) throw new DeclError(at, 'needs pins.host.version');
+      if (packed) throw new DeclError(at, 'a packed Host has its connectors in the shared packages');
       const tree = closed(value, at, [...PIN_FIELDS, 'tree_sha256']);
       return { ...pinnedInput(tree, at), tree_sha256: sha256(tree.tree_sha256, join(at, 'tree_sha256')) };
     });
