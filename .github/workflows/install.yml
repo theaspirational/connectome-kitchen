@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: theaspirational/telegram-bot-mcpl, ref: 592ca2109eed6d2fc952c4d9541b89d7f6e71df5, path: telegram }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: 0f337c61ce37ddd630b1806a6260f200646a708a, path: host }
+        with: { repository: theaspirational/connectome-host, ref: a699bcd9c949d207f5ca0484acae0285f1a86a38, path: host }
       - uses: actions/checkout@v4
         with: { repository: theaspirational/agent-framework, ref: 32a7b2b4195c4d33c034aa9fa93694b02974f0d1, path: agent-framework }
       - uses: actions/checkout@v4
