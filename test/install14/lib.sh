@@ -26,7 +26,7 @@ press() { # <boxes as a,b> <all of the list>...: the keys that change those boxe
 # new <name> [<boxes to change>] [<way to remember: 1-3>] [<more cues>...]: the answers for a new agent, in `cues`
 new() {
   local name=$1 boxes=${2-} way=${3:-1}; shift; shift || true; shift || true
-  cues=('then Enter' "$way" 'then Enter' 4 'then Enter' '' 'your agent called?' "$name" 'Enter goes on' "$(press "$boxes" "${tools[@]}")" 'Enter goes on' "$(press "$boxes" "${links[@]}")" "$@")
+  cues=('agent remember' "$way" 'get to its model' 4 'Model' '' 'your agent called?' "$name" 'Enter goes on' "$(press "$boxes" "${tools[@]}")" 'Enter goes on' "$(press "$boxes" "${links[@]}")" "$@")
   if [ "$way" = 3 ]; then cues+=('at once, in tokens [160000]' '' 'then Enter' ''); else cues+=('in tokens [272000]' "${hard-}" 'in tokens [' "${soft-}" 'then Enter' "${pass-}" 'Keep these settings?' ''); fi
   cues+=('(hidden): ' placeholder-not-a-real-token '(hidden): ' http://localhost:8765/codex ${secrets[@]+"${secrets[@]}"})
   case ",$boxes," in *,web,*) ;; *) cues+=(${browser[@]+"${browser[@]}"}) ;; esac
@@ -54,6 +54,7 @@ count() { memory "$1" rev-list --count HEAD; }
 fill() { # <agent> <log> <lines> <lines>: the conversation grows, which brings a Review
   chat "$1" "$2" 'My favourite colour is teal.' MOCK-REPLY-OK "BIG $3" END-OF-BIG "BIG $4" END-OF-BIG 'Thanks.' MOCK-REPLY-OK; }
 grown() { # <agent> <log> <spawn|fork> <name> <rounds>: a subagent that outgrows its room
-  rm -f "$gate/got"; chat "$1" "$2" "CALLX subagent--$3 $(b64 "{\"name\":\"$4\",$([ "$3" = fork ] || printf %s '"systemPrompt":"You are a helper.",')\"task\":\"Keep the word MARIGOLD. GROWX $4 $5 journal e30=\",\"sync\":true}")" GOT-AN-ANSWER; until_true 120 '[ -s "$gate/got" ]'
+  rm -f "$gate/got"; local own='' asks; [ "$3" = fork ] || own='"systemPrompt":"You are a helper.",' # apart, for the bash of a Mac
+  asks='{"name":"'$4'",'$own'"task":"Keep the word MARIGOLD. GROWX '$4' '$5' journal e30=","sync":true}'; chat "$1" "$2" "CALLX subagent--$3 $(b64 "$asks")" GOT-AN-ANSWER; until_true 120 '[ -s "$gate/got" ]'
   grep -q "DONE-GROWING $4" "$gate/got" || { cut -c1-600 "$gate/got"; fail "the $3 did not end"; }; }
 page() { curl -s -o "$work/page.html" -w '%{http_code}' -m 10 "$@" || true; }

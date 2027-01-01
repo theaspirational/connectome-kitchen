@@ -9,6 +9,7 @@ import { KitchenError } from './errors.js';
 import type { KitchenUI } from './prompt.js';
 import { inUse, requireAncestors, stateTargets } from './state.js';
 import { memories } from './session-memory.js';
+import { agentCommand } from './typed.js';
 import { MAC } from '../io/platform.js';
 import { inspectCommand, loginDomain, MARKER, nameProgram, plistText, readJob } from '../io/launchd.js';
 
@@ -138,6 +139,44 @@ export function renewBackups(decl: Declaration, mac = MAC): string[] {
   };
   const attempt = <T>(work: () => T[]): T[] => { try { return work(); } catch { return []; } };
   return attempt(() => stateTargets(decl).filter(target => target.kind === 'git').flatMap(target => memories(decl, target.path))).flatMap(repo => attempt(() => renew(repo)));
+}
+
+/**
+ * After the Host put a memory back as it was before an update, its backup may hold what was written since, and would refuse every
+ * push from then on. What was written since is in `.connectome-update/set-aside` of the memory (connectome-host src/update/contract.ts).
+ * It is sent to the backup under a name of its own first, and only then the backup's branch is brought to where the memory is now:
+ * nothing that the backup had goes away. Only where there is a schedule, whose destination its person approved, and only over a
+ * branch that is at one of the commits that were set aside. Returns what to tell the person; `mark`: of that one alone, and where it is kept.
+ */
+export function rejoinBackup(decl: Declaration, repo: string, mark?: string): string[] {
+  const { git } = decl.tools, kept = path.join(repo, '.connectome-update/set-aside'), { name } = backupUnits(repo, '', git);
+  const asides = (() => { try { return fs.readdirSync(kept).filter(each => (mark === undefined || each === mark) && fs.existsSync(path.join(kept, each, '.git/HEAD'))).sort(); } catch { return []; } })();
+  if (!asides.length) return [];
+  const at = (dir: string, ...args: string[]) => spawnSync(git, ['-C', dir, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], { encoding: 'utf8', timeout: 90_000, stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes', GIT_DIR: undefined, GIT_WORK_TREE: undefined } });
+  const heads = (dir: string) => new Map((at(dir, 'for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads').stdout ?? '').split('\n').map(line => line.split(' ') as [string, string]).filter(([branch]) => branch === 'main' || branch?.startsWith('memory-')));
+  const within = (dir: string, a: string, b: string) => at(dir, 'merge-base', '--is-ancestor', a, b).status === 0;
+  const now = heads(repo), told: string[] = [];
+  const scheduled = fs.existsSync(MAC ? path.join(decl.home, 'Library/LaunchAgents', name + '.plist') : path.join(decl.paths.unit_dir, name + '.timer'));
+  for (const each of asides) {
+    const aside = path.join(kept, each), newer = [...heads(aside)].filter(([branch, commit]) => !now.has(branch) || !(commit === now.get(branch) || within(repo, commit, now.get(branch)!)));
+    if (!newer.length) continue;
+    if (mark !== undefined) told.push('What was written to the memory since is kept in ' + aside);
+    if (!scheduled) continue;
+    const url = at(aside, 'config', '--local', '--get', 'remote.origin.url').stdout?.trim() || at(repo, 'config', '--local', '--get', 'remote.origin.url').stdout?.trim();
+    if (!url) continue;
+    // A schedule that is younger than the update: its address went away with the memory of then.
+    if (at(repo, 'config', '--local', '--get', 'remote.origin.url').status !== 0) at(repo, 'remote', 'add', 'origin', url);
+    const listed = at(repo, 'ls-remote', '--', url, 'refs/heads/*');
+    const there = new Map((listed.stdout ?? '').split('\n').map(line => line.split('\t')).filter(row => row.length === 2).map(([commit, ref]) => [ref!.slice('refs/heads/'.length), commit!]));
+    const ahead = newer.filter(([branch, commit]) => now.has(branch) && there.has(branch) && !within(repo, there.get(branch)!, now.get(branch)!) && within(aside, there.get(branch)!, commit));
+    let done = listed.status === 0;
+    if (done && ahead.length) done = at(aside, 'push', '--quiet', '--', url, ...ahead.map(([branch, commit]) => commit + ':refs/heads/set-aside/' + each + '/' + branch)).status === 0
+      && at(repo, 'push', '--quiet', ...ahead.map(([branch]) => '--force-with-lease=refs/heads/' + branch + ':' + there.get(branch)!), '--', url, ...ahead.map(([branch]) => '+refs/heads/' + branch + ':refs/heads/' + branch)).status === 0;
+    if (!done) told.push('Its backup may hold it too, and then takes nothing new until it is told that the memory went back. That did not work now: run ' + agentCommand('remote', path.join(path.dirname(decl.paths.data_dir), 'agent.yaml')) + ' when ' + url + ' can be reached');
+    else if (ahead.length) told.push('Its backup keeps that under set-aside/' + each + ', and goes on from the memory as it is now');
+  }
+  return told;
 }
 
 /**

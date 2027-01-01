@@ -27,6 +27,7 @@ import { accountInfo } from '../io/account.js';
 import { MAC } from '../io/platform.js';
 import { accountPath } from './account-path.js';
 import { codexHome, provisionAgentClis, resolveAgentClis } from './agent-cli.js';
+import { rejoinBackup } from './backup.js';
 import { assemble, ASSEMBLY_LIMIT, readAssembly } from './assemble.js';
 import { directSecretNames, isNpmHost, isPackedHost, offersCodexLogin, secretFiles, secretNames, type Declaration, type TemplateDeclaration } from './decl.js';
 import { systemTransport, type Transport } from './download.js';
@@ -39,6 +40,7 @@ import { ensureKeep, lockKitchen, packedChecks, resolveCaller, type Caller, type
 import type { KitchenUI } from './prompt.js';
 import { treeDigest } from './store.js';
 import { serviceChat } from './service-chat.js';
+import { memoryPlaces } from './session-memory.js';
 import { occupied } from './state.js';
 import { bunVersion, systemBunPath, versionAtLeast } from './system-tools.js';
 import { agentCommand, homely, named, typed } from './typed.js';
@@ -59,6 +61,8 @@ export const rootOf = (work: string) => path.join(work, 'connectome-host');
 export interface Applied { schema: typeof SCHEMA; host: { version: string; tree: string }; connectors: string | null; names: string[]; template: string | null;
   /** Of a build of the template's own (packed-host.ts): the copy of Bun that its service runs on. */
   bun?: string;
+  /** And the names in .env that each of its releases reads, for the way back. */
+  releases?: Record<string, string[]>;
   /** Its settings as they run: what is chosen once is read here, and not in a file that a person may have edited since. */
   settings?: Record<string, string> }
 export const recordOf = (keep: string) => path.join(keep, RECORD);
@@ -134,12 +138,19 @@ export function hostCommand(caller: Caller, args: readonly string[]): number {
 
 /** `update back`: the Host answers that it goes back before it has, so this waits until it is done. */
 export async function hostBack(caller: Caller, args: readonly string[]): Promise<number> {
-  const work = workOf(resolveCaller(caller).decl), before = journal(work).length, status = hostCommand(caller, args);
+  const ctx = resolveCaller(caller), work = workOf(ctx.decl), before = journal(work).length, status = hostCommand(caller, args);
   if (status !== 0) return status;
+  // One that does not run goes back with its next start, which is now.
+  if (!running(work)) { const lock = lockKitchen(ctx); try { bringUp(ctx); } catch (error) { process.stderr.write((error instanceof KitchenError ? error.detail : String(error)) + '\n'); } finally { fs.closeSync(lock); } }
   for (const end = Date.now() + SWITCH_MS; Date.now() < end; await wait(300)) {
     const news = journal(work).slice(before), failed = news.find(each => each.step === 'fallback' || each.outcome === 'refused' || each.outcome === 'failed');
     if (failed) { process.stderr.write('It did not go back' + (failed.reason ? ': ' + failed.reason : '') + '. It has Connectome ' + current(work) + ' still.\n'); return 1; }
-    if (news.some(each => each.step === 'commit' && each.outcome === 'ok')) { process.stdout.write('\nIt is done: the agent runs Connectome ' + current(work) + ' again.\n'); return 0; }
+    const done = news.find(each => each.step === 'commit' && each.outcome === 'ok');
+    if (done) {
+      process.stdout.write('\nIt is done: the agent runs Connectome ' + current(work) + ' again.\n');
+      if (isPackedHost(ctx.decl.pins.host)) for (const line of memoryPlaces(ctx.decl).flatMap(each => rejoinBackup(ctx.decl, each, done.mark ?? ''))) process.stdout.write(line + '\n');
+      return 0;
+    }
   }
   process.stderr.write('This takes longer than it should. connectome doctor says how the agent is.\n');
   return 1;
@@ -313,7 +324,7 @@ async function tree(ctx: Context, key: string, pin: { input: string; sha256: str
 // ---------------------------------------------------------------------------------------------------------------------
 // Installing and changing
 
-interface Line { step?: string; to?: string; outcome?: string; reason?: string }
+interface Line { mark?: string; step?: string; to?: string; outcome?: string; reason?: string }
 export const journal = (work: string): Line[] => read(path.join(rootOf(work), 'journal.jsonl')).split('\n').flatMap(line => { try { return line ? [JSON.parse(line) as Line] : []; } catch { return []; } });
 const linkOf = (file: string): string => { try { return fs.readlinkSync(file); } catch { return ''; } };
 export const current = (work: string): string | null => path.basename(linkOf(path.join(rootOf(work), 'current'))) || null;

@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: 4e53d7e4cc6c0241a51eeb0fdabfc4e5b9e8c9a7, path: host }
+        with: { repository: theaspirational/connectome-host, ref: e63deddb80a98a61600da7b206e002898328ee27, path: host }
       - uses: actions/checkout@v4
         with: { repository: theaspirational/connectome-host, ref: probe/rc7-14-bad, path: host-bad }
       - uses: actions/checkout@v4
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: theaspirational/context-manager, ref: dff3828c1d4f9c6baac969355350b863c46a9918, path: context-manager }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/okfy, ref: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, path: okfy }
+        with: { repository: theaspirational/okfy, ref: fd5722d7eb992e1731d1061c0068b4cd667de839, path: okfy }
       - uses: actions/checkout@v4
         with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: 9d77c1f6a920cc442d40a50f985fc02b984c2c7c, path: template }
       - uses: actions/checkout@v4
@@ -32,7 +32,7 @@ jobs:
         with: { name: releases, path: releases, compression-level: 0, retention-days: 5 }
   mac:
     needs: pack
-    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15], test: [update, many, full, own, cut-first, cut-up-0.6, cut-up-1.6, cut-up-2.6, screen, web, fork], exclude: [{ os: macos-15, test: cut-up-0.6 }, { os: macos-15, test: cut-up-1.6 }, { os: macos-15, test: cut-up-2.6 }, { os: macos-15, test: web }] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15], test: [update, many, route, full, own, cut-first, cut-up-0.6, cut-up-1.6, cut-up-2.6, screen, web, fork], exclude: [{ os: macos-15, test: cut-up-0.6 }, { os: macos-15, test: cut-up-1.6 }, { os: macos-15, test: cut-up-2.6 }, { os: macos-15, test: web }] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -48,7 +48,7 @@ jobs:
         run: bash test/install/screen.sh "$REL/next"
       - if: matrix.test == 'web'
         run: bash test/install/web.sh "$REL/next"
-      - if: contains(fromJSON('["update","many","full","own","fork","cut-first"]'), matrix.test)
+      - if: contains(fromJSON('["update","many","route","full","own","fork","cut-first"]'), matrix.test)
         run: bash "$T/${{ matrix.test }}.sh"
       - uses: actions/upload-artifact@v4
         if: always() && matrix.test == 'screen'

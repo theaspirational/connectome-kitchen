@@ -2,8 +2,8 @@
 # Several agents of one account, each on a Host of its own, and each way to remember.
 . "${T:-/r/t}/lib.sh" many; gate_up
 step 'three agents, a way to remember each, and two releases'
-fresh next one; new two '' 2; installer next two.log 'Continue?' '' 'then Enter' 2 "${cues[@]}"
-new three '' 3; installer next2 three.log 'Continue?' '' 'then Enter' 3 "${cues[@]}"; strip three.log 20
+fresh next one; new two '' 2; installer next two.log 'Continue?' '' 'want to do?' 2 "${cues[@]}"
+new three '' 3; installer next2 three.log 'Continue?' '' 'want to do?' 3 "${cues[@]}"; strip three.log 20
 for a in one two three; do tell $a; fine $a; chat $a hi-$a.log "I am with $a." MOCK-REPLY-OK; "$bun" -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log(r.agent.strategy.type,Object.keys(r.extensions??{}).join())' "$(home $a)/recipe.json"; done
 [ "$(version one) $(version two) $(version three)" = '0.33.0-memory.14 0.33.0-memory.14 0.33.0-memory.15' ] || fail 'not the versions'; [ ! -e "$(home three)/memory" ]
 chat one k1.log 'DO-YOU-KNOW I am with two' NEVER-HEARD; "$k" list | head -c 900; echo

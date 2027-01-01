@@ -27,6 +27,29 @@ connectors:                                                                     
 - `install.quick: true` asks a new agent only for the way to its model, and `install.releases: OWNER/REPOSITORY` says where
   `connectome update` looks for a newer release.
 
+### A build of the Host's own
+
+A template whose Host is a build that npm does not have, such as
+[connectome-bundle-memory-agent-template](https://github.com/theaspirational/connectome-bundle-memory-agent-template), delivers it whole
+in its release's archive and says so:
+
+```yaml
+  host: {version: 0.33.0-memory.14, packed: true, commit: <40 hex>, input: <file of the archive>, sha256: <digest>, tree_sha256: <tree digest>}
+```
+
+- The tree is laid out as npm lays a release out (`node_modules/@animalabs/connectome-host/…`), already built, and `scripts/build-release.mjs`
+  stamps it with a version of its own: `<version of the Host>-memory.<--host-build>`. A new build of the template must have a higher
+  number. So the Host's own setup, switch, way back and doctor take such a build as any release, and the one of npm never
+  replaces it: the Host is told of no other, and `CONNECTOME_UPDATE_CHECK=0` turns off its own question.
+- The code is `src/kitchen/packed-host.ts`; its first comment shows the files that such an agent has besides.
+- The recipe is rendered for each release into `connectome-host/recipes/`, so the program and its settings go over, and back, together.
+  Before the running agent is stopped, the new release checks the new settings against the conversation as it is.
+- `memory/` and the memories of other conversations are state of the agent: a switch copies them with the conversation, and
+  `update NAME back restore` brings them back as they were.
+- An agent that may change its own program has its builds in `connectome-host/own-code/`; a build that does not come up is left
+  for the released one by the Host itself.
+- An agent of a release before this form is not taken over: the installer names it and leaves it as it is.
+
 ## What each command does
 
 | | |
@@ -49,4 +72,5 @@ own, one for the account: a new one changes no agent, and an older installer doe
 - `.env` is read by Bun, so a key with `$`, a backslash or both kinds of quotation mark is refused.
 - On Linux the account must be allowed to linger. It is turned on where polkit allows it, else the installer stops before its first
   question and shows the one command for an administrator.
+- There is no foreground form: `connectome install --tui` is refused. `connectome chat` is the terminal, and `/detach` leaves it.
 - On macOS the agent runs while its person is logged in at the screen.

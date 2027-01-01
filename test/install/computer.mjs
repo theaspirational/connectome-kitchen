@@ -22,6 +22,8 @@ const check = (name, run) => run().then(() => console.log('ok   ' + name), error
 const pause = ms => new Promise(done => setTimeout(done, ms));
 const MAC = process.platform === 'darwin';
 
+// The agent that is installed beside this has a driver of its own.
+const others = new Set(fs.readdirSync(fs.realpathSync(os.tmpdir())).filter(name => name.startsWith('agent-computer-')));
 await check('there are three tools, and none for the clipboard, the whole screen or ending a program', async () => {
   assert.deepEqual(tools.map(tool => tool.name), ['apps', 'open', 'use']);
   assert(!/clipboard|desktop|kill|record|"stop"/u.test(JSON.stringify(tools[2].inputSchema)));
@@ -52,7 +54,7 @@ await check('an allowed program is seen and worked in', async () => {
 });
 await check('the driver itself refuses the window of every other program', async () => {
   // As if the guard had been talked round: straight to the driver that runs now.
-  const socket = fs.readdirSync(fs.realpathSync(os.tmpdir())).filter(name => name.startsWith('agent-computer-')).map(name => path.join(fs.realpathSync(os.tmpdir()), name, 's')).find(file => fs.existsSync(file));
+  const socket = fs.readdirSync(fs.realpathSync(os.tmpdir())).filter(name => name.startsWith('agent-computer-') && !others.has(name)).map(name => path.join(fs.realpathSync(os.tmpdir()), name, 's')).find(file => fs.existsSync(file));
   const program = MAC ? path.join(driver, 'Contents/MacOS/cua-driver') : driver, ask = (tool, args) => { try { return execFileSync(program, ['call', '--socket', socket, tool, JSON.stringify(args)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); } catch (error) { return 'refused ' + error.stderr + error.stdout; } };
   const { windows } = JSON.parse(ask('list_windows', {})), other = windows.find(each => each.app_name.toLowerCase().includes(no.toLowerCase()));
   assert(other, 'a window of ' + no + ' is there'); const target = { pid: other.pid, window_id: other.window_id };
@@ -73,18 +75,18 @@ if (!MAC) await check('a yes is for the program, not for what calls itself so', 
   posing.kill(); assert(asked.slice(before).every(words => words.includes('/usr/bin/gedit')) && !/Current view/u.test(said), said + asked.slice(before).join());
 });
 await check('a driver that is gone is started anew, and none outlives the connector', async () => {
-  const folder = () => fs.readdirSync(fs.realpathSync(os.tmpdir())).filter(name => name.startsWith('agent-computer-'));
+  const folder = () => fs.readdirSync(fs.realpathSync(os.tmpdir())).filter(name => name.startsWith('agent-computer-') && !others.has(name));
   assert(!(await go('apps')).isError); const [first] = folder();
   execFileSync(MAC ? path.join(driver, 'Contents/MacOS/cua-driver') : driver, ['stop', '--socket', path.join(fs.realpathSync(os.tmpdir()), first, 's')]); await pause(500);
   assert(!(await go('apps')).isError); assert.equal(folder().length, 1);
 });
 await server.close();
 await check('the connector ends its driver when it is ended itself', async () => {
-  const folders = () => fs.readdirSync(fs.realpathSync(os.tmpdir())).filter(name => name.startsWith('agent-computer-'));
+  const folders = () => fs.readdirSync(fs.realpathSync(os.tmpdir())).filter(name => name.startsWith('agent-computer-') && !others.has(name));
   const child = spawn(process.execPath, [path.resolve(folder, 'server.mjs'), '--driver', driver], { stdio: ['pipe', 'ignore', 'ignore'], env: { ...process.env, COMPUTER_STATE: state, COMPUTER_AGENT: 'Ada' } });
   child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'apps', arguments: {} } }) + '\n');
   for (let i = 0; i < 40 && !folders().length; i++) await pause(250); await pause(1500); assert.equal(folders().length, 1);
   const ended = new Promise(done => child.once('exit', done)); child.kill('SIGTERM'); await ended; assert.equal(folders().length, 0);
 });
-await check('nothing is left running', async () => { await pause(1500); assert(!fs.readdirSync(os.tmpdir()).some(name => name.startsWith('agent-computer-'))); });
+await check('nothing is left running', async () => { await pause(1500); assert(!fs.readdirSync(os.tmpdir()).some(name => name.startsWith('agent-computer-') && !others.has(name))); });
 fs.rmSync(state, { recursive: true }); process.exit();
