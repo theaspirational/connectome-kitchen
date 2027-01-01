@@ -1,37 +1,55 @@
-name: Install
+name: Trial 15 on a Mac
 on:
-  push:
-    branches: [main, feat/rc7]
-permissions:
-  contents: read
+  push: { branches: [trial/rc7-15-ci] }
+permissions: { contents: read }
+concurrency: { group: trial-15-mac, cancel-in-progress: true }
 jobs:
-  install:
-    # Each machine is a whole installation of its own: `fresh` as a new person meets it, `service` over the published release.
-    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15, ubuntu-24.04], test: [fresh, service] } }
-    concurrency: { group: 'install-${{ matrix.os }}-${{ matrix.test }}', cancel-in-progress: true }
-    runs-on: ${{ matrix.os }}
+  pack:
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/telegram-bot-mcpl, ref: 592ca2109eed6d2fc952c4d9541b89d7f6e71df5, path: telegram }
+        with: { repository: theaspirational/connectome-host, ref: e3ad420a4e29aa2fea1e18da9a9a13f74ca9ccad, path: host }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: feat/rc7, path: host }
+        with: { repository: theaspirational/connectome-host, ref: probe/rc7-15-bad, path: host-bad }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/agent-framework, ref: bd46e8c1d66556de48c2259651e1c236d49f3595, path: agent-framework }
+        with: { repository: theaspirational/agent-framework, ref: a04bf074148203f0f022a3c7ebd29229e2b27029, path: agent-framework }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/context-manager, ref: 23a85d85e7bcdb8640ab67ac719eee2e7fd08aee, path: context-manager }
+        with: { repository: theaspirational/context-manager, ref: dff3828c1d4f9c6baac969355350b863c46a9918, path: context-manager }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/okfy, ref: b737ac46d0a2e1c1764551d9a7fb62af47dc2919, path: okfy }
+        with: { repository: theaspirational/okfy, ref: fd5722d7eb992e1731d1061c0068b4cd667de839, path: okfy }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: feat/rc7, path: template }
+        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: ab93e8e754029ac4d06c4b639352a2e1be930272, path: template }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/telegram-bot-mcpl, ref: bb77366e1e799bdbad2ce84c66bbd490b7a5f1bd, path: telegram }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }
-      - uses: astral-sh/setup-uv@v6 # builds OKFy's wheels
-      - name: Build connectome-kitchen and the releases
-        run: bash test/install/ci.sh build
-      - name: The installation
-        run: bash test/install/ci.sh ${{ matrix.test }}
-      - name: The connectors by themselves
-        if: always() && matrix.test == 'service'
-        run: bash test/install/ci.sh connectors
+      - uses: astral-sh/setup-uv@v6
+      - run: bun install --frozen-lockfile --ignore-scripts && bun run build
+      - run: bash test/install15/releases.sh "$PWD/releases"
+      - uses: actions/upload-artifact@v4
+        with: { name: releases, path: releases, compression-level: 0, retention-days: 5 }
+  mac:
+    needs: pack
+    strategy: { fail-fast: false, matrix: { include: [{ os: macos-15, test: back, n: 1 }, { os: macos-26, test: back, n: 1 }, { os: macos-15, test: login, n: 1 }, { os: macos-15, test: keys, n: 1 }, { os: macos-26, test: models, n: 1 }, { os: macos-15, test: full, n: 1 }, { os: macos-26, test: update, n: 1 }, { os: macos-15, test: many, n: 1 }, { os: macos-15, test: cut-first, n: 1 }, { os: macos-26, test: route, n: 1 }, { os: macos-15, test: cut-up, n: 1 }] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - uses: actions/download-artifact@v4
+        with: { name: releases, path: releases }
+      - run: echo "REL=$PWD/releases" >>"$GITHUB_ENV"; echo "T=$PWD/test/install15" >>"$GITHUB_ENV"
+      - if: startsWith(matrix.test, 'cut-up')
+        run: ln -s cut-up.sh "$T/${{ matrix.test }}.sh"; bash "$T/${{ matrix.test }}.sh"
+      - if: matrix.test == 'screen'
+        run: bash test/install/screen.sh "$REL/next"
+      - if: matrix.test == 'web'
+        run: bash test/install/web.sh "$REL/next"
+      - if: contains(fromJSON('["update","many","route","full","own","fork","session","slow","cut-first","back","login","keys","models"]'), matrix.test)
+        run: bash "$T/${{ matrix.test }}.sh"
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.test == 'screen'
+        with: { name: "pictures-${{ matrix.os }}", path: "~/screen-test/*.png", retention-days: 5 }
