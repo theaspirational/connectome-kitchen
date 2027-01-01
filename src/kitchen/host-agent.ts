@@ -139,7 +139,8 @@ export function hostCommand(caller: Caller, args: readonly string[]): number {
 /** `update back`: the Host answers that it goes back before it has, so this waits until it is done. */
 export async function hostBack(caller: Caller, args: readonly string[]): Promise<number> {
   const ctx = resolveCaller(caller), work = workOf(ctx.decl), before = journal(work).length, status = hostCommand(caller, args);
-  if (status !== 0) return status;
+  // Without one of the two words it is only said what is offered.
+  if (status !== 0 || !args.some(word => word === 'keep' || word === 'restore')) return status;
   // One that does not run goes back with its next start, which is now.
   if (!running(work)) { const lock = lockKitchen(ctx); try { bringUp(ctx); } catch (error) { process.stderr.write((error instanceof KitchenError ? error.detail : String(error)) + '\n'); } finally { fs.closeSync(lock); } }
   for (const end = Date.now() + SWITCH_MS; Date.now() < end; await wait(300)) {
