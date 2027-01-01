@@ -22,7 +22,7 @@ const SCRIPT = `on run argv
   if gave up of answer then return ""
   return button returned of answer
 end run`;
-const NO = "Don't Allow", NOW = 'Allow for Now', ALWAYS = 'Always Allow';
+const NO = "Don't Allow", NOW = 'Allow for an Hour', ALWAYS = 'Always Allow';
 
 /**
  * 'no', 'now', 'always', or undefined where nobody answered; throws where no window can be shown.
@@ -48,11 +48,10 @@ export async function ask(title, text, { signal, env = process.env } = {}) {
 }
 
 /**
- * What the person allowed: some things until this connector ends, others for good, in `file` (an object from a name to the day
- * it was allowed). A no holds for ten minutes, so that the agent cannot ask until somebody gives in.
+ * What the person allowed: some things for an hour, others for good, in `file` (an object from a name to the day it was allowed). A no holds for ten minutes, so that the agent cannot ask until somebody gives in.
  */
 export class Allowed {
-  #now = new Set(); #refused = new Map();
+  #now = new Map(); #refused = new Map();
   constructor(file, { question = ask, clock = Date.now } = {}) { this.file = file; this.question = question; this.clock = clock; }
   #kept() {
     try {
@@ -60,8 +59,7 @@ export class Allowed {
       return kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : {};
     } catch { return {}; } // None yet, or damaged: then everything is asked about again.
   }
-  has(key) { return this.#now.has(key) || Object.hasOwn(this.#kept(), key); }
-  keys() { return [...new Set([...this.#now, ...Object.keys(this.#kept())])]; }
+  has(key) { return (this.#now.get(key) ?? 0) > this.clock() || Object.hasOwn(this.#kept(), key); }
   /** Asks where nothing is known yet. Throws, with words for the agent, unless it is allowed. */
   async need(key, name, title, text, how = {}) {
     if (this.has(key)) return;
@@ -80,6 +78,6 @@ export class Allowed {
       const next = this.file + '.' + process.pid;
       fs.writeFileSync(next, JSON.stringify({ ...this.#kept(), [key]: new Date(this.clock()).toISOString().slice(0, 10) }, null, 2) + '\n', { mode: 0o600 });
       fs.renameSync(next, this.file);
-    } else this.#now.add(key);
+    } else this.#now.set(key, this.clock() + 3_600_000);
   }
 }
