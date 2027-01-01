@@ -7,6 +7,13 @@ import { accountPath } from './account-path.js';
 import { ADMIN_BIN, MAC } from '../io/platform.js';
 
 export const SYSTEM_BUN = ADMIN_BIN + '/bun';
+/**
+ * Where an installer without administrator rights keeps its Buns, each in a folder of its version: an agent goes on with the one
+ * it has while another agent, or this program, takes a newer one.
+ */
+export const OWN_BUNS = '.local/share/connectome/.bun';
+/** The Bun that runs this, where it is one of those. */
+export function ownBun(home = os.homedir()): string | undefined { return process.execPath.startsWith(path.join(home, OWN_BUNS) + '/') ? process.execPath : undefined; }
 const executable = (file: string) => {
   try { return fs.statSync(file).isFile() && (fs.accessSync(file, fs.constants.X_OK), true); } catch { return false; }
 };
@@ -17,6 +24,8 @@ const executable = (file: string) => {
  */
 export function defaultBun(env: NodeJS.ProcessEnv = { PATH: accountPath(), HOME: os.homedir() }): string {
   if (process.geteuid?.() === 0) return SYSTEM_BUN;
+  const own = env['HOME'] ? ownBun(env['HOME']) : undefined;
+  if (own) return own;
   const onPath = (env['PATH'] ?? '').split(':').filter(dir => path.isAbsolute(dir)).map(dir => path.join(dir, 'bun'));
   const home = env['HOME'] && path.isAbsolute(env['HOME']) ? [path.join(env['HOME'], '.bun', 'bin', 'bun')] : [];
   // On macOS the prerequisites' own Bun comes first: a Homebrew or ~/.bun one is the user's to upgrade.

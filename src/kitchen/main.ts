@@ -4,7 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { VERSION } from '../contract.js';
-import { validateTemplateCommit } from './decl.js';
+import { readTemplateDeclaration, validateTemplateCommit, type TemplateReference } from './decl.js';
+import { readTemplateObject } from './inputs.js';
 import { KITCHEN_CODES, KitchenError, lateFailureStatus } from './errors.js';
 import { readSecretDescriptor, SecretScrubber } from './secrets.js';
 import { hasSystemCAStartup, nullStdin, resetEnvironment } from './process.js';
@@ -28,9 +29,11 @@ import { annotateContext, fetchCheckpoint, CLI_CONTRACT, operationFailure, recei
 import { update, type UpdateOptions } from './update.js';
 import { adopt, type AdoptArgs } from './adopt.js';
 import { remote } from './remote.js';
-import { login } from './login.js';
+import { listAgents } from './list.js';
+import { login, loginHostAgent } from './login.js';
 import { ownBuild, ownCode, type CodeSeams } from './code.js';
-import { showWeb } from './web.js';
+import { showHostWeb, showWeb } from './web.js';
+import { chatHostAgent, hostCommand, isHostAgent, startHostAgent, stopHostAgent, unfinished, wentBackTo } from './host-agent.js';
 import { install, type InstallArgs } from './install.js';
 import { openKitchenUI, type KitchenUI } from './prompt.js';
 import { launchCheck, launcherEnvironment } from './launch-check.js';
@@ -41,7 +44,7 @@ import { updateToNewest, type NewestSeams } from './newest.js';
 
 export { CLI_CONTRACT };
 
-interface Args { need?: Need; yes?: boolean; bundle?: string; adopt?: AdoptArgs; op: Op | 'new' | 'install' | 'adopt' | 'login' | 'remote' | 'chat' | 'web' | 'code' | 'version' | 'help' | 'launch-check' | 'prerequisites' | 'delete' | 'uninstall'; build?: string; decl: string | null; locator: string | null; receipt: string | null; human: boolean; secretsFd: number | null; localOnly: boolean; newArgs?: NewArgs; installArgs?: InstallArgs; to?: string; model?: string; binding?: string; planOnly?: boolean; interactive?: boolean; answers?: string; back?: boolean; }
+interface Args { hostArgs?: string[]; need?: Need; yes?: boolean; bundle?: string; adopt?: AdoptArgs; op: Op | 'new' | 'install' | 'adopt' | 'login' | 'remote' | 'chat' | 'web' | 'code' | 'version' | 'list' | 'help' | 'launch-check' | 'prerequisites' | 'delete' | 'uninstall' | 'host' | 'update-all'; build?: string; decl: string | null; locator: string | null; receipt: string | null; human: boolean; secretsFd: number | null; localOnly: boolean; newArgs?: NewArgs; installArgs?: InstallArgs; to?: string; model?: string; binding?: string; planOnly?: boolean; interactive?: boolean; answers?: string; back?: boolean; }
 
 function parseSecretFd(word: string | undefined): number {
   if (word === undefined || !/^\d+$/u.test(word)) throw new KitchenError('E_SECRETS', 'descriptor');
@@ -64,12 +67,29 @@ const HOST_WORDS: Record<string, string> = {
   'stop-if-idle': BY_PERSON + 'connectome stop AGENT', restart: BY_PERSON + 'connectome stop AGENT, then connectome start AGENT', status: 'connectome readback AGENT',
 };
 const HOST_UPDATE = new Set(['check', 'install', 'restart', 'back']);
+/** Of those words, the ones that an agent whose Host looks after itself (src/kitchen/host-agent.ts) has: they go to its Host. */
+const HOST_OWN = new Set(['send', 'doctor', 'service', 'quarantine']);
+/** Which agent of that form `rest` is about: the one it names, or the only agent there is. The rest is the Host's. */
+function hostArgs(op: string, rest: readonly string[]): { decl: string; hostArgs: string[] } | undefined {
+  const found = agents(), at = op === 'send' ? (rest[0] === '--decl' ? 0 : -1) : rest.indexOf('--decl');
+  if (at >= 0) {
+    const file = rest[at + 1];
+    if (file === undefined || !path.isAbsolute(file)) throw new KitchenError('E_CONTRACT', '--decl takes one absolute path, once');
+    return isHostSettings(file) ? { decl: file, hostArgs: [op, ...rest.slice(0, at), ...rest.slice(at + 2)] } : undefined;
+  }
+  const named = rest[0] !== undefined && found.has(rest[0]), decl = named ? found.get(rest[0]!)! : found.size === 1 ? [...found.values()][0]! : undefined;
+  if (decl === undefined || !isHostSettings(decl)) return undefined;
+  // `send ann hello` where there is no ann: these words are not for the one agent that there is.
+  if (op === 'send' && !named && rest.length > 1) throw new KitchenError('E_CONTRACT', 'write the message in quotation marks: connectome send "' + rest.join(' ').slice(0, 60) + '". Of several agents, the name comes before it. Nothing was sent');
+  return { decl, hostArgs: [op, ...(named ? rest.slice(1) : rest)] };
+}
+function isHostSettings(file: string): boolean { try { return isHostAgent(loadCaller(file, {}, true)); } catch { return false; } }
 
 function parse(argv: readonly string[]): Args {
   // stop is remove by the name of what a person wants: the service goes, and start brings the agent back.
   const [word, ...rest] = argv, op = word === 'stop' ? 'remove' : word;
   if ((op === 'help' || op === '--help' || op === '-h') && rest.length === 0) return { op: 'help', decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
-  if (op === 'version' && rest.length === 0) return { op, decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
+  if ((op === 'version' || op === 'list') && rest.length === 0) return { op, decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
   // The stable launcher's per-build check (src/kitchen/launch-check.ts); written by the engine, not typed by an operator.
   if (op === 'launch-check') {
     const [flag, locator, build] = rest;
@@ -77,6 +97,7 @@ function parse(argv: readonly string[]): Args {
       throw new KitchenError('E_CONTRACT', 'launch-check takes --locator <absolute file> <absolute build directory>');
     return { op, build: build!, decl: null, locator: locator!, receipt: null, human: false, secretsFd: null, localOnly: false };
   }
+  if (op === 'update' && rest.length === 1 && rest[0] === '--all') return { op: 'update-all', decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
   if (op === 'uninstall') {
     if (rest.length > 1 || (rest.length === 1 && rest[0] !== '--plan-only')) throw new KitchenError('E_CONTRACT', 'uninstall is about every agent of this account, and takes only --plan-only');
     return { op, planOnly: rest.length === 1, decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
@@ -99,6 +120,10 @@ function parse(argv: readonly string[]): Args {
     }
     if (!need.node && !need.bun && !need.python && !need.codex) throw new KitchenError('E_CONTRACT', 'prerequisites needs at least one tool');
     return { op, need, ...(yes && { yes }), decl: null, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
+  }
+  if (op !== undefined && (HOST_OWN.has(op) || (op === 'update' && rest.includes('back')))) {
+    const own = hostArgs(op, rest);
+    if (own) return { op: 'host', ...own, locator: null, receipt: null, human: false, secretsFd: null, localOnly: false };
   }
   if (op !== undefined && Object.hasOwn(HOST_WORDS, op)) throw new KitchenError('E_CONTRACT', op + ' is no command here; it is one of an installation of Connectome that Anima Labs\' own installer made. This one is of connectome-kitchen. Here: ' + HOST_WORDS[op] + '. Nothing was changed');
   if (op !== 'new' && op !== 'install' && op !== 'login' && op !== 'remote' && op !== 'chat' && op !== 'web' && op !== 'code' && op !== 'adopt' && op !== 'delete' && !OPS.includes(op as Op)) throw new KitchenError('E_CONTRACT', 'the first word must be one of new, install, login, remote, chat, web, code, adopt, delete, uninstall, prerequisites, ' + OPS.join(', ') + ', version, or help');
@@ -258,6 +283,26 @@ export async function main(argv: readonly string[], options: MainOptions = {}): 
   } finally { if (terminal !== undefined) fs.closeSync(terminal); }
 }
 
+/** The commands of an agent whose Host looks after itself. */
+async function hostOp(op: Args['op'], caller: Caller, file: string, ui: KitchenUI | undefined, terminal: number | undefined): Promise<Outcome> {
+  if (op === 'start') return startHostAgent(caller);
+  if (op === 'remove') return stopHostAgent(caller);
+  if (op === 'web') return showHostWeb(resolveCaller(caller), file, ui!);
+  if (op === 'login') return loginHostAgent(caller, ui!);
+  if (op !== 'chat') throw new KitchenError('E_CONTRACT', op + ' is not for this agent, whose Connectome looks after itself. The install command, connectome update and connectome doctor do what it needs');
+  if (terminal === undefined) throw new KitchenError('E_CONTRACT', 'connectome chat needs an interactive terminal');
+  process.stderr.write('\nOpening the chat. /detach leaves it, and the agent keeps running.\n\n');
+  const outcome = await chatHostAgent(caller, file, terminal);
+  process.stderr.write('\nThe agent keeps running. Come back to it with:\n  ' + typed(agentCommand('chat', file)) + '\n');
+  return outcome;
+}
+
+/** The repository that the agent's own template names for its releases; undefined where it names none, or is not there. */
+function releasesNamed(caller: Caller, from: TemplateReference): string | undefined {
+  try { return readTemplateDeclaration(readTemplateObject(caller.layer, from, caller.uid).bytes.toString()).install?.releases; }
+  catch { return undefined; }
+}
+
 async function execute(argv: readonly string[], options: MainOptions, terminal: number | undefined, term: string): Promise<number> {
   let openChat: string | undefined;
   let args: Args | null = null, ctx: Context | null = null, outcome: Outcome;
@@ -294,10 +339,23 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
         }
       } finally { resetEnvironment(); }
       if (args.secretsFd !== null) descriptor = readSecretDescriptor(args.secretsFd, scrubber);
-      if (args.op === 'install' || args.op === 'login' || args.op === 'new' || args.op === 'remote' || args.op === 'web' || args.op === 'code' || args.op === 'prerequisites' || args.op === 'delete' || args.op === 'uninstall' || args.interactive) ui = openKitchenUI(scrubber, plain);
+      if (args.op === 'install' || args.op === 'login' || args.op === 'new' || args.op === 'remote' || args.op === 'web' || args.op === 'code' || args.op === 'prerequisites' || args.op === 'delete' || args.op === 'uninstall' || args.interactive || (args.op === 'update' && isHostSettings(args.decl!))) ui = openKitchenUI(scrubber, plain);
     } finally { nullStdin(); }
     const withScrubber = { ...options, scrubber };
+    const ofHost = args.decl !== null && args.op !== 'delete' && args.op !== 'host' && args.op !== 'install' && isHostSettings(args.decl);
+    // One after another, each as its own command would do it: what stops one does not stop the next.
+    if (args.op === 'update-all') {
+      let worst = 0;
+      for (const name of agents().keys()) {
+        process.stderr.write('\n' + name + '\n');
+        worst = Math.max(worst, await execute(['update', name], options, terminal, term));
+      }
+      return worst;
+    }
+    if (args.op === 'host') return hostCommand(loadCaller(args.decl!, withScrubber), args.hostArgs!);
+    if (ofHost && (args.op === 'verify' || args.op === 'readback')) return hostCommand(loadCaller(args.decl!, withScrubber), ['doctor']);
     if (args.op === 'help') outcome = { core: { usage: HELP }, status: 0 };
+    else if (args.op === 'list') outcome = listAgents(withScrubber);
     else if (args.op === 'version') outcome = { core: { version: VERSION, contract: CLI_CONTRACT }, status: 0 };
     else if (args.op === 'new') outcome = await newDeclaration(args.newArgs!, options.newSeams, options.fetchSeams?.transport, ui);
     else if (args.op === 'install') try { outcome = await install(args.installArgs!, { callerOptions: options, scrubber, ui: ui!,
@@ -324,7 +382,13 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
       caller = callerFromBytes(original.bytes, withScrubber);
       // Its template is in the archive of a release, which only the installer of that release brings.
       const from = 'extends' in caller.layer ? caller.layer.extends : null, plain = args.bundle === undefined && args.to === undefined && args.model === undefined && args.binding === undefined && args.answers === undefined && !args.planOnly && descriptor === undefined;
-      if (plain && from?.source.startsWith('bundle:')) outcome = updateToNewest({ file: args.decl!, root: caller.layer.paths.root, commit: from.commit, runs: runningCommit(caller), tui: caller.layer.launch === 'tui' }, terminal, term, options.newestSeams);
+      if (ofHost && (!plain || !from?.source.startsWith('bundle:'))) outcome = await install({ source: null, commit: null, dir: null, decl: args.decl!, answers: args.answers ?? null, secretsFd: null, yes: false, acceptPin: true, to: args.to ?? 'newest', ...(args.bundle && { bundle: args.bundle }) },
+        { callerOptions: options, scrubber, ui: ui!, ...(options.fetchSeams && { fetchSeams: options.fetchSeams }), ...(descriptor && { descriptor }) });
+      else if (plain && from?.source.startsWith('bundle:')) {
+        ui?.interview?.close();
+        outcome = updateToNewest({ file: args.decl!, root: caller.layer.paths.root, commit: from.commit, runs: ofHost ? from.commit : runningCommit(caller), tui: caller.layer.launch === 'tui',
+          ...(ofHost && { host: { repository: releasesNamed(caller, from), again: wentBackTo(caller, path.dirname(args.decl!)) !== undefined || unfinished(caller) } }) }, terminal, term, options.newestSeams);
+      }
       else outcome = await update(caller, original, { to: args.to ?? null, ...(args.bundle && { bundle: args.bundle }), planOnly: args.planOnly === true, ...(args.answers !== undefined && { answers: args.answers }), ...(args.model !== undefined && { model: args.model }), ...(args.binding !== undefined && { binding: args.binding }),
         ...(ui && { ui }),
         ...(descriptor === undefined ? {} : { descriptor }),
@@ -332,7 +396,8 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
         ...(options.updateCheckpoint ? { checkpoint: options.updateCheckpoint } : {}) });
     } else {
       caller = loadCaller(args.decl!, withScrubber, args.op === 'remove');
-      if (args.localOnly) outcome = verifyLocal(locatorPath(caller.keep), caller.host, scrubber);
+      if (ofHost) outcome = await hostOp(args.op, caller, args.decl!, ui, terminal);
+      else if (args.localOnly) outcome = verifyLocal(locatorPath(caller.keep), caller.host, scrubber);
       else if (args.op === 'readback') outcome = await readback(caller);
       else if (args.op === 'chat') {
         if (terminal === undefined) throw new KitchenError('E_CONTRACT', 'connectome chat needs an interactive terminal');
@@ -431,7 +496,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
   if (!person) process.stdout.write(line);
   else if (args?.op === 'help' || argv.length === 0) for (const text of namedHelp(HELP)) process.stdout.write(text + '\n');
   // install, remote and prerequisites have said it all while they ran, once their screens were open.
-  else if (!(ui && (args?.op === 'install' || (args?.op === 'uninstall' && outcome.core['admin_command']) || (outcome.status === 0 && (args?.op === 'remote' || (args?.op === 'web' && ui.credentials) || (args?.op === 'code' && !args.back) || args?.op === 'prerequisites' || ((args?.op === 'delete' || args?.op === 'uninstall') && !args.planOnly))))) && !args?.human)
+  else if (!(ui && (args?.op === 'install' || (args?.op === 'update' && outcome.core['steps']) || (args?.op === 'uninstall' && outcome.core['admin_command']) || (outcome.status === 0 && (args?.op === 'remote' || (args?.op === 'web' && ui.credentials) || (args?.op === 'code' && !args.back) || args?.op === 'prerequisites' || ((args?.op === 'delete' || args?.op === 'uninstall') && !args.planOnly))))) && !args?.human)
     for (const raw of humanOutcome(args?.op ?? argv[0], outcome, args?.decl ?? null).map(each => named(each))) {
       const printable = raw.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '?');
       if (!scrubber.unsafe(raw) && !scrubber.unsafe(printable)) process.stdout.write(printable + '\n');

@@ -14,18 +14,27 @@ export const HELP = [
   'is elsewhere, name its settings file instead: --decl /full/path/to/agent.yaml',
   '',
   '  connectome chat AGENT       talk to the agent; /detach leaves it running',
+  '  connectome list             every agent here, the version it runs, and whether it runs',
   '  connectome web AGENT        open its Web UI, and show the login and password',
   '  connectome code AGENT       look at a change that it wants to make in its own program, and answer',
   '  connectome code AGENT back  return to the program as released',
   '  connectome stop AGENT       stop it; its memory and conversation stay (remove is the same)',
   '  connectome start AGENT      start it again',
   '  connectome update AGENT     look for a newer release; shows what would change, and asks',
-  '  connectome readback AGENT   show what is installed and whether it runs',
-  '  connectome verify AGENT     check everything, changing nothing',
-  '  connectome remote AGENT     back up its memory to a private Git repository',
+  '  connectome update --all     the same for every agent, one after another',
+  '  connectome doctor AGENT     find out what is wrong with it',
   '  connectome login AGENT      sign in again with a ChatGPT subscription',
+  '',
+  'An agent whose template keeps its memory as files also has:',
+  '  connectome verify AGENT     check everything, changing nothing, in place of doctor',
+  '  connectome readback AGENT   show what is installed and whether it runs',
+  '  connectome remote AGENT     back up its memory to a private Git repository',
   '  connectome adopt AGENT --data FOLDER --memory FOLDER',
   '                              go on with the conversation of an older agent, over the memory it filled',
+  '',
+  'Any other also has:',
+  '  connectome send AGENT TEXT  say one thing to it, and see its answer here',
+  '  connectome update AGENT back keep   go back to the version before its last update, with what was said since',
   '',
   '  connectome delete AGENT     delete it with its memory and conversation; shows what goes, and asks',
   '  connectome uninstall        delete every agent of this account, connectome-kitchen and Connectome',
@@ -76,6 +85,11 @@ export function humanOutcome(op: string | undefined, outcome: Outcome, decl: str
     for (const check of red) lines.push('  ✖ ' + check.name + ': ' + check.detail);
     if (op === undefined) next('What it can do:', 'connectome help');
     return lines;
+  }
+  if (op === 'list') {
+    const agents = core['agents'] as { name: string; host: string | null; runs: boolean | null }[], wide = Math.max(0, ...agents.map(each => each.name.length));
+    if (!agents.length) return ['There is no agent on this account yet.'];
+    return agents.map(({ name, host, runs }) => name.padEnd(wide) + '  ' + (host ? 'Connectome ' + host : 'not installed').padEnd(20) + '  ' + (runs === null ? '' : runs ? 'runs' : 'stopped')).map(line => line.trimEnd());
   }
   if (op === 'version') return ['connectome-kitchen ' + String(core['version'])];
   if (op === 'start') {

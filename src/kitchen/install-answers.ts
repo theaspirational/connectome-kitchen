@@ -296,6 +296,8 @@ const boxLabel = (prompt: InstallPrompt, template: TemplateDeclaration): string 
   return name && !(prompt.label.startsWith(name) && prompt.label.includes(': ')) ? name : prompt.label;
 };
 
+/** What a box is called in a sentence: `Files` of `Files: a folder of its own`. */
+export const boxName = (prompt: InstallPrompt, template: TemplateDeclaration): string => briefly(boxLabel(prompt, template));
 /** What an agent has of a box that nobody answered for it: what the template says of an agent without the setting, never what a new one is offered. */
 export const unanswered = (prompt: InstallPrompt, template: TemplateDeclaration): string => settingOf(prompt, template)?.default ?? 'off';
 /** What a box starts from: nothing for a new agent, so that it is offered what the template offers, else what the agent has. */

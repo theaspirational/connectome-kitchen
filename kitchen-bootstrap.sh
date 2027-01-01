@@ -16,7 +16,8 @@ bundle_sha=UNSET
 # One Kitchen looks after every agent of an account, whichever release brought it, so a release never puts its own in place of a
 # newer one. Newer is a higher `knows`, raised when Kitchen learns a kind of agent that the ones before cannot look after; and
 # of two that know the same, the later commit: `built`, in seconds since 1970, filled at release time (UNSET says nothing).
-knows=1
+# So the one that knows more must read every template that is out: a release whose templates say something new is made from it.
+knows=2
 built=UNSET
 min_bun=1.4.4
 min_node=24.14.0
@@ -182,7 +183,7 @@ bundle_installed=no
 if present "$bundle_target"; then
   [ ! -L "$bundle_target" ] && [ -d "$bundle_target" ] && one_leaf "$bundle_target" &&
     regular "$script" && [ "$(mode_of "$script")" = 444 ] &&
-    cmp -s -- "$script" "$scratch/kitchen/kitchen.mjs" || die "different bytes or layout at $bundle_target"
+    [ "$(digest "$script")" = "$bundle_sha" ] || die "different bytes or layout at $bundle_target"
   bundle_installed=yes
 fi
 safe_dir "$home/.local"
@@ -190,7 +191,7 @@ safe_dir "$bindir"
 record_json() { printf '{"path":"%s","sha256":"%s"}\n' "$launcher" "$1"; }
 owned_launcher() {
   regular "$launcher" && regular "$record" &&
-    digest_now=$(digest "$launcher") && record_json "$digest_now" | cmp -s -- "$record" -
+    digest_now=$(digest "$launcher") && [ "$(cat -- "$record")" = "$(record_json "$digest_now")" ]
 }
 launcher_tmp=$(mktemp "$bindir/.kitchen.XXXXXX")
 # These act on the runtime before connectome-kitchen can put its own environment in place, which trusts the system's
@@ -204,7 +205,7 @@ fi
 chmod 0755 "$launcher_tmp"
 launcher_sha=$(digest "$launcher_tmp")
 record_json "$launcher_sha" >"$scratch/launcher.json"
-matching_record() { regular "$record" && cmp -s -- "$record" "$scratch/launcher.json"; }
+matching_record() { regular "$record" && [ "$(cat -- "$record")" = "$(cat -- "$scratch/launcher.json")" ]; }
 launcher_action=install
 if present "$launcher"; then
   owned_launcher || die 'existing launcher or ownership record is not ours; neither is replaced'

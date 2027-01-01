@@ -31,7 +31,7 @@ test('a binding can name a folder of the data directory, and not a file and a fo
 });
 
 test('an optional owner ID prompts only on opt-in and rejects invalid IDs',async()=>{
-  const answers=['-3','0','9007199254740992','12345'];
+  const answers=['-3','0','123456789012345678901','12345'];
   const prompt={key:'settings.owner',label:'Owner',required:false};
   const template={parameters:{owner:{kind:'optional_id',connector:'bot'}}};
   const interview={confirm:async()=>false,text:async()=>answers.shift()};
