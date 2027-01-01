@@ -52,7 +52,7 @@ export async function ask(title, text, { signal, env = process.env } = {}) {
 }
 
 /**
- * What the person allowed: some things for an hour, others for good, in `file` (an object from a name to the day it was allowed). A no holds for ten minutes, so that the agent cannot ask until somebody gives in. After a question that nobody answered there is none at all for three.
+ * What the person allowed: some things for an hour, others for good, in `file` (an object from a name to the day it was allowed). A no holds for ten minutes, so that the agent cannot ask until somebody gives in, and after three of them in that time nothing is asked at all. After a question that nobody answered there is none for three minutes.
  */
 export class Allowed {
   #now = new Map(); #refused = new Map(); #unanswered = -Infinity;
@@ -63,15 +63,18 @@ export class Allowed {
       return kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : {};
     } catch { return {}; } // None yet, or damaged: then everything is asked about again.
   }
-  has(key) { return (this.#now.get(key) ?? 0) > this.clock() || Object.hasOwn(this.#kept(), key); }
+  /** A clock that was set back does not make a time longer. */
+  #since(then, time) { const passed = this.clock() - then; return passed >= 0 && passed < time; }
+  has(key) { return this.#since(this.#now.get(key) ?? -Infinity, 3_600_000) || Object.hasOwn(this.#kept(), key); }
   /** Whether something that starts so was allowed for good or is allowed now. */
   hasAny(start) { return [...this.#now.keys(), ...Object.keys(this.#kept())].some(key => key.startsWith(start) && this.has(key)); }
   /** Asks where nothing is known yet, and gives back the answer, or nothing where it was allowed before. Throws, with words for the agent, unless it is allowed. */
   async need(key, name, title, text, how = {}) {
     if (this.has(key)) return;
     const refused = this.#refused.get(key);
-    if (refused !== undefined && this.clock() - refused < 600_000) throw new Error(`Your person has just said no to ${name}. Do not ask again now, and do not look for a way around it.`);
-    if (this.clock() - this.#unanswered < 180_000) throw new Error(`${name} needs your person's yes, and a minute ago nobody answered on their screen. Tell them in the chat, and try again when they say that they are at the computer.`);
+    if (refused !== undefined && this.#since(refused, 600_000)) throw new Error(`Your person has just said no to ${name}. Do not ask again now, and do not look for a way around it.`);
+    if ([...this.#refused.values()].filter(then => this.#since(then, 600_000)).length >= 3) throw new Error(`${name} needs your person's yes, and they have just said no three times. They are not asked again for ten minutes. Ask them in the chat what they want.`);
+    if (this.#since(this.#unanswered, 180_000)) throw new Error(`${name} needs your person's yes, and a minute ago nobody answered on their screen. Tell them in the chat, and try again when they say that they are at the computer.`);
     let answer;
     try { answer = await this.question(title, text, how); }
     catch (error) { throw new Error(`${name} needs your person's yes, and they could not be asked: ${error.message}.`); }
@@ -90,6 +93,6 @@ export class Allowed {
       const next = this.file + '.' + process.pid;
       fs.writeFileSync(next, JSON.stringify({ ...this.#kept(), [key]: new Date(this.clock()).toISOString().slice(0, 10) }, null, 2) + '\n', { mode: 0o600 });
       fs.renameSync(next, this.file);
-    } else this.#now.set(key, this.clock() + 3_600_000);
+    } else this.#now.set(key, this.clock());
   }
 }

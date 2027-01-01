@@ -93,9 +93,9 @@ function unpackScript(source: PinnedProgram): string {
     'cp "$1" "$t/archive"', 'got=$(' + (MAC ? 'shasum -a 256' : 'sha256sum') + ' "$t/archive")',
     '[ "${got%% *}" = "$2" ] || { echo "The archive does not match its SHA-256" >&2; exit 1; }', 'mkdir "$t/tree"',
     zip ? MAC ? 'ditto -x -k "$t/archive" "$t/tree"' : 'unzip -q "$t/archive" -d "$t/tree"' : 'tar -xzf "$t/archive" -C "$t/tree" --no-same-owner --no-same-permissions',
-    'chown -R 0:0 "$t/tree"', 'chmod -R u+rwX,go+rX,go-w "$t/tree"', 'mv "$t/tree" "$3" || [ -e "$3" ]',
-    // Two at once: the second finds the folder there and would leave its copy inside.
-    '[ ! -e "$3/tree" ] || rm -rf "$3/tree"'].join('; ');
+    'chown -R 0:0 "$t/tree"', 'chmod -R u+rwX,go+rX,go-w "$t/tree"', 'mv ' + (MAC ? '' : '-T ') + '"$t/tree" "$3" || [ -e "$3" ]',
+    // Two at once: the second finds the folder there. On a Mac it leaves its copy inside.
+    'rm -rf "$3/tree" || :', '[ -e "$3" ]'].join('; ');
 }
 
 /** Root's commands for what is missing. `file`: the archive, downloaded and checked. */

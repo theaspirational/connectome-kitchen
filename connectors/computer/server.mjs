@@ -28,7 +28,7 @@ const DRIVER_ENV = { CUA_DRIVER_RS_TELEMETRY_ENABLED: '0', CUA_TELEMETRY_ENABLED
 const answers = socket => new Promise(done => { const to = net.connect(socket, () => { to.destroy(); done(true); }).on('error', () => done(false)); });
 const PERMISSIONS = 'macOS has not given CuaDriver its two permissions yet: Accessibility, and Screen & System Audio Recording. A window on the screen, "Set up Cua Driver", leads your person through them (System Settings > Privacy & Security). Tell them, and try again when they say that it is done.';
 /** The driver's own words for that. */
-const PENDING = /^permissions_pending/u;
+const PENDING = /\bpermissions_pending\b/u;
 const pause = ms => new Promise(done => setTimeout(done, ms));
 const schema = JSON.parse(fs.readFileSync(new URL('./computer.json', import.meta.url), 'utf8'));
 
@@ -61,20 +61,24 @@ export function computerServer({ state, agent, driver }, { allowed = new Allowed
     fs.writeFileSync(manifest, JSON.stringify({ version: 3, expires_after: '24h', idle_timeout: '20m', allow: { tools: DRIVER_TOOLS },
       resources: { apps: [...opened.values()].map(({ id, file }) => ({ ...(MAC ? { bundle_id: id, launch: true } : { executable: file }), windows: 'all' })), desktop: { display: false } } }), { mode: 0o600 });
     const args = ['serve', '--socket', socket, '--pid-file', path.join(folder, 'pid'), '--permission-mode', 'bounded', '--capability-manifest', manifest, '--approve-capability-manifest', '--no-automation-prompts'];
-    const made = { folder, socket };
+    const made = running = { folder, socket };
     // On a Mac the system gives its permissions to CuaDriver, which has to be started as the program that it is.
-    if (MAC) await new Promise((yes, no) => execFile('/usr/bin/open', ['-n', '-g', ...Object.entries(DRIVER_ENV).flatMap(([name, value]) => ['--env', name + '=' + value]), driver, '--args', ...args], error => error ? no(new Error('CuaDriver could not be started.')) : yes()));
+    if (MAC) await new Promise((yes, no) => execFile('/usr/bin/open', ['-n', '-g', ...Object.entries(DRIVER_ENV).flatMap(([name, value]) => ['--env', name + '=' + value]), driver, '--args', ...args], error => error ? no(new Error('CuaDriver could not be started.')) : yes())).catch(async error => { await stop(); throw error; });
     else {
       made.child = spawn(program, args, { env: childEnv, stdio: 'ignore' });
       made.child.on('error', () => {}).on('exit', () => { if (running === made) { running = undefined; current = undefined; made.client?.end(); } fs.rmSync(folder, { recursive: true, force: true }); });
     }
-    running = made;
     for (let waited = 0; !await answers(socket); waited += 100) {
       if (running !== made) throw new Error('The program that works in windows stopped right after its start.');
       if (signal?.aborted || waited > 20_000) {
         await stop(); throw new Error('The program that works in windows does not answer.');
       }
       await pause(100);
+    }
+    // It looks at its permissions for some seconds after each start, also when it has them. Without them it stays, with its window that leads to them.
+    if (MAC) for (let tries = 0; ; tries++) {
+      try { await ask('check_permissions'); return; } catch (error) { if (error.message !== PERMISSIONS || tries > 15 || signal?.aborted) throw error; }
+      await pause(500);
     }
   }
   async function stop() {
@@ -84,7 +88,7 @@ export function computerServer({ state, agent, driver }, { allowed = new Allowed
     if (was.child) { was.child.kill(); await Promise.race([new Promise(done => was.child.exitCode === null && was.child.signalCode === null ? was.child.once('exit', done) : done()), pause(3000)]); }
     else {
       await once(['stop', '--socket', was.socket]).catch(() => {});
-      // One that still waits for its permissions listens nowhere. Its folder is in its command line, and in no other.
+      // In case it did not hear that. Its folder is in its command line, and in no other.
       await new Promise(done => execFile('/usr/bin/pkill', ['-f', was.folder], () => done()));
     }
     fs.rmSync(was.folder, { recursive: true, force: true });
@@ -109,7 +113,7 @@ export function computerServer({ state, agent, driver }, { allowed = new Allowed
     return apps.filter(app => app.name && (app.windows?.length || app.launch_path || (MAC && app.bundle_id))).map(app => {
       let file;
       if (!MAC && app.pid) try { file = fs.readlinkSync('/proc/' + app.pid + '/exe'); } catch { /* it ended, or is another account's */ }
-      return { name: plain(app.name, 80), id: app.bundle_id ?? file, pid: app.pid || undefined, windows: app.windows?.length ?? 0, file, where: file ?? (MAC ? app.launch_path : undefined) ?? app.id };
+      return { name: plain(app.name, 80), id: app.bundle_id ?? file, pid: app.pid || undefined, windows: app.windows?.length ?? 0, file, where: file ?? app.launch_path ?? app.bundle_id };
     }).filter(app => app.id);
   }
   const key = ({ id }) => String(id);
@@ -121,7 +125,7 @@ export function computerServer({ state, agent, driver }, { allowed = new Allowed
   }
   // On Linux a window names its program itself, so a yes is for the name together with the file that runs.
   const grant = app => !MAC && app.file ? key(app) + ' ' + app.file : key(app);
-  const isAllowed = app => allowed.has(grant(app)) || (!MAC && !app.file && allowed.hasAny(key(app) + ' '));
+  const isAllowed = app => allowed.has(grant(app)) || (!MAC && !app.file && allowed.hasAny(key(app) + ' /'));
   const needApp = async (app, signal) => {
     if (isAllowed(app)) return undefined;
     const warning = caution(app);
@@ -134,7 +138,7 @@ export function computerServer({ state, agent, driver }, { allowed = new Allowed
     let app = await find(name);
     refuse(app);
     if (!MAC && app.pid && !app.file) throw new Error(app.name + ' cannot be told apart from other programs here, so it stays closed to you.');
-    const started = await needApp(app, signal);
+    const unknown = !app.file, started = await needApp(app, signal);
     if (!app.windows) {
       // Started as the person would start it. What it is on Linux shows only once it runs.
       if (MAC) await new Promise((yes, no) => execFile('/usr/bin/open', ['-g', '-b', app.id], error => error ? no(new Error(app.name + ' could not be started.')) : yes()));
@@ -145,7 +149,7 @@ export function computerServer({ state, agent, driver }, { allowed = new Allowed
     refuse(app);
     if (!MAC && !app.file) throw new Error(app.name + ' cannot be told apart from other programs here, so it stays closed to you.');
     // What was started on a yes just now is what the yes was for. Anything else that goes by that name is asked about.
-    if (started) allowed.give(grant(app), started);
+    if (unknown && started) allowed.give(grant(app), started);
     await needApp(app, signal);
     const before = opened.get(key(app));
     opened.set(key(app), app);

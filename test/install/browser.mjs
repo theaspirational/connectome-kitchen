@@ -157,7 +157,7 @@ await check('the profile stays, the working files go', async () => {
 
 // The person's own profile, with a browser of the same kind in the place of their Chrome.
 let answers = {}, asked = [], lastWords;
-const question = async (title, words) => { const host = /wants to use (\S+) in/u.exec(words)[1]; asked.push(host); lastWords = words; return answers[host]; };
+const question = async (title, words) => { const host = /wants to use (?:http:\/\/)?(\S+) in/u.exec(words)[1]; asked.push(host); lastWords = words; return answers[host]; };
 let now = Date.now();
 const allowed = new Allowed(at('mine/sites.json'), { question, clock: () => now });
 const mine = await browserServer({ profile: 'mine', files: at('files'), state: at('mine'), agent: 'Ada' }, { allowed, env: { ...process.env },
@@ -181,23 +181,28 @@ await check('a page cannot take the agent to a site that the person refuses', as
 await check('a redirect there shows the agent nothing', async () => {
   const page = await try_('navigate', { url: 'http://shop.test/form' });
   const said = text(await try_('click', { target: ref(page, 'Hop') }));
+  assert.deepEqual(fs.readdirSync(at('files/browser')).filter(name => name.endsWith('.yml')), [], 'the page that is not shown lies in no file');
   assert(!said.includes('1234')); assert(!text(await try_('snapshot')).includes('1234')); assert(!text(await try_('screenshot')).includes('image'));
 });
 await check('a site that is allowed then is used, and "always" is kept', async () => {
   answers['evil.test'] = 'always'; assert.match(text(await try_('navigate', { url: 'http://evil.test/' })), /Shop/u);
-  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(at('mine/sites.json'), 'utf8'))), ['evil.test']);
-  assert(new Allowed(at('mine/sites.json')).has('evil.test') && !new Allowed(at('mine/sites.json')).has('shop.test'));
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(at('mine/sites.json'), 'utf8'))), ['http://evil.test']);
+  assert(new Allowed(at('mine/sites.json')).has('http://evil.test') && !new Allowed(at('mine/sites.json')).has('http://shop.test'));
 });
 await check('a popup to a site that is not allowed is not opened, and the agent is told', async () => {
-  answers['bank.test'] = 'no'; hits = [];
+  answers['bank.test'] = 'no'; hits = []; now += 600_001;
   const page = await try_('navigate', { url: 'http://evil.test/popup' });
   const said = text(await try_('click', { target: ref(page, 'Open') })) + text(await try_('snapshot'));
-  assert.match(said, /wanted to open a new tab on bank\.test/u); assert(!hits.some(hit => hit.startsWith('bank')), String(hits));
+  assert.match(said, /wanted to open a new tab on http:\/\/bank\.test/u); assert(!hits.some(hit => hit.startsWith('bank')), String(hits));
 });
 await check('a yes is for one port, and the question shows all of a host and that it is not encrypted', async () => {
   asked = []; const long = 'accounts.google.com.' + 'a'.repeat(60) + '.' + 'b'.repeat(60) + '.evil.test'; answers['evil.test:8081'] = 'no'; answers[long] = 'no';
   assert.match(text(await try_('navigate', { url: 'http://evil.test:8081/admin' })), /said no/u); assert.match(lastWords, /not encrypted/u);
   assert.match(text(await try_('navigate', { url: 'https://' + long + '/' })), /said no/u); assert.deepEqual(asked, ['evil.test:8081', long]);
+});
+await check('three noes, and nothing is asked for a while', async () => {
+  now += 600_001; asked = []; for (const n of [1, 2, 3, 4, 5]) { answers['n' + n + '.test'] = 'no'; await try_('navigate', { url: 'http://n' + n + '.test/' }); }
+  assert.equal(asked.length, 3); now += 600_001;
 });
 await check('nobody at the screen is no yes, and the question does not come back at once', async () => {
   answers = {}; asked = []; assert.match(text(await try_('navigate', { url: 'http://other.test/' })), /nobody answered/u);

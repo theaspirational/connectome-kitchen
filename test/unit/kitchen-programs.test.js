@@ -88,7 +88,7 @@ test('root unpacks its own copy, checked again, beside its place; Ubuntu gets th
   const commands = programCommands(source, whole, '/scratch/browser.zip');
   assert.deepEqual(commands.slice(0, 2).map(argv => argv.slice(1)), [['DEBIAN_FRONTEND=noninteractive', '/usr/bin/apt-get', 'update'], ['DEBIAN_FRONTEND=noninteractive', '/usr/bin/apt-get', 'install', '-y', '--no-install-recommends', 'libtwo']]);
   assert.deepEqual(commands[2].slice(3), ['connectome-program', '/scratch/browser.zip', pinned.sha256, '/opt/connectome/programs/' + pinned.sha256]);
-  assert.match(commands[2][2], /cp "\$1".*sha(?:256sum|sum -a 256) "\$t\/archive".*chown -R 0:0.*go-w.*mv "\$t\/tree" "\$3"/u);
+  assert.match(commands[2][2], /cp "\$1".*sha(?:256sum|sum -a 256) "\$t\/archive".*chown -R 0:0.*go-w.*mv (?:-T )?"\$t\/tree" "\$3"/u);
   assert.match(profileText('a/b'), /profile connectome-chromium \/opt\/connectome\/programs\/\*\/a\/b flags=\(unconfined\) \{\n {2}userns,\n\}/u);
   assert.equal(programCommands(source, { files: false, packages: [], profile: false }, '').length, 0);
   assert.deepEqual(missingOf({ at: '/nowhere', apt: ['zenity'] }, () => false), { files: true, packages: ['zenity'], profile: false });
