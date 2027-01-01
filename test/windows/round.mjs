@@ -1,0 +1,147 @@
+// A whole round as a person does it, in a real console, against a stand-in model:
+//   node round.mjs <folder with install.ps1> <that of a later build> <tools with node-pty and @xterm/headless> <powershell.exe|pwsh.exe> <folder for the install> [full|both|alone|nogit|telegram|make|say]
+// full: Bundle Memory alone, a Memory Review that writes notes and commits them, restarts, a crash, an update and the way back.
+// telegram: a bot of a stand-in for Telegram, TELEGRAM_CA its directory with ca.pem, k.key and k.pem; api.telegram.org has to be this computer.
+// both, alone: the two other ways to remember, each with its summaries. nogit: what is left where the person declines Git.
+// make, say: for login.ps1, with its stand-in model at GATE: the install alone, left running; then one chat, SAY: words and answers between ~.
+// TEST_GIT: the answer where the computer has no Git, y or n.
+import { spawn, spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import fs from 'node:fs'; import path from 'node:path';
+const [dist, later, tools, shell, root, mode = 'full'] = process.argv.slice(2).map((p, i) => i === 3 || i === 5 ? p : path.resolve(p));
+const need = createRequire(path.join(tools, 'x.cjs')), pty = need('node-pty'), { Terminal } = need('@xterm/headless');
+const sleep = ms => new Promise(r => setTimeout(r, ms)), must = (ok, what) => { if (!ok) throw new Error(what); };
+const gate = process.env.GATE ?? path.join(tools, 'gate-' + process.pid), log = () => { try { return fs.readFileSync(path.join(gate, 'log'), 'utf8'); } catch { return ''; } };
+// As on a person's own machine: no runner variables. PATH stays, for PowerShell itself.
+const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CI|GITHUB_|RUNNER_|ACTIONS_|BUN|npm_|NODE|PYTHON|pythonLocation)/iu.test(k))), CONNECTOME_DIR: root, CONNECTOME_NO_BROWSER: '1' };
+const git = process.env.TEST_GIT ?? '', KEY = 'placeholder-not-a-real-token', results = [];
+let shown, server;
+function open(file, args) {
+  const term = new Terminal({ cols: 120, rows: 40, scrollback: 9000, allowProposedApi: true }), p = pty.spawn(file, args, { name: 'xterm-256color', cols: 120, rows: 40, cwd: path.dirname(root), env });
+  let raw = ''; p.onData(d => { raw += d; term.write(d); }); term.onData(d => { try { p.write(d); } catch {} });
+  const all = () => { const b = term.buffer.active; let s = ''; for (let i = 0; i < b.length; i++) s += (b.getLine(i)?.translateToString(true) ?? '') + '\n'; return s.replace(/\n+$/u, ''); };
+  let from = 0; // what was seen before is not what is waited for
+  const o = { p, exit: null, all, raw: () => raw, keys: async t => { p.write(t); await sleep(250); }, type: async t => { from = raw.length; for (const c of t) { p.write(c); await sleep(8); } await sleep(150); p.write('\r'); },
+    see: async (what, ms, fresh = false) => { const end = Date.now() + ms; while (Date.now() < end) { if (what.test(fresh ? raw.slice(from).replace(/\x1b\[[0-9;?]*[a-zA-Z]/gu, '') : all())) return; if (o.exit) break; await sleep(100); } throw new Error('did not see ' + what + (o.exit ? ' (ended ' + JSON.stringify(o.exit) + ')' : '')); },
+    end: async ms => { const end = Date.now() + ms; while (!o.exit && Date.now() < end) await sleep(100); if (!o.exit) throw new Error('did not end'); return o.exit.exitCode; } };
+  p.onExit(e => { o.exit = e; }); return o;
+}
+async function step(name, run) { const t = Date.now(); let error; try { await run(); } catch (e) { error = e; }
+  results.push([error ? 'FAIL' : 'ok', name, ((Date.now() - t) / 1000).toFixed(1) + 's']);
+  console.log('\n=== ' + results.at(-1).join('  ') + (error ? '\n' + error.stack : '') + '\n' + (shown?.all().split('\n').slice(error ? -60 : -14).join('\n') ?? ''));
+  if (error) { const at = path.join(root, agent, 'system', 'host.log'); if (fs.existsSync(at)) console.log('--- host.log\n' + fs.readFileSync(at, 'utf8').slice(-6000)); console.log('--- gate\n' + log().slice(-3000)); try { shown?.p.kill(); } catch {} if (error.stop || results.length < 3) done(); } }
+function done() { console.log('\n' + results.map(r => r.join('  ')).join('\n')); spawnSync(cmd, ['/d', '/s', '/c', '""' + command + '" stop ' + agent + '"'], { env, windowsVerbatimArguments: true, timeout: 90_000, stdio: ['ignore', 'inherit', 'inherit'] }); console.log('ended'); server?.kill(); bot && bot.kill(); process.exit(results.some(r => r[0] !== 'ok') ? 1 : 0); }
+const cmd = process.env.ComSpec, command = path.join(root, '.program', 'bin', 'connectome.cmd'), agent = 'test', home = path.join(root, agent);
+const connectome = (...words) => open(cmd, '/d /s /c ""' + command + '" ' + words.join(' ') + '"');
+const say = (...words) => { const r = spawnSync(cmd, ['/d', '/s', '/c', '""' + command + '" ' + words.join(' ') + '"'], { env, encoding: 'utf8', windowsVerbatimArguments: true }); return { status: r.status, text: r.stdout + r.stderr }; };
+const quiet = (...words) => { const r = say(...words); if (r.status !== 0) throw new Error('connectome ' + words.join(' ') + ' ended with ' + r.status + ':\n' + r.text); return r.text; };
+const gitExe = () => spawnSync('where.exe', ['git'], { encoding: 'utf8' }).stdout.split(/\r?\n/u)[0] || path.join(process.env.LOCALAPPDATA, 'Programs', 'Git', 'cmd', 'git.exe');
+const memory = (...args) => { const r = spawnSync(gitExe(), ['-C', path.join(home, 'memory'), ...args], { encoding: 'utf8' }); if (r.status !== 0) throw new Error('git ' + args.join(' ') + ': ' + r.stderr); return r.stdout.trim(); };
+const count = () => Number(memory('rev-list', '--count', 'HEAD'));
+const until = async (ms, what, test) => { const end = Date.now() + ms; while (Date.now() < end) { if (test()) return; await sleep(500); } throw new Error('not within ' + ms / 1000 + ' s: ' + what); };
+/** One chat: words and what has to come back after each. */
+async function chat(...pairs) {
+  shown = connectome('chat', agent); await shown.see(/Type a message/u, 90_000);
+  // A message that waits for a Review goes with the next one into one turn, so none is typed before the last has reached the model.
+  const talks = () => (log().match(/ TALK /gu) ?? []).length;
+  for (let i = 0; i < pairs.length; i += 2) { const was = talks(); await shown.type(pairs[i]); await until(120_000, 'the model hears: ' + pairs[i], () => talks() > was); await shown.see(new RegExp(pairs[i + 1], 'u'), 90_000, true); await sleep(400); }
+  await shown.type('/detach'); await shown.see(/goes on running/u, 30_000); await shown.end(10_000);
+}
+const choose = async (what, answer, ms = 20_000) => { await shown.see(what, ms, true); await sleep(200); await shown.type(answer); };
+
+/** The questions, from the first one; `kind`: 1, 2 or 3 for how it remembers, or nothing where that is not asked. */
+async function questions(kind) {
+  if (kind) { await shown.see(/How should the agent remember/u, 400_000); must(/WARNING: Turning on both memories[\s\S]*NOT RECOMMENDED/u.test(shown.all()), 'no warning about both memories'); await sleep(300); await shown.type(String(kind)); }
+  await choose(/How does the agent get to its model/u, '4', 400_000);
+  await choose(/Up and down or a number/u, '');
+  await choose(/your agent called\?/u, 'Test');
+  await choose(/Space ticks a box/u, ''); await shown.see(/Space ticks a box/u, 20_000, true); await sleep(200); if (telegram) await shown.keys(' '); await shown.type('');
+  if (telegram) await choose(/Telegram user ID/u, '123456789');
+  if (kind === 3 || !kind) { await choose(/at once, in tokens/u, '60000'); await choose(/Up and down or a number/u, ''); }
+  else { await choose(/at once, in tokens/u, '100000'); await choose(/its memory, in tokens/u, '50000'); await choose(/Up and down or a number/u, ''); await choose(/Keep these settings\?/u, ''); }
+  must(kind || !/How should the agent remember/u.test(shown.all()), 'a way to remember is named that it does not have');
+  await choose(/\(hidden\):/u, KEY); await choose(/address of the Codex gateway.*\(hidden\):/u, 'http://localhost:8765/codex');
+  if (telegram) await choose(/\(hidden\):/u, telegram);
+}
+if (!process.env.GATE) server = spawn('bun', [path.join(import.meta.dirname, 'gate.mjs'), gate, '8765'], { stdio: 'inherit', shell: false });
+const kind = { full: 1, both: 2, alone: 3, telegram: 3, nogit: 0, make: 1 }[mode], telegram = mode === 'telegram' ? '123456789:AAplaceholder-not-a-real-token-xxxxx' : '';
+const bot = telegram && (fs.mkdirSync(gate, { recursive: true }), env.NODE_EXTRA_CA_CERTS = path.join(process.env.TELEGRAM_CA, 'ca.pem'), spawn('bun', [path.join(import.meta.dirname, 'telegram.mjs'), gate, telegram, process.env.TELEGRAM_CA], { stdio: 'inherit' }));
+
+if (mode === 'say') { await chat(...process.env.SAY.split('~')); process.exit(0); }
+await step('the installer: Bun, Python, the program, and the questions', async () => {
+  const t = Date.now(); shown = open(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(dist, 'install.ps1')]);
+  if (git) { await shown.see(/has no Git[\s\S]*Install Git for Windows[^\n]*\[Y\/n\]/u, 30_000); await shown.type(git); await shown.see(git === 'y' ? /git version 2\.\d+\S*\.windows\S* is installed/u : /Going on without Git/u, 200_000); }
+  await shown.see(/How does the agent get|How should the agent remember/u, 400_000); console.log('from the line to the first question: ' + ((Date.now() - t) / 1000).toFixed(0) + 's');
+  if (mode === 'nogit') must(/has no Git, and Bundle Memory[\s\S]*remembers by summaries alone/u.test(shown.all()), 'nothing said of Git');
+  await questions(kind);
+  await shown.see(/Test is running/u, 240_000); await shown.see(/Password\s+\S{5}-/u, 90_000); await shown.see(/Talk to Test now\?/u, 30_000);
+  must(!shown.raw().includes(KEY), 'the key was on the screen');
+  await shown.type(''); await shown.see(/Type a message/u, 90_000);
+  await shown.type('I say that I will remember it, said the heron.'); await shown.see(/MOCK-REPLY-OK/u, 60_000, true);
+  await shown.type('/detach'); await shown.see(/goes on running/u, 30_000); await shown.end(20_000);
+  console.log(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')); console.log(quiet('list'));
+});
+if (mode === 'make') process.exit(results.some(r => r[0] !== 'ok') ? 1 : 0);
+if (kind === 1 || kind === 2) await step('its memory is a clean repository with the template\'s history', async () => {
+  console.log(memory('log', '--format=%h %an <%ae> %s')); must(memory('status', '--porcelain') === '', 'not clean'); must(memory('config', 'core.autocrlf') === 'false', 'line ends');
+  must(!memory('grep', '-l', '-I', '--cached', '-e', 'zzz-none', '--or', '-e', 'name') .includes('\r'), 'carriage returns');
+});
+await step('it runs PowerShell, and keeps files', async () => {
+  await chat('CALL powershell--run {"command":"Write-Output (6*7); Write-Output \'Привіт\'; whoami"}', 'GOT-AN-ANSWER'); console.log(fs.readFileSync(path.join(gate, 'got'), 'utf8')); must(/exit code 0[\s\S]*42[\s\S]*Привіт/u.test(fs.readFileSync(path.join(gate, 'got'), 'utf8')), 'not the answer of PowerShell');
+  await chat('CALL workspace--write {"path":"files/a.txt","content":"ahoy"}', 'GOT-AN-ANSWER'); console.log(fs.readFileSync(path.join(gate, 'got'), 'utf8')); await until(10_000, 'the file', () => fs.existsSync(path.join(home, 'conversation', 'files', 'a.txt')));
+});
+await step('its Web UI', async () => { const config = JSON.parse(fs.readFileSync(path.join(home, 'system', 'recipe.json'), 'utf8')).modules.webui, key = JSON.parse(fs.readFileSync(path.join(home, 'secrets', 'keys', 'keys.json'), 'utf8')).WEBUI_PASSWORD;
+  const at = 'http://127.0.0.1:' + config.port + '/', ok = await fetch(at, { headers: { authorization: 'Basic ' + Buffer.from('admin:' + key).toString('base64') } }), no = await fetch(at); console.log(at, ok.status, no.status, (await ok.text()).length); must(ok.status === 200 && no.status === 401, 'not the page'); });
+if (telegram) {
+  const calls = () => { try { return fs.readFileSync(path.join(gate, 'tg.log'), 'utf8'); } catch { return ''; } }, write = async (text, answer) => { const at = calls().length; fs.appendFileSync(path.join(gate, 'tg-in'), text + '\n'); await until(60_000, answer + ' in Telegram', () => calls().slice(at).includes(answer)); console.log(calls().slice(at).slice(0, 600)); };
+  await step('Telegram: a message is answered there', async () => { await until(60_000, 'getMe', () => /getMe/u.test(calls())); await write('said by Telegram', 'MOCK-REPLY-OK'); });
+  await step('Telegram: stopped and started, and after a kill, it answers again', async () => { quiet('stop', agent); console.log(fs.readdirSync(path.join(home, 'conversation')).join(' ')); quiet('start', agent); await write('DO-YOU-KNOW said by Telegram', 'I-KNOW-THAT');
+    console.log(spawnSync('powershell.exe', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'telegram' -and $_.Name -eq 'bun.exe' -and $_.CommandLine -notmatch 'telegram.mjs' } | Select-Object -First 1 | ForEach-Object { taskkill.exe /PID $_.ParentProcessId /T /F }"], { encoding: 'utf8' }).stdout.trim()); await sleep(1000); await write('after the kill', 'MOCK-REPLY-OK'); });
+  await step('Telegram: a file goes there', () => write('CALL telegram--send_document {"channelId":"telegram:123456789:123456789:0","content":{"data":"YWhveQ==","name":"a.txt"}}', 'sendDocument'));
+}
+if (kind === 1) {
+  const pressure = async name => {
+    const before = count(), asked = (log().match(/REVIEW lookup/gu) ?? []).length; fs.writeFileSync(path.join(gate, 'slow'), '');
+    await chat('My favourite colour is teal.', 'MOCK-REPLY-OK', 'BIG 900', 'END-OF-BIG', 'BIG 850', 'END-OF-BIG', 'BIG 800', 'END-OF-BIG', 'Thanks.', 'MOCK-REPLY-OK');
+    await until(60_000, 'a Review', () => (log().match(/REVIEW lookup/gu) ?? []).length > asked);
+    await chat('a question beside it', 'MOCK-REPLY-OK'); await until(180_000, 'a commit of the Review', () => count() > before); fs.rmSync(path.join(gate, 'slow')); await sleep(2000);
+    console.log(log().split('\n').slice(-9).map(l => l.slice(0, 200)).join('\n')); console.log(memory('log', '-n', '5', '--format=%h %an %s')); console.log(memory('ls-tree', '-r', '--name-only', 'HEAD', 'notes', 'core'));
+    must(memory('status', '--porcelain') === '', 'uncommitted changes'); must(/notes\/timeline\/.*-pressure-/u.test(memory('ls-tree', '-r', '--name-only', 'HEAD')), 'no Pressure page');
+    must(memory('show', 'HEAD:core/communication/replies.md').includes('say so in the terminal'), 'the patch of a core page is not there'); must(!/REFUSED/u.test(log()), 'a reply of the Review was refused');
+    for (const file of memory('ls-tree', '-r', '--name-only', 'HEAD').split('\n')) must(!spawnSync(gitExe(), ['-C', path.join(home, 'memory'), 'cat-file', 'blob', 'HEAD:' + file]).stdout.includes(13), file + ' has carriage returns');
+  };
+  await step('the conversation fills up: a Memory Review writes notes and commits them, and it answers meanwhile', () => pressure('first'));
+  await step('after it, it knows what it wrote', () => chat('DO-YOU-KNOW I say that I will remember it', 'I-KNOW-THAT'));
+  await step('stopped and started, it remembers', async () => { const rows = () => spawnSync('tasklist', ['/fo', 'csv', '/nh'], { encoding: 'utf8' }).stdout.split('\n').filter(r => /bun|okfy|python/iu.test(r)).join('\n');
+    console.log(quiet('stop', agent)); await sleep(1500); console.log('left:\n' + rows()); must(/not running/u.test(quiet('list')), 'runs'); console.log(quiet('start', agent)); await chat('DO-YOU-KNOW say so in the terminal', 'I-KNOW-THAT'); });
+  await step('a pause: an Idle Review', async () => { const before = count(); /* past 5/6 of the soft limit, and under it */ await chat('BIG 680', 'END-OF-BIG', 'Thanks again.', 'MOCK-REPLY-OK'); await until(240_000, 'its commit', () => count() > before && /-idle-/u.test(memory('ls-tree', '-r', '--name-only', 'HEAD')));
+    await until(90_000, 'the topic page', () => { try { return /notes\/timeline\/.*pressure/u.test(memory('show', 'HEAD:notes/people/favourite-colour.md')); } catch { return false; } }); console.log(memory('show', 'HEAD:notes/people/favourite-colour.md')); });
+  const host = () => { const state = JSON.parse(spawnSync(path.join(root, '.program', 'builds', JSON.parse(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')).version, 'bun.exe'), ['-e', `const {askSupervisor}=await import(${JSON.stringify('file:///' + path.join(root, '.program', 'builds', JSON.parse(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')).version, 'host/src/cli/windows-supervisor.ts').replaceAll('\\', '/'))});console.log(JSON.stringify(await askSupervisor(${JSON.stringify(path.join(root, '.program', 'services', agent + '.json'))},'state')));process.exit(0)`], { encoding: 'utf8' }).stdout.trim() || '{}'); return state.state; };
+  await step('killed in the middle of a Memory Review, it comes back, and the memory is whole', async () => {
+    const before = count(), was = host(), asked = (log().match(/REVIEW plan/gu) ?? []).length; fs.writeFileSync(path.join(gate, 'slow'), ''); fs.writeFileSync(path.join(gate, 'again'), '');
+    await chat('BIG 900', 'END-OF-BIG', 'BIG 900', 'END-OF-BIG', 'BIG 900', 'END-OF-BIG', 'Thanks.', 'MOCK-REPLY-OK'); await until(120_000, 'the plan of a Review', () => (log().match(/REVIEW plan/gu) ?? []).length > asked);
+    await sleep(6150); console.log('killed: ' + spawnSync('taskkill', ['/PID', String(was.host), '/T', '/F'], { encoding: 'utf8' }).stdout); fs.rmSync(path.join(gate, 'slow'));
+    await until(60_000, 'another Host', () => host()?.host && host().host !== was.host); console.log(JSON.stringify(host()));
+    await until(240_000, 'the Review again', () => count() > before); await sleep(3000); console.log(memory('log', '-n', '4', '--format=%h %s')); must(memory('status', '--porcelain') === '', 'half a note: ' + memory('status', '--porcelain'));
+    must(memory('fsck', '--no-dangling') === '', 'fsck'); must(memory('show', 'HEAD:core/communication/replies.md').includes('in the terminal at once'), 'the change is lost'); const locks = fs.readdirSync(path.join(home, 'memory', '.git'), { recursive: true }).filter(f => /\.lock$/u.test(f)); must(!locks.length, 'locks are left: ' + locks); await chat('hello again', 'MOCK-REPLY-OK'); });
+}
+if (kind !== 1) await step('the conversation fills up: older parts become summaries', async () => { const before = (log().match(/ SUMMARY /gu) ?? []).length; await chat('My favourite colour is teal.', 'MOCK-REPLY-OK', 'BIG 900', 'END-OF-BIG', 'BIG 900', 'END-OF-BIG', 'BIG 900', 'END-OF-BIG', 'BIG 900', 'END-OF-BIG', 'Thanks.', 'MOCK-REPLY-OK');
+  await until(180_000, 'a summary', () => (log().match(/ SUMMARY /gu) ?? []).length > before); await sleep(4000); console.log(log().split('\n').slice(-8).map(l => l.slice(0, 160)).join('\n')); if (kind === 2) { await until(180_000, 'a Review too', () => /REVIEW plan/u.test(log())); await sleep(4000); console.log(memory('log', '-n', '4', '--format=%h %s')); must(memory('status', '--porcelain') === '', 'not clean'); }
+  quiet('stop', agent); quiet('start', agent); /* beside notes the first words are in a summary by now, and the stand-in's summaries do not repeat them */ await chat(kind === 2 ? 'DO-YOU-KNOW I remember stretch' : 'DO-YOU-KNOW teal', 'I-KNOW-THAT'); });
+await step('the install command again: other settings', async () => {
+  shown = connectome('install', agent); if (kind) await shown.see(/Bundle Memory|Autobiographical/u, 30_000); await choose(/Up and down or a number/u, '', 30_000);
+  for (let i = 0, ticked = false; i < 30 && !/Talk to|does not come up/u.test(shown.all()); i++) { const screen = shown.all(); if (shown.exit) break; if (!ticked && /Space ticks a box/u.test(screen.split('\n').slice(-3).join('\n'))) { ticked = true; await shown.keys(' '); } await shown.type(''); await sleep(1500); }
+  await shown.see(/Talk to (?!it)\S+ now\?/u, 240_000); await shown.type('n'); await shown.end(20_000); console.log(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')); await chat('hello after the change', 'MOCK-REPLY-OK'); });
+if (kind === 1 || (kind === 3 && !telegram)) {
+  const version = () => JSON.parse(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')).version;
+  await step('a later build beside it, and the agent moves to it', async () => { const was = version(), head = kind === 1 && memory('rev-parse', 'HEAD');
+    shown = open(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(later, 'install.ps1')]); await shown.see(/test is on \S+\. Move it to this version now\?/u, 300_000); await shown.type(''); await shown.see(/test is on \S+ and runs\. To go back/u, 240_000); await shown.end(20_000);
+    must(version() !== was, 'the same version'); if (head) must(memory('rev-parse', 'HEAD') === head, 'the memory changed'); await chat('DO-YOU-KNOW hello after the change', 'I-KNOW-THAT', 'said after the update', 'MOCK-REPLY-OK'); });
+  await step('and back', async () => { const was = version(); shown = connectome('back', agent); await choose(/Go back\?/u, 'y', 30_000); await shown.end(200_000); must(version() !== was, 'the same version'); await chat('DO-YOU-KNOW hello after the change', 'I-KNOW-THAT', 'DO-YOU-KNOW said after the update', 'NEVER-HEARD'); });
+  await step('a build that does not start gives way to the one before', async () => { const built = fs.readdirSync(path.join(root, '.program', 'builds')).find(v => v !== version()), file = path.join(root, '.program', 'builds', built, 'host', 'src', 'index.ts'), text = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, 'throw new Error("a broken build");'); try { const r = say('update', agent); console.log(r.status + ' ' + r.text.slice(-1500)); must(r.status === 1 && /as it was/u.test(r.text), 'not told'); } finally { fs.writeFileSync(file, text); }
+    console.log(quiet('list')); await chat('DO-YOU-KNOW hello after the change', 'I-KNOW-THAT'); });
+}
+await step('deleted, and the program removed', async () => { shown = connectome('delete', agent); await choose(/Type its name/u, agent); must(await shown.end(60_000) === 0, 'exit'); must(!fs.existsSync(home), 'left'); shown = connectome('uninstall'); await choose(/Remove it\?/u, 'y'); await shown.end(60_000); await sleep(2000); console.log(fs.readdirSync(root)); must(!fs.existsSync(path.join(root, '.program')), 'the program is left');
+  const run = spawnSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'], { encoding: 'utf8' }).stdout; console.log(run); must(!/connectome/iu.test(run), 'left among what starts at sign-in'); });
+done();

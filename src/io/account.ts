@@ -15,6 +15,8 @@ let cached: AccountInfo | undefined;
  */
 export function accountInfo(): AccountInfo {
   if (cached) return cached;
+  // No numbers on Windows, where Windows itself sets the variables that this reads, and a name there, which may have spaces and any letters, is no account's as the recipes mean it.
+  if (process.platform === 'win32') return cached = { uid: 0, gid: 0, username: 'windows', homedir: os.userInfo().homedir, shell: null };
   const uid = process.geteuid!();
   if (process.versions['bun'] === undefined) {
     const info = os.userInfo();
