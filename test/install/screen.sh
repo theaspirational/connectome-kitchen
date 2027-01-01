@@ -26,11 +26,19 @@ answer() { # <Don't Allow|Allow for an Hour|Always Allow>: presses it in the win
   for _ in $(seq 80); do
     if [ -n "$mac" ]; then
       if osascript -e 'on run argv
-        tell application "System Events" to tell (first process whose name is "osascript" and (count of windows) > 0)
-          set said to value of every static text of window 1
-          click button (item 1 of argv) of window 1
-          return said
+        tell application "System Events"
+          repeat with each in (every process whose name is "UserNotificationCenter")
+            try
+              tell window 1 of each
+                set said to value of every static text
+                if (said as text) does not contain "Ada" and (said as text) does not contain "Screen" then error "another"
+                click button (item 1 of argv)
+              end tell
+              return said
+            end try
+          end repeat
         end tell
+        error "none"
       end run' "$1" 2>/dev/null; then return; fi
     else
       id=$(xdotool search --onlyvisible --class zenity 2>/dev/null | tail -1) || true

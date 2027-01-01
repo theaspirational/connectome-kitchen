@@ -98,6 +98,8 @@ function promptsFor(doc: Document, template: TemplateDeclaration): InstallPrompt
   return prompts;
 }
 
+/** Where an installed agent is looked for, and its name among the names of this account. Windows, which has no releases of Kitchen's (src/windows/main.ts), has its own. */
+export interface Installed { stands(doc: Document): boolean; setting(doc: Document, setting: string): string | undefined; taken(home: string, name: string, own: string | undefined): boolean }
 const standsAt = (doc: Document) => { const root = field(doc, 'paths.root'); return typeof root !== 'string' || occupied(path.join(root, 'current')); };
 /** What was filled from a seed already, by the name of the state resource: from then on the kind of agent holds, also where the installation was cut off before the first start. */
 function seeded(doc: Document): Record<string, string> {
@@ -113,7 +115,7 @@ function seeded(doc: Document): Record<string, string> {
   return made;
 }
 /** An agent that stays the kind it is: it runs, or its memory is made. */
-const settled = (doc: Document, starter: boolean) => !starter && (standsAt(doc) || Object.keys(seeded(doc)).length > 0);
+const settled = (doc: Document, starter: boolean, stands = standsAt) => !starter && (stands(doc) || Object.keys(seeded(doc)).length > 0);
 
 /**
  * Which kind of agent this is to be, where the template has several (its `variants`): asked before the rest, since the other questions
@@ -121,10 +123,10 @@ const settled = (doc: Document, starter: boolean) => !starter && (standsAt(doc) 
  * it is asked for its own. `deployed`: the setting of the release that runs, read only where there is one.
  */
 export async function askKind(doc: Document, result: Document, authored: TemplateDeclaration, answers: Document, ask: KitchenUI['interview'], ui: KitchenUI,
-  starter: boolean, deployed: (setting: string) => string | undefined): Promise<TemplateDeclaration> {
+  starter: boolean, deployed: (setting: string) => string | undefined, stands = standsAt): Promise<TemplateDeclaration> {
   if (!authored.variants) return authored;
   const key = 'settings.' + authored.variants.setting, prompt = authored.install?.prompts.find(each => each.key === key), usual = authored.parameters![authored.variants.setting]!.default!;
-  const before = field(doc, key), given = answers[key], fixed = settled(doc, starter);
+  const before = field(doc, key), given = answers[key], fixed = settled(doc, starter, stands);
   delete answers[key];
   const of = (kind: Document[string] | undefined): TemplateDeclaration => {
     try { return templateFor(kind === undefined ? undefined : { [authored.variants!.setting]: String(kind) }, authored); }
@@ -135,7 +137,7 @@ export async function askKind(doc: Document, result: Document, authored: Templat
     // Before the first start no release says which it is, and the seed that its memory was made from does.
     const made = Object.entries(seeded(doc)), fits = (kind: string) => made.every(([name, seed]) => { const resource = of(kind).state?.[name]; return resource?.kind === 'git' && resource.seed?.sha256 === seed; });
     const named = String(before ?? usual), kinds = [usual, ...Object.keys(authored.variants.of)];
-    const runs = standsAt(doc) ? deployed(authored.variants.setting) ?? usual : !kinds.includes(named) || fits(named) ? named : kinds.find(fits) ?? named;
+    const runs = stands(doc) ? deployed(authored.variants.setting) ?? usual : !kinds.includes(named) || fits(named) ? named : kinds.find(fits) ?? named;
     if ((before ?? usual) !== runs) throw new KitchenError('E_DECL', key + ' in agent.yaml is ' + String(before ?? usual) + ', and the agent was installed with ' + String(runs) + ', which stays. Write that there again');
     const now = before ?? usual, shown = prompt?.labels?.[prompt.choices!.indexOf(String(now))] ?? String(now);
     if (ask && prompt) ui.note(briefly(prompt.label).replace(/[?:]$/u, '') + ': ' + briefly(shown) + '. That is chosen when an agent is installed, and stays.');
@@ -170,12 +172,13 @@ export function interviewPrompts(all: readonly InstallPrompt[], template: Templa
   return { prompts, left: all.filter(prompt => elsewhere(prompt.key)), absent };
 }
 
-async function interview(doc: Document, authored: TemplateDeclaration, starter: boolean, args: InstallArgs,
-  options: InstallOptions, retained: string[], folder: string | undefined): Promise<Document> {
+export async function interview(doc: Document, authored: TemplateDeclaration, starter: boolean, args: Pick<InstallArgs, 'answers'>,
+  options: Pick<InstallOptions, 'ui'>, retained: string[], folder: string | undefined, installed: Installed = {
+    stands: standsAt, setting: (at, setting) => deployedSetting(field(at, 'paths.root') as string, setting), taken: nameTaken }): Promise<Document> {
   const answers = answersFile(args.answers), result = structuredClone(doc);
   const { ui } = options;
   const ask = args.answers === null ? ui.interview : undefined;
-  const template = await askKind(doc, result, authored, answers, ask, ui, starter, setting => deployedSetting(field(doc, 'paths.root') as string, setting));
+  const template = await askKind(doc, result, authored, answers, ask, ui, starter, setting => installed.setting(doc, setting), installed.stands);
   const settingFor = (prompt: InstallPrompt) => prompt.key.startsWith('settings.') ? template.parameters?.[prompt.key.slice(9)] : undefined;
   const { prompts, left, absent } = interviewPrompts(promptsFor(doc, template).filter(prompt => prompt.key !== 'settings.' + authored.variants?.setting), template);
   for (const prompt of ask ? left.filter(each => isBox(each, template)) : []) ui.note(briefly(prompt.label) + ': this does not run on this computer, so it is not among the questions.');
@@ -183,7 +186,7 @@ async function interview(doc: Document, authored: TemplateDeclaration, starter: 
     const previous = field(doc, 'agent.model');
     const was = field(doc, 'agent.binding');
     const asked = ask && !Object.hasOwn(answers, 'agent.model')
-      ? await askModel(template, ui, typeof previous === 'string' ? previous : undefined, typeof was === 'string' ? was : undefined, typeof field(doc, 'paths.root') === 'string' && occupied(path.join(field(doc, 'paths.root') as string, 'current'))) : undefined;
+      ? await askModel(template, ui, typeof previous === 'string' ? previous : undefined, typeof was === 'string' ? was : undefined, typeof field(doc, 'paths.root') === 'string' && installed.stands(doc)) : undefined;
     const model = asked?.model ?? answers['agent.model'];
     if (model !== undefined) {
       if (typeof model !== 'string') throw new KitchenError('E_DECL', 'invalid install answer for agent.model');
@@ -234,7 +237,7 @@ async function interview(doc: Document, authored: TemplateDeclaration, starter: 
   // A number with bounds is worth a thought of its own.
   const parameter = settingFor;
   const boxes = prompts.filter(prompt => isBox(prompt, template));
-  const deployed = standsAt(doc);
+  const deployed = installed.stands(doc);
   const usual = (prompt: InstallPrompt) => offeredFor(prompt, doc, result, template, starter, deployed);
   const settings = prompts.filter(prompt => /^(?:settings|git)\./u.test(prompt.key) && !boxes.includes(prompt) &&
     parameter(prompt)?.kind !== 'title' && prompt.validation?.min === undefined && !prompt.alone && parameter(prompt)?.needs === undefined && accepts(prompt, usual(prompt), template));
@@ -273,7 +276,7 @@ async function interview(doc: Document, authored: TemplateDeclaration, starter: 
         if (title && titled === undefined) setField(result, title.key, titled = await called(title, usual(title)));
         const words = titled ?? await called(prompt, fallback);
         const plain = technicalName(words), home = typeof doc.home === 'string' ? doc.home : '';
-        value = !title && accepts(prompt, words, template) ? words : freeName(plain, name => nameTaken(home, name, folder));
+        value = !title && accepts(prompt, words, template) ? words : freeName(plain, name => installed.taken(home, name, folder));
         if (value !== words) ui.note((value === plain ? '' : '"' + plain + '" is in use on this account already. ') + 'Its folder and service are called ' + value + '.');
       }
     } else if (prompt === title) {
