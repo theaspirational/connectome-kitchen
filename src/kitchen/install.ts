@@ -25,7 +25,7 @@ import { applied, applyHostAgent, isHostAgent, keepAfterLogout, keptSecrets, rem
 import { readBoundedFd, readTemplateObject, templateView } from './inputs.js';
 import { remote } from './remote.js';
 import { resolveTemplate, scatteredStarter, starterInstance, TOFU } from './new.js';
-import { callerFromBytes, DECL_LIMIT, declarationFailure, keepReceipt, loadCaller, resolveCaller, runOp,
+import { callerFromBytes, type Caller, DECL_LIMIT, declarationFailure, keepReceipt, loadCaller, resolveCaller, runOp,
   lockKitchen, type Context, type Outcome } from './ops.js';
 import { forgetSupersededSecrets } from './owned-build.js';
 import { briefly, terminalInputUnavailable, type Interview, type KitchenUI } from './prompt.js';
@@ -590,7 +590,9 @@ function storedTemplate(file: string, options: CallerOptions): TemplateDeclarati
  * those that the person chooses, it updates that agent or goes through its settings. Undefined: a new agent.
  */
 async function existingAgent(args: InstallArgs, ui: KitchenUI, options: CallerOptions): Promise<InstallArgs | undefined> {
-  const of = (file: string) => { try { const caller = loadCaller(file, options, true), { layer } = caller; return 'extends' in layer && layer.extends.source === args.source && isHostAgent(caller) ? file : undefined; } catch { return undefined; } };
+  // One that was cut off before its template was in its store is known by its settings, which are all that it has.
+  const bare = ({ layer }: Caller, file: string) => layer.launch === undefined && !occupied(path.join(layer.paths.root, 'current')) && storedTemplate(file, options) === undefined;
+  const of = (file: string) => { try { const caller = loadCaller(file, options, true), { layer } = caller; return 'extends' in layer && layer.extends.source === args.source && (isHostAgent(caller) || bare(caller, file)) ? file : undefined; } catch { return undefined; } };
   const over = (file: string): InstallArgs => {
     // The installer of an older release, as from an npm package of before: the agent keeps the template that it has.
     const { layer } = loadCaller(file, options, true), has = 'extends' in layer ? layer.extends.commit : null, own = [path.join(accountInfo().homedir, OWN_RELEASES), SHARED_RELEASES].find(dir => installedIn(dir, args.commit!)) ?? '';
