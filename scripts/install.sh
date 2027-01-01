@@ -4,10 +4,10 @@
 # It finds out which of the two this is, says what it will install and why, and asks. Then it downloads that release's
 # archive, checks it against the SHA-256 below and runs the archive's own steps: the programs under /opt/connectome (as
 # root, asked for once with sudo), connectome-kitchen for this account, and with it the agent. Run again, it goes on with
-# an installation that stopped, or offers to update the agent to this release. Any other system, and anything on this one
-# that would stop it later, is refused before anything is downloaded or written.
+# an installation that stopped, updates an agent to this release, changes its settings or sets up another one. Any other
+# system, and anything on this one that would stop it later, is refused before anything is downloaded or written.
+# An agent of a release before this one's kind (v0.1.0-rc.6 and older) is named and left as it is: it can't be updated to this.
 #   options, after `sh -c "..." install`:  --dir DIR   the agent's folder (default: ~/connectome/<name>)
-#                                          --tui       an agent that runs only in its terminal, with no service
 #                                          --prepare   only what needs sudo, for an agent in an account without it: run
 #                                                      this in an administrator's account, then the command in the agent's
 # CONNECTOME_RELEASE_URL names another place for the same archives (a mirror, or file:///...).
@@ -67,12 +67,12 @@ guarded() { # <directory> [mine]
 # Everything that would stop the installation later, looked for before the first question.
 ready() {
   for tool in curl git tar sudo; do command -v "$tool" >/dev/null 2>&1 || die "$tool is missing. Install it and start again."; done
-  service=yes; [ -z "$tui$prepare" ] || service=''
+  service=yes; [ -z "$prepare" ] || service=''
   if [ "$platform" = macos-arm64 ]; then
     xcode-select -p >/dev/null 2>&1 || die "Apple's Command Line Tools are missing (Git comes with them). Run this, finish it, and start again:
   xcode-select --install"
     [ -z "$service" ] || launchctl print "gui/$(id -u)" >/dev/null 2>&1 ||
-      die "An agent in the background needs this account to be logged in at the Mac's screen. Log in there, or add --tui for an agent that runs only in its terminal."
+      die "An agent in the background needs this account to be logged in at the Mac's screen. Log in there and start again."
     for each in /opt /opt/connectome; do guarded "$each"; done
   else
     [ -z "$service" ] || systemctl --user show-environment >/dev/null 2>&1 ||
@@ -90,7 +90,7 @@ ready() {
   [ "$(cd "$HOME" && pwd -P)" = "$HOME" ] || die "The home directory $HOME is reached through a link."
   each=$dir
   while [ "$each" != / ]; do guarded "$each" mine; each=$(dirname "$each"); done
-  for each in connectome .local .local/bin .local/share .local/share/connectome .local/share/connectome-state .local/state .local/state/connectome .config .config/connectome-secrets; do
+  for each in connectome .local .local/bin .local/share .local/share/connectome; do
     guarded "$HOME/$each" mine
   done
   if [ -e "$k" ] && [ ! -e "$HOME/.local/share/connectome/.kitchen/launcher.json" ]; then
@@ -147,75 +147,19 @@ unpack() {
   echo 'It is the released one: its SHA-256 matches.'
 }
 
-run_bun() { # <program> <its arguments>...
-  if [ "$platform" = macos-arm64 ]; then bun=/opt/connectome/bin/bun
-  else for bun in /usr/local/bin/bun /usr/bin/bun; do [ ! -x "$bun" ] || break; done; fi
-  program=$1; shift
-  "$bun" --no-install --no-env-file --config=/dev/null -e "$program" "$@"
-}
-
-# The settings of an agent that is not running yet as a service, pointed at this release: one whose installation stopped
-# in an earlier release, or (with `service`) one that ran only in its terminal. Whatever else is in them stays, byte for byte.
-follow_release() { # <commit> [service]
-  [ -z "${2-}" ] || [ -e "$decl.terminal" ] || cp -p "$decl" "$decl.terminal"
-  (cd "$media" && run_bun '
-    const fs = require("fs"), [file, commit, service] = process.argv.slice(1), text = fs.readFileSync(file, "utf8");
-    const { extends: from, launch } = Bun.YAML.parse(text), sha256 = JSON.parse(fs.readFileSync("RELEASE.json", "utf8")).template_sha256;
-    if (from.source !== "bundle:main" || service && launch !== "tui") process.exit(1);
-    let next = text.replace(from.commit, commit).replace(from.sha256, sha256);
-    if (service) next = next.replace(/^( *"?launch"?: *"?)tui\b/m, "$1stable");
-    const got = Bun.YAML.parse(next);
-    if (got.launch !== (service ? "stable" : launch) || got.extends.commit !== commit || got.extends.sha256 !== sha256) process.exit(1);
-    fs.writeFileSync(file, next);' "$decl" "$@")
-}
-
-# The agents of this account: one folder each in ~/connectome, and the one place of releases up to v0.1.0-rc.5. The ones that
-# another template's installer set up (their settings name another bundle than this one's, bundle:main) are not its to update.
-others() { grep -Eq '^[ "]*source"?: *"?bundle:' "$1" && ! grep -Eq '^[ "]*source"?: *"?bundle:main"?,? *$' "$1"; }
+# The agents of this template in this account: one folder each in ~/connectome, and the one place of releases up to v0.1.0-rc.5.
+# Another template's (their settings name another bundle than this one's, bundle:main) are not this installer's.
 agents() {
   for each in "$HOME"/connectome/*/agent.yaml "$HOME/bundle-memory/agent.yaml"; do
-    case $each in *[!A-Za-z0-9_./+-]*) ;; *) [ ! -f "$each" ] || [ -L "$(dirname "$each")" ] || others "$each" || echo "$each" ;; esac
+    case $each in *[!A-Za-z0-9_./+-]*) continue ;; esac
+    [ -f "$each" ] && [ ! -L "$(dirname "$each")" ] || continue
+    ! grep -Eq '^[ "]*source"?: *"?bundle:' "$each" || grep -Eq '^[ "]*source"?: *"?bundle:main"?,? *$' "$each" || continue
+    echo "$each"
   done
 }
-# An agent that is elsewhere stays there, and a link in ~/connectome lets the connectome command find it by its name.
-link_agent() {
-  each=$(dirname "$decl"); known=$HOME/connectome/$(basename "$each")
-  case $each in "$HOME"/connectome/*) return ;; esac
-  case $(basename "$each") in [!a-z0-9]*|*[!a-z0-9-]*) return ;; esac
-  [ ! -e "$known" ] && [ ! -L "$known" ] || return 0
-  mkdir -p -m 700 "$HOME/connectome" && ln -s "$each" "$known"
-}
-agent_command() { # <operation>: as this person types it, for this agent
-  each=$(basename "$(dirname "$decl")")
-  [ "$(cd "$HOME/connectome/$each" 2>/dev/null && pwd -P)" = "$(dirname "$decl")" ] || each="--decl $(short "$decl")"
-  printf '%s %s %s' "$(short "${k%/*}/$name")" "$1" "$each"
-}
-
-# Starts the agent, and leaves in `done` what was said. One that runs, but was prepared by another build of connectome-kitchen
-# (a trial of the same release), is prepared by this one first: that writes what starts it, and builds nothing.
-begin() {
-  if done=$("$k" start --decl "$decl" --human 2>&1); then return; fi
-  case $done in *'"built":true'*) ;; *) return 1 ;; esac
-  done=$("$k" prepare --decl "$decl" 2>&1 && "$k" start --decl "$decl" --human 2>&1)
-}
-
-# Which agent: the one there is, one of several, or a new one (`decl` is empty).
-choose() {
-  decl=''
-  if [ -n "$given" ]; then [ ! -e "$given/agent.yaml" ] || decl=$given/agent.yaml; return; fi
-  found=$(agents); [ -n "$found" ] || return 0
-  say "${bold}Connectome agent${plain}  $release"
-  printf '\nThis account has %s already. What would you like to do?\n\n' "$([ "$(echo "$found" | wc -l)" -eq 1 ] && echo an agent || echo agents)"
-  count=0
-  for each in $found; do count=$((count + 1)); echo "  $count) Update or change the agent in $(short "$(dirname "$each")")"; done
-  echo "  $((count + 1))) Set up another agent"
-  while :; do
-    printf '\nNumber [1]: '; read -r answer || die 'There was no answer.'
-    case ${answer:=1} in *[!0-9]*|????*) ;; *) [ "$answer" -lt 1 ] || [ "$answer" -gt $((count + 1)) ] || break ;; esac
-    echo "Type a number from 1 to $((count + 1))."
-  done
-  [ "$answer" -gt "$count" ] || decl=$(echo "$found" | sed -n "${answer}p")
-}
+# Since this release an agent's program is its own Connectome Host, which looks after it, in this folder of the agent's. An agent
+# of an earlier release is put together in another way.
+earlier() { ! grep -Eq '^[ "]*root"?: *"?[^ "]*/connectome-host"?,? *$' "$1"; }
 
 # The first screen: what this is, what goes where, and why.
 introduce() {
@@ -255,13 +199,13 @@ TEXT
 }
 
 main() {
-  first='' dir='' tui='' prepare=''
+  first='' dir='' prepare=''
   while [ $# -gt 0 ]; do
     case $1 in
       --dir) [ $# -gt 1 ] || die '--dir needs a directory.'; dir=$2; shift ;;
-      --tui) tui=--tui ;;
+      --tui) die 'Since this release an agent always runs in the background. Leave its chat with /detach, and it goes on without a terminal.' ;;
       --prepare) prepare=yes ;;
-      *) die "There is no option $1. There are --dir DIR, --tui and --prepare." ;;
+      *) die "There is no option $1. There are --dir DIR and --prepare." ;;
     esac
     shift
   done
@@ -284,23 +228,30 @@ main() {
     echo "Only the part that needs an administrator, for an agent in another account of $here:
 the programs in /opt/connectome, and Bun and Python where they are missing."
   else
-    choose
-    if [ -n "$decl" ]; then
-      say "${bold}Connectome agent${plain}  $release, for the agent in $(short "$(dirname "$decl")")"
-      echo "This downloads the release into /opt/connectome (with an administrator password) and
-shows what would change. The agent is changed only after you say yes to that."
+    has='' old=''
+    if [ -n "$given" ] && [ -e "$given/agent.yaml" ]; then
+      ! earlier "$given/agent.yaml" || die "The agent in $(short "$given") was set up by an earlier release, and this one can't update it.
+It stays as it is and goes on running. Choose another --dir for a new agent."
+      has=yes
+    else for each in $(agents); do if earlier "$each"; then old="$old  $(short "$(dirname "$each")")
+"; else has=yes; fi; done; fi
+    if [ -n "$has" ]; then
+      say "${bold}Connectome agent${plain}  $release"
+      echo "
+This account has an agent already. This downloads the release into /opt/connectome (with an
+administrator password). Then it asks what you want to do: update the agent, change its settings,
+or set up another one. Nothing of an agent changes before you say yes to that."
       first='Continue? [Y/n]'
     else
       folder='~/connectome/<name>' entry=''
       [ -z "$given" ] || folder=$(short "$given")
-      if [ -n "$service" ]; then
-        if [ "$platform" = macos-arm64 ]; then entry="  ~/Library            the entry that starts it when you log in, and its log
+      if [ "$platform" = macos-arm64 ]; then entry="  ~/Library            the entry that starts it when you log in
 "
-        else entry="  ~/.config/systemd    the entry that starts it with this computer
+      else entry="  ~/.config/systemd    the entry that starts it with this computer
 "; fi
-      fi
       introduce "$runtimes" "$entry"
     fi
+    [ -z "$old" ] || printf '\n%sSet up by an earlier release, which this one cannot update:%s\n%sThese stay as they are and go on running. A new agent needs a name of its own.\n' "$bold" "$plain" "$old"
   fi
   [ "$platform" = macos-arm64 ] || [ -z "$service" ] || echo 'The agent will go on running after you log out.'
   ask "${first:-Nothing is installed yet. Continue? [Y/n]}" y || { say 'Stopped. Nothing was changed.'; exit 1; }
@@ -313,58 +264,9 @@ shows what would change. The agent is changed only after you say yes to that."
   fi
   sh "$media/kitchen-bootstrap.sh" "$HOME/.local/share/connectome" >/dev/null || die 'connectome-kitchen could not be installed (the reason is above).'
   [ "$name" = connectome ] || say "There is another program at ~/.local/bin/connectome. It stays as it is, and your command is ~/.local/bin/kitchen."
-  commit=$(cat "$media/COMMIT") bundle=$media/agent.bundle
-  again='You can also run the install command again: it goes on from here.'
-
-  [ -z "$decl" ] || link_agent
-  if [ -z "$decl" ]; then
-    echo
-    "$k" install --from bundle:main --commit "$commit" --accept-pin --bundle "$bundle" ${given:+--dir "$given"} $tui || { say "$again"; exit 1; }
-  elif [ -z "$tui" ] && grep -Eq '^ *"?launch"?: *"?tui' "$decl"; then
-    say "This agent runs only while its terminal is open. As a background service it keeps its name, memory and
-conversation, is there when the terminal is closed, and can be updated. Its settings of now are kept in
-$(short "$decl").terminal"
-    ask 'Make it a background service of this release now? [Y/n]' y || { say 'Nothing was changed for the agent.'; return; }
-    follow_release "$commit" service || die "$decl was not changed: connectome-kitchen did not write it."
-    "$k" install --decl "$decl" --accept-pin --bundle "$bundle" || { say "$again"; exit 1; }
-  elif [ -n "$tui" ]; then
-    grep -q "$commit" "$decl" || follow_release "$commit" || die "$decl was not changed: connectome-kitchen did not write it."
-    say 'This agent runs only in its terminal. Here are its questions again, for this release. Enter keeps an answer.'
-    echo
-    "$k" install --decl "$decl" --accept-pin --bundle "$bundle" --tui || { say "$again"; exit 1; }
-  elif [ ! -L "$(run_bun 'console.log(Bun.YAML.parse(require("fs").readFileSync(process.argv[1], "utf8")).paths.root)' "$decl")/current" ]; then
-    say 'The installation stopped half-way last time. Going on from there.'
-    grep -q "$commit" "$decl" || follow_release "$commit" || die "$decl was not changed: connectome-kitchen did not write it."
-    "$k" install --decl "$decl" --accept-pin --bundle "$bundle" || { say "$again"; exit 1; }
-  elif grep -q "$commit" "$decl"; then
-    # An update to this release that was cut off is finished here; after one that was not, this changes nothing.
-    done=$("$k" update --decl "$decl" --bundle "$bundle" --to "$commit" 2>&1) || { printf '%s\n' "$done"; say "$again"; exit 1; }
-    # For the agent that such an update left stopped, or running but held back from its next start. Where it can't start, its
-    # questions are the way on: a setting may be what it is refused for, and going through them builds what is missing.
-    if begin; then
-      say "This agent runs $release."
-      ask 'Go through its questions again, to change its settings or what it may use, as Shell, Telegram, files or subagents? [y/N]' n || { say "Its settings stay as they are. Talk to it:
-  $(agent_command chat)"; return; }
-    else
-      printf '%s\n' "$done"
-      say "This agent is on $release, but it did not start. The reason is above."
-      ask 'Go through its questions again, to correct a setting and finish its installation? [Y/n]' y || { say "Not started. To start it later:
-  $(agent_command start)"; exit 1; }
-    fi
-    echo
-    "$k" install --decl "$decl" --accept-pin --bundle "$bundle" || { say "$again"; exit 1; }
-  else
-    say "${bold}What the update to $release would change${plain}"
-    # --interactive: a setting that this release does not take as it is gets asked for, once: the answer goes on to the update below.
-    work=$(mktemp -d "${TMPDIR:-/tmp}/connectome-install.XXXXXX")
-    trap 'rm -rf "$work"' EXIT
-    "$k" update --decl "$decl" --bundle "$bundle" --to "$commit" --plan-only --interactive --answers "$work/answers" || die 'The update was not started, and the agent was not touched.'
-    say 'Its memory and conversation stay. But once a newer release has written to them, an earlier one may not be able to
-read them. If you want a way back, stop the agent and copy its files first.'
-    ask 'Update the agent now? [y/N]' n || { say "Not updated. The agent runs as before. To update it later:
-  $(agent_command update) --bundle $bundle --to $commit --interactive"; return; }
-    "$k" update --decl "$decl" --bundle "$bundle" --to "$commit" --interactive --answers "$work/answers" || { say "$again"; exit 1; }
-    "$k" start --decl "$decl" # an agent that was stopped, or whose earlier update was cut off, is running after this one
-  fi
+  echo
+  # It asks, sets the agent up, goes on with one that stopped half-way, or updates one: src/kitchen/install.ts.
+  "$k" install --from bundle:main --commit "$(cat "$media/COMMIT")" --accept-pin --bundle "$media/agent.bundle" ${given:+--dir "$given"} ||
+    { say 'You can also run the install command again: it goes on from here.'; exit 1; }
 }
 main "$@"
