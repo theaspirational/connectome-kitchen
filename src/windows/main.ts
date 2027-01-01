@@ -121,7 +121,9 @@ function resolve(doc: Document, template: TemplateDeclaration): ResolvedDeclarat
 function recipe(name: string, doc: Document, template: TemplateDeclaration): Obj {
   const decl = resolve(doc, template), dir = folder(name), externals = decl.externals as Record<string, { command: string; script?: string }> | undefined;
   decl.paths.data_dir = path.join(dir, 'conversation');
-  if (decl.paths.resources) for (const key of Object.keys(decl.paths.resources)) decl.paths.resources[key] = path.join(dir, 'memory');
+  // With the letters that the folder has on the disk: the memory is known by its path.
+  const memory = path.join(dir, 'memory');
+  if (decl.paths.resources) for (const key of Object.keys(decl.paths.resources)) decl.paths.resources[key] = fs.existsSync(memory) ? fs.realpathSync.native(memory) : memory;
   const made = JSON.parse(fs.readFileSync(path.join(MEDIA, decl.agent.recipe.input), 'utf8')) as Obj;
   const telegram = path.join(BUILD, 'telegram', 'dist', 'src', 'index.js');
   if (externals?.['memory']) externals['memory'].command = path.join(PYTHON, 'Scripts', 'okfy-mcp.exe');
