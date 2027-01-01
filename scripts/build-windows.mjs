@@ -72,6 +72,11 @@ const elf = (dir, file) => { const head = fs.readFileSync(path.join(dir, file)).
 
 const host = path.join(program, 'host'), changed = {};
 await tree('the Host', spec.pins.host, host);
+// Laid out as npm lays out a release of it, which here it is not: each build of connectome has the program itself.
+if (fs.existsSync(path.join(host, 'node_modules/@animalabs/connectome-host'))) {
+  const laid = path.join(program, 'host.laid');
+  fs.renameSync(host, laid); fs.renameSync(path.join(laid, 'node_modules/@animalabs/connectome-host'), host); fs.rmSync(laid, { recursive: true });
+}
 {
   const chronicle = path.join(host, 'node_modules/@animalabs/chronicle'), version = versionOf(chronicle);
   fs.rmSync(path.join(chronicle, 'chronicle.linux-x64-gnu.node'));
