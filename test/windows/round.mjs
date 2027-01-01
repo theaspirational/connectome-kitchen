@@ -127,7 +127,7 @@ if (kind === 1) {
 }
 if (kind !== 1) await step('the conversation fills up: older parts become summaries', async () => { const before = (log().match(/ SUMMARY /gu) ?? []).length; await chat('My favourite colour is teal.', 'MOCK-REPLY-OK', 'BIG 900', 'END-OF-BIG', 'BIG 900', 'END-OF-BIG', 'BIG 900', 'END-OF-BIG', 'BIG 900', 'END-OF-BIG', 'Thanks.', 'MOCK-REPLY-OK');
   await until(180_000, 'a summary', () => (log().match(/ SUMMARY /gu) ?? []).length > before); await sleep(4000); console.log(log().split('\n').slice(-8).map(l => l.slice(0, 160)).join('\n')); if (kind === 2) { await until(180_000, 'a Review too', () => /REVIEW plan/u.test(log())); await sleep(4000); console.log(memory('log', '-n', '4', '--format=%h %s')); must(memory('status', '--porcelain') === '', 'not clean'); }
-  quiet('stop', agent); quiet('start', agent); await chat('DO-YOU-KNOW teal', 'I-KNOW-THAT'); });
+  quiet('stop', agent); quiet('start', agent); /* beside notes the first words are in a summary by now, and the stand-in's summaries do not repeat them */ await chat(kind === 2 ? 'DO-YOU-KNOW I remember stretch' : 'DO-YOU-KNOW teal', 'I-KNOW-THAT'); });
 await step('the install command again: other settings', async () => {
   shown = connectome('install', agent); if (kind) await shown.see(/Bundle Memory|Autobiographical/u, 30_000); await choose(/Up and down or a number/u, '', 30_000);
   for (let i = 0, ticked = false; i < 30 && !/Talk to|does not come up/u.test(shown.all()); i++) { const screen = shown.all(); if (shown.exit) break; if (!ticked && /Space ticks a box/u.test(screen.split('\n').slice(-3).join('\n'))) { ticked = true; await shown.keys(' '); } await shown.type(''); await sleep(1500); }
