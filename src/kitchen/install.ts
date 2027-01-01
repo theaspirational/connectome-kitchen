@@ -32,7 +32,7 @@ import { annotateContext, fetchCheckpoint, operationFailure, receiptLine, writeA
 import { locatorPath, readCurrentRelease } from './release.js';
 import { activationSecrets, readKitchenSecrets, deployedSecrets, storedSecrets, type SecretScrubber } from './secrets.js';
 import { occupied, renameNoReplace, requireAncestors } from './state.js';
-import { absentChoices, runsHere } from './programs.js';
+import { absentChoices, programSystem, runsHere } from './programs.js';
 import { choosePort, makePassword, showWeb } from './web.js';
 
 export interface InstallArgs {
@@ -148,20 +148,37 @@ export async function askKind(doc: Document, result: Document, authored: Templat
   return template;
 }
 
+/**
+ * The questions as this machine allows them. A connector that drives a program which the machine cannot have is not offered, nor is
+ * what is asked of it (`left`). Of the answers to a question, those that stand for a program of the person's own which is not here go,
+ * and `absent` says why.
+ */
+export function interviewPrompts(all: readonly InstallPrompt[], template: TemplateDeclaration, system = programSystem(), there?: (file: string) => boolean): { prompts: InstallPrompt[]; left: InstallPrompt[]; absent: Map<string, string> } {
+  const settingOf = (key: string) => key.startsWith('settings.') ? template.parameters?.[key.slice(9)] : undefined;
+  const elsewhere = (key: string): boolean => {
+    const parameter = settingOf(key), external = parameter?.connector === undefined ? undefined : template.externals?.[parameter.connector];
+    return (external !== undefined && !runsHere(external, system)) || (parameter?.needs !== undefined && elsewhere('settings.' + parameter.needs));
+  };
+  const absent = new Map<string, string>();
+  const prompts = all.filter(prompt => !elsewhere(prompt.key)).map(prompt => {
+    const without = prompt.choices && prompt.key.startsWith('settings.') ? absentChoices(template, prompt.key.slice(9), there) : undefined;
+    const stays = prompt.choices?.filter(choice => !without?.has(choice));
+    if (!without?.size || !stays?.length) return prompt;
+    absent.set(prompt.key, [...new Map([...without.values()].map(each => [each.title, each.title + ' is not on this computer (' + each.from + ')'])).values()].join(', '));
+    return { ...prompt, choices: stays, ...(prompt.labels && { labels: prompt.labels.filter((_, at) => stays.includes(prompt.choices![at]!)) }) };
+  });
+  return { prompts, left: all.filter(prompt => elsewhere(prompt.key)), absent };
+}
+
 async function interview(doc: Document, authored: TemplateDeclaration, starter: boolean, args: InstallArgs,
   options: InstallOptions, retained: string[], folder: string | undefined): Promise<Document> {
   const answers = answersFile(args.answers), result = structuredClone(doc);
   const { ui } = options;
   const ask = args.answers === null ? ui.interview : undefined;
   const template = await askKind(doc, result, authored, answers, ask, ui, starter, setting => deployedSetting(field(doc, 'paths.root') as string, setting));
-  // A connector that drives a program which this machine cannot have is not offered here, nor is what is asked of it.
   const settingFor = (prompt: InstallPrompt) => prompt.key.startsWith('settings.') ? template.parameters?.[prompt.key.slice(9)] : undefined;
-  const elsewhere = (prompt: InstallPrompt | undefined): boolean => {
-    const parameter = prompt && settingFor(prompt), external = parameter?.connector === undefined ? undefined : template.externals?.[parameter.connector];
-    return (external !== undefined && !runsHere(external)) || (parameter?.needs !== undefined && elsewhere(template.install?.prompts.find(each => each.key === 'settings.' + parameter.needs)));
-  };
-  const all = promptsFor(doc, template).filter(prompt => prompt.key !== 'settings.' + authored.variants?.setting), prompts = all.filter(prompt => !elsewhere(prompt));
-  for (const prompt of ask ? all.filter(each => isBox(each, template) && elsewhere(each)) : []) ui.note(briefly(prompt.label) + ': this does not run on this computer, so it is not among the questions.');
+  const { prompts, left, absent } = interviewPrompts(promptsFor(doc, template).filter(prompt => prompt.key !== 'settings.' + authored.variants?.setting), template);
+  for (const prompt of ask ? left.filter(each => isBox(each, template)) : []) ui.note(briefly(prompt.label) + ': this does not run on this computer, so it is not among the questions.');
   if (modelBindings(template)) {
     const previous = field(doc, 'agent.model');
     const was = field(doc, 'agent.binding');
@@ -193,16 +210,6 @@ async function interview(doc: Document, authored: TemplateDeclaration, starter: 
     const tables = routes.flatMap(([,r]) => (r.bindings ?? []).filter(b => b.value === source && b.map).map(b => b.map!));
     const offered = (c: string) => tables.every(t => Object.hasOwn(t,c));
     if (tables.length) prompts[i] = { ...prompt, choices: prompt.choices.filter(offered), ...(prompt.labels && { labels: prompt.labels.filter((_, at) => offered(prompt.choices![at]!)) }) };
-  }
-  // Answers that stand for a program of the person's own, which is not here.
-  const absent = new Map<string, string>();
-  for (const [i, prompt] of prompts.entries()) {
-    const without = prompt.choices && prompt.key.startsWith('settings.') ? absentChoices(template, prompt.key.slice(9)) : undefined;
-    if (!without?.size) continue;
-    const stays = prompt.choices!.filter(choice => !without.has(choice));
-    if (!stays.length) continue;
-    prompts[i] = { ...prompt, choices: stays, ...(prompt.labels && { labels: prompt.labels.filter((_, at) => stays.includes(prompt.choices![at]!)) }) };
-    absent.set(prompt.key, [...new Map([...without.values()].map(each => [each.title, each.title + ' is not on this computer (' + each.from + ')'])).values()].join(', '));
   }
   if (!modelBindings(template) && Object.hasOwn(answers, 'agent.auth') && answers['agent.auth'] === 'api-key') {
     setField(result, 'agent.auth', 'api-key');

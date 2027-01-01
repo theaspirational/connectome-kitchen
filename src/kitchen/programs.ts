@@ -14,9 +14,9 @@ type External = Pick<NonNullable<TemplateDeclaration['externals']>[string], 'pro
 type Settings = Pick<Declaration, 'settings' | 'parameters'>;
 
 export const isPinned = (source: ProgramSource | undefined): source is PinnedProgram => source !== undefined && 'url' in source;
-/** This machine by the name that a template has for it; undefined for any other. */
-export const programSystem = (platform: string = process.platform, arch: string = process.arch): string | undefined =>
-  platform === 'darwin' && arch === 'arm64' ? 'macos-arm64' : platform === 'linux' && arch === 'x64' ? 'linux-x64' : undefined;
+/** This machine by the name that a template has for it; null for any other. */
+export const programSystem = (platform: string = process.platform, arch: string = process.arch): string | null =>
+  platform === 'darwin' && arch === 'arm64' ? 'macos-arm64' : platform === 'linux' && arch === 'x64' ? 'linux-x64' : null;
 export const programPath = (pin: Pick<PinnedProgram, 'sha256' | 'path'>): string => PROGRAM_STORE + '/' + pin.sha256 + '/' + pin.path;
 
 let version: number | undefined;
@@ -25,7 +25,7 @@ const macVersion = (): number => version ??= Number.parseInt(spawnSync('/usr/bin
 
 /** Where a program comes from here; undefined where this machine has none. */
 export function sourceHere(program: ConnectorProgram, system = programSystem(), release: () => number = macVersion): ProgramSource | undefined {
-  const source = system === undefined ? undefined : program.systems[system];
+  const source = system === null ? undefined : program.systems[system];
   return isPinned(source) && source.min_system !== undefined && MAC && release() < Number(source.min_system) ? undefined : source;
 }
 const holds = ({ when }: ConnectorProgram, { settings, parameters }: Settings): boolean =>

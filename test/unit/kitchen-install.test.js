@@ -324,7 +324,7 @@ test('a tool that works only with another one waits for it, and an update names 
   assert.deepEqual(boxes.filter(prompt => offeredToExisting(prompt, {}, template)).map(prompt => prompt.key), ['settings.manage']);
   assert.match(humanOutcome('update', { status: 0, core: { changed: true, new_choices: ['Lessons', 'Lesson recall'] } }, null).join('\n'), /off until you turn them on: Lessons, Lesson recall\. To choose, run the install command again/u);
   for (const [change, why] of [[{ recall: { kind: 'toggle', needs: 'nothing' } }, /needs a toggle that stands on its own/u], [{ recall: { kind: 'toggle', needs: 'room' } }, /needs a toggle/u],
-    [{ recall: { kind: 'toggle', needs: 'lessons', default: 'on' } }, /on by default and what it needs is not/u], [{ room: { kind: 'integer', needs: 'lessons' } }, /only a toggle needs/u]])
+    [{ recall: { kind: 'toggle', needs: 'lessons', default: 'on' } }, /on by default and what it needs is not/u], [{ room: { kind: 'integer', needs: 'lessons' } }, /only a toggle or a word needs/u]])
     assert.throws(() => read(change), why);
   // The lists: a box waits only for one of its own list.
   const label = 'X', menu = 'connectors';
