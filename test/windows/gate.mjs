@@ -9,7 +9,8 @@
  * Review: in rc.7 a Pressure Review changes the core page and leaves the fact in "for_notes", and an Idle Review records and
  *         then tidies (tidy). Otherwise a private pass first looks up one topic page, then sends one plan: it creates that page (or, where it exists,
  *         changes one line of it), changes a line of a core page, and gives a timeline record. With the file `patch` in
- *         the directory the changes are sent as "patch"; without it as whole pages, as before rc.7.
+ *         the directory the changes are sent as "patch"; without it as whole pages, as before rc.7. With the file `again` a
+ *         later Pressure Review changes the core page once more.
  */
 import fs from 'node:fs';
 const [dir, port] = process.argv.slice(2);
@@ -57,6 +58,8 @@ function decision(input, from, instructions) {
   const last = { summary: 'Favourite colour: the person names teal.', candidates: ['their favourite colour is teal'], handoff: record, idle_work: true };
   if (/This is a Pressure Review/u.test(opening)) {
     const facts = { ...last, for_notes: 'Their favourite colour is teal (the person, today).' }; delete facts.idle_work;
+    const again = 'say so in the terminal, keep the reply pending';
+    if (fs.existsSync(dir + '/again') && text(instructions).includes(again)) return { action: 'plan', ...facts, updates: [{ path: CORE, mode: 'update', patch: [{ old: again, new: again.replace(',', ' at once,') }] }] };
     if (!text(instructions).includes('If it fails, keep the reply pending')) return { action: 'no_change', ...facts };
     return { action: 'plan', ...facts, updates: [{ path: CORE, mode: 'update', patch: [{ old: 'If it fails, keep the reply pending', new: 'If it fails, say so in the terminal, keep the reply pending' }] }] };
   }
