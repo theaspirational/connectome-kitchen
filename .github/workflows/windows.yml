@@ -95,3 +95,21 @@ jobs:
           Push-Location C:\t\tools; npm i --silent --no-audit --no-fund node-pty@1.1.0 "@xterm/headless@5.5.0"; Pop-Location
           icacls C:\t /grant '*S-1-1-0:(OI)(CI)M' /T /Q
           docker run --rm -e TEST_GIT=${{ matrix.git }} --user ContainerUser -v "${env:GITHUB_WORKSPACE}\test\windows:C:\test" -v C:\t:C:\t mcr.microsoft.com/windows/servercore:ltsc2022 powershell -NoProfile -Command "whoami; ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators'); Test-Path C:\Windows\System32\vcruntime140.dll; `$env:PATH += ';C:\t\node'; C:\t\node\node.exe C:\test\round.mjs C:\t\trial-12 C:\t\trial-13 C:\t\tools powershell.exe C:\Users\ContainerUser\connectome ${{ matrix.mode }}; exit `$LASTEXITCODE"
+  login:
+    # A plain account signs in, out and in again, over this machine's own Remote Desktop.
+    needs: pack
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - uses: actions/download-artifact@v4
+        with: { name: windows, path: 'C:\t' }
+      - run: |
+          $null = New-Item -ItemType Directory C:\t\tools; Push-Location C:\t\tools; npm i --silent --no-audit --no-fund node-pty@1.1.0 "@xterm/headless@5.5.0"; Pop-Location
+          ./test/windows/login.ps1 -Bun (Get-Command bun).Source

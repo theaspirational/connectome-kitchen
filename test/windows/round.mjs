@@ -1,8 +1,9 @@
 // A whole round as a person does it, in a real console, against a stand-in model:
-//   node round.mjs <folder with install.ps1> <that of a later build> <tools with node-pty and @xterm/headless> <powershell.exe|pwsh.exe> <folder for the install> [full|both|alone|nogit|telegram]
+//   node round.mjs <folder with install.ps1> <that of a later build> <tools with node-pty and @xterm/headless> <powershell.exe|pwsh.exe> <folder for the install> [full|both|alone|nogit|telegram|make|say]
 // full: Bundle Memory alone, a Memory Review that writes notes and commits them, restarts, a crash, an update and the way back.
 // telegram: a bot of a stand-in for Telegram, TELEGRAM_CA its directory with ca.pem, k.key and k.pem; api.telegram.org has to be this computer.
 // both, alone: the two other ways to remember, each with its summaries. nogit: what is left where the person declines Git.
+// make, say: for login.ps1, with its stand-in model at GATE: the install alone, left running; then one chat, SAY: words and answers between |.
 // TEST_GIT: the answer where the computer has no Git, y or n.
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -10,7 +11,7 @@ import fs from 'node:fs'; import path from 'node:path';
 const [dist, later, tools, shell, root, mode = 'full'] = process.argv.slice(2).map((p, i) => i === 3 || i === 5 ? p : path.resolve(p));
 const need = createRequire(path.join(tools, 'x.cjs')), pty = need('node-pty'), { Terminal } = need('@xterm/headless');
 const sleep = ms => new Promise(r => setTimeout(r, ms)), must = (ok, what) => { if (!ok) throw new Error(what); };
-const gate = path.join(tools, 'gate-' + process.pid), log = () => { try { return fs.readFileSync(path.join(gate, 'log'), 'utf8'); } catch { return ''; } };
+const gate = process.env.GATE ?? path.join(tools, 'gate-' + process.pid), log = () => { try { return fs.readFileSync(path.join(gate, 'log'), 'utf8'); } catch { return ''; } };
 // As on a person's own machine: no runner variables. PATH stays, for PowerShell itself.
 const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CI|GITHUB_|RUNNER_|ACTIONS_|BUN|npm_|NODE|PYTHON|pythonLocation)/iu.test(k))), CONNECTOME_DIR: root, CONNECTOME_NO_BROWSER: '1' };
 const git = process.env.TEST_GIT ?? '', KEY = 'placeholder-not-a-real-token', results = [];
@@ -62,10 +63,11 @@ async function questions(kind) {
   await choose(/\(hidden\):/u, KEY); await choose(/address of the Codex gateway.*\(hidden\):/u, 'http://localhost:8765/codex');
   if (telegram) await choose(/\(hidden\):/u, telegram);
 }
-server = spawn('bun', [path.join(import.meta.dirname, 'gate.mjs'), gate, '8765'], { stdio: 'inherit', shell: false });
-const kind = { full: 1, both: 2, alone: 3, telegram: 3, nogit: 0 }[mode], telegram = mode === 'telegram' ? '123456789:AAplaceholder-not-a-real-token-xxxxx' : '';
+if (!process.env.GATE) server = spawn('bun', [path.join(import.meta.dirname, 'gate.mjs'), gate, '8765'], { stdio: 'inherit', shell: false });
+const kind = { full: 1, both: 2, alone: 3, telegram: 3, nogit: 0, make: 1 }[mode], telegram = mode === 'telegram' ? '123456789:AAplaceholder-not-a-real-token-xxxxx' : '';
 const bot = telegram && (fs.mkdirSync(gate, { recursive: true }), env.NODE_EXTRA_CA_CERTS = path.join(process.env.TELEGRAM_CA, 'ca.pem'), spawn('bun', [path.join(import.meta.dirname, 'telegram.mjs'), gate, telegram, process.env.TELEGRAM_CA], { stdio: 'inherit' }));
 
+if (mode === 'say') { await chat(...process.env.SAY.split('|')); process.exit(0); }
 await step('the installer: Bun, Python, the program, and the questions', async () => {
   const t = Date.now(); shown = open(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(dist, 'install.ps1')]);
   if (git) { await shown.see(/has no Git[\s\S]*Install Git for Windows[^\n]*\[Y\/n\]/u, 30_000); await shown.type(git); await shown.see(git === 'y' ? /git version 2\.\d+\S*\.windows\S* is installed/u : /Going on without Git/u, 200_000); }
@@ -79,6 +81,7 @@ await step('the installer: Bun, Python, the program, and the questions', async (
   await shown.type('/detach'); await shown.see(/goes on running/u, 30_000); await shown.end(20_000);
   console.log(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')); console.log(quiet('list'));
 });
+if (mode === 'make') process.exit(results.some(r => r[0] !== 'ok') ? 1 : 0);
 if (kind === 1 || kind === 2) await step('its memory is a clean repository with the template\'s history', async () => {
   console.log(memory('log', '--format=%h %an <%ae> %s')); must(memory('status', '--porcelain') === '', 'not clean'); must(memory('config', 'core.autocrlf') === 'false', 'line ends');
   must(!memory('grep', '-l', '-I', '--cached', '-e', 'zzz-none', '--or', '-e', 'name') .includes('\r'), 'carriage returns');
