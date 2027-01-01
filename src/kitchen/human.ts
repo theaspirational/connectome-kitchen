@@ -15,6 +15,8 @@ export const HELP = [
   '',
   '  connectome chat AGENT       talk to the agent; /detach leaves it running',
   '  connectome web AGENT        open its Web UI, and show the login and password',
+  '  connectome code AGENT       look at a change that it wants to make in its own program, and answer',
+  '  connectome code AGENT back  return to the program as released',
   '  connectome stop AGENT       stop it; its memory and conversation stay (remove is the same)',
   '  connectome start AGENT      start it again',
   '  connectome update AGENT     look for a newer release; shows what would change, and asks',
@@ -34,7 +36,7 @@ export const HELP = [
   'https://github.com/theaspirational/connectome-kitchen/blob/main/docs/kitchen-cli.md',
 ];
 
-const DOING: Record<string, string> = { new: 'write the declaration', install: 'install the agent', login: 'sign in', remote: 'set up the backup', chat: 'open the chat', web: 'show the Web UI',
+const DOING: Record<string, string> = { new: 'write the declaration', install: 'install the agent', login: 'sign in', remote: 'set up the backup', chat: 'open the chat', web: 'show the Web UI', code: 'answer about its program',
   prerequisites: 'install what is missing', fetch: 'fetch the parts', plan: 'make the plan', prepare: 'build the agent', verify: 'finish the checks', start: 'start the agent',
   readback: 'read everything back', remove: 'stop the agent', update: 'update the agent', adopt: 'take over the old agent', delete: 'delete the agent', uninstall: 'uninstall' };
 
@@ -58,6 +60,7 @@ function updated(core: Record<string, unknown>): string[] {
 export function humanOutcome(op: string | undefined, outcome: Outcome, decl: string | null): string[] {
   const core = outcome.core as Record<string, unknown>, file = decl ?? undefined;
   const checks = (Array.isArray(core['checks']) ? core['checks'] : []) as { name: string; ok: boolean; detail: string }[];
+  const own = typeof core['own_code'] === 'string' ? ['The agent runs its own build ' + core['own_code'] + ' in place of the installed program. To look at it, or to return: ' + (file ? agentCommand('code', file) : 'connectome code')] : [];
   const red = checks.filter(check => !check.ok);
   const lines: string[] = [], next = (what: string, command: string) => lines.push(what, '  ' + typed(command));
   if (outcome.status !== 0) {
@@ -100,7 +103,7 @@ export function humanOutcome(op: string | undefined, outcome: Outcome, decl: str
     if (!whole) for (const [what, key] of [['its memory', memory], ['its conversation', kept['data_dir']], ['its credentials', kept['secrets_file']], ['its program', kept['builds']]] as const)
       if (text(key)) lines.push('  ' + what + ': ' + String(key));
     if (file) next('Start it again:', agentCommand('start', file));
-  } else if (op === 'verify') lines.push('All ' + checks.length + ' checks passed.');
+  } else if (op === 'verify') lines.push('All ' + checks.length + ' checks passed.', ...own);
   else if (op === 'update' && core['release']) { // the installer of that release has said it, where it ran
     if (core['newest'] === true) lines.push('There is nothing to update: ' + (core['runs'] === core['release'] ? 'the agent runs ' + String(core['release']) + ', the newest release.'
       : (core['runs'] ? 'the agent runs ' + String(core['runs']) + ', and ' : '') + 'the newest release is ' + String(core['release']) + '.'));
@@ -133,10 +136,12 @@ export function humanOutcome(op: string | undefined, outcome: Outcome, decl: str
     lines.push(...words(core['notes']), 'Nothing has been deleted.');
   }
   else if (op === 'web') lines.push('Its Web UI: ' + String(record(core['web'])['url']) + '  (login ' + String(record(core['web'])['username']) + ')');
+  else if (op === 'code') lines.push(...[text(core['msg'])].flatMap(each => each ? [each[0]!.toUpperCase() + each.slice(1) + '.'] : []));
   else if (op === 'login') lines.push('Signed in.');
   else if (op === 'plan' || op === 'fetch' || op === 'prepare' || op === 'readback') {
     lines.push({ plan: 'The plan holds. Nothing was changed.', fetch: 'Every part is here and has the right SHA-256.', prepare: 'The agent is built. Nothing was started.', readback: 'Everything is as it was installed.' }[op]);
     for (const check of checks) lines.push('  ✔ ' + check.name + ': ' + check.detail);
+    lines.push(...own);
     lines.push('The whole receipt is JSON. To see it, put | cat after the command.');
   }
   return lines;

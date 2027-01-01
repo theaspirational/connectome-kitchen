@@ -108,7 +108,13 @@ async function byItsOwn(name: string, verb: string): Promise<void> {
 /* ---- what the template makes of it ---- */
 
 const templateText = (): string => fs.readFileSync(path.join(MEDIA, 'template.yaml'), 'utf8');
-const readTemplate = (): TemplateDeclaration => readTemplateDeclaration(templateText());
+/** Without the questions about the agent's own program: run.sh runs the program that it could change, and Windows has none. */
+const unasked = <T extends Pick<TemplateDeclaration, 'install'>>(of: T): T =>
+  of.install ? { ...of, install: { ...of.install, prompts: of.install.prompts.filter(each => !each.key.startsWith('settings.own_code')) } } : of;
+function readTemplate(): TemplateDeclaration {
+  const template = unasked(readTemplateDeclaration(templateText())), { variants } = template;
+  return variants ? { ...template, variants: { ...variants, of: Object.fromEntries(Object.entries(variants.of).map(([kind, each]) => [kind, unasked(each)])) } } : template;
+}
 const reference = () => ({ source: 'bundle:main', commit: build.commit, sha256: build.template_sha256 });
 
 /** The agent's declaration, by Kitchen's own rules. Those know POSIX paths only, so they are given such, and the real ones take their place. */
