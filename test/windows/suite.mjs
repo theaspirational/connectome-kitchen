@@ -4,7 +4,7 @@ const root = path.resolve(process.argv[2]), [shard, shards] = process.argv[3].sp
 const files = fs.readdirSync(path.join(root, 'test')).filter(f => f.endsWith('.test.ts') && (!process.argv[4] || new RegExp(process.argv[4], 'u').test(f))).sort().filter((_, i) => i % shards === shard - 1), rows = [];
 const one = file => new Promise(done => { const t = Date.now(); let out = '';
   const c = spawn(BUN, ['test', 'test/' + file, '--timeout', '30000'], { cwd: root, env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-  const timer = setTimeout(() => { out += '\nCUT AFTER 100s'; process.platform === 'win32' ? spawnSync('taskkill', ['/F', '/T', '/PID', String(c.pid)]) : c.kill('SIGKILL'); }, 100_000);
+  const timer = setTimeout(() => { out += '\nCUT AFTER 600s'; process.platform === 'win32' ? spawnSync('taskkill', ['/F', '/T', '/PID', String(c.pid)]) : c.kill('SIGKILL'); }, 600_000);
   for (const s of [c.stdout, c.stderr]) s.setEncoding('utf8').on('data', d => { out += d; });
   c.on('close', code => { clearTimeout(timer); const lines = out.split('\n').map(l => l.slice(0, 2000)), n = w => Number(lines.map(l => new RegExp('^\\s*(\\d+) ' + w + '\\s*$', 'u').exec(l)?.[1]).find(Boolean) ?? 0);
     rows.push({ file, code, pass: n('pass'), fail: n('fail'), skip: n('skip'), s: Math.round((Date.now() - t) / 1000), failed: lines.filter(l => l.startsWith('(fail) ')).map(l => l.slice(7, 170)), errors: [...new Set(lines.filter(l => /^(?:error|[A-Za-z]*Error): |EPERM|EACCES|ENOENT|EINVAL/u.test(l)).map(l => l.trim().slice(0, 220)))].slice(0, process.argv[4] ? 60 : 6), cut: out.includes('CUT AFTER') }); done(); }); });

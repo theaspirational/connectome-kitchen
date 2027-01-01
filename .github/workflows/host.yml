@@ -24,8 +24,8 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6]
         what:
-          - { os: windows-2025, host: 3fd12a33d7185557ae89de48ca1cb1fc45e1c48e, okfy: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, name: windows }
-          - { os: ubuntu-24.04, host: 3fd12a33d7185557ae89de48ca1cb1fc45e1c48e, okfy: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, name: ubuntu }
+          - { os: windows-2025, host: f90f11e6cdb80c732e985578619e90f85cd5eb14, okfy: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, name: windows }
+          - { os: ubuntu-24.04, host: f90f11e6cdb80c732e985578619e90f85cd5eb14, okfy: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, name: ubuntu }
           - { os: ubuntu-24.04, host: 916ffdc973750df5de53ed6148fb7e1fbe8e0996, okfy: 5961617accb9f383e597cb7d313ac83e95db370c, name: ubuntu-11 }
     name: ${{ matrix.what.name }} ${{ matrix.shard }}
     runs-on: ${{ matrix.what.os }}
