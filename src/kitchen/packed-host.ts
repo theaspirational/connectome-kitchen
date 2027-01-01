@@ -134,7 +134,7 @@ export async function applyPackedHost(ctx: Context, options: ApplyOptions): Prom
       const why = packedAdmission(ctx, inputs.plugin, { bun, app: appOf(work, version), recipe: file, cwd: work, env: parseEnv(files.env) as Record<string, string> });
       if (why !== null) throw new KitchenError('E_CHECK', why);
     };
-    const record = (files: Files): Applied => ({ schema: 'connectome.host-agent/v1', host: { version, tree: pin.tree_sha256 }, connectors: null, names: files.names, template: options.template, bun });
+    const record = (files: Files): Applied => ({ schema: 'connectome.host-agent/v1', host: { version, tree: pin.tree_sha256 }, connectors: null, names: files.names, template: options.template, bun, ...(decl.settings && { settings: { ...decl.settings } }) });
     let files: Files;
     if (first) {
       await step('Start it', () => {

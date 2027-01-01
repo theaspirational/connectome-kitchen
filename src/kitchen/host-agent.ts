@@ -58,7 +58,9 @@ export const rootOf = (work: string) => path.join(work, 'connectome-host');
 /** What Kitchen has put there: the names it wrote into .env, and what runs. */
 export interface Applied { schema: typeof SCHEMA; host: { version: string; tree: string }; connectors: string | null; names: string[]; template: string | null;
   /** Of a build of the template's own (packed-host.ts): the copy of Bun that its service runs on. */
-  bun?: string }
+  bun?: string;
+  /** Its settings as they run: what is chosen once is read here, and not in a file that a person may have edited since. */
+  settings?: Record<string, string> }
 export const recordOf = (keep: string) => path.join(keep, RECORD);
 export function applied(keep: string): Applied | null {
   let text: string;

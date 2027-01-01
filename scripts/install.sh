@@ -157,9 +157,9 @@ agents() {
     echo "$each"
   done
 }
-# Since this release an agent's program is its own Connectome Host, which looks after it, in this folder of the agent's. An agent
-# of an earlier release is put together in another way.
-earlier() { ! grep -Eq '^[ "]*root"?: *"?[^ "]*/connectome-host"?,? *$' "$1"; }
+# Since this release an agent's own Connectome Host looks after it. An agent of an earlier release is put together in another
+# way: its settings say how connectome-kitchen starts it, or it is at the one place of the releases before that.
+earlier() { [ "$1" = "$HOME/bundle-memory/agent.yaml" ] || grep -Eq '^[ "]*launch"?: *"?(stable|tui)"?,? *$' "$1"; }
 
 # The first screen: what this is, what goes where, and why.
 introduce() {

@@ -21,7 +21,7 @@ import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
 import { accepts, askAnswer, askBoxes, boxName, askModel, boundedFor, carriedSettings, chooseBinding, droppedSettings, field, fitted, limitWords, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, isBox, whyNot, type Document, boxNow, boxUnasked, menuOf } from './install-answers.js';
 import { installedIn, newer, OWN_RELEASES, SHARED_RELEASES } from './newest.js';
 import { applyPackedHost } from './packed-host.js';
-import { applyHostAgent, isHostAgent, keepAfterLogout, keptSecrets, rememberSecrets, serviceOf, unfinished, wentBackTo, whatIsNew, workOf } from './host-agent.js';
+import { applied, applyHostAgent, isHostAgent, keepAfterLogout, keptSecrets, rememberSecrets, serviceOf, unfinished, wentBackTo, whatIsNew, workOf } from './host-agent.js';
 import { readBoundedFd, readTemplateObject, templateView } from './inputs.js';
 import { remote } from './remote.js';
 import { resolveTemplate, scatteredStarter, starterInstance, TOFU } from './new.js';
@@ -538,7 +538,8 @@ function untouchedStarter({ file, bytes }: DeclarationSnapshot, ref: TemplateRef
 /** Where the agent lives, when that is one folder: what is what in it, and how to delete the agent. */
 function showFolder(ui: KitchenUI, called: string, { paths, pins, inputs: { dir: inputs } }: Context['decl'], file: string): void {
   const folder = path.dirname(file), memory = Object.values(paths.resources ?? {});
-  const parts: [string, string][] = isNpmHost(pins.host) ? [[file, 'its settings'], [paths.data_dir, 'what you and it have said, what it remembers, and its files'],
+  const parts: [string, string][] = isNpmHost(pins.host) ? [[file, 'its settings'], ...memory.map((at): [string, string] => [at, 'what it remembers: notes with a Git history, for you to read too']),
+    [paths.data_dir, memory.length ? 'what you and it have said, and its files' : 'what you and it have said, what it remembers, and its files'],
     [path.join(folder, '.env'), 'the keys for its model and connectors'], [path.join(folder, 'connectome-host'), 'Connectome itself'], [path.dirname(paths.base), 'what it was installed from']]
     : [...memory.map((at): [string, string] => [at, 'what it remembers: notes with a Git history, for you to read too']),
     [file, 'its settings'], [paths.data_dir, 'what you and it have said'], [path.dirname(path.dirname(paths.secrets_file)), 'the keys and sign-ins for its model'],
@@ -559,6 +560,8 @@ function resumeCommand(file: string, args: InstallArgs): string {
 
 /** A setting of the release that runs at `root`. */
 function deployedSetting(root: string, setting: string): string | undefined {
+  const ofHost = applied(path.join(root, 'kitchen'));
+  if (ofHost) return ofHost.settings?.[setting];
   try { return readCurrentRelease(locatorPath(path.join(root, 'kitchen')), accountInfo().uid, realHost).decl.settings?.[setting]; }
   catch { throw new KitchenError('E_NOT_PREPARED', 'install cannot confirm the existing release; use update'); }
 }
