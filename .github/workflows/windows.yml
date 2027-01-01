@@ -73,6 +73,8 @@ jobs:
             & $ssl req -newkey rsa:2048 -nodes -keyout k.key -out k.csr -subj '/CN=api.telegram.org'
             'subjectAltName=DNS:api.telegram.org' | Set-Content ext.txt; & $ssl x509 -req -in k.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile ext.txt -out k.pem; Pop-Location
             Add-Content C:\Windows\System32\drivers\etc\hosts "`n127.0.0.1 api.telegram.org"
+            # The agent starts as at a sign-in, with the variables that this account has then.
+            setx NODE_EXTRA_CA_CERTS C:\t\ca\ca.pem
           }
           node test/windows/round.mjs C:\t\trial-12 C:\t\trial-13 C:\t\tools ${{ matrix.shell }} 'C:\t\Василь П\connectome' ${{ matrix.mode }}
   clean:
