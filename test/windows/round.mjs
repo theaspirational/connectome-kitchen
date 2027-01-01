@@ -30,7 +30,7 @@ async function step(name, run) { const t = Date.now(); let error; try { await ru
   results.push([error ? 'FAIL' : 'ok', name, ((Date.now() - t) / 1000).toFixed(1) + 's']);
   console.log('\n=== ' + results.at(-1).join('  ') + (error ? '\n' + error.stack : '') + '\n' + (shown?.all().split('\n').slice(error ? -60 : -14).join('\n') ?? ''));
   if (error) { const at = path.join(root, agent, 'system', 'host.log'); if (fs.existsSync(at)) console.log('--- host.log\n' + fs.readFileSync(at, 'utf8').slice(-6000)); console.log('--- gate\n' + log().slice(-3000)); try { shown?.p.kill(); } catch {} if (error.stop || results.length < 3) done(); } }
-function done() { console.log('\n' + results.map(r => r.join('  ')).join('\n')); spawnSync(cmd, ['/d', '/s', '/c', '""' + command + '" stop ' + agent + '"'], { env, windowsVerbatimArguments: true }); server?.kill(); bot && bot.kill(); process.exit(results.some(r => r[0] !== 'ok') ? 1 : 0); }
+function done() { console.log('\n' + results.map(r => r.join('  ')).join('\n')); spawnSync(cmd, ['/d', '/s', '/c', '""' + command + '" stop ' + agent + '"'], { env, windowsVerbatimArguments: true, timeout: 90_000, stdio: ['ignore', 'inherit', 'inherit'] }); console.log('ended'); server?.kill(); bot && bot.kill(); process.exit(results.some(r => r[0] !== 'ok') ? 1 : 0); }
 const cmd = process.env.ComSpec, command = path.join(root, '.program', 'bin', 'connectome.cmd'), agent = 'test', home = path.join(root, agent);
 const connectome = (...words) => open(cmd, '/d /s /c ""' + command + '" ' + words.join(' ') + '"');
 const say = (...words) => { const r = spawnSync(cmd, ['/d', '/s', '/c', '""' + command + '" ' + words.join(' ') + '"'], { env, encoding: 'utf8', windowsVerbatimArguments: true }); return { status: r.status, text: r.stdout + r.stderr }; };
@@ -57,9 +57,9 @@ async function questions(kind) {
   await choose(/your agent called\?/u, 'Test');
   await choose(/Space ticks a box/u, ''); await shown.see(/Space ticks a box/u, 20_000, true); await sleep(200); if (telegram) await shown.keys(' '); await shown.type('');
   if (telegram) await choose(/Telegram user ID/u, '123456789');
-  if (kind === 3 || !kind) await choose(/at once, in tokens/u, '60000');
-  else { await choose(/at once, in tokens/u, '100000'); await choose(/its memory, in tokens/u, '50000'); await choose(/Up and down or a number/u, ''); }
-  await choose(/Keep these settings\?/u, '');
+  if (kind === 3 || !kind) { await choose(/at once, in tokens/u, '60000'); await choose(/Up and down or a number/u, ''); }
+  else { await choose(/at once, in tokens/u, '100000'); await choose(/its memory, in tokens/u, '50000'); await choose(/Up and down or a number/u, ''); await choose(/Keep these settings\?/u, ''); }
+  must(kind || !/How should the agent remember/u.test(shown.all()), 'a way to remember is named that it does not have');
   await choose(/\(hidden\):/u, KEY); await choose(/address of the Codex gateway.*\(hidden\):/u, 'http://localhost:8765/codex');
   if (telegram) await choose(/\(hidden\):/u, telegram);
 }

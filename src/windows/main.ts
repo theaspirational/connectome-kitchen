@@ -318,7 +318,9 @@ async function install(given: string | undefined, ui: KitchenUI, scrubber: Secre
     setField(base, 'settings.' + kinds.setting, plain);
   }
   ui.section(old ? 'Change ' + old : 'A new agent');
-  const answers = await interview(base, narrowed ? templateFor({ [kinds.setting]: plain }, template) : template, !old, { answers: null }, { ui }, [], old && at(old), installed);
+  const chosen = narrowed ? templateFor({ [kinds.setting]: plain }, template) : template;
+  const asked = narrowed && chosen.install ? { ...chosen, install: { ...chosen.install, prompts: chosen.install.prompts.filter(each => each.key !== 'settings.' + kinds.setting) } } : chosen;
+  const answers = await interview(base, asked, !old, { answers: null }, { ui }, [], old && at(old), installed);
   if (narrowed) setField(answers, 'settings.' + kinds.setting, plain);
   const called = given ?? answers['name'] as string, doc: Document = { ...answers, name: called, version: build.version };
   await choosePort(doc, templateFor(doc['settings'] as Record<string, string>, template), old && path.join(at(old), 'agent.yaml'));
