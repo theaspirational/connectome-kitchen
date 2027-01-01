@@ -128,11 +128,14 @@ function recipe(name: string, doc: Document, template: TemplateDeclaration): Obj
   if (externals?.['telegram']) Object.assign(externals['telegram'], { command: process.execPath, script: telegram });
   renderRecipe(made, decl as never);
   const servers = made['mcpServers'] as Record<string, Obj>, extensions = made['extensions'] as Record<string, Obj> | undefined;
+  // Where a part came from is for the build alone: the Host takes it as it stands, as on Linux and macOS (prebuilt.ts).
+  delete made['requirements'];
+  for (const each of [...Object.values(servers), ...Object.values(extensions ?? {})]) delete each['source'];
   // Pages are UTF-8, whatever code page this Windows has.
   if (servers['memory']) servers['memory']['env'] = { PYTHONUTF8: '1' };
-  if (servers['telegram']) servers['telegram']['args'] = [...BUN, telegram];
+  if (servers['telegram']) Object.assign(servers['telegram'], { args: [...BUN, telegram], sourceMeta: { external: true } });
   // The release's Shell is a terminal of Linux and macOS. Here it is PowerShell, one command at a time.
-  if (servers['shell']) servers['shell'] = { command: process.execPath, args: [...BUN, path.join(BUILD, 'powershell-server.mjs')], toolPrefix: 'powershell' };
+  if (servers['shell']) servers['shell'] = { command: process.execPath, args: [...BUN, path.join(BUILD, 'powershell-server.mjs')], toolPrefix: 'powershell', sourceMeta: { external: true } };
   for (const extension of Object.values(extensions ?? {})) {
     extension['path'] = path.join(HOST, ...(extension['path'] as string).split('/'));
     const ordinary = (extension['config'] as Obj)['ordinaryConnectors'] as Obj | undefined;
