@@ -258,6 +258,7 @@ async function start(name: string, patience = 180_000): Promise<number> {
     if (host && !('reason' in host)) { const ours = host.ready.pid === pid; host.close(); if (ours) { writeWhole(path.join(dir, 'system', 'running.yaml'), JSON.stringify(doc, null, 2) + '\n'); return pid!; } }
     const state = await windowsUnitState(unit(name));
     if (!('unasked' in state) && state.state === 'not running') break; // it ended in order, so it is not started again
+    if ((fs.readFileSync(logOf(name)).subarray(before).toString('utf8').match(/\[service\] The host ended/gu) ?? []).length >= 4) break; // about ten seconds of trying
   }
   const said = fs.readFileSync(logOf(name)).subarray(before).toString('utf8').trim().split(/\r?\n/u).slice(-15).join('\n');
   throw new Say(name + ' does not come up. The end of ' + logOf(name) + ':\n' + said);
