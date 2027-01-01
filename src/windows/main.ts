@@ -182,7 +182,7 @@ function makeMemory(at: string, doc: Document, template: TemplateDeclaration): v
   };
   const seed = state.seed, within = (...args: string[]): string => run('-C', at, ...args);
   run('init', '--quiet', '--initial-branch=main', at);
-  for (const [key, value] of Object.entries({ 'core.autocrlf': 'false', 'core.eol': 'lf', 'core.symlinks': 'false', 'core.longpaths': 'true', 'user.name': decl.git!.name, 'user.email': decl.git!.email })) within('config', '--local', key, value);
+  for (const [key, value] of Object.entries({ 'core.autocrlf': 'false', 'core.eol': 'lf', 'core.symlinks': 'false', 'core.longpaths': 'true', 'maintenance.autoDetach': 'false', 'gc.autoDetach': 'false', 'user.name': decl.git!.name, 'user.email': decl.git!.email })) within('config', '--local', key, value);
   within('fetch', '--quiet', '--no-tags', '--no-write-fetch-head', path.join(MEDIA, seed.input), '+refs/heads/*:refs/connectome-seed/*');
   within('checkout', '--quiet', '-B', 'main', seed.commit);
   for (const ref of within('for-each-ref', '--format=%(refname)', 'refs/connectome-seed').split(/\r?\n/u).filter(Boolean)) within('update-ref', '-d', ref);
