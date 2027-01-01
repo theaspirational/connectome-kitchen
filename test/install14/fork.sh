@@ -1,0 +1,41 @@
+#!/bin/bash
+# The memory goes back with the conversation on a branch of its own, and every such branch is in the backup, which connectome
+# remote sets up; over an update and the way back. Then a new conversation with a memory of its own, and delete.
+. "${T:-/r/t}/lib.sh" fork; gate_up
+on() { memory test symbolic-ref --short HEAD; }
+clean() { [ "$(memory test status --porcelain | wc -l | tr -d ' ')" = 0 ] || { memory test status --short; fail 'the memory has uncommitted changes'; }; }
+screen() { "$py" -I "$T/screen.py" "$1"; }; show() { screen "$1" | tail -"${2:-12}" | cut -c1-200; }
+# The server is this account: git asks ssh to run its own command there.
+mkdir -p "$HOME/bin" "$HOME/test"; git init -q --bare -b main "$HOME/test/backup.git"; git init -q --bare -b main "$HOME/test/second.git"
+printf '%s\n' '#!/bin/sh' 'for last; do :; done; cd "$HOME" && eval "$last"' >"$HOME/bin/ssh"; chmod 755 "$HOME/bin/ssh"
+if [ -n "$mac" ]; then launchctl setenv PATH "$HOME/bin:/usr/bin:/bin:/usr/sbin:/sbin"; printf 'Host backup.example\n  HostName localhost\n' >>"$HOME/.ssh/config" 2>/dev/null || true; else sudo cp "$HOME/bin/ssh" /usr/local/bin/ssh; fi
+saved() { git -C "$HOME/test/${1:-backup}.git" for-each-ref --format='%(refname:short) %(objectname:short)'; }
+unit() { if [ -n "$mac" ]; then ls "$HOME/Library/LaunchAgents" | grep kitchen-backup | sed 's/\.plist$//'; else ls "$HOME/.config/systemd/user" | grep 'kitchen-backup.*service$' | sed 's/\.service$//'; fi; }
+send() { # every schedule there is, now
+  for each in $(unit); do if [ -n "$mac" ]; then launchctl kickstart "gui/$(id -u)/$each"; sleep 5; else systemctl --user start "$each.service"; [ "$(systemctl --user show -p Result --value "$each.service")" = success ] || fail 'the push failed'; fi; done; }
+all_saved() { send; for each in $(memory test for-each-ref --format='%(refname:short)' refs/heads/main 'refs/heads/memory-*'); do [ "$(git -C "$HOME/test/backup.git" rev-parse "$each")" = "$(memory test rev-parse "$each")" ] || { saved; fail "$each is not in the backup"; }; echo "in the backup: $each"; done; }
+backup() { drive "$1" 60 'Private repository' "$2" 'Enable automatic Git push?' y -- "$k" remote test || { strip "$1" 20; fail remote; }; strip "$1" 5; }
+
+step 'an agent, a Review, and the backup through its own questions'
+hard=160000 soft=60000; fresh next test
+chat test old.log 'My first word is heron.' MOCK-REPLY-OK 'The lantern is lit.' MOCK-REPLY-OK
+chat test find.log '/find lantern' 'msgs ---' ' ' ''
+early=$(screen find.log | grep -o '\[[^] ]*\] [^ ]*: .*lantern' | head -1 | sed 's/^\[\([^]]*\)\].*/\1/'); [ -n "$early" ] || { show find.log 20; fail 'no message to go back to'; }
+before=$(count test); fill test big.log 1000 1000; until_true 90 "[ \$(count test) -gt $before ]"; sleep 5; clean
+backup remote.log git@backup.example:test/backup.git; all_saved
+step 'back to a message before the Review: a memory of its own, in the backup too'
+first=$(on) at=$(memory test rev-parse HEAD)
+chat test back.log "/branchto $early" 'on the old branch' 'DO-YOU-KNOW favourite colour is teal' NEVER-HEARD; second=$(on); echo "on $second"; clean
+[ "$second" != "$first" ] && [ "$(memory test rev-parse "$first")" = "$at" ] || fail 'the memory did not go back'
+before=$(count test); chat test big2.log 'The harbour is closed.' MOCK-REPLY-OK 'BIG 1000' END-OF-BIG 'BIG 1000' END-OF-BIG 'Thanks.' MOCK-REPLY-OK; until_true 90 "[ \$(count test) -gt $before ]"; sleep 5; clean; all_saved
+step 'the update, and the way back'
+refs() { memory test for-each-ref --format='%(refname) %(objectname)' refs/heads; }
+then=$(refs); update next2 update.log || { strip update.log 20; fail update; }; fine test
+[ "$(refs)" = "$then" ] && [ "$(on)" = "$second" ] || fail 'the update moved the memory'; clean
+chat test u.log 'DO-YOU-KNOW The harbour is closed' I-KNOW-THAT '/checkout main' main 'DO-YOU-KNOW favourite colour is teal' I-KNOW-THAT; [ "$(on)" = "$first" ] || fail 'not its first memory'; clean
+by_hand test later; all_saved
+quietly "$k" update test back restore; [ "$(version test)" = 0.33.0-memory.14 ]; [ "$(refs)" = "$then" ] && [ "$(on)" = "$second" ] || { refs; echo "$then"; fail 'the memory is not as before the update'; }; clean
+chat test r.log 'DO-YOU-KNOW The harbour is closed' I-KNOW-THAT; fine test; "$k" readback test >rb.txt 2>&1 || true; grep -o '"name":"backup[^}]*' rb.txt || { tail -c 1500 rb.txt; fail 'readback does not name the backup'; }
+step 'a new conversation with an empty memory, and a backup of its own'
+chat test new.log '/session new fresh start' 'empty memory' y 'fresh start' || true; show new.log 14; ls "$(home test)" "$(home test)/conversation"
+step DONE

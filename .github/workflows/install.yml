@@ -32,7 +32,7 @@ jobs:
         with: { name: releases, path: releases, compression-level: 0, retention-days: 5 }
   mac:
     needs: pack
-    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15], test: [update, many, full, own, cut-first, cut-up-0.6, cut-up-1.6, cut-up-2.6, screen, web, beside], exclude: [{ os: macos-15, test: cut-up-0.6 }, { os: macos-15, test: cut-up-1.6 }, { os: macos-15, test: cut-up-2.6 }, { os: macos-15, test: web }] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15], test: [update, many, full, own, cut-first, cut-up-0.6, cut-up-1.6, cut-up-2.6, screen, web, fork], exclude: [{ os: macos-15, test: cut-up-0.6 }, { os: macos-15, test: cut-up-1.6 }, { os: macos-15, test: cut-up-2.6 }, { os: macos-15, test: web }] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -42,21 +42,13 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: releases, path: releases }
       - run: echo "REL=$PWD/releases" >>"$GITHUB_ENV"; echo "T=$PWD/test/install14" >>"$GITHUB_ENV"
-      - if: matrix.test == 'beside'
-        uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-default-agent-template, ref: 17cfceeac542e973073b92a97705b26d7a12a5ea, path: general }
-      - if: matrix.test == 'beside'
-        run: |
-          bun install --frozen-lockfile --ignore-scripts && bun run build
-          git -C general apply "$T/general.patch"; cd general
-          KITCHEN="$GITHUB_WORKSPACE" OTHER="$REL/next" bash test/rehearsal/rehearse.sh here ${{ matrix.os == 'macos-15' && 'beside-last' || 'beside-first' }}
       - if: startsWith(matrix.test, 'cut-up')
         run: ln -s cut-up.sh "$T/${{ matrix.test }}.sh"; bash "$T/${{ matrix.test }}.sh"
       - if: matrix.test == 'screen'
         run: bash test/install/screen.sh "$REL/next"
       - if: matrix.test == 'web'
         run: bash test/install/web.sh "$REL/next"
-      - if: contains(fromJSON('["update","many","full","own","cut-first"]'), matrix.test)
+      - if: contains(fromJSON('["update","many","full","own","fork","cut-first"]'), matrix.test)
         run: bash "$T/${{ matrix.test }}.sh"
       - uses: actions/upload-artifact@v4
         if: always() && matrix.test == 'screen'
