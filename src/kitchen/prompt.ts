@@ -150,7 +150,7 @@ export function openKitchenUI(scrubber: SecretScrubber, plain: boolean): Kitchen
     // Own a separate, CLOEXEC handle. Do not instantiate process.stdin: main
     // replaces fd 0 before resolution, even when the terminal is still available.
     let fd: number;
-    try { fd = fs.openSync(terminalPath(0), fs.constants.O_RDONLY | fs.constants.O_NOCTTY); }
+    try { fd = WINDOWS ? 0 : fs.openSync(terminalPath(0), fs.constants.O_RDONLY | fs.constants.O_NOCTTY); }
     catch {
       // The inherited terminal can be usable but not reopenable (e.g. after su).
       // Defer refusal until the command actually needs an answer.
@@ -173,9 +173,11 @@ type Key = { name?: string };
  * Bun's terminal stream keeps a read pending once a question is answered, even while paused: it takes the keys meant for a
  * child that reads the terminal (sudo's password, the Host's chat) and keeps the process from exiting. On Bun each
  * question therefore opens its own stream on the terminal and closes it inside the answer's callback, before another
- * read is started. Node keeps one stream for the interview.
+ * read is started. Node keeps one stream for the interview, and so does Windows, whose consoles have no path to open again: there
+ * the interview takes this process's own input, and a child that reads the console is started by another process.
  */
-const QUESTION_STREAMS = process.versions['bun'] !== undefined;
+const WINDOWS = process.platform === 'win32';
+const QUESTION_STREAMS = process.versions['bun'] !== undefined && !WINDOWS;
 
 class TerminalInterview implements Interview {
   private reader?: Interface;
@@ -190,7 +192,7 @@ class TerminalInterview implements Interview {
   }
 
   private open(fd: number): ReadStream {
-    const input = new ReadStream(fd);
+    const input = WINDOWS ? process.stdin : new ReadStream(fd);
     input.on('error', this.close);
     return input;
   }
