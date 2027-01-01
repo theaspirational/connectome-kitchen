@@ -1,6 +1,6 @@
 /**
  * The agent's page in a real browser, driven over WebDriver.
- * usage: bun browser.mjs <driver's address> <safari|chrome|firefox> <page's address> <user:password> <words the page shows> [<command to restart the agent>]
+ * usage: bun web-page.mjs <driver's address> <safari|chrome|firefox> <page's address> <user:password> <words the page shows> [<command to restart the agent>]
  */
 const [driver, browser, page, auth, words, ...restart] = process.argv.slice(2);
 const ask = async (method, path, body) => {

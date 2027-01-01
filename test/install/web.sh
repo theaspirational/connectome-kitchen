@@ -28,7 +28,7 @@ failed=
 try() { # <browser> <port> <driver> [args]
   step "$1"; local name=$1 port=$2; shift 2
   "$@" >"$name.driver.log" 2>&1 & local driver=$!; sleep 4
-  bun "$here/browser.mjs" http://127.0.0.1:$port "$name" http://127.0.0.1:7340 "admin:$password" 'said the heron at the pier' "$work/anew.sh" || { failed="$failed $name"; tail -5 "$name.driver.log"; }
+  bun "$here/web-page.mjs" http://127.0.0.1:$port "$name" http://127.0.0.1:7340 "admin:$password" 'said the heron at the pier' "$work/anew.sh" || { failed="$failed $name"; tail -5 "$name.driver.log"; }
   kill $driver || true
 }
 # Safari's own driver cannot answer its question for a password, and what it is given in the address it uses for nothing but
