@@ -4,7 +4,7 @@
  * a manifest that names only the programs that the person said yes to, in a window that the agent cannot answer (ask.mjs), and
  * it refuses every other window itself, and every input to the system's own questions for permissions and passwords.
  *
- *   server.mjs --state <folder> --agent <name> --driver <cua-driver, or CuaDriver.app on a Mac>
+ *   server.mjs --driver <cua-driver, or CuaDriver.app on a Mac>, with COMPUTER_STATE (a folder) and COMPUTER_AGENT (its name) in the environment
  */
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
