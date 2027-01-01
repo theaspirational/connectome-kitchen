@@ -1,8 +1,8 @@
 name: Trial 14 on a Mac
 on:
-  push: { branches: [trial/rc7-14-ci] }
+  push: { branches: [trial/rc7-14-ci2] }
 permissions: { contents: read }
-concurrency: { group: trial-14-mac, cancel-in-progress: true }
+concurrency: { group: trial-14-mac2, cancel-in-progress: true }
 jobs:
   pack:
     runs-on: ubuntu-24.04
@@ -32,7 +32,7 @@ jobs:
         with: { name: releases, path: releases, compression-level: 0, retention-days: 5 }
   mac:
     needs: pack
-    strategy: { fail-fast: false, matrix: { include: [{ os: macos-26, test: update }, { os: macos-26, test: route }, { os: macos-26, test: full }, { os: macos-26, test: fork }, { os: macos-26, test: own }, { os: macos-26, test: cut-first }, { os: macos-26, test: cut-up-2.6 }, { os: macos-26, test: screen }, { os: macos-26, test: web }, { os: macos-15, test: route }, { os: macos-15, test: full }, { os: macos-15, test: fork }, { os: macos-15, test: screen }] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15], test: [fork, session] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -48,33 +48,8 @@ jobs:
         run: bash test/install/screen.sh "$REL/next"
       - if: matrix.test == 'web'
         run: bash test/install/web.sh "$REL/next"
-      - if: contains(fromJSON('["update","many","route","full","own","fork","cut-first"]'), matrix.test)
+      - if: contains(fromJSON('["update","many","route","full","own","fork","session","cut-first"]'), matrix.test)
         run: bash "$T/${{ matrix.test }}.sh"
       - uses: actions/upload-artifact@v4
         if: always() && matrix.test == 'screen'
         with: { name: "pictures-${{ matrix.os }}", path: "~/screen-test/*.png", retention-days: 5 }
-  linux-screen:
-    needs: pack
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with: { bun-version: 1.5.0 }
-      - uses: actions/download-artifact@v4
-        with: { name: releases, path: releases }
-      - run: echo "REL=$PWD/releases" >>"$GITHUB_ENV"; echo "T=$PWD/test/install14" >>"$GITHUB_ENV"
-      - name: A screen, and the directories as a plain Ubuntu has them
-        run: |
-          sudo apt-get update -q >/dev/null; sudo apt-get install -y -q --no-install-recommends xvfb openbox xdotool imagemagick gnome-calculator gedit dbus-user-session >/dev/null
-          sudo setfacl -bk /opt /usr/local /usr/local/bin /usr/local/sbin; sudo chown root:root /opt /usr/local /usr/local/bin /usr/local/sbin; sudo chmod 00755 /opt /usr/local /usr/local/bin /usr/local/sbin
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
-          sudo loginctl enable-linger "$(id -un)"; export XDG_RUNTIME_DIR=/run/user/$(id -u)
-          for _ in $(seq 20); do systemctl --user show-environment >/dev/null 2>&1 && break; sleep 1; done
-          systemctl --user set-environment DISPLAY=:77
-          systemd-run --user --unit=xvfb Xvfb :77 -screen 0 1280x900x24; sleep 2; systemd-run --user --unit=openbox openbox
-          { echo DISPLAY=:77; echo XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR; echo DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus; } >>"$GITHUB_ENV"
-      - run: bash test/install/screen.sh "$REL/next"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: pictures-ubuntu, path: "~/screen-test/*.png", retention-days: 5 }

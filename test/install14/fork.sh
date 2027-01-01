@@ -8,7 +8,15 @@ screen() { "$py" -I "$T/screen.py" "$1"; }; show() { screen "$1" | tail -"${2:-1
 # The server is this account: git asks ssh to run its own command there.
 mkdir -p "$HOME/bin" "$HOME/test"; git init -q --bare -b main "$HOME/test/backup.git"; git init -q --bare -b main "$HOME/test/second.git"
 printf '%s\n' '#!/bin/sh' 'for last; do :; done; cd "$HOME" && eval "$last"' >"$HOME/bin/ssh"; chmod 755 "$HOME/bin/ssh"
-if [ -n "$mac" ]; then export PATH="$HOME/bin:$PATH"; launchctl setenv PATH "$HOME/bin:/usr/bin:/bin:/usr/sbin:/sbin"; printf 'Host backup.example\n  HostName localhost\n' >>"$HOME/.ssh/config" 2>/dev/null || true; else sudo cp "$HOME/bin/ssh" /usr/local/bin/ssh; fi
+url=git@backup.example:test/backup.git
+if [ -n "$mac" ]; then # a real server: this Mac's own
+  url=$(id -un)@backup.example:test/backup.git; mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"; rm "$HOME/bin/ssh"
+  sudo launchctl load -w /System/Library/LaunchDaemons/ssh.plist 2>/dev/null || true; for _ in $(seq 20); do nc -z 127.0.0.1 22 && break; sleep 1; done
+  ssh-keygen -q -t ed25519 -N '' -f "$HOME/.ssh/backup"; cat "$HOME/.ssh/backup.pub" >>"$HOME/.ssh/authorized_keys"; chmod 600 "$HOME/.ssh/authorized_keys"
+  printf 'Host backup.example\n  HostName 127.0.0.1\n  IdentityFile ~/.ssh/backup\n' >>"$HOME/.ssh/config"; ssh-keyscan 127.0.0.1 2>/dev/null | sed 's/^127.0.0.1/backup.example/' >>"$HOME/.ssh/known_hosts"
+  sed 's/^backup.example/127.0.0.1/' "$HOME/.ssh/known_hosts" >"$work/also"; cat "$work/also" >>"$HOME/.ssh/known_hosts"
+  ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$(id -un)@backup.example" 'git --version; pwd'
+else sudo cp "$HOME/bin/ssh" /usr/local/bin/ssh; fi
 saved() { git -C "$HOME/test/${1:-backup}.git" for-each-ref --format='%(refname:short) %(objectname:short)'; }
 unit() { if [ -n "$mac" ]; then ls "$HOME/Library/LaunchAgents" | grep kitchen-backup | sed 's/\.plist$//'; else ls "$HOME/.config/systemd/user" | grep 'kitchen-backup.*service$' | sed 's/\.service$//'; fi; }
 send() { # every schedule there is, now
@@ -22,7 +30,7 @@ chat test old.log 'My first word is heron.' MOCK-REPLY-OK 'The lantern is lit.' 
 chat test find.log '/find lantern' 'msgs ---' ' ' ''
 early=$(screen find.log | grep -o '\[[^] ]*\] [^ ]*: .*lantern' | head -1 | sed 's/^\[\([^]]*\)\].*/\1/'); [ -n "$early" ] || { show find.log 20; fail 'no message to go back to'; }
 before=$(count test); fill test big.log 1000 1000; until_true 90 "[ \$(count test) -gt $before ]"; sleep 5; clean
-backup remote.log git@backup.example:test/backup.git; all_saved
+backup remote.log "$url"; all_saved
 step 'back to a message before the Review: a memory of its own, in the backup too'
 first=$(on) at=$(memory test rev-parse HEAD)
 chat test back.log "/branchto $early" 'on the old branch' 'DO-YOU-KNOW favourite colour is teal' NEVER-HEARD; second=$(on); echo "on $second"; clean
@@ -39,6 +47,4 @@ newer=$(memory test rev-parse main); "$k" update test back restore >back.txt 2>&
  [ "$(version test)" = 0.33.0-memory.14 ]; [ "$(refs)" = "$then" ] && [ "$(on)" = "$second" ] || { refs; echo "$then"; fail 'the memory is not as before the update'; }; clean
 all_saved; [ "$(git -C "$HOME/test/backup.git" for-each-ref --format='%(objectname)' refs/heads/set-aside | head -1)" = "$newer" ] || { saved; fail 'the backup lost the newer memory'; }
 chat test r.log 'DO-YOU-KNOW The pelican is home' I-KNOW-THAT; fine test; "$k" readback test >rb.txt 2>&1 || true; grep 'backup\..*went through' rb.txt || { tail -c 1500 rb.txt; fail 'readback does not name the backup'; }
-step 'a new conversation with an empty memory, and a backup of its own'
-chat test new.log '/session new fresh start' 'empty memory' y 'fresh start' || true; show new.log 14; ls "$(home test)" "$(home test)/conversation"
 step DONE
