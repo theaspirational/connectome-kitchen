@@ -258,6 +258,7 @@ async function start(name: string, patience = 180_000): Promise<number> {
     if (host && !('reason' in host)) { const ours = host.ready.pid === pid; host.close(); if (ours) { writeWhole(path.join(dir, 'system', 'running.yaml'), JSON.stringify(doc, null, 2) + '\n'); return pid!; } }
     const state = await windowsUnitState(unit(name));
     if (!('unasked' in state) && state.state === 'not running') break; // it ended in order, so it is not started again
+    if ((fs.readFileSync(logOf(name)).subarray(before).toString('utf8').match(/\[service\] The host ended/gu) ?? []).length >= 4) break; // about ten seconds of trying
   }
   const said = fs.readFileSync(logOf(name)).subarray(before).toString('utf8').trim().split(/\r?\n/u).slice(-15).join('\n');
   throw new Say(name + ' does not come up. The end of ' + logOf(name) + ':\n' + said);
@@ -317,7 +318,9 @@ async function install(given: string | undefined, ui: KitchenUI, scrubber: Secre
     setField(base, 'settings.' + kinds.setting, plain);
   }
   ui.section(old ? 'Change ' + old : 'A new agent');
-  const answers = await interview(base, narrowed ? templateFor({ [kinds.setting]: plain }, template) : template, !old, { answers: null }, { ui }, [], old && at(old), installed);
+  const chosen = narrowed ? templateFor({ [kinds.setting]: plain }, template) : template;
+  const asked = narrowed && chosen.install ? { ...chosen, install: { ...chosen.install, prompts: chosen.install.prompts.filter(each => each.key !== 'settings.' + kinds.setting) } } : chosen;
+  const answers = await interview(base, asked, !old, { answers: null }, { ui }, [], old && at(old), installed);
   if (narrowed) setField(answers, 'settings.' + kinds.setting, plain);
   const called = given ?? answers['name'] as string, doc: Document = { ...answers, name: called, version: build.version };
   await choosePort(doc, templateFor(doc['settings'] as Record<string, string>, template), old && path.join(at(old), 'agent.yaml'));

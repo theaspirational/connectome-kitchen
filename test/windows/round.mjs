@@ -30,7 +30,7 @@ async function step(name, run) { const t = Date.now(); let error; try { await ru
   results.push([error ? 'FAIL' : 'ok', name, ((Date.now() - t) / 1000).toFixed(1) + 's']);
   console.log('\n=== ' + results.at(-1).join('  ') + (error ? '\n' + error.stack : '') + '\n' + (shown?.all().split('\n').slice(error ? -60 : -14).join('\n') ?? ''));
   if (error) { const at = path.join(root, agent, 'system', 'host.log'); if (fs.existsSync(at)) console.log('--- host.log\n' + fs.readFileSync(at, 'utf8').slice(-6000)); console.log('--- gate\n' + log().slice(-3000)); try { shown?.p.kill(); } catch {} if (error.stop || results.length < 3) done(); } }
-function done() { console.log('\n' + results.map(r => r.join('  ')).join('\n')); spawnSync(cmd, ['/d', '/s', '/c', '""' + command + '" stop ' + agent + '"'], { env, windowsVerbatimArguments: true }); server?.kill(); bot && bot.kill(); process.exit(results.some(r => r[0] !== 'ok') ? 1 : 0); }
+function done() { console.log('\n' + results.map(r => r.join('  ')).join('\n')); spawnSync(cmd, ['/d', '/s', '/c', '""' + command + '" stop ' + agent + '"'], { env, windowsVerbatimArguments: true, timeout: 90_000, stdio: ['ignore', 'inherit', 'inherit'] }); console.log('ended'); server?.kill(); bot && bot.kill(); process.exit(results.some(r => r[0] !== 'ok') ? 1 : 0); }
 const cmd = process.env.ComSpec, command = path.join(root, '.program', 'bin', 'connectome.cmd'), agent = 'test', home = path.join(root, agent);
 const connectome = (...words) => open(cmd, '/d /s /c ""' + command + '" ' + words.join(' ') + '"');
 const say = (...words) => { const r = spawnSync(cmd, ['/d', '/s', '/c', '""' + command + '" ' + words.join(' ') + '"'], { env, encoding: 'utf8', windowsVerbatimArguments: true }); return { status: r.status, text: r.stdout + r.stderr }; };
@@ -57,9 +57,9 @@ async function questions(kind) {
   await choose(/your agent called\?/u, 'Test');
   await choose(/Space ticks a box/u, ''); await shown.see(/Space ticks a box/u, 20_000, true); await sleep(200); if (telegram) await shown.keys(' '); await shown.type('');
   if (telegram) await choose(/Telegram user ID/u, '123456789');
-  if (kind === 3 || !kind) await choose(/at once, in tokens/u, '60000');
-  else { await choose(/at once, in tokens/u, '100000'); await choose(/its memory, in tokens/u, '50000'); await choose(/Up and down or a number/u, ''); }
-  await choose(/Keep these settings\?/u, '');
+  if (kind === 3 || !kind) { await choose(/at once, in tokens/u, '60000'); await choose(/Up and down or a number/u, ''); }
+  else { await choose(/at once, in tokens/u, '100000'); await choose(/its memory, in tokens/u, '50000'); await choose(/Up and down or a number/u, ''); await choose(/Keep these settings\?/u, ''); }
+  must(kind || !/How should the agent remember/u.test(shown.all()), 'a way to remember is named that it does not have');
   await choose(/\(hidden\):/u, KEY); await choose(/address of the Codex gateway.*\(hidden\):/u, 'http://localhost:8765/codex');
   if (telegram) await choose(/\(hidden\):/u, telegram);
 }
@@ -114,7 +114,7 @@ if (kind === 1) {
   await step('after it, it knows what it wrote', () => chat('DO-YOU-KNOW I say that I will remember it', 'I-KNOW-THAT'));
   await step('stopped and started, it remembers', async () => { const rows = () => spawnSync('tasklist', ['/fo', 'csv', '/nh'], { encoding: 'utf8' }).stdout.split('\n').filter(r => /bun|okfy|python/iu.test(r)).join('\n');
     console.log(quiet('stop', agent)); await sleep(1500); console.log('left:\n' + rows()); must(/not running/u.test(quiet('list')), 'runs'); console.log(quiet('start', agent)); await chat('DO-YOU-KNOW say so in the terminal', 'I-KNOW-THAT'); });
-  await step('a pause: an Idle Review', async () => { const before = count(); await chat('BIG 700', 'END-OF-BIG', 'BIG 650', 'END-OF-BIG', 'Thanks again.', 'MOCK-REPLY-OK'); await until(240_000, 'its commit', () => count() > before && /-idle-/u.test(memory('ls-tree', '-r', '--name-only', 'HEAD')));
+  await step('a pause: an Idle Review', async () => { const before = count(); /* past 5/6 of the soft limit, and under it */ await chat('BIG 680', 'END-OF-BIG', 'Thanks again.', 'MOCK-REPLY-OK'); await until(240_000, 'its commit', () => count() > before && /-idle-/u.test(memory('ls-tree', '-r', '--name-only', 'HEAD')));
     await until(90_000, 'the topic page', () => { try { return /notes\/timeline\/.*pressure/u.test(memory('show', 'HEAD:notes/people/favourite-colour.md')); } catch { return false; } }); console.log(memory('show', 'HEAD:notes/people/favourite-colour.md')); });
   const host = () => { const state = JSON.parse(spawnSync(path.join(root, '.program', 'builds', JSON.parse(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')).version, 'bun.exe'), ['-e', `const {askSupervisor}=await import(${JSON.stringify('file:///' + path.join(root, '.program', 'builds', JSON.parse(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')).version, 'host/src/cli/windows-supervisor.ts').replaceAll('\\', '/'))});console.log(JSON.stringify(await askSupervisor(${JSON.stringify(path.join(root, '.program', 'services', agent + '.json'))},'state')));process.exit(0)`], { encoding: 'utf8' }).stdout.trim() || '{}'); return state.state; };
   await step('killed in the middle of a Memory Review, it comes back, and the memory is whole', async () => {
@@ -127,7 +127,7 @@ if (kind === 1) {
 }
 if (kind !== 1) await step('the conversation fills up: older parts become summaries', async () => { const before = (log().match(/ SUMMARY /gu) ?? []).length; await chat('My favourite colour is teal.', 'MOCK-REPLY-OK', 'BIG 900', 'END-OF-BIG', 'BIG 900', 'END-OF-BIG', 'BIG 900', 'END-OF-BIG', 'BIG 900', 'END-OF-BIG', 'Thanks.', 'MOCK-REPLY-OK');
   await until(180_000, 'a summary', () => (log().match(/ SUMMARY /gu) ?? []).length > before); await sleep(4000); console.log(log().split('\n').slice(-8).map(l => l.slice(0, 160)).join('\n')); if (kind === 2) { await until(180_000, 'a Review too', () => /REVIEW plan/u.test(log())); await sleep(4000); console.log(memory('log', '-n', '4', '--format=%h %s')); must(memory('status', '--porcelain') === '', 'not clean'); }
-  quiet('stop', agent); quiet('start', agent); await chat('DO-YOU-KNOW teal', 'I-KNOW-THAT'); });
+  quiet('stop', agent); quiet('start', agent); /* beside notes the first words are in a summary by now, and the stand-in's summaries do not repeat them */ await chat(kind === 2 ? 'DO-YOU-KNOW I remember stretch' : 'DO-YOU-KNOW teal', 'I-KNOW-THAT'); });
 await step('the install command again: other settings', async () => {
   shown = connectome('install', agent); if (kind) await shown.see(/Bundle Memory|Autobiographical/u, 30_000); await choose(/Up and down or a number/u, '', 30_000);
   for (let i = 0, ticked = false; i < 30 && !/Talk to|does not come up/u.test(shown.all()); i++) { const screen = shown.all(); if (shown.exit) break; if (!ticked && /Space ticks a box/u.test(screen.split('\n').slice(-3).join('\n'))) { ticked = true; await shown.keys(' '); } await shown.type(''); await sleep(1500); }

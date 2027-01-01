@@ -67,9 +67,11 @@ test('2e emitted plugin is a single ESM file with only node: static imports and 
 // site in the state path, the schema fields of init.okfy, the three E_STATE_INIT_* descriptions, and in `kitchen adopt`
 // the check of a filled memory by the same pinned OKFy with its answer, and the ref OKFy sets at a first Review. Spans are
 // exact lines, each allowed once; any other mention, or any bundle-memory, Chronicle or DNA mention anywhere, fails.
+// src/windows/main.ts is not under the rule: it is the program of one release for Windows, with that release's Host, Python
+// and OKFy in it, and not the engine, which stays the same for every template.
 const GUARD = 'bundle.?memory|okfy|chronicle|dna';
 const OTHER_NAMES = /bundle.?memory|chronicle|dna/iu;
-const OKFY_MODULE = 'src/kitchen/okfy-init.ts';
+const OKFY_MODULE = 'src/kitchen/okfy-init.ts', WINDOWS = 'src/windows/main.ts';
 const OKFY_SPANS = {
   "src/kitchen/state.ts": [
     "import { markerInitValid, mintInScratch, recordedUid, type MarkerInit } from './okfy-init.js';",
@@ -102,6 +104,7 @@ function guardHits(root) {
   const budget = new Map(Object.entries(OKFY_SPANS).map(([file, lines]) => [file, [...lines]]));
   return result.stdout.split('\n').filter(Boolean).filter(hit => {
     const [, file, text] = /^([^:]+):[0-9]+:(.*)$/su.exec(hit);
+    if (file === WINDOWS) return false;
     if (OTHER_NAMES.test(text)) return true;
     if (file === OKFY_MODULE) return false;
     const left = budget.get(file), at = left ? left.indexOf(text) : -1;
