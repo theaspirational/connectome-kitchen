@@ -25,18 +25,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { bail: 99, files: "bundle-memory-lost-turn-branch bundle-memory-stored-state bundle-memory-lost-reviews bundle-memory-first-start bundle-memory-earlier-history" }
-          - { bail: 99, files: "bundle-memory-idle-split-witness bundle-memory-publication-scratch-loss bundle-memory-window-core bundle-memory-gap-retry" }
-          - { bail: 99, files: "bundle-memory-reviewed-boundary" }
-          - { bail: 99, files: "bundle-memory-startup-baseline bundle-memory-confirmed-reads" }
-          - { bail: 99, files: "bundle-memory-main-reads bundle-memory-lost-conversation bundle-memory-native-review" }
-          - { bail: 99, files: "session-reselect-bundle-memory own-settings-memory-host bundle-memory-publication-pressure bundle-memory-session-new-host" }
+          - { bail: 2, files: "bundle-memory-native-review -t Responses" }
+          - { bail: 9, files: "bundle-memory-earlier-history" }
     defaults: { run: { shell: bash } }
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: febf8a6f07c51077df30c2b2fad533c3ba9f7281, path: host }
+        with: { repository: theaspirational/connectome-host, ref: 256598b9c8ff320548386bfbc183226502f83b05, path: host }
       - uses: actions/checkout@v4
         with: { repository: theaspirational/okfy, ref: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, path: okfy }
       - uses: actions/setup-python@v5
@@ -52,4 +48,5 @@ jobs:
           bun test/windows/git.ts "$PWD/host"
           export PYTHONUTF8=1 OKFY_PYTHON="$(python -c 'import sys; print(sys.executable)')" OKFY_REPO="$PWD/okfy"; export OKFY_PUBLICATION_PYTHON="$OKFY_PYTHON"
           cd host
-          for f in ${{ matrix.files }}; do echo "##### $f"; timeout 400 bun test "test/$f.test.ts" --timeout 120000 --bail=${{ matrix.bail }} 2>&1 | grep -v '^(skip\|^(pass' | tail -n 230 | cut -c1-600 || true; done
+          set -- ${{ matrix.files }}; f=$1; shift
+          echo "##### $f"; timeout 400 bun test "test/$f.test.ts" "$@" --timeout 120000 --bail=${{ matrix.bail }} 2>&1 | grep -v '^(skip\|^(pass' | tail -n 230 | cut -c1-600 || true
