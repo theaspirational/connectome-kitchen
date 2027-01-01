@@ -4,7 +4,7 @@
  * (tools.mjs), opens nothing but the web, keeps Chromium's own sandbox, and hands files over from one folder only. In the
  * person's own profile each site needs the person's yes, in a window that the agent cannot answer (ask.mjs).
  *
- *   server.mjs --profile <chromium|chrome|mine> --files <folder> --state <folder> --agent <name> [--chromium <program>]
+ *   server.mjs [--chromium <program>], with BROWSER_PROFILE (chromium, chrome or mine), BROWSER_FILES and BROWSER_STATE (folders) and BROWSER_AGENT (a name)
  */
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -44,7 +44,7 @@ function profileWithExtension() {
   return having.includes(last) ? last : having[0];
 }
 
-/** `options` are those of the command line; the rest is for the tests. */
+/** `options` are what it is started with; the rest is for the tests. */
 export async function browserServer({ profile, files, state, agent, chromium: program }, { proxy: proxyOptions, allowed = new Allowed(path.join(state, 'sites.json')), env = displayEnv(), connect, headless } = {}) {
   const playwright = require('playwright-core'), { createConnection } = require('@playwright/mcp');
   const mine = profile === 'mine', out = path.join(files, 'browser');
@@ -182,9 +182,9 @@ async function inProcess(server) {
 }
 
 if (import.meta.main) {
-  const { values } = parseArgs({ options: Object.fromEntries(['profile', 'files', 'state', 'agent', 'chromium'].map(name => [name, { type: 'string' }])) });
-  if (!['chromium', 'chrome', 'mine'].includes(values.profile) || !values.files || !values.state) throw new Error('usage: server.mjs --profile <chromium|chrome|mine> --files <folder> --state <folder> --agent <name> [--chromium <program>]');
-  values.agent ??= 'The agent';
+  const { chromium } = parseArgs({ options: { chromium: { type: 'string' } } }).values;
+  const values = { chromium, profile: process.env.BROWSER_PROFILE, files: process.env.BROWSER_FILES, state: process.env.BROWSER_STATE, agent: process.env.BROWSER_AGENT || 'The agent' };
+  if (!['chromium', 'chrome', 'mine'].includes(values.profile) || !values.files || !values.state) throw new Error('BROWSER_PROFILE is chromium, chrome or mine, and BROWSER_FILES and BROWSER_STATE name folders');
   fs.mkdirSync(values.files, { recursive: true, mode: 0o700 });
   process.chdir(values.files);
   const server = await browserServer(values);
