@@ -12,13 +12,17 @@ mkdir "$out"
 # The archives name the commit of Kitchen that made them: the one given out, not this branch's.
 echo node_modules >>"$repo/.git/info/exclude"
 kitchen() { git -C "$repo" fetch -q --depth 1 origin "$2"; git -C "$repo" worktree add -q --detach "$1" "$2"; ln -s "$repo/node_modules" "$1/node_modules"; (cd "$1" && bun run build >/dev/null); }
-kitchen "$HOME/kitchen-given" 20128d7c4cfbdda9fe748194bd2c51a67967cab1
+kitchen "$HOME/kitchen-given" 77fdd0cc4b312c2a491c6a0c4c2361137aaf4cbb
 # The tenth build of rc.7, without the question about the memory: an agent of it is updated.
+# The twelfth, as it was given out.
+kitchen "$HOME/kitchen-twelfth" 1cc450b92c22ab7515c20d8e7065450802f2bf27
+for pair in "template connectome-bundle-memory-agent-template b37053f11ae037215214d06d89e31ed26cf82265" "host connectome-host 130ecec381f252ce9e49cf9943b56fe235e5e325"; do set -- "$@"; what=${pair%% *} rest=${pair#* }; git clone -q "https://github.com/theaspirational/${rest% *}.git" "$HOME/$what-twelfth"; git -C "$HOME/$what-twelfth" checkout -q "${rest#* }"; done
 kitchen "$HOME/kitchen-before" 2cc3341356ac688783d1a00a5efd64d43a0c6b6e
 git clone -q https://github.com/theaspirational/connectome-bundle-memory-agent-template.git "$HOME/template-before"; git -C "$HOME/template-before" checkout -q 03a983b978de7fcbcfcee9a9109150e6eee810e3
 for each in "$@"; do
-  name=${each%%=*} from=${each#*=} given=$HOME/kitchen-given template=$repo/template level=13
+  name=${each%%=*} from=${each#*=} given=$HOME/kitchen-given template=$repo/template host=$repo/host level=14
   [ "$name" != before ] || { given=$HOME/kitchen-before template=$HOME/template-before level=11; }
+  [ "$name" != twelfth ] || { given=$HOME/kitchen-twelfth template=$HOME/template-twelfth host=$HOME/host-twelfth level=13; }
   mkdir "$out/$name"
   case $from in v0.1.0-rc.[3-5]) program=connectome-bundle-memory ;; *) program=connectome-agent ;; esac
   url=https://github.com/theaspirational/connectome-bundle-memory-agent-template/releases/download/$from
@@ -33,7 +37,7 @@ for each in "$@"; do
   curl -fsSL "$url/$program-$from-ubuntu-24.04-x86_64.tar.gz" | tar -xzf - -C "$out/$name/from"
   for platform in macos-arm64 ubuntu-24.04-x86_64; do
     bun "$given/scripts/build-release.mjs" $platform "$out/$name/from/$program" "$out/$name/$platform" \
-      --template "$template" --host "$repo/host" --agent-framework "$repo/agent-framework" \
+      --template "$template" --host "$host" --agent-framework "$repo/agent-framework" \
       --context-manager "$repo/context-manager" --okfy "$repo/okfy" \
       --release v0.1.0-rc.7 --profile-step $level
     mv "$out/$name/$platform"/*.tar.gz "$out/$name/"
@@ -44,6 +48,6 @@ for each in "$@"; do
   if command -v sha256sum >/dev/null; then (cd "$out/$name" && sha256sum ./*.tar.gz install.sh); else (cd "$out/$name" && shasum -a 256 ./*.tar.gz install.sh); fi
 done
 # The build that was rehearsed on Ubuntu, byte for byte where the machine packs alike.
-cd "$out/next"; for sum in 890cf0b476e9cbf795fbe1de33347ddcd29670117084790da33fc5f8e15c4049:macos-arm64 2137d56ea715fc375248a1d75257a92bd41ef8494e68397b0e736c03de6c9c5d:ubuntu-24.04-x86_64; do
+cd "$out/next"; for sum in 7874d733936cbf125d43403f5e7e4bac75991e62e45ff1d7d28c0c6a3eb37945:macos-arm64 b28eeb9dfffcf5a419db9f7e1af7b16b3f06a63b60a7a48ac097b3afe4b3d89d:ubuntu-24.04-x86_64; do
   if [ "$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' connectome-agent-v0.1.0-rc.7-${sum#*:}.tar.gz)" = "${sum%%:*}" ]; then echo "the same archive: ${sum#*:}"; else echo "NOT the same archive: ${sum#*:}"; fi
 done

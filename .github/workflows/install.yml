@@ -1,14 +1,14 @@
 name: Install
 on:
   push:
-    branches: [main, feat/rc7, trial/rc7-12-ci]
+    branches: [main, feat/rc7, trial/rc7-13-ci]
 permissions:
   contents: read
 jobs:
   install:
     # Each machine is a whole installation of its own: `fresh` as a new person meets it, `service` over the published release.
-    strategy: { fail-fast: false, matrix: { test: [kinds, before, service, fresh, web], os: [macos-26, macos-15], exclude: [{ os: macos-15, test: web }, { os: macos-15, test: fresh }, { os: macos-15, test: before }, { os: macos-15, test: service }] } }
-    concurrency: { group: 'rc7-12-install-${{ matrix.os }}-${{ matrix.test }}', cancel-in-progress: true }
+    strategy: { fail-fast: false, matrix: { test: [kinds, before, twelfth, service, fresh, web], os: [macos-26, macos-15], exclude: [{ os: macos-15, test: web }, { os: macos-15, test: fresh }, { os: macos-15, test: before }, { os: macos-15, test: twelfth }, { os: macos-15, test: service }] } }
+    concurrency: { group: 'rc7-13-install-${{ matrix.os }}-${{ matrix.test }}', cancel-in-progress: true }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: theaspirational/telegram-bot-mcpl, ref: 592ca2109eed6d2fc952c4d9541b89d7f6e71df5, path: telegram }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: a699bcd9c949d207f5ca0484acae0285f1a86a38, path: host }
+        with: { repository: theaspirational/connectome-host, ref: 191a2d4a9743ff3e2c859c1a8c564b018aed8b93, path: host }
       - uses: actions/checkout@v4
         with: { repository: theaspirational/agent-framework, ref: 32a7b2b4195c4d33c034aa9fa93694b02974f0d1, path: agent-framework }
       - uses: actions/checkout@v4
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: theaspirational/okfy, ref: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, path: okfy }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: b37053f11ae037215214d06d89e31ed26cf82265, path: template }
+        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: 1972bbdf5c3f1d50835bdbd383f1529440683dc9, path: template }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }
       - uses: astral-sh/setup-uv@v6 # builds OKFy's wheels
@@ -35,3 +35,65 @@ jobs:
       - name: The connectors by themselves
         if: always() && matrix.test == 'service'
         run: bash test/install/ci.sh connectors
+  own-code:
+    # An agent with facts and rules that changes its own program, also over an update.
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
+    concurrency: { group: 'rc7-13-own-${{ matrix.os }}', cancel-in-progress: true }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/connectome-host, ref: 191a2d4a9743ff3e2c859c1a8c564b018aed8b93, path: host }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/agent-framework, ref: 32a7b2b4195c4d33c034aa9fa93694b02974f0d1, path: agent-framework }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/context-manager, ref: 23a85d85e7bcdb8640ab67ac719eee2e7fd08aee, path: context-manager }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/okfy, ref: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, path: okfy }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: 1972bbdf5c3f1d50835bdbd383f1529440683dc9, path: template }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - uses: astral-sh/setup-uv@v6 # builds OKFy's wheels
+      - run: bash test/install/own-releases.sh "$HOME/releases" 77fdd0cc4b312c2a491c6a0c4c2361137aaf4cbb
+      - run: bash test/install/own-code.sh "$HOME/releases/next" "$HOME/releases/later"
+      - if: always()
+        run: bash test/install/own-tests.sh "$HOME/releases/next"
+  screen:
+    # Every new box ticked at once, and what the browser and Computer Use do on a screen.
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-24.04, macos-26, macos-15] } }
+    concurrency: { group: 'rc7-13-screen-${{ matrix.os }}', cancel-in-progress: true }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/connectome-host, ref: 191a2d4a9743ff3e2c859c1a8c564b018aed8b93, path: host }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/agent-framework, ref: 32a7b2b4195c4d33c034aa9fa93694b02974f0d1, path: agent-framework }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/context-manager, ref: 23a85d85e7bcdb8640ab67ac719eee2e7fd08aee, path: context-manager }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/okfy, ref: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, path: okfy }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: 1972bbdf5c3f1d50835bdbd383f1529440683dc9, path: template }
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: 1.5.0 }
+      - uses: astral-sh/setup-uv@v6 # builds OKFy's wheels
+      - run: bash test/install/own-releases.sh "$HOME/releases" 77fdd0cc4b312c2a491c6a0c4c2361137aaf4cbb
+      - name: A screen on Linux, and the directories as a plain Ubuntu has them
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q >/dev/null; sudo apt-get install -y -q --no-install-recommends xvfb openbox xdotool imagemagick gnome-calculator gedit dbus-user-session >/dev/null
+          sudo setfacl -bk /opt /usr/local /usr/local/bin /usr/local/sbin; sudo chown root:root /opt /usr/local /usr/local/bin /usr/local/sbin; sudo chmod 00755 /opt /usr/local /usr/local/bin /usr/local/sbin
+          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns; sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          sudo loginctl enable-linger "$(id -un)"; export XDG_RUNTIME_DIR=/run/user/$(id -u)
+          for _ in $(seq 20); do systemctl --user show-environment >/dev/null 2>&1 && break; sleep 1; done
+          systemctl --user set-environment DISPLAY=:77
+          systemd-run --user --unit=xvfb Xvfb :77 -screen 0 1280x900x24; sleep 2; systemd-run --user --unit=openbox openbox
+          { echo DISPLAY=:77; echo XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR; echo DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus; } >>"$GITHUB_ENV"
+      - run: bash test/install/screen.sh "$HOME/releases/next"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "pictures-${{ matrix.os }}", path: "~/screen-test/*.png", retention-days: 5 }

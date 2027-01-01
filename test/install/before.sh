@@ -16,12 +16,13 @@ chat() { python3 -I "$repo/test/kitchen/pty-drive.py" "$1" 90 idle "$2" MOCK-REP
 # Where there is a browser, the installer asks whether to open its page there.
 browser=(); [ "$(uname)" != Darwin ] || [ -n "${SSH_CONNECTION-}" ] || browser=('in your browser now? [Y/n]' n)
 sizes=('in tokens [' '' 'in tokens [' '' 'then Enter' '')
-step 'an agent of the tenth build, Enter alone'
-installer "$1" first.log 'Continue?' '' 'then Enter' 4 'then Enter' '' 'your agent called?' Before 'Enter goes on' '' 'Enter goes on' '' "${sizes[@]}" 'Keep these settings?' '' '(hidden): ' placeholder-not-a-real-token '(hidden): ' http://localhost:8765/codex ${browser[@]+"${browser[@]}"} 'now? [Y/n]' n
+step 'an agent of the build before, Enter alone'
+kind=(); [ "$(basename "$1")" != twelfth ] || kind=('then Enter' '')
+installer "$1" first.log 'Continue?' '' ${kind[@]+"${kind[@]}"} 'then Enter' 4 'then Enter' '' 'your agent called?' Before 'Enter goes on' '' 'Enter goes on' '' "${sizes[@]}" 'Keep these settings?' '' '(hidden): ' placeholder-not-a-real-token '(hidden): ' http://localhost:8765/codex ${browser[@]+"${browser[@]}"} 'now? [Y/n]' n
 settings >was.txt; cat was.txt; chat hello.log 'said the heron'
 step 'the update'
 installer "$2" up.log 'Number [1]' '' 'Continue?' '' 'Update the agent' y; strip up.log 20
-settings | diff was.txt - || { echo 'FAILED: the update changed a setting'; exit 1; }; chat up-hello.log 'and after the update'
+settings | diff was.txt - || { echo 'FAILED: the update changed a setting'; exit 1; }; git -C "$folder/memory" log --format='%h %s' | cat; if grep -E '"(facts|rules|own_code|own_code_alone|browser|computer)": "on"' "$folder/agent.yaml"; then echo 'FAILED: something new is on'; exit 1; fi; chat up-hello.log 'and after the update'
 step 'Enter through its questions'
 installer "$2" again.log 'Number [1]' '' 'Continue?' '' 'questions again' y 'then Enter' '' 'your agent called?' '' 'Enter goes on' '' 'Enter goes on' '' "${sizes[@]}" 'Keep these settings?' '' ${browser[@]+"${browser[@]}"} 'now? [Y/n]' n
 settings | diff was.txt - || { echo 'FAILED: Enter changed a setting'; exit 1; }; chat again-hello.log 'and after the questions'
