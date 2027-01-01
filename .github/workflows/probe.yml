@@ -3,7 +3,7 @@ on: { push: { branches: [feat/browser-computer-ci-probe] } }
 jobs:
   probe:
     runs-on: macos-15
-    timeout-minutes: 6
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with: { ref: feat/browser-computer }
