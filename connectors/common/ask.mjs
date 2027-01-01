@@ -19,8 +19,9 @@ export function plain(text, limit = 120) {
 const run = (file, args, signal, env) => new Promise(done => execFile(file, args, { timeout: (ASK_SECONDS + 10) * 1000, signal, env }, (error, stdout) =>
   done({ code: error ? typeof error.code === 'number' ? error.code : undefined : 0, missing: error?.code === 'ENOENT', stdout: String(stdout).trim() })));
 
-/** The words are arguments of the script and no part of it. */
+/** The words are arguments of the script and no part of it. In front of the other windows, where a key that is pressed by chance says no. */
 const SCRIPT = `on run argv
+  activate
   set answer to display dialog (item 2 of argv) with title (item 1 of argv) buttons {item 3 of argv, item 4 of argv, item 5 of argv} default button 1 with icon caution giving up after ${ASK_SECONDS}
   if gave up of answer then return ""
   return button returned of answer
