@@ -1,0 +1,15 @@
+name: Probe
+on: { push: { branches: [feat/browser-computer-ci-probe] } }
+jobs:
+  probe:
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - run: |
+          cd "$(mktemp -d)"; d=$(pwd); curl -fsSLO https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.91.1/cua-driver-rs-0.91.1-darwin-arm64.tar.gz
+          curl -fsSLO https://storage.googleapis.com/chrome-for-testing-public/160.0.8195.19/mac-arm64/chrome-mac-arm64.zip
+          ls -la /usr/bin/chown /usr/sbin/chown /bin/chmod || true
+          s='set -eux; umask 022; PATH=/usr/bin:/bin:/usr/sbin:/sbin; mkdir -p "${3%/*}"; t=$(mktemp -d "${3%/*}/.install.XXXXXX"); trap '\''rm -rf "$t"'\'' EXIT; cp "$1" "$t/archive"; got=$(shasum -a 256 "$t/archive"); mkdir "$t/tree"; case $1 in *.zip) ditto -x -k "$t/archive" "$t/tree";; *) tar -xzf "$t/archive" -C "$t/tree" --no-same-owner --no-same-permissions;; esac; chown -R 0:0 "$t/tree"; chmod -R u+rwX,go+rX,go-w "$t/tree"; mv "$t/tree" "$3"'
+          for f in *.zip *.tar.gz; do sudo /bin/sh -c "$s" x "$d/$f" x "/opt/p/$f"; echo "== $f: $?"; ls -la /opt/p/$f /opt/p/$f/*; done
+          v=/opt/p/*.tar.gz/*/CuaDriver.app; codesign --verify --deep --strict $v; codesign -dv $v 2>&1 | head; $v/Contents/MacOS/cua-driver --version
+          /opt/p/*.zip/*/*.app/Contents/MacOS/Google* --version
