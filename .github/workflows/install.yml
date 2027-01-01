@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: theaspirational/telegram-bot-mcpl, ref: 592ca2109eed6d2fc952c4d9541b89d7f6e71df5, path: telegram }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: 191a2d4a9743ff3e2c859c1a8c564b018aed8b93, path: host }
+        with: { repository: theaspirational/connectome-host, ref: dcd205e5a02b1e56b2869c05a66926eb9f4cf80d, path: host }
       - uses: actions/checkout@v4
         with: { repository: theaspirational/agent-framework, ref: 32a7b2b4195c4d33c034aa9fa93694b02974f0d1, path: agent-framework }
       - uses: actions/checkout@v4
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: theaspirational/okfy, ref: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, path: okfy }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: 1972bbdf5c3f1d50835bdbd383f1529440683dc9, path: template }
+        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: 7134ec207d988da7c66a9489aaae59084f07c322, path: template }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }
       - uses: astral-sh/setup-uv@v6 # builds OKFy's wheels
@@ -44,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: 191a2d4a9743ff3e2c859c1a8c564b018aed8b93, path: host }
+        with: { repository: theaspirational/connectome-host, ref: dcd205e5a02b1e56b2869c05a66926eb9f4cf80d, path: host }
       - uses: actions/checkout@v4
         with: { repository: theaspirational/agent-framework, ref: 32a7b2b4195c4d33c034aa9fa93694b02974f0d1, path: agent-framework }
       - uses: actions/checkout@v4
@@ -52,11 +52,11 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: theaspirational/okfy, ref: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, path: okfy }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: 1972bbdf5c3f1d50835bdbd383f1529440683dc9, path: template }
+        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: 7134ec207d988da7c66a9489aaae59084f07c322, path: template }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }
       - uses: astral-sh/setup-uv@v6 # builds OKFy's wheels
-      - run: bash test/install/own-releases.sh "$HOME/releases" b4bc3427a052eae248c8e3245c674a771627ea3d
+      - run: bash test/install/own-releases.sh "$HOME/releases" 3b152d1e4ffa7ceaae84be669bf956221c4c42f6
       - run: bash test/install/own-code.sh "$HOME/releases/next" "$HOME/releases/later"
       - if: always()
         run: bash test/install/own-tests.sh "$HOME/releases/next"
@@ -69,7 +69,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: 191a2d4a9743ff3e2c859c1a8c564b018aed8b93, path: host }
+        with: { repository: theaspirational/connectome-host, ref: dcd205e5a02b1e56b2869c05a66926eb9f4cf80d, path: host }
       - uses: actions/checkout@v4
         with: { repository: theaspirational/agent-framework, ref: 32a7b2b4195c4d33c034aa9fa93694b02974f0d1, path: agent-framework }
       - uses: actions/checkout@v4
@@ -77,11 +77,11 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: theaspirational/okfy, ref: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, path: okfy }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: 1972bbdf5c3f1d50835bdbd383f1529440683dc9, path: template }
+        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: 7134ec207d988da7c66a9489aaae59084f07c322, path: template }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }
       - uses: astral-sh/setup-uv@v6 # builds OKFy's wheels
-      - run: bash test/install/own-releases.sh "$HOME/releases" b4bc3427a052eae248c8e3245c674a771627ea3d
+      - run: bash test/install/own-releases.sh "$HOME/releases" 3b152d1e4ffa7ceaae84be669bf956221c4c42f6
       - name: A screen on Linux, and the directories as a plain Ubuntu has them
         if: runner.os == 'Linux'
         run: |
