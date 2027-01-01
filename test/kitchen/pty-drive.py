@@ -28,8 +28,14 @@ while True:
             break
         out.write(data); out.flush()
         seen += data
-        while cues and cues[0][0].encode() in seen:
+        while cues:
+            # A cue that starts with ? is a question that may not come: the one after it is then the next.
+            first = [(seen.find(cue.lstrip('?').encode()), n) for n, (cue, _) in enumerate(cues[:next((n for n, (cue, _) in enumerate(cues) if cue[0] != '?'), len(cues)) + 1])]
+            first = min((each for each in first if each[0] >= 0), default=None)
+            if first is None: break
+            del cues[:first[1]]
             cue, answer = cues.pop(0)
+            cue = cue.lstrip('?')
             seen = seen[seen.index(cue.encode()) + len(cue):]
             time.sleep(0.2)
             os.write(fd, answer.encode() + b'\r')

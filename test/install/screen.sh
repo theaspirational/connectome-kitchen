@@ -55,7 +55,7 @@ sizes=('in tokens [' '' 'in tokens [' '' 'then Enter' '' 'Keep these settings?' 
 keys=('(hidden): ' placeholder-not-a-real-token '(hidden): ' http://localhost:8765/codex)
 again() { # <log> <keys in the list of connectors> <answer about the browser, or none> [<more cues>...]
   local log=$1 pressed=$2 which=(); [ "$3" = none ] || which=('then Enter' "$3"); shift 3
-  installer "$log" 'Number [1]' '' 'Continue?' '' 'questions again' y 'then Enter' '' 'your agent called?' '' 'Enter goes on' '' 'Enter goes on' "$pressed" ${which[@]+"${which[@]}"} "${sizes[@]}" "$@" ${browser[@]+"${browser[@]}"} 'now? [Y/n]' n; }
+  installer "$log" 'Continue?' '' 'want to do?' '' 'then Enter' '' 'then Enter' '' 'your agent called?' '' 'Enter goes on' '' 'Enter goes on' "$pressed" ${which[@]+"${which[@]}"} "${sizes[@]}" "$@" '?in your browser now? [Y/n]' n 'now? [Y/n]' n; }
 chromes() { ps -axww -o args= | grep -i '[c]hrome' | grep -- '--user-data-dir' | grep -v -- '--type=' || true; }
 
 step 'a new agent, with the browser and Computer Use ticked; a separate Chromium'
