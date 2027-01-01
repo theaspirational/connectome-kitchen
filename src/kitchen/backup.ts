@@ -1,4 +1,5 @@
 import { realHost } from '../io/host.js';
+import { accountPath } from './account-path.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -153,7 +154,7 @@ export function rejoinBackup(decl: Declaration, repo: string, mark?: string): st
   const asides = (() => { try { return fs.readdirSync(kept).filter(each => (mark === undefined || each === mark) && fs.existsSync(path.join(kept, each, '.git/HEAD'))).sort(); } catch { return []; } })();
   if (!asides.length) return [];
   const at = (dir: string, ...args: string[]) => spawnSync(git, ['-C', dir, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], { encoding: 'utf8', timeout: 90_000, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes', GIT_DIR: undefined, GIT_WORK_TREE: undefined } });
+    env: { ...process.env, ...(accountPath() && { PATH: accountPath() }), GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes', GIT_DIR: undefined, GIT_WORK_TREE: undefined } });
   const heads = (dir: string) => new Map((at(dir, 'for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads').stdout ?? '').split('\n').map(line => line.split(' ') as [string, string]).filter(([branch]) => branch === 'main' || branch?.startsWith('memory-')));
   const within = (dir: string, a: string, b: string) => at(dir, 'merge-base', '--is-ancestor', a, b).status === 0;
   const now = heads(repo), told: string[] = [];
