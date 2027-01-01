@@ -90,6 +90,8 @@ if [ -n "$mac" ]; then
 else gnome-calculator 2>/dev/null & gedit 2>/dev/null & yes=Calculator no=gedit; fi; sleep 4
 step 'Computer Use against windows that it may not touch'
 bun "$here/computer.mjs" "$(store computer)" "$driver" $yes $no || fail 'the windows'
+# macOS asks by itself, at the first picture.
+[ -z "$mac" ] || osascript -e 'tell application "System Events" to tell process "UserNotificationCenter" to click button "Allow" of window 1' || echo 'NOTE: macOS did not ask about pictures'
 step 'Computer Use in the agent'
 call computer--apps '{}'; said $yes
 asked "Don't Allow" computer--open "{\"app\":\"$no\"}"; said 'said no'

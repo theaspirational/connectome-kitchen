@@ -23,7 +23,8 @@ const MAC = process.platform === 'darwin', IDLE_MS = 15 * 60_000;
 const DRIVER_TOOLS = ['apps', 'computer', 'list_apps', 'list_windows', 'check_permissions', 'get_window_state', 'click', 'double_click', 'right_click', 'type_text', 'set_value', 'press_key', 'scroll',
   'drag', 'hover', 'invoke_menu', 'run_steps', 'start_session', 'end_session', 'get_session'];
 // No report of its use goes to its makers.
-const DRIVER_ENV = { CUA_DRIVER_RS_TELEMETRY_ENABLED: '0', CUA_TELEMETRY_ENABLED: '0' };
+// And macOS may ask once more, at the first picture, whether it may see the screen: the person has just said yes to the program, so they are there.
+const DRIVER_ENV = { CUA_DRIVER_RS_TELEMETRY_ENABLED: '0', CUA_TELEMETRY_ENABLED: '0', CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT: '1' };
 /** Whether somebody listens there: a socket of a program that has ended may still lie in its folder. */
 const answers = socket => new Promise(done => { const to = net.connect(socket, () => { to.destroy(); done(true); }).on('error', () => done(false)); });
 const PERMISSIONS = 'macOS has not given CuaDriver its two permissions yet: Accessibility, and Screen & System Audio Recording. A window on the screen, "Set up Cua Driver", leads your person through them (System Settings > Privacy & Security). Tell them, and try again when they say that it is done.';
