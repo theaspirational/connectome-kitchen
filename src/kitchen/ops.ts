@@ -18,7 +18,7 @@ import { ActivationFailed, DeployError, Deployment, freshOutcome, LAUNCH_REFUSAL
 import { SafeError } from '../errors.js';
 import * as cookFailure from '../cook-failure.js';
 import { HEAP_FLAG, heapRefusal } from '../pylike/tarfile.js';
-import { checkPrerequisites, connectorNodeNeed } from './prerequisites.js';
+import { checkPrerequisites, connectorNodeNeed, connectorProgramNeed } from './prerequisites.js';
 import { bunCheck, pythonCheck, runtimeAccepted, runtimeCheck, runtimeCheckName, systemBunPath } from './system-tools.js';
 import { item } from '../pylike/py.js';
 import type { ActivationCheck, Run, RunOptions } from '../deploy.js';
@@ -545,12 +545,11 @@ function hostChecks(ctx: Context, withLinger: boolean): Check[] {
  * External launchers are root-maintained; an interpreter's script is not executable. Check before writing
  * anything. An external server's private data is checked by the engine rules once state exists.
  */
-/** A connector that runs on the machine's Node (externals.<id>.node): the root-owned Node at /usr/local/bin/node. */
+/** A connector that runs on the machine's Node (externals.<id>.node), the root-owned one at /usr/local/bin/node, or that drives programs of other makers (externals.<id>.programs). */
 function externalNode(ctx: Pick<Context, 'decl'>, server: string): Check[] {
-  const need = connectorNodeNeed({ externals: { [server]: ctx.decl.externals![server]! } });
-  if (!need) return [];
-  const [found] = checkPrerequisites(need);
-  return [{ name: 'host.external.' + server + '.node', ok: found!.state === 'ok', detail: found!.detail }];
+  const externals = { [server]: ctx.decl.externals![server]! }, need = connectorNodeNeed({ externals }), programs = connectorProgramNeed({ ...ctx.decl, externals });
+  return [...(need ? checkPrerequisites(need).map(found => ({ name: 'host.external.' + server + '.node', ok: found.state === 'ok', detail: found.detail })) : []),
+    ...(programs ? checkPrerequisites(programs).map(found => ({ name: 'host.external.' + server + '.program', ok: found.state === 'ok', detail: found.detail })) : [])];
 }
 
 function externalInstalled(ctx: Context, server: string): Check {

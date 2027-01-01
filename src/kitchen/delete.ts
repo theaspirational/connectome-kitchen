@@ -13,6 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { accountInfo } from '../io/account.js';
 import { loginDomain, MARKER, readJob, readStableUnit } from '../io/launchd.js';
 import { ADMIN_BIN, ADMIN_LIB, MAC } from '../io/platform.js';
+import { APPARMOR_PROFILE } from './programs.js';
 import { CODEX_STATE } from './agent-cli.js';
 import { backupMarker, backupUnits, endJob } from './backup.js';
 import { DECL_SCHEMA, TOOL_DEFAULTS } from './decl.js';
@@ -575,7 +576,7 @@ export async function uninstall(options: OpOptions, ui: KitchenUI, { planOnly, c
   }
   if (there(path.join(share, '.kitchen'))) own.push(part(path.join(share, '.kitchen'), 'connectome-kitchen'));
 
-  const machine = (seams.machine ?? (mac ? ['/opt/connectome'] : ['/opt/connectome', '/usr/local/sbin/kitchen-store', '/usr/local/libexec/kitchen-store.mjs']))
+  const machine = (seams.machine ?? (mac ? ['/opt/connectome'] : ['/opt/connectome', '/usr/local/sbin/kitchen-store', '/usr/local/libexec/kitchen-store.mjs', APPARMOR_PROFILE]))
     .concat(seams.machine ? [] : list('/opt').filter(name => /^connectome-[a-z-]+-v0\.1\.0-rc\.[1-5]$/u.test(name)).map(name => '/opt/' + name))
     .concat(rootCaches).filter(occupied);
   const using = (seams.processes?.() ?? call('/bin/ps', ['-axo', 'pid=,uid=,args=']).stdout ?? '').split('\n').map(line => /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(line)).filter(row => row !== null)

@@ -32,7 +32,7 @@ import { parseArgs } from 'node:util';
 import { pack, treeDigest, unpack } from '../dist/kitchen/store.js';
 import { zipMember } from '../dist/kitchen/prerequisites.js';
 import { parseVenvSpec } from '../dist/kitchen/python-venv.js';
-import { followRepository, releaseRecipe, releaseVariants } from './release-template.mjs';
+import { addConnectors, followRepository, releaseRecipe, releaseVariants } from './release-template.mjs';
 
 const { values: options, positionals: [platform, ...given] } = parseArgs({ allowPositionals: true, options: Object.fromEntries(['template', 'host', 'agent-framework', 'context-manager', 'okfy', 'telegram', 'release', 'profile-step'].map(name => [name, { type: 'string' }])) });
 const [source, out] = given.map(word => path.resolve(word)), mac = platform === 'macos-arm64';
@@ -283,7 +283,40 @@ for (const name of ['shell', 'telegram']) {
   });
 }
 
+// The connectors that are this repository's own, each a package of its folder in connectors/, of what those share and of the npm packages
+// that its lock file names, none of which runs a script here. What programs each drives is in its programs.json (src/kitchen/programs.ts).
+const setup = JSON.parse(fs.readFileSync(path.join(options.template, 'setup.json'), 'utf8')), ownConnectors = {}, ownNotices = [];
+for (const name of Object.keys(setup.connectors ?? {})) {
+  const from = path.join(repo, 'connectors', name), tree = path.join(work, name), input = name + '.gz';
+  must(/^[a-z]+$/u.test(name) && fs.existsSync(path.join(from, 'launch-' + name)), 'there is no connector ' + name);
+  fs.mkdirSync(tree); fs.chmodSync(tree, 0o755);
+  for (const dir of [path.join(repo, 'connectors/common'), from]) for (const leaf of fs.readdirSync(dir)) if (leaf !== 'programs.json') {
+    must(fs.statSync(path.join(dir, leaf)).isFile() && !fs.existsSync(path.join(tree, leaf)), 'connectors/' + name + ' has two of ' + leaf);
+    fs.writeFileSync(path.join(tree, leaf), fs.readFileSync(path.join(dir, leaf)));
+    fs.chmodSync(path.join(tree, leaf), leaf === 'launch-' + name ? 0o755 : 0o644);
+  }
+  if (fs.existsSync(path.join(tree, 'package-lock.json'))) {
+    execFileSync('npm', ['ci', '--ignore-scripts', '--omit=optional', '--no-audit', '--no-fund'], { cwd: tree, stdio: ['ignore', 'ignore', 'inherit'] });
+    // npm's own notes and links, and scripts that install browsers as root: nothing here uses them.
+    for (const part of ['.bin', '.package-lock.json', 'playwright-core/bin']) fs.rmSync(path.join(tree, 'node_modules', part), { recursive: true, force: true });
+    for (const file of files(path.join(tree, 'node_modules'))) { const at = path.join(tree, 'node_modules', file); must(fs.lstatSync(at).isFile(), 'not a plain file: ' + file); fs.chmodSync(at, 0o644); }
+    for (const manifest of files(tree).filter(file => /^node_modules\/(?:@[^/]+\/)?[^/]+\/package\.json$/u.test(file))) {
+      const { name: part, version, license } = JSON.parse(fs.readFileSync(path.join(tree, manifest), 'utf8')), dir = path.join(tree, path.dirname(manifest));
+      const text = fs.readdirSync(dir).filter(leaf => /^(?:licen[cs]e|notice|thirdpartynotices)(?:[.-]|$)/iu.test(leaf)).sort().map(leaf => fs.readFileSync(path.join(dir, leaf), 'utf8').trim()).join('\n\n');
+      must(license && text, part + ' has no license');
+      ownNotices.push({ archive: input, location: path.dirname(manifest), name: part, version, license, text });
+    }
+  }
+  const made = await pack(tree, path.join(media, input)), base = '/opt/connectome/store/sha256/' + made.tree_sha256 + '/';
+  connectors[name] = made;
+  ownConnectors[name] = { package: { input, sha256: made.sha256, tree_sha256: made.tree_sha256 }, command: base + 'launch-' + name, script: base + 'server.mjs',
+    sha256: sha256(fs.readFileSync(path.join(tree, 'server.mjs'))), commit: git(repo, 'rev-parse', 'HEAD'), programs: JSON.parse(fs.readFileSync(path.join(from, 'programs.json'), 'utf8')) };
+}
+
 const next = JSON.parse(template);
+// One that an earlier release had, and this one has not.
+for (const name of Object.keys(next.externals)) if (!connectors[name] && name !== 'memory') throw new Error('the source release has a connector that nothing here builds: ' + name);
+Object.assign(next.externals, ownConnectors);
 for (const [name, { tree_sha256 }] of Object.entries(connectors)) {
   const external = next.externals[name];
   external.sha256 = sha256(fs.readFileSync(path.join(work, name, external.script.split(tree_sha256 + '/')[1])));
@@ -303,8 +336,9 @@ for (const route of Object.values(next.agent.model_bindings)) {
 // The settings, the slots of the recipe that they fill, and what the models take, as the template's own repository has them.
 const kept = JSON.parse(fs.readFileSync(path.join(options.template, 'template.yaml'), 'utf8'));
 // The questions, in the words of the template's own repository, and what the person's answer to the first one is put into.
-const setup = JSON.parse(fs.readFileSync(path.join(options.template, 'setup.json'), 'utf8')), { state: noted, ...firstNote } = setup.first_note;
+const { state: noted, ...firstNote } = setup.first_note;
 followRepository(next, kept, setup);
+addConnectors(next, setup, ownConnectors);
 next.install = setup.install;
 next.state[noted].first_note = firstNote;
 // What a new agent knows on its first day, from the template's repository too. An agent that is there keeps its memory: an update never writes into it.
@@ -362,6 +396,14 @@ if (webNotices.length) {
   const file = path.join(release, 'licenses/inventory.json'), inventory = JSON.parse(fs.readFileSync(file, 'utf8'));
   inventory.components = [...inventory.components.filter(each => each.location !== 'dist/web'), ...webNotices.map(({ name, version, license }) =>
     ({ archive: 'host.gz', location: 'dist/web', name, version, license, notices: { 'licenses/LICENSES-WebUI.md': sha256(text) } }))];
+  fs.writeFileSync(file, JSON.stringify(inventory, null, 2) + '\n');
+}
+if (ownNotices.length) {
+  const text = '# The browser and Computer Use\n\nThese npm packages are in the packages of the two connectors. The browser itself and the program that works in windows are not in this release: who turns one on gets it from its maker.\n' +
+    ownNotices.map(each => '\n## ' + each.name + ' ' + each.version + ' (' + each.license + ')\n\n' + each.text + '\n').join('');
+  put('licenses/LICENSES-connectors.md', text);
+  const file = path.join(release, 'licenses/inventory.json'), inventory = JSON.parse(fs.readFileSync(file, 'utf8')), own = new Set(ownNotices.map(each => each.archive));
+  inventory.components = [...inventory.components.filter(each => !own.has(each.archive)), ...ownNotices.map(({ text: _text, ...each }) => ({ ...each, notices: { 'licenses/LICENSES-connectors.md': sha256(text) } }))];
   fs.writeFileSync(file, JSON.stringify(inventory, null, 2) + '\n');
 }
 const from = JSON.parse(fs.readFileSync(path.join(source, 'RELEASE.json'), 'utf8'));

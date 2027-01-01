@@ -17,6 +17,7 @@ import { BindingRecordMismatch, locatorPath, profileOf, readCurrentRelease, read
 import { deployedSecrets, readKitchenSecrets } from './secrets.js';
 import { openTemplateGit } from './template-git.js';
 import { rewriteTemplatePin } from './decl-spans.js';
+import { checkPrerequisites, connectorProgramNeed, ensurePrerequisites, withInstallCommands } from './prerequisites.js';
 import { accepts, askAnswer, carriedSettings, chooseBinding, chooseBindingId, defaultFor, droppedSettings, field, newChoices, noteJsonRewrite, offeredToExisting, overModelLimit, readDocument, requiredAnswers, setField, type Document } from './install-answers.js';
 import { answersFile, collectSecrets, publishNewFile, safeDirectory } from './install.js';
 import { bindCodexLocked, chooseCodexAuth, type LoginChoice } from './login.js';
@@ -597,6 +598,13 @@ export async function update(caller: Caller, original: DeclarationSnapshot, opti
       changes.push('fresh credential source for binding ' + targetBinding);
       syncDeclarationDirectory(file);
       done({ status: 0, core: { binding: targetBinding, changed: true } });
+    }
+    // What the connectors that are on drive, in the versions of the target: gone for before anything of the agent is touched.
+    const programs = connectorProgramNeed(declaration), lacking = programs && checkPrerequisites(programs).find(found => found.state !== 'ok');
+    if (programs && lacking) {
+      step = 'fetch';
+      if (options.ui?.interview) await ensurePrerequisites(programs, options.ui);
+      else throw withInstallCommands(new KitchenError('E_HOST_PREREQ', lacking.detail), programs);
     }
     options.ui?.interview?.close();
 

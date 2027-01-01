@@ -19,9 +19,30 @@ export function followRepository(next, kept, setup) {
   }
 }
 
-/** The recipe as this release has it: the extension is the Host's own, and the slots that setup.json fills are empty. */
+/**
+ * The connectors that only a release has (`setup.connectors`; the package of each, `externals`, is built with the release): their
+ * settings, and the slots of the recipe that they fill, for the template. releaseRecipe puts their servers into each recipe.
+ */
+export function addConnectors(next, setup, externals) {
+  for (const [name, { parameters, bindings }] of Object.entries(setup.connectors ?? {})) {
+    const pin = externals[name], own = Object.values(parameters).filter(each => each.connector !== undefined);
+    if (!pin || own.length !== 1 || own[0].connector !== name || own[0].default !== 'off') throw new Error('the connector ' + name + ' needs its package, and one box that is off for an agent without an answer');
+    for (const key of Object.keys(parameters)) if (Object.hasOwn(next.parameters, key)) throw new Error('two settings are called ' + key);
+    if (!bindings.every(slot => slot.at.startsWith('/mcpServers/' + name + '/'))) throw new Error('the connector ' + name + ' fills slots of its own server only');
+    Object.assign(next.parameters, parameters);
+    next.externals[name] = pin;
+    next.agent.bindings = [...next.agent.bindings, ...bindings];
+  }
+}
+
+/** The recipe as this release has it: the extension is the Host's own, the connectors of the release are there, and the slots that setup.json fills are empty. */
 export function releaseRecipe(recipe, setup) {
   const extension = recipe.extensions?.['bundle-memory'];
+  for (const [name, { server }] of Object.entries(setup.connectors ?? {})) {
+    if (Object.hasOwn(recipe.mcpServers, name)) throw new Error('the recipe has a server called ' + name + ' already');
+    recipe.mcpServers[name] = structuredClone(server);
+    if (extension) extension.config.ordinaryConnectors[name] = { kind: 'open' };
+  }
   if (extension) {
     delete extension.source;
     extension.path = 'extensions/bundle-memory/' + extension.path;

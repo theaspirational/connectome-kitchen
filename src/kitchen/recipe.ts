@@ -5,6 +5,7 @@ import { canonical } from '../pylike/pydump.js';
 import { loads } from '../pylike/pyjson.js';
 import { resourcePath } from './decl.js';
 import type { Declaration } from './decl.js';
+import { boundProgram } from './programs.js';
 import { KitchenError } from './errors.js';
 import type { Json } from './yaml.js';
 
@@ -38,6 +39,7 @@ export function renderRecipe(recipe: Obj, decl: Declaration): void {
   for (const [key, pin] of Object.entries(decl.externals ?? {})) {
     sources.set('externals.' + key + '.command', pin.command);
     if (pin.script !== undefined) sources.set('externals.' + key + '.script', pin.script);
+    for (const [name, program] of Object.entries(pin.programs ?? {})) sources.set('externals.' + key + '.programs.' + name, boundProgram(program, decl));
   }
   for (const [key, parameter] of Object.entries(decl.parameters ?? {})) {
     const value = decl.settings?.[key] ?? parameter.default;

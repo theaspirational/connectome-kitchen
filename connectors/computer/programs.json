@@ -1,0 +1,41 @@
+{
+  "driver": {
+    "title": "CuaDriver",
+    "systems": {
+      "macos-arm64": {
+        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.91.1/cua-driver-rs-0.91.1-darwin-arm64.tar.gz",
+        "sha256": "752b3324df45a0082aa39c105e24c26ced3874e4c15432facceac2b84bbc0430",
+        "size": 62502044,
+        "version": "0.91.1",
+        "min_system": "14",
+        "path": "cua-driver-rs-0.91.1-darwin-arm64/CuaDriver.app"
+      },
+      "linux-x64": {
+        "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.91.1/cua-driver-rs-0.91.1-linux-x86_64.tar.gz",
+        "sha256": "c042b3620266f872b34de65d3cbfc13141889123379f1f6b3b64f270edff17bd",
+        "size": 26794396,
+        "version": "0.91.1",
+        "path": "cua-driver-rs-0.91.1-linux-x86_64/cua-driver",
+        "apt": [
+          "at-spi2-core",
+          "libx11-6",
+          "libxcb1",
+          "libxext6",
+          "libxi6",
+          "libxkbcommon0"
+        ]
+      }
+    }
+  },
+  "questions": {
+    "title": "Zenity (asks you on the screen)",
+    "systems": {
+      "linux-x64": {
+        "at": "/usr/bin/zenity",
+        "apt": [
+          "zenity"
+        ]
+      }
+    }
+  }
+}
