@@ -11,5 +11,5 @@ step 'back, as it was then'; quietly "$k" update test back restore; tail -3 quie
 [ "$(grep -c 'is kept in' quiet.txt)" = 2 ] || { cat quiet.txt; fail 'not both are named'; }
 chat test c.log 'DO-YOU-KNOW The pelican is home' I-KNOW-THAT '/session switch Session 1' 'Session switched' 'DO-YOU-KNOW said the heron' I-KNOW-THAT ; fine test
 step 'forward and back with what was written'; update next2 up2.log; page later; quietly "$k" update test back keep; [ "$(m2 log -1 --format=%s)" = later ]; fine test
-gone test gone.log; [ -z "$(ls -A "$HOME/connectome" 2>/dev/null)" ] || fail 'something is left'
+gone test gone.log; [ -z "$(ls -A "$HOME/connectome" 2>/dev/null)" ] || { ls -laR "$HOME/connectome" | head -30; fail 'something is left'; }
 step DONE
