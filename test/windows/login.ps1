@@ -44,7 +44,7 @@ foreach ($round in 1, 2) {
     Get-WinEvent -LogName 'Microsoft-Windows-Shell-Core/Operational' -MaxEvents 60 -ErrorAction SilentlyContinue | Where-Object Id -in 9705, 9706, 9707, 9708 | ForEach-Object { "$($_.TimeCreated.ToString('T')) $($_.Id) $($_.Message)" }
   }
   Get-Process bun -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | ForEach-Object { "a window of $($_.Id)" }
-  AsPlain "set GATE=C:\t\gate&& set SAY=$(if ($round -eq 1) { 'said at the first sign-in|MOCK-REPLY-OK' } else { 'DO-YOU-KNOW said at the first sign-in|I-KNOW-THAT' })&& $round12 say"
+  AsPlain "set GATE=C:\t\gate&& set SAY=$(if ($round -eq 1) { 'said at the first sign-in~MOCK-REPLY-OK' } else { 'DO-YOU-KNOW said at the first sign-in~I-KNOW-THAT' })&& $round12 say"
   if (-not ((Agents) -match 'host')) { $bad = $true }; if ((Get-Content C:\t\asplain.txt -Raw) -match 'Error') { $bad = $true }
   $id = Session; "--- sign-out $id"; if ($id) { logoff $id; foreach ($n in 1..30) { Start-Sleep 1; if (-not (Session) -and -not (Agents)) { break } }; if (Agents) { $bad = $true }; "after $n s: [$(Agents)]" }
   Stop-Process $client -ErrorAction SilentlyContinue; Start-Sleep 3
