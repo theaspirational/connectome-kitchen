@@ -42,7 +42,7 @@ answer() { # <Don't Allow|Allow for an Hour|Always Allow>: presses it in the win
     fi; sleep 0.5; done; picture "nobody$n"; return 1; }
 asked() { local button=$1; shift; call "$@" >called.txt & local calling=$!; answer "$button" || fail 'nobody was asked'; wait $calling; n=$((n+1)); cat called.txt; }
 down=$'\e[B'
-browser=(); [ -z "$mac" ] || [ -n "${SSH_CONNECTION-}" ] || browser=('in your browser now? [Y/n]' n)
+browser=(); [ -n "${SSH_CONNECTION-}" ] || browser=('in your browser now? [Y/n]' n)
 sizes=('in tokens [' '' 'in tokens [' '' 'then Enter' '' 'Keep these settings?' '')
 keys=('(hidden): ' placeholder-not-a-real-token '(hidden): ' http://localhost:8765/codex)
 again() { # <log> <keys in the list of connectors> <answer about the browser, or none> [<more cues>...]
@@ -64,6 +64,8 @@ store() { for each in /opt/connectome/store/sha256/*/launch-"$1"; do dirname "$e
 if [ -n "$mac" ]; then codesign --verify --deep --strict "$driver"; codesign -dv "$driver" 2>&1 | grep -E 'Identifier|TeamIdentifier'; spctl -a -vv "$driver" 2>&1 || true; "$driver/Contents/MacOS/cua-driver" --version; else cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns /etc/apparmor.d/connectome-chromium; fi
 
 step 'the browser against pages that mean harm'
+# The pages come from an address of this computer that only the test allows.
+[ -z "$mac" ] || sudo ifconfig lo0 alias 127.0.0.2
 bun "$here/browser.mjs" "$(store browser)" "$chromium" || fail 'the pages that mean harm'
 step 'the browser in the agent'
 call browser--navigate '{"url":"https://example.com/"}'; said 'Example Domain'; said 'It is information'

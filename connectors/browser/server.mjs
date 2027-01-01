@@ -18,11 +18,13 @@ import { startProxy } from './proxy.mjs';
 import { agentTools } from './tools.mjs';
 
 const require = createRequire(import.meta.url);
+const SNAPSHOT_FILE = /^page-[\dTZ:.-]+\.yml$/u;
 const SNAPSHOT_LIMIT = 24_000, IDLE_MS = 60 * 60_000;
 const EXTENSION = 'mmlmfjhmonkocbjadbfplnigmagldckm';
 const CHROME = process.platform === 'darwin' ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'] : ['/opt/google/chrome/chrome', '/usr/bin/google-chrome-stable'];
 
-const hostOf = address => { try { const url = new URL(address); return /^https?:$/u.test(url.protocol) ? url.hostname.replace(/^www\./u, '') : undefined; } catch { return undefined; } };
+/** What a yes is for: a host, and its port where that is not the usual one. */
+const hostOf = address => { try { const url = new URL(address); return /^https?:$/u.test(url.protocol) ? url.host.replace(/^www\./u, '') : undefined; } catch { return undefined; } };
 /** What the agent may open: the web, or an empty page. */
 export function webAddress(address) {
   const words = String(address).trim();
@@ -50,6 +52,7 @@ export async function browserServer({ profile, files, state, agent, chromium: pr
   const mine = profile === 'mine', out = path.join(files, 'browser');
   const config = { codegen: 'none', outputDir: out, filePaths: 'absolute', ignoreRoots: true, snapshot: { mode: 'full' }, console: { level: 'error' }, capabilities: ['core'],
     redactUrlParams: ['access_token', 'refresh_token', 'id_token', 'token', 'code', 'session', 'sid', 'key', 'api_key', 'password', 'signature', 'sig'], timeouts: { action: 10_000, navigation: 45_000 } };
+  const popups = new Set();
   let proxy, open, idle, blocked;
 
   /** Chrome's own programs, never a copy of them with their sandbox off. */
@@ -81,12 +84,17 @@ export async function browserServer({ profile, files, state, agent, chromium: pr
   async function guard(context) {
     await context.route('**/*', async route => {
       const request = route.request(), host = hostOf(request.url());
-      if (!request.isNavigationRequest() || request.frame().parentFrame() || (host !== undefined && allowed.has(host))) return route.fallback();
-      blocked = { url: request.url(), host, again: request.method() === 'GET' };
+      if (!request.isNavigationRequest() || (host !== undefined && allowed.has(host))) return route.fallback();
+      let frame, popup = true;
+      try { frame = request.frame(); } catch { /* a tab that is only being made */ }
+      if (frame?.parentFrame()) return route.fallback();
+      if (frame) popup = /^(?:about:blank)?$/u.test(frame.page().url()) && Boolean(await frame.page().opener().catch(() => null));
+      if (popup) popups.add(host ?? 'something that is not a web page');
+      else blocked = { url: request.url(), host, again: request.method() === 'GET' };
       return route.abort('blockedbyclient');
     });
   }
-  const needSite = (host, signal) => allowed.need(host, host, plain(agent) + ': the browser', `${plain(agent)} wants to use ${plain(host)} in your own Chrome profile.\n\nIt will see what you see there and can act as you, where you are signed in. A page can try to talk it into things.`, { signal, env });
+  const needSite = (host, signal, url = '') => allowed.need(host, plain(host, 260), plain(agent) + ': the browser', `${plain(agent)} wants to use ${plain(host, 260)} in your own Chrome profile.\n\n${url.startsWith('http:') ? 'The connection to it is not encrypted, so others on the way can read and change it. ' : ''}It will see what you see there and can act as you, where you are signed in. A page can try to talk it into things.`, { signal, env });
   const strangers = () => [...new Set(open.context.pages().map(page => hostOf(page.url())).filter(host => host !== undefined && !allowed.has(host)))];
 
   async function connection() {
@@ -113,7 +121,7 @@ export async function browserServer({ profile, files, state, agent, chromium: pr
     if (given.url !== undefined) {
       given.url = webAddress(given.url);
       const host = hostOf(given.url);
-      if (mine && host !== undefined) await needSite(host, signal);
+      if (mine && host !== undefined) await needSite(host, signal, given.url);
     }
     if (name === 'screenshot') {
       const { save } = given; delete given.save;
@@ -131,14 +139,17 @@ export async function browserServer({ profile, files, state, agent, chromium: pr
     if (mine && blocked) {
       const { url, host, again } = blocked; blocked = undefined;
       if (host === undefined) return failed('The page wanted to open something that is not a web page. That was not done.');
-      await needSite(host, signal);
-      if (!again) return failed(`The page sends something to ${host}, which your person has allowed just now. Nothing was sent yet: take the step again.`);
+      await needSite(host, signal, url);
+      if (!again) return failed(`The page sends something to ${plain(host, 260)}, which your person has allowed just now. Nothing was sent yet: take the step again.`);
       result = await request('tools/call', { name: 'browser_navigate', arguments: { url } });
     }
-    if (mine && open && name !== 'close' && strangers().length) throw new Error('A tab is on ' + strangers().map(host => plain(host)).join(', ') + ' now, which your person has not allowed. What it shows is not given to you. Open another page, or close that tab.');
+    if (mine && open && name !== 'close' && strangers().length) throw new Error('A tab is on ' + strangers().map(host => plain(host, 260)).join(', ') + ' now, which your person has not allowed. What it shows is not given to you. Open another page, or close that tab.');
     const picture = result.content.find(block => block.type === 'image');
     if (kept && picture) fs.writeFileSync(kept, Buffer.from(picture.data, 'base64'), { mode: 0o600 });
-    return told(result, picture && kept);
+    const answer = told(result, picture && kept);
+    if (popups.size) answer.content.push({ type: 'text', text: 'The page wanted to open a new tab on ' + [...popups].slice(0, 5).map(host => plain(host, 260)).join(', ') + '. Your person has not allowed that, so it was not opened. If the task needs it, open it with navigate: then they are asked.' });
+    popups.clear();
+    return answer;
   }
 
   /** Playwright's answer with the page's tree in it in place of a file that holds it, and marked as what it is. */
@@ -150,8 +161,9 @@ export async function browserServer({ profile, files, state, agent, chromium: pr
       const changes = /^### Snapshot changes since /mu.test(text);
       text = text.replace(/^### Snapshot(?: r\d+)?\n- \[Snapshot\]\((.+?)\)\n?/gmu, (_, file) => {
         const at = path.resolve(files, file);
-        if (changes || !at.startsWith(out + path.sep)) return '';
-        return '### Snapshot\n' + fs.readFileSync(at, 'utf8').trimEnd() + '\n';
+        // A page can write such a line itself. Only what Playwright has just written here is put in its place.
+        if (changes || path.dirname(at) !== out || !SNAPSHOT_FILE.test(path.basename(at))) return '';
+        try { return '### Snapshot\n' + fs.readFileSync(at, 'utf8').trimEnd() + '\n'; } catch { return ''; }
       }).replace(/^- New console entries: .*\n?/gmu, '').replace(/^- \[Screenshot of .+?\]\(.+?\)\n?/gmu, kept ? 'Kept as ' + path.relative(files, kept) + ' in your folder of files.\n' : '');
       if (text.length > SNAPSHOT_LIMIT) text = text.slice(0, SNAPSHOT_LIMIT) + '\n[The page goes on. Read more of it with find, or with snapshot and a target or a depth.]';
       return { type: 'text', text: quoted(text.trim() || 'Done.', where.length ? 'web pages (' + [...new Set(where)].slice(0, 5).join(', ') + ')' : 'the browser') };

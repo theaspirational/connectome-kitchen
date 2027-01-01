@@ -33,10 +33,16 @@ export function serve({ name, version, instructions, tools, call, close }, input
     try { message = JSON.parse(line); } catch { return; }
     if (message?.method === 'notifications/cancelled') running.get(message.params?.requestId)?.abort();
     else if (message?.method && message.id !== undefined) void answer(message);
-  }).on('close', async () => {
+  }).on('close', () => void end());
+  let ending = false;
+  async function end() {
+    if (ending) return;
+    ending = true;
     for (const stop of running.values()) stop.abort();
     try { await close?.(); } finally { process.exit(0); }
-  });
+  }
+  // What it started would outlive it otherwise.
+  for (const name of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(name, () => void end());
 }
 
 export const said = text => ({ content: [{ type: 'text', text }] });
