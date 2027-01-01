@@ -176,6 +176,21 @@ export function checkPrebuiltRecipe(recipe: Obj) {
     throw new KitchenError('E_RECIPE', 'prebuilt Host requires a runtime-ready recipe without Cook sources or services');
 }
 
+/**
+ * How run.sh starts the Host. With `modules.ownCode` in the recipe its src/own-code/start.ts decides which program runs, the
+ * released one or the agent's own build. Turned off, that runs only where the agent had it on, to settle what is left. An agent
+ * that runs in a terminal alone (launch: tui) has no service that would start it again, so for it the setting is off.
+ */
+export function hostLaunch(decl: Pick<Declaration, 'name' | 'paths' | 'launch'>, recipe: Obj, build: string, bun: string, runtime: string): string[] {
+  const host = (entry: string, words = '') => "exec '" + bun + "' --no-install --no-env-file --config=/dev/null '" + path.join(build, 'app/src', entry) + "' " + words + "'" + runtime + "' \"$@\"";
+  const own = isObj(recipe.modules) ? recipe.modules.ownCode : undefined, folder = path.join(decl.paths.root, 'own-code');
+  if (!isObj(own)) return [host('index.ts')];
+  // The agent's folder has its name: <folder>/system/program/<name> is its root.
+  const name = /\/([^/]+)\/system\/program\/[^/]+$/u.exec(decl.paths.root)?.[1] ?? decl.name;
+  return own.on === true && decl.launch !== 'tui' ? ["export CONNECTOME_OWN_CODE_COMMAND='~/.local/bin/connectome code " + name + "'", host('own-code/start.ts', "on '" + folder + "' ")]
+    : ["if [ -e '" + folder + "/install.json' ]; then", '  ' + host('own-code/start.ts', "off '" + folder + "' "), 'fi', host('index.ts')];
+}
+
 function artifacts(decl: Declaration, build: string, bytes: Buffer, createdAt: string, runtimeBun?: RuntimeBun, runtimePython?: RuntimePython[]) {
   const id = path.basename(build), root = decl.paths.root, state = decl.paths.data_dir;
   const recipe = JSON.parse(bytes.toString()) as Obj;
@@ -205,7 +220,7 @@ function artifacts(decl: Declaration, build: string, bytes: Buffer, createdAt: s
       '#!/bin/bash', 'set -eu', 'umask 077', 'unset BUN_OPTIONS',
       'export CONNECTOME_UPDATE_CHECK=0 NO_UPDATE_NOTIFIER=1',
       "export DATA_DIR='" + state + "'", "export WORKSPACE_DIR='" + path.join(root, 'workspace') + "'", 'cd "$DATA_DIR"',
-      "exec '" + bun + "' --no-install --no-env-file --config=/dev/null '" + path.join(build, 'app/src/index.ts') + "' '" + runtime + "' \"$@\"", '',
+      ...hostLaunch(decl, recipe, build, bun, runtime), '',
     ].join('\n') },
     { file: unit, mode: 0o600, text: [
       '[Unit]', 'Description=Connectome agent', '[Service]', 'Type=simple', 'WorkingDirectory=' + state,
