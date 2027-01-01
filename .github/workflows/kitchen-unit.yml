@@ -6,7 +6,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: [1cc450b92c22ab7515c20d8e7065450802f2bf27, trial/rc7-13]
+        ref: [1cc450b92c22ab7515c20d8e7065450802f2bf27, probe/rc7-13-kit]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
