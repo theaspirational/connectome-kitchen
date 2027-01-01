@@ -244,7 +244,8 @@ const dataDir = (name: string): string => fs.realpathSync.native(path.join(folde
 /** Has the service run the agent as its settings say, from this sign-in on, and waits until the agent answers. */
 async function start(name: string, patience = 180_000): Promise<number> {
   const dir = folder(name), doc = settings(name), file = path.join(dir, 'system', 'recipe.json'), { installWindowsUnit, windowsHostPid, windowsUnitState } = await service();
-  for (const sub of ['conversation', 'system']) fs.mkdirSync(path.join(dir, sub), { recursive: true });
+  const folders = (resolve(doc, readTemplate()).agent.bindings ?? []).flatMap(each => each.folder ? [path.join('conversation', each.folder)] : []);
+  for (const sub of ['conversation', 'system', ...folders]) fs.mkdirSync(path.join(dir, sub), { recursive: true });
   writeWhole(file, JSON.stringify(recipe(name, doc, readTemplate()), null, 2) + '\n');
   const before = fs.statSync(logOf(name), { throwIfNoEntry: false })?.size ?? 0;
   await installWindowsUnit({ unit: unit(name), bun: process.execPath, entry: SELF, recipe: file, work: dataDir(name), dataDir: dataDir(name), log: logOf(name) }, () => {});

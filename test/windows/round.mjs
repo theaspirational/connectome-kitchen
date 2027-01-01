@@ -79,7 +79,7 @@ if (kind === 1 || kind === 2) await step('its memory is a clean repository with 
 });
 await step('it runs PowerShell, and keeps files', async () => {
   await chat('CALL powershell--run {"command":"Write-Output (6*7); Write-Output \'Привіт\'; whoami"}', 'GOT-AN-ANSWER'); console.log(fs.readFileSync(path.join(gate, 'got'), 'utf8')); must(/exit code 0[\s\S]*42[\s\S]*Привіт/u.test(fs.readFileSync(path.join(gate, 'got'), 'utf8')), 'not the answer of PowerShell');
-  await chat('CALL workspace--write {"path":"files/a.txt","content":"ahoy"}', 'GOT-AN-ANSWER'); await until(10_000, 'the file', () => fs.existsSync(path.join(home, 'conversation', 'files', 'a.txt')));
+  await chat('CALL workspace--write {"path":"files/a.txt","content":"ahoy"}', 'GOT-AN-ANSWER'); console.log(fs.readFileSync(path.join(gate, 'got'), 'utf8')); await until(10_000, 'the file', () => fs.existsSync(path.join(home, 'conversation', 'files', 'a.txt')));
 });
 await step('its Web UI', async () => { const config = JSON.parse(fs.readFileSync(path.join(home, 'system', 'recipe.json'), 'utf8')).modules.webui, key = JSON.parse(fs.readFileSync(path.join(home, 'secrets', 'keys', 'keys.json'), 'utf8')).WEBUI_PASSWORD;
   const at = 'http://127.0.0.1:' + config.port + '/', ok = await fetch(at, { headers: { authorization: 'Basic ' + Buffer.from('admin:' + key).toString('base64') } }), no = await fetch(at); console.log(at, ok.status, no.status, (await ok.text()).length); must(ok.status === 200 && no.status === 401, 'not the page'); });
@@ -114,7 +114,7 @@ if (kind !== 1) await step('the conversation fills up: older parts become summar
   quiet('stop', agent); quiet('start', agent); await chat('DO-YOU-KNOW teal', 'I-KNOW-THAT'); });
 await step('the install command again: other settings', async () => {
   shown = connectome('install', agent); if (kind) await shown.see(/Bundle Memory|Autobiographical/u, 30_000); await choose(/Up and down or a number/u, '', 30_000);
-  for (let i = 0; i < 30 && !/Talk to|does not come up/u.test(shown.all()); i++) { const screen = shown.all(); if (shown.exit) break; if (/Space ticks a box/u.test(screen.split('\n').slice(-3).join('\n'))) await shown.keys(' '); await shown.type(''); await sleep(1500); }
+  for (let i = 0, ticked = false; i < 30 && !/Talk to|does not come up/u.test(shown.all()); i++) { const screen = shown.all(); if (shown.exit) break; if (!ticked && /Space ticks a box/u.test(screen.split('\n').slice(-3).join('\n'))) { ticked = true; await shown.keys(' '); } await shown.type(''); await sleep(1500); }
   await shown.see(/Talk to (?!it)\S+ now\?/u, 240_000); await shown.type('n'); await shown.end(20_000); console.log(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')); await chat('hello after the change', 'MOCK-REPLY-OK'); });
 if (kind === 1 || kind === 3) {
   const version = () => JSON.parse(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')).version;
