@@ -25,5 +25,6 @@ installer "$2" up.log 'Number [1]' '' 'Continue?' '' 'Update the agent' y; strip
 settings | diff was.txt - || { echo 'FAILED: the update changed a setting'; exit 1; }; git -C "$folder/memory" log --format='%h %s' | cat; if grep -E '"(facts|rules|own_code|own_code_alone|browser|computer)": "on"' "$folder/agent.yaml"; then echo 'FAILED: something new is on'; exit 1; fi; chat up-hello.log 'and after the update'
 step 'Enter through its questions'
 installer "$2" again.log 'Number [1]' '' 'Continue?' '' 'questions again' y 'then Enter' '' 'your agent called?' '' 'Enter goes on' '' 'Enter goes on' '' "${sizes[@]}" 'Keep these settings?' '' ${browser[@]+"${browser[@]}"} 'now? [Y/n]' n
-settings | diff was.txt - || { echo 'FAILED: Enter changed a setting'; exit 1; }; chat again-hello.log 'and after the questions'
+# What is new is written down as what it was without an answer: off.
+settings | grep -v '"\(browser\|computer\|facts\|rules\|own_code\|own_code_alone\)": "off"\|"browser_profile": "chromium"' | diff was.txt - || { echo 'FAILED: Enter changed a setting'; exit 1; }; chat again-hello.log 'and after the questions'
 "$k" verify before | head -c 300
