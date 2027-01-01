@@ -15,18 +15,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
 import { provisionAgentClis, resolveAgentClis } from './agent-cli.js';
-import { renewBackups } from './backup.js';
-import { isPackedHost, resourcePath, type Declaration } from './decl.js';
+import { rejoinBackup, renewBackups } from './backup.js';
+import { isPackedHost, type Declaration } from './decl.js';
 import { KitchenError } from './errors.js';
-import { applied, bringDown, bringUp, call, command, current, environmentFor, interruption, journal, keepAfterLogout, keyFile, list, logOf, own, PACKAGE, PENDING, put, read, recipeOf,
+import { applied, bringDown, bringUp, call, command, current, environmentFor, host, interruption, journal, keepAfterLogout, keyFile, list, logOf, own, PACKAGE, PENDING, put, read, recipeOf,
   recordOf, restore, rootOf, running, said, serviceOf, SwitchError, switchTo, takeBack, workOf, write, type Applied, type ApplyOptions, type Before, type Files } from './host-agent.js';
 import { digestFd, openObject } from './inputs.js';
 import { ensureKeep, lockKitchen, packedAdmission, packedInputs, packedState, type Context, type Outcome } from './ops.js';
 import { copyBun, hostRecipe } from './prebuilt.js';
 import { isObj } from './recipe.js';
-import { memories } from './session-memory.js';
+import { memoryPlaces } from './session-memory.js';
 import { occupied } from './state.js';
 import { treeDigest, unpack } from './store.js';
+import { systemBunPath } from './system-tools.js';
 import { agentCommand, homely, typed } from './typed.js';
 import { fdPath } from '../io/platform.js';
 
@@ -60,8 +61,7 @@ async function unpackRelease(ctx: Context, to: string): Promise<void> {
 }
 
 /** The folders of its memories: they are copied with its conversation at each switch, and go back with it. */
-const memoriesOf = (decl: Declaration): string[] => Object.entries(decl.state ?? {}).filter(([, { kind }]) => kind === 'git').flatMap(([key]) => memories(decl, resourcePath(decl, key)))
-  .filter(each => fs.lstatSync(each, { throwIfNoEntry: false })?.isDirectory()).map(each => fs.realpathSync(each));
+const memoriesOf = memoryPlaces;
 /** What the Host puts aside inside a memory is no part of its history. */
 function keepOut(memory: string): void {
   const file = path.join(memory, '.git/info/exclude'), line = '/.connectome-update/', text = read(file);
@@ -78,16 +78,14 @@ const placesKnown = (ctx: Context): boolean => {
   try { return JSON.stringify((JSON.parse(read(path.join(rootOf(workOf(ctx.decl)), 'install.json'))) as { extraState?: unknown }).extraState) === JSON.stringify(memoriesOf(ctx.decl)); } catch { return false; }
 };
 
-/** Which names of the environment a recipe refers to. */
-const named = (recipe: string): Set<string> => new Set([...recipe.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)/gu)].map(match => match[1]!));
-/** What the Host reads. `others`: the recipes of the releases that stay for the way back, whose keys stay with them. */
-function filesFor(ctx: Context, secrets: ReadonlyMap<string, string>, recipe: Buffer, app: string, codex: string | undefined, others: readonly string[]): Files {
+/** What the Host reads. `others`: the names in .env of the releases that stay for the way back, whose keys stay with them. `mine`: those of this release alone. */
+function filesFor(ctx: Context, secrets: ReadonlyMap<string, string>, recipe: Buffer, app: string, codex: string | undefined, others: readonly string[]): Files & { mine: string[] } {
   const { decl } = ctx, work = workOf(decl), made = hostRecipe(decl, app, recipe), ownCode = isObj(made.modules) ? made.modules.ownCode : undefined;
   const files = environmentFor(ctx, secrets, codex, [['CONNECTOME_UPDATE_CHECK', '0'],
     ...(isObj(ownCode) && ownCode.on === true ? [['CONNECTOME_OWN_CODE_COMMAND', '~/.local/bin/connectome code ' + path.basename(work)] as const] : [])]);
-  const now = read(path.join(work, '.env')).split('\n'), wanted = new Set(others.flatMap(each => [...named(each)])), before = (applied(ctx.keep)?.names ?? []).filter(name => wanted.has(name) && !files.names.includes(name));
+  const now = read(path.join(work, '.env')).split('\n'), before = [...new Set(others)].filter(name => !files.names.includes(name));
   const kept = now.filter(line => before.some(name => line.startsWith(name + '='))), [first, ...rest] = files.env.split('\n');
-  return { ...files, recipe: JSON.stringify(made, null, 2) + '\n', env: [first, ...kept, ...rest].join('\n'), names: [...files.names, ...before] };
+  return { ...files, recipe: JSON.stringify(made, null, 2) + '\n', env: [first, ...kept, ...rest].join('\n'), names: [...files.names, ...before], mine: files.names };
 }
 
 /** Brings the agent to its declaration: the first time, and at every change. What ran before runs again if it cannot be done. */
@@ -106,9 +104,17 @@ export async function applyPackedHost(ctx: Context, options: ApplyOptions): Prom
   try {
     options.unchanged();
     const store = own(path.join(decl.paths.root, 'programs')), releaseOf = (name: string) => path.join(root, 'releases', name), release = releaseOf(version), recipe = path.join(work, 'recipe.json'), pending = path.join(keep, PENDING);
-    const there = current(work), noted = applied(keep);
+    const there = current(work);
+    let noted = applied(keep);
     if (there !== null && there !== version && isNewer(there, version)) throw new KitchenError('E_DECL', 'the agent has Connectome ' + there + ', and this release has the older ' + version + ', which does not read what the newer one writes. To go back to the one it had before: ' + typed(agentCommand('update', path.join(work, 'agent.yaml')) + ' back keep'));
     keepAfterLogout(changes);
+    // An installation that was cut off after its agent had begun to answer: that agent has a conversation, and gets a way back as any.
+    if (noted === null && there !== null && there !== version && occupied(command(work)) && host(ctx, ['doctor']).status === 0) {
+      const env = parseEnv(read(path.join(work, '.env')));
+      noted = { schema: 'connectome.host-agent/v1', host: { version: there, tree: treeDigest(releaseOf(there)) }, connectors: null, template: null,
+        names: environmentFor(ctx, options.secrets, undefined, [['CONNECTOME_UPDATE_CHECK', '0']]).names.filter(name => name in env), bun: serviceBun(work, store) ?? systemBunPath(decl) };
+      put(recordOf(keep), JSON.stringify(noted) + '\n');
+    }
 
     // Everything that is new is brought first, beside what runs.
     const first = noted === null || there === null || !occupied(command(work)), same = there === version, fresh = path.join(store, 'host');
@@ -127,15 +133,15 @@ export async function applyPackedHost(ctx: Context, options: ApplyOptions): Prom
     const cutOff = takeBack(keep, work, store), codex = clis.codex?.path;
     // The release before this one stays for the way back: the one that runs now, or the one that stayed when this one came.
     const stays = first ? [] : same ? list(path.join(root, 'releases')).filter(name => /^\d/u.test(name) && name !== version && !name.endsWith('.tmp')) : [there];
-    const others = stays.map(name => read(recipeOf(work, name)));
+    const namesOf = (name: string): string[] => noted?.releases?.[name] ?? noted?.names ?? [], others = stays.flatMap(namesOf);
     const make = () => filesFor(ctx, options.secrets, inputs.recipe.bytes, appOf(work, version), codex, others);
     /** Asked of the release that is to start, while the one that runs goes on. */
     const admit = (files: Files, file: string) => {
       const why = packedAdmission(ctx, inputs.plugin, { bun, app: appOf(work, version), recipe: file, cwd: work, env: parseEnv(files.env) as Record<string, string> });
       if (why !== null) throw new KitchenError('E_CHECK', why);
     };
-    const record = (files: Files): Applied => ({ schema: 'connectome.host-agent/v1', host: { version, tree: pin.tree_sha256 }, connectors: null, names: files.names, template: options.template, bun, ...(decl.settings && { settings: { ...decl.settings } }) });
-    let files: Files;
+    const record = (files: Files & { mine: string[] }): Applied => ({ schema: 'connectome.host-agent/v1', host: { version, tree: pin.tree_sha256 }, connectors: null, names: files.names, releases: Object.fromEntries([...stays.map(name => [name, namesOf(name)]), [version, files.mine]]), template: options.template, bun, ...(decl.settings && { settings: { ...decl.settings } }) });
+    let files: ReturnType<typeof make>;
     if (first) {
       await step('Start it', () => {
         // The Host's setup finishes what an earlier run of it left undone, but keeps the release that it began with.
@@ -153,7 +159,7 @@ export async function applyPackedHost(ctx: Context, options: ApplyOptions): Prom
       files = files!;
     } else {
       files = make();
-      const old: Before = { packed: true, host: { version: there!, tree: same ? pin.tree_sha256 : noted.host.tree }, recipe: read(recipeOf(work, there!)) || read(recipe), env: read(path.join(work, '.env')), names: [...new Set([...noted.names, ...files.names])],
+      const old: Before = { packed: true, host: { version: there!, tree: same ? pin.tree_sha256 : noted!.host.tree }, recipe: read(recipeOf(work, there!)) || read(recipe), env: read(path.join(work, '.env')), names: [...new Set([...noted!.names, ...files.names])],
         keys: [...files.keys.keys()].map(name => [name, read(keyFile(work, name))]) };
       if (!same) await step('Go over to Connectome ' + version, async () => {
         put(recipeOf(work, version), files.recipe);
@@ -165,6 +171,7 @@ export async function applyPackedHost(ctx: Context, options: ApplyOptions): Prom
         try { await goOver(ctx, bun, version); } catch (error) {
           // While it is not known how the switch ended, nothing that it may need is taken away. The next run goes on from here.
           if (current(work) === version || !(error instanceof SwitchError) || !error.over) throw error;
+          for (const each of memoriesOf(decl)) rejoinBackup(decl, each);
           restore(work, old);
           // Of the releases that it has, the Host offers the newest: one that did not come up is not to be it.
           forget();
@@ -182,15 +189,19 @@ export async function applyPackedHost(ctx: Context, options: ApplyOptions): Prom
             put(candidate, files.recipe);
             try { if (!damaged) admit(files, candidate); goOn(); } finally { fs.rmSync(candidate, { force: true }); }
             put(pending, JSON.stringify(old) + '\n');
-            if (damaged) { bringDown(work); fs.rmSync(release, { recursive: true, force: true }); fs.renameSync(fresh, release); }
-            put(recipeOf(work, version), files.recipe);
-            write(work, files);
-            try { if (!placesKnown(ctx)) setup(ctx, bun, release); goOn(); bringUp(ctx, bun); goOn(); } catch (error) {
+            try {
+              if (damaged) { bringDown(work); fs.rmSync(release, { recursive: true, force: true }); fs.renameSync(fresh, release); }
+              put(recipeOf(work, version), files.recipe);
+              write(work, files);
+              if (!placesKnown(ctx)) setup(ctx, bun, release);
+              goOn();
+              bringUp(ctx, bun);
+              goOn();
+            } catch (error) {
               const cut = interruption.seen();
               interruption.forget();
-              restore(work, old);
-              put(recipeOf(work, version), old.recipe);
-              try { bringUp(ctx, bun); } catch { throw error; }
+              // With the Bun that it ran on: it may be the newer one that it does not come up with.
+              try { restore(work, old); put(recipeOf(work, version), old.recipe); bringUp(ctx); } catch { throw error; }
               fs.rmSync(pending, { force: true });
               throw new KitchenError('E_CHECK', cut ? 'it was interrupted, so the agent runs as before' : 'the agent did not come up with what is new, so it runs as before. ' + (error instanceof KitchenError ? error.detail : ''));
             }
@@ -217,6 +228,9 @@ export async function applyPackedHost(ctx: Context, options: ApplyOptions): Prom
   } finally { unwatch(); fs.closeSync(lock); }
 }
 
+/** The copy of Bun that its service names, where that is one of its own. */
+const serviceBun = (work: string, store: string): string | null => read(serviceOf(work).file).split(/[\s"<>]/u).find(word => word.startsWith(store + '/bun-') && occupied(word)) ?? null;
+
 /** The Host's own switch. One that does not come up, or does not answer, cannot make it, so then its next start does. */
 async function goOver(ctx: Context, bun: string, version: string): Promise<void> {
   const work = workOf(ctx.decl), from = current(work);
@@ -229,10 +243,12 @@ async function goOver(ctx: Context, bun: string, version: string): Promise<void>
   }
   bringDown(work);
   const before = journal(work).length, asked = call(bun, ['--no-env-file', path.join(rootOf(work), 'start.js'), '--switch', version], work, 180_000, { DATA_DIR: ctx.decl.paths.data_dir });
-  if (asked.status !== 0) { try { bringUp(ctx, bun); } catch { /* as before */ } throw new SwitchError(true, 'E_UNIT', 'the agent did not go over to Connectome ' + version + ': ' + said(asked)); }
+  if (asked.status !== 0) { try { bringUp(ctx); } catch { /* as before */ } throw new SwitchError(true, 'E_UNIT', 'the agent did not go over to Connectome ' + version + ': ' + said(asked)); }
   let why = '';
   try { bringUp(ctx, bun); } catch (error) { why = error instanceof KitchenError ? '. ' + error.detail : ''; }
   if (current(work) === version) return;
   const failed = journal(work).slice(before).find(each => each.step === 'fallback' || each.outcome === 'refused' || each.outcome === 'failed');
-  throw new SwitchError(true, 'E_CHECK', 'Host ' + version + ' did not come up with this agent, so it has the one before, with its conversation as it was' + (failed?.reason ? ': ' + failed.reason : '') + why + '. Its log says more: ' + logOf(work));
+  if (!failed) throw new SwitchError(false, 'E_UNIT', 'the agent\'s switch to Connectome ' + version + ' has not ended yet' + why + '. Look again with ' + typed('connectome doctor ' + path.basename(work)) + ', and run this command again to go on with it');
+  if (!running(work, true)) try { bringUp(ctx); } catch { why += '. It is not running: ' + typed('connectome start ' + path.basename(work)) + ' tries again'; }
+  throw new SwitchError(true, 'E_CHECK', 'Host ' + version + ' did not come up with this agent, so it has the one before, with its conversation as it was' + (failed.reason ? ': ' + failed.reason : '') + why + '. Its log says more: ' + logOf(work));
 }

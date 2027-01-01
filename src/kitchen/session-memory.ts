@@ -7,7 +7,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Declaration } from './decl.js';
+import { resourcePath, type Declaration } from './decl.js';
 import { isObj, type Obj } from './recipe.js';
 import type { Json } from './yaml.js';
 
@@ -35,3 +35,7 @@ export function memories(decl: Declaration, installed: string): string[] {
   const rest = Object.values((index(decl)?.sessions ?? {}) as Obj).flatMap(entry => named(installed, entry) ?? []);
   return [installed, ...new Set(rest.sort())];
 }
+
+/** The folders of all its memories that are there, as the Host has them in its list of what a switch copies. */
+export const memoryPlaces = (decl: Declaration): string[] => Object.entries(decl.state ?? {}).filter(([, { kind }]) => kind === 'git').flatMap(([key]) => memories(decl, resourcePath(decl, key)))
+  .filter(each => fs.lstatSync(each, { throwIfNoEntry: false })?.isDirectory()).map(each => fs.realpathSync(each));

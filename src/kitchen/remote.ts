@@ -1,4 +1,4 @@
-import { offerBackup } from './backup.js';
+import { offerBackup, rejoinBackup } from './backup.js';
 import fs from 'node:fs';
 import { realHost } from '../io/host.js';
 import { repository } from '../lock.js';
@@ -62,6 +62,7 @@ export async function remote(ctx: Context, ui: KitchenUI, key?: string): Promise
   }
   ui.section('Optional Git backup');
   ui.note('Local repository: ' + path);
+  for (const line of rejoinBackup(ctx.decl, path)) ui.note(line);
   if (!available()) {
     const outcome = result('existing');
     const urls = run('remote', 'get-url', '--push', '--all', 'origin');
