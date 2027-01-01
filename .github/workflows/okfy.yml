@@ -1,0 +1,23 @@
+name: OKFy
+on: { push: { branches: [probe/rc7-12], paths: [.github/workflows/okfy.yml] } }
+permissions: { contents: read }
+env:
+  OKFY: 7c9692010fdf4b9ec9a15a90722ceae2e265a3de
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+        files: [core/tests, adapters/mcp/tests/test_plan.py, adapters/mcp/tests/test_publication_ledger.py, adapters/mcp/tests/test_publication_host.py, "adapters/mcp/tests --ignore=adapters/mcp/tests/test_plan.py --ignore=adapters/mcp/tests/test_publication_ledger.py --ignore=adapters/mcp/tests/test_publication_host.py"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/okfy, ref: "${{ env.OKFY }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: |
+          python -m pip -q install ./core ./adapters/mcp 'pytest>=8' pytest-xdist pytest-timeout
+          python -m pytest -q -n 6 --timeout 300 -p no:cacheprovider --tb=short ${{ matrix.files }} 2>&1 | tail -400 | cut -c1-260
