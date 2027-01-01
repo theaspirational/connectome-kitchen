@@ -19,13 +19,17 @@ export function plain(text, limit = 120) {
 const run = (file, args, signal, env) => new Promise(done => execFile(file, args, { timeout: (ASK_SECONDS + 10) * 1000, signal, env }, (error, stdout) =>
   done({ code: error ? typeof error.code === 'number' ? error.code : undefined : 0, missing: error?.code === 'ENOENT', stdout: String(stdout).trim() })));
 
-/** The words are arguments of the script and no part of it. In front of the other windows, where a key that is pressed by chance says no. */
-const SCRIPT = `on run argv
-  activate
-  set answer to display dialog (item 2 of argv) with title (item 1 of argv) buttons {item 3 of argv, item 4 of argv, item 5 of argv} default button 1 with icon caution giving up after ${ASK_SECONDS}
-  if gave up of answer then return ""
-  return button returned of answer
-end run`;
+/**
+ * The system's own alert, which stands in front of every window and takes no key that the person is typing elsewhere (a dialog of
+ * osascript opens behind the window they work in). The words are arguments of the script and no part of it.
+ */
+const SCRIPT = `ObjC.import('CoreFoundation');
+ObjC.bindFunction('CFUserNotificationDisplayAlert', ['int', ['double', 'unsigned long', 'void *', 'void *', 'void *', 'id', 'id', 'id', 'id', 'id', 'unsigned long *']]);
+function run([title, text, first, second, third]) {
+  const pressed = Ref();
+  const failed = $.CFUserNotificationDisplayAlert(${ASK_SECONDS}, 2, null, null, null, $(title), $(text), $(first), $(second), $(third), pressed);
+  return failed ? 'failed' : [first, second, third, ''][pressed[0] & 3];
+}`;
 const NO = "Don't Allow", NOW = 'Allow for an Hour', ALWAYS = 'Always Allow';
 
 /**
@@ -35,8 +39,8 @@ const NO = "Don't Allow", NOW = 'Allow for an Hour', ALWAYS = 'Always Allow';
 export async function ask(title, text, { signal, env = process.env } = {}) {
   let said;
   if (MAC) {
-    const { code, stdout } = await run('/usr/bin/osascript', ['-e', SCRIPT, title, text, NO, ALWAYS, NOW], signal, env);
-    if (code !== 0) throw new Error('the question could not be shown on the screen');
+    const { code, stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', SCRIPT, title, text, NO, ALWAYS, NOW], signal, env);
+    if (code !== 0 || stdout === 'failed') throw new Error('the question could not be shown on the screen');
     said = stdout;
   } else {
     if (!env.DISPLAY && !env.WAYLAND_DISPLAY) throw new Error('there is no screen here to ask on');

@@ -27,10 +27,11 @@ answer() { # <Don't Allow|Allow for an Hour|Always Allow>: presses it in the win
     if [ -n "$mac" ]; then
       if osascript -e 'on run argv
         tell application "System Events"
-          repeat with each in (every process whose name is "osascript")
+          repeat with each in (every process whose name is "UserNotificationCenter")
             try
               tell window 1 of each
-                set said to {frontmost of each, name, value of every static text}
+                set said to value of every static text
+                if (said as text) does not contain "Ada" and (said as text) does not contain "Screen" then error "another"
                 click button (item 1 of argv)
               end tell
               return said
