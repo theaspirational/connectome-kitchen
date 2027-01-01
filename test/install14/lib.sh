@@ -8,7 +8,7 @@ bun=$(command -v bun)
 [ -n "$mac" ] && archive=macos-arm64 || archive=ubuntu-24.04-x86_64
 step() { printf '\n== %s (%ss)\n' "$*" "$SECONDS"; }
 strip() { sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' "$1" | tr '\r' '\n' | grep -v '^ *$' | grep -v '^│  [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]' | uniq | cut -c1-200 | tail -"${2:-60}"; }
-fail() { trap - ERR; set +e; echo "FAILED: $*"; for each in $(ls -t ./*.log 2>/dev/null | head -2); do echo "--- $each"; strip "$each" 30; done; echo '--- gate'; tail -6 "$gate/log" | cut -c1-400; exit 1; }
+fail() { trap - ERR; set +e; echo "FAILED: $*"; for each in $(ls -t ./*.log 2>/dev/null | head -2); do echo "--- $each"; strip "$each" 30; done; latest=$(ls -t ./*.log 2>/dev/null | head -1); [ -z "$latest" ] || [ ! -f "$T/screen.py" ] || { echo "--- the screen of $latest"; "$py" -I "$T/screen.py" "$latest" | tail -25 | cut -c1-200; }; for each in "$HOME"/connectome/*/logs/agent.log; do [ -f "$each" ] && { echo "--- $each"; tail -25 "$each" | cut -c1-260; }; done; echo '--- gate'; tail -6 "$gate/log" | cut -c1-400; exit 1; }
 trap 'fail "line $LINENO: $BASH_COMMAND"' ERR
 gate_up() { "$bun" "$T/${1:-gate.mjs}" "$gate" 8765 >"$work/gate.out" 2>&1 & server=$!; trap 'kill $server' EXIT; }
 drive() { "$py" -I "$T/pty-drive.py" "$@"; }
