@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: a1e5af1720f228de552206ae2e20cf0f0e020f5b, path: host }
+        with: { repository: theaspirational/connectome-host, ref: e2c65931503789de9b23f71bc5310da5e513a432, path: host }
       - uses: actions/checkout@v4
         with: { repository: theaspirational/okfy, ref: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8, path: okfy }
       - uses: actions/setup-python@v5
