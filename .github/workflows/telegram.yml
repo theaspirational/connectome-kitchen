@@ -1,0 +1,16 @@
+name: Telegram
+on: { push: { branches: [probe/rc7-12], paths: [.github/workflows/telegram.yml] } }
+permissions: { contents: read }
+jobs:
+  tests:
+    strategy: { fail-fast: false, matrix: { os: [windows-2025, ubuntu-24.04] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/telegram-bot-mcpl, ref: bb77366e1e799bdbad2ce84c66bbd490b7a5f1bd }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci --no-audit --no-fund
+      - run: node --import tsx --test --test-reporter=tap test/*.test.ts > out.txt 2>&1 || true; grep -A14 "^not ok" out.txt | cut -c1-240 | head -400; tail -9 out.txt
