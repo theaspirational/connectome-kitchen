@@ -119,7 +119,7 @@ const WORDS: Readonly<Record<string, string>> = {
   'preflight-error': 'the check could not be started',
   'session-layout-refused': 'the conversation is missing, not complete, or not what sessions.json says',
   'session-not-reselectable': 'sessions.json is missing, and the conversation beside it may have unfinished work: put sessions.json back',
-  'facts-not-turned-on': 'facts or rules are turned on, and the memory cannot take what they need: a page that they change has changes that are not committed, or no branch is checked out. Look with git status in the folder of the memory, commit or take back what it shows, and go on from here',
+  'facts-not-turned-on': 'facts or rules are turned on, and the memory cannot take what they need: its meta/extraction-plan.md has changes that are not committed, or types that cannot be read, or no branch is checked out. Look with git status in the folder of the memory, put that right, and go on from here',
 };
 /** The fixed words of a refusal: the reason, and the schema's codes with what they mean where that is not plain. */
 export const refusalWords = ({ reason, codes }: { readonly reason: string | null; readonly codes: readonly string[] }): string =>
