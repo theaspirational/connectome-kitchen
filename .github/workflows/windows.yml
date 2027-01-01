@@ -6,7 +6,7 @@ permissions:
   contents: read
 concurrency: { group: windows-rc7, cancel-in-progress: true }
 env:
-  HOST: f90f11e6cdb80c732e985578619e90f85cd5eb14
+  HOST: 703d47f4eedea5b8d71f6b1891165ee8a0dec7a7
   AF: 32a7b2b4195c4d33c034aa9fa93694b02974f0d1
   CM: 23a85d85e7bcdb8640ab67ac719eee2e7fd08aee
   OKFY: 55028435ee97f0d6781c99ab152ef5ccc7ea1be8
