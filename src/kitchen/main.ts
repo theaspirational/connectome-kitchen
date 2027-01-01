@@ -33,7 +33,7 @@ import { listAgents } from './list.js';
 import { login, loginHostAgent } from './login.js';
 import { ownBuild, ownCode, type CodeSeams } from './code.js';
 import { showHostWeb, showWeb } from './web.js';
-import { chatHostAgent, checkHostAgent, hostCommand, installed, isHostAgent, startHostAgent, stopHostAgent, unfinished, wentBackTo } from './host-agent.js';
+import { chatHostAgent, checkHostAgent, hostBack, hostCommand, installed, isHostAgent, startHostAgent, stopHostAgent, unfinished, wentBackTo } from './host-agent.js';
 import { install, type InstallArgs } from './install.js';
 import { openKitchenUI, type KitchenUI } from './prompt.js';
 import { launchCheck, launcherEnvironment } from './launch-check.js';
@@ -356,7 +356,7 @@ async function execute(argv: readonly string[], options: MainOptions, terminal: 
       }
       return worst;
     }
-    if (args.op === 'host') return hostCommand(loadCaller(args.decl!, withScrubber), args.hostArgs!);
+    if (args.op === 'host') return await (args.hostArgs![0] === 'update' ? hostBack : hostCommand)(loadCaller(args.decl!, withScrubber), args.hostArgs!);
     if (ofHost && (args.op === 'verify' || args.op === 'readback')) return checkHostAgent(loadCaller(args.decl!, withScrubber));
     if (args.op === 'help') outcome = { core: { usage: HELP }, status: 0 };
     else if (args.op === 'list') outcome = listAgents(withScrubber);

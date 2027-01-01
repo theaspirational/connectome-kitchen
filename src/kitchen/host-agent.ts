@@ -132,6 +132,19 @@ export function hostCommand(caller: Caller, args: readonly string[]): number {
   return done.status ?? 1;
 }
 
+/** `update back`: the Host answers that it goes back before it has, so this waits until it is done. */
+export async function hostBack(caller: Caller, args: readonly string[]): Promise<number> {
+  const work = workOf(resolveCaller(caller).decl), before = journal(work).length, status = hostCommand(caller, args);
+  if (status !== 0) return status;
+  for (const end = Date.now() + SWITCH_MS; Date.now() < end; await wait(300)) {
+    const news = journal(work).slice(before), failed = news.find(each => each.step === 'fallback' || each.outcome === 'refused' || each.outcome === 'failed');
+    if (failed) { process.stderr.write('It did not go back' + (failed.reason ? ': ' + failed.reason : '') + '. It has Connectome ' + current(work) + ' still.\n'); return 1; }
+    if (news.some(each => each.step === 'commit' && each.outcome === 'ok')) { process.stdout.write('\nIt is done: the agent runs Connectome ' + current(work) + ' again.\n'); return 0; }
+  }
+  process.stderr.write('This takes longer than it should. connectome doctor says how the agent is.\n');
+  return 1;
+}
+
 /** `verify` and `readback`: the Host's doctor, and what only Kitchen knows of such an agent. */
 export function checkHostAgent(caller: Caller): number {
   const ctx = resolveCaller(caller), pin = ctx.decl.pins.host, status = hostCommand(caller, ['doctor']);
