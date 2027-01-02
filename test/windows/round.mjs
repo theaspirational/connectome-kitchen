@@ -2,7 +2,7 @@
 //   node round.mjs <folder with install.ps1> <that of a later build> <tools with node-pty and @xterm/headless> <powershell.exe|pwsh.exe> <folder for the install> [full|rules|both|alone|nogit|telegram|make|say]
 // full: Bundle Memory alone, a Memory Review that writes notes and commits them, restarts, a crash, an update and the way back.
 // telegram: a bot of a stand-in for Telegram, TELEGRAM_CA its directory with ca.pem, k.key and k.pem; api.telegram.org has to be this computer.
-// kept: the first build is an earlier trial, whose agents began with DNA: the later one leaves that, core and the digest as they are.
+// kept: the first build is an earlier trial, whose agents began with DNA: the later one leaves that and core as they are, and takes a change up.
 // rules: full, with facts and rules ticked, which the first start puts into the memory in a commit of its own.
 // both, alone: the two other ways to remember, each with its summaries. nogit: what is left where the person declines Git.
 // make, say: for login.ps1, with its stand-in model at GATE: the install alone, left running; then one chat, SAY: words and answers between ~.
@@ -92,6 +92,7 @@ async function questions(kind) {
 }
 if (!process.env.GATE) server = spawn('bun', [path.join(import.meta.dirname, 'gate.mjs'), gate, '8765'], { stdio: 'inherit', shell: false });
 const kind = { full: 1, rules: 1, both: 2, alone: 3, telegram: 3, nogit: 0, make: 1, kept: 1 }[mode], telegram = mode === 'telegram' ? '123456789:AAplaceholder-not-a-real-token-xxxxx' : '';
+let moved;
 const bot = telegram && (fs.mkdirSync(gate, { recursive: true }), env.NODE_EXTRA_CA_CERTS = path.join(process.env.TELEGRAM_CA, 'ca.pem'), spawn('bun', [path.join(import.meta.dirname, 'telegram.mjs'), gate, telegram, process.env.TELEGRAM_CA], { stdio: 'inherit' }));
 
 if (mode === 'say') { await chat(...process.env.SAY.split('~')); process.exit(0); }
@@ -181,11 +182,26 @@ if (mode === 'alone') await step('from the list of its answers over to Claude at
     await shown.see(/Another model/u, 20_000, true); await sleep(300); await shown.type(model); await choose(/address of the Gate for (?:Claude|GPT) models \[http:\/\/localhost:8765\/(?:anthropic|codex)\]/u, '');
     await choose(/Is all of this right\?/u, ''); await shown.see(/Talk to (?!it)\S+ now\?/u, 240_000, true); await shown.type('n'); await shown.end(20_000); await chat('hello', answer); };
   await over('5', 'STAND-IN-REPLY'); console.log(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')); await over('1', 'MOCK-REPLY-OK'); });
+if (kind === 1) {
+  // What a person commits in dna/ is in the next window by itself, and nothing in dna/ stops the agent.
+  const dna = (file, words, said) => { fs.mkdirSync(path.join(home, 'memory', 'dna'), { recursive: true }); fs.writeFileSync(path.join(home, 'memory', 'dna', file), words); memory('add', '-A'); memory('-c', 'user.name=Ada', '-c', 'user.email=ada@example.invalid', 'commit', '-qm', said); };
+  const topic = async about => { await chat('I talk of ' + about + '.', 'MOCK-REPLY-OK'); shown = connectome('chat', agent); await shown.see(/Type a message/u, 90_000); await shown.type('/newtopic'); await shown.see(/The new window opens/u, 120_000, true); await shown.type('/detach'); await shown.see(/goes on running/u, 30_000); await shown.end(10_000); };
+  // Asked with other words than the file has in whole, so that no question puts them into the conversation.
+  moved = async () => {
+    if (mode === 'kept') must(!/dna_sha256/u.test(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')), 'agent.yaml still has the digest of its DNA');
+    dna('00-identity.md', 'You are Wren the first.\n', 'my dna'); await topic('herons'); await chat('DO-YOU-KNOW You are Wren the first', 'I-KNOW-THAT');
+    dna('00-identity.md', Buffer.from([0xff, 0xfe, 0x20]), 'broken'); await topic('tides'); await chat('hello beside a broken file', 'MOCK-REPLY-OK');
+    console.log(quiet('stop', agent)); console.log(quiet('start', agent)); await chat('hello after a start', 'MOCK-REPLY-OK'); console.log(say('verify', agent).text.slice(-1500));
+    dna('00-identity.md', 'You are Wren the second.\n', 'right'); await topic('piers'); await chat('DO-YOU-KNOW You are Wren the second', 'I-KNOW-THAT');
+  };
+}
+if (kind === 1 && mode !== 'kept') await step('a change of its DNA, committed, is in the next window; a broken file stops nothing', () => moved());
 if (kind === 1 || (kind === 3 && !telegram)) {
   const version = () => JSON.parse(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')).version;
   await step('a later build beside it, and the agent moves to it', async () => { const was = version(), head = kind === 1 && memory('rev-parse', 'HEAD');
     shown = open(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(later, 'install.ps1')]); await shown.see(/test is on \S+\. Move it to this version now\?/u, 300_000); await shown.type(''); await shown.see(/test is on \S+ and runs\. To go back/u, 240_000); await shown.end(20_000);
-    must(version() !== was, 'the same version'); if (head) must(memory('rev-parse', 'HEAD') === head, 'the memory changed'); if (mode === 'kept') must(/dna_sha256"?: *"d0d178f1/u.test(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')), 'the digest of its DNA is not kept'); await chat('DO-YOU-KNOW hello after the change', 'I-KNOW-THAT', 'said after the update', 'MOCK-REPLY-OK'); });
+    must(version() !== was, 'the same version'); if (head) must(memory('rev-parse', 'HEAD') === head, 'the memory changed'); await chat('DO-YOU-KNOW hello after the change', 'I-KNOW-THAT', 'said after the update', 'MOCK-REPLY-OK'); });
+  if (mode === 'kept') await step('a change of its DNA, committed, is in the next window; a broken file stops nothing', () => moved());
   await step('and back', async () => { const was = version(); shown = connectome('back', agent); await choose(/Go back\?/u, 'y', 30_000); await shown.end(200_000); must(version() !== was, 'the same version'); await chat('DO-YOU-KNOW hello after the change', 'I-KNOW-THAT', 'DO-YOU-KNOW said after the update', 'NEVER-HEARD'); });
   await step('a build that does not start gives way to the one before', async () => { const built = fs.readdirSync(path.join(root, '.program', 'builds')).find(v => v !== version()), file = path.join(root, '.program', 'builds', built, 'host', 'src', 'index.ts'), text = fs.readFileSync(file, 'utf8');
     fs.writeFileSync(file, 'throw new Error("a broken build");'); try { const r = say('update', agent); console.log(r.status + ' ' + r.text.slice(-1500)); must(r.status === 1 && /as it was/u.test(r.text), 'not told'); } finally { fs.writeFileSync(file, text); }
