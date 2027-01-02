@@ -39,6 +39,12 @@ jobs:
           python3 ../connectome-bundle-memory-agent-template/check-models.py || { [ $? = 2 ] && echo "::warning::A provider's list of models could not be read"; }
       - run: |
           git clone -q https://github.com/theaspirational/telegram-bot-mcpl.git ../telegram; (cd ../telegram && git checkout -q --detach $TELEGRAM && npm ci --no-audit --no-fund --silent && npm run -s build)
+          # The build before, whose agents began with DNA.
+          git clone -q https://github.com/theaspirational/connectome-kitchen.git ../then; git -C ../then checkout -q --detach 106a3f9db4e53d15d2f7fa79dd3042af189436e9; (cd ../then && bun install --frozen-lockfile --ignore-scripts && bun run build) >/dev/null
+          for p in "connectome-host 3e4be4ff915712a21ce4f83f3fddcf022a7e2912" "agent-framework $AF" "context-manager $CM" "okfy $OKFY" "connectome-bundle-memory-agent-template 7c1e1489bfffca9bf69fb96210693f3cc2a36e99"; do set -- $p; git clone -q "https://github.com/theaspirational/$1.git" "../then-$1"; git -C "../then-$1" checkout -q --detach "$2"; done
+          [ -d ../from ] || { from=v0.1.0-rc.6; mkdir ../from; curl -fsSL "https://github.com/theaspirational/connectome-bundle-memory-agent-template/releases/download/$from/connectome-agent-$from-ubuntu-24.04-x86_64.tar.gz" | tar -xzf - -C ../from; }
+          (cd ../then && bun scripts/build-release.mjs ubuntu-24.04-x86_64 ../from/connectome-agent ../made17 --template ../then-connectome-bundle-memory-agent-template --host ../then-connectome-host --agent-framework ../then-agent-framework \
+            --context-manager ../then-context-manager --okfy ../then-okfy --release v0.1.0-rc.7 --profile-step 18 --host-build 17 && bun scripts/build-windows.mjs ../made17/connectome-agent ../windows-17 --build v0.1.0-rc.7-trial-17 --telegram ../telegram); mkdir -p out; mv ../windows-17/connectome-agent out/trial-17
           for each in 18 19; do bun scripts/build-windows.mjs release ../windows-$each --build v0.1.0-rc.7-trial-$each --telegram ../telegram; mkdir -p out; mv ../windows-$each/connectome-agent out/trial-$each; done
       - uses: actions/upload-artifact@v4
         with: { name: windows, path: out, compression-level: 0 }
@@ -53,6 +59,7 @@ jobs:
           - { os: windows-2025, shell: pwsh.exe, mode: full }
           - { os: windows-2025, shell: powershell.exe, mode: rules }
           - { os: windows-2025, shell: powershell.exe, mode: both }
+          - { os: windows-2025, shell: powershell.exe, mode: kept }
           - { os: windows-2025, shell: powershell.exe, mode: alone }
           - { os: windows-2025, shell: powershell.exe, mode: telegram }
           - { os: windows-11-arm, shell: powershell.exe, mode: full }
@@ -81,7 +88,8 @@ jobs:
             # The agent starts as at a sign-in, with the variables that this account has then.
             setx NODE_EXTRA_CA_CERTS C:\t\ca\ca.pem
           }
-          node test/windows/round.mjs C:\t\trial-18 C:\t\trial-19 C:\t\tools ${{ matrix.shell }} 'C:\t\Василь П\connectome' ${{ matrix.mode }}
+          $from, $to = if ('${{ matrix.mode }}' -eq 'kept') { 'C:\t\trial-17', 'C:\t\trial-18' } else { 'C:\t\trial-18', 'C:\t\trial-19' }
+          node test/windows/round.mjs $from $to C:\t\tools ${{ matrix.shell }} 'C:\t\Василь П\connectome' ${{ matrix.mode }}
   clean:
     # A Windows with nothing added, neither Git nor the C++ runtime, and an account that is no administrator. With y it gets Git from the installer, and a whole round; with n it goes on without.
     needs: pack

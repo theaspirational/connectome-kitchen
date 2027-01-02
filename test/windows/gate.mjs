@@ -18,6 +18,10 @@ fs.mkdirSync(dir, { recursive: true });
 const text = value => typeof value === 'string' ? value : Array.isArray(value) ? value.map(part => part.text ?? text(part.content)).join(' ') : JSON.stringify(value ?? '');
 const PAGE = 'notes/people/favourite-colour', CORE = 'core/communication/replies';
 const page = extra => `---\ntype: Memory\ntitle: Favourite colour\ndescription: The colour that the person named.\n---\nTheir favourite colour is teal.${extra}\nSource: the person, in this conversation.\n`;
+// The rule that a Review gives: a page of its own for an agent that has none, as a new one, and a change of the page that a build before the eighteenth began with.
+const FROM = 'If it fails, keep the reply pending', TO = 'If it fails, say so in the terminal, keep the reply pending';
+const rules = `---\ntype: Memory\ntitle: Reply destination\ndescription: Where a response should appear.\n---\nCheck the result before claiming delivery. ${TO} and avoid duplicate sends.\n[said the person 2026-12-31 · why: a reply was lost · recheck]\n`;
+const ruled = core => core === null ? { path: CORE, mode: 'create', baseSha256: 'absent', content: rules } : core?.content?.includes(FROM) ? { path: CORE, mode: 'update', patch: [{ old: FROM, new: TO }] } : undefined;
 const record = 'Decided: The person tells me that their favourite colour is teal, and I say that I will remember it.\nOpen: nothing.\nLast: a long routine answer, and thanks.';
 let n = 0;
 /** What the pass has said of page `id`: undefined when it was not asked for, null when it is absent. */
@@ -60,14 +64,13 @@ function decision(input, from, instructions) {
     const facts = { ...last, for_notes: 'Their favourite colour is teal (the person, today).' }; delete facts.idle_work;
     const again = 'say so in the terminal, keep the reply pending';
     if (fs.existsSync(dir + '/again') && text(instructions).includes(again)) return { action: 'plan', ...facts, updates: [{ path: CORE, mode: 'update', patch: [{ old: again, new: again.replace(',', ' at once,') }] }] };
-    if (!text(instructions).includes('If it fails, keep the reply pending')) return { action: 'no_change', ...facts };
-    return { action: 'plan', ...facts, updates: [{ path: CORE, mode: 'update', patch: [{ old: 'If it fails, keep the reply pending', new: 'If it fails, say so in the terminal, keep the reply pending' }] }] };
+    const rule = ruled(shown(results, CORE)); return rule ? { action: 'plan', ...facts, updates: [rule] } : { action: 'no_change', ...facts };
   }
   const there = shown(results, PAGE), core = shown(results, CORE), patch = fs.existsSync(dir + '/patch'), updates = [];
   if (there === undefined && !patch) return { action: 'no_change', ...last };
   if (!there) updates.push({ path: PAGE, mode: 'create', baseSha256: 'absent', content: page('') });
   else if (patch) updates.push({ path: PAGE, mode: 'update', baseSha256: there.sha256, patch: [{ old: 'favourite colour is teal.', new: 'favourite colour is teal. They said it again.' }] });
-  if (patch && text(instructions).includes('If it fails, keep the reply pending')) updates.push({ path: CORE, mode: 'update', patch: [{ old: 'If it fails, keep the reply pending', new: 'If it fails, say so in the terminal, keep the reply pending' }] });
+  if (patch && ruled(core)) updates.push(ruled(core));
   else if (!patch && core?.content?.includes(' Check the result')) updates.push({ path: CORE, mode: 'update', baseSha256: core.sha256, content: core.content.replace(' Check the result', ' Always check the result') });
   return updates.length ? { action: 'plan', ...last, updates } : { action: 'no_change', ...last };
 }
