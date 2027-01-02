@@ -173,7 +173,7 @@ await step('the install command again: other settings', async () => {
   await shown.see(/Talk to (?!it)\S+ now\?/u, 240_000); await shown.type('n'); await shown.end(20_000); console.log(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')); await chat('hello after the change', 'MOCK-REPLY-OK'); });
 if (mode === 'alone') await step('from the list of its answers over to Claude at the same Gate, and back to GPT', async () => {
   const over = async (model, answer) => {
-    shown = connectome('install', agent);
+    shown = connectome('install', agent); await choose(/What do you want to change\?[\s\S]*Up and down or a number/u, '2', 30_000);
     for (let i = 0; i < 20 && !/Is all of this right\?/u.test(shown.all()); i++) { await sleep(1200); if (/Is all of this right\?/u.test(shown.all())) break; await shown.type(''); }
     const row = shown.all().split('\n').findLast(line => /\d+\) Model: /u.test(line)); must(row, 'no line for the model'); await sleep(300); await shown.type(/(\d+)\) Model: /u.exec(row)[1]);
     await shown.see(/Another model/u, 20_000, true); await sleep(300); await shown.type(model); await choose(/address of the Gate for (?:Claude|GPT) models \[http:\/\/localhost:8765\/(?:anthropic|codex)\]/u, '');
