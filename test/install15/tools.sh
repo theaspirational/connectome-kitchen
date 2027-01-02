@@ -23,6 +23,6 @@ say $a a3.log third.txt; has third.txt think; lacks third.txt skip_reply history
 step 'nothing changed: nothing restarts'; was=$(pid $a); configure c2.log '' || true; echo "$was $(pid $a)"
 step 'without a terminal'; "$k" configure $a </dev/null >plain.txt 2>&1 && fail 'it went on' || tail -3 plain.txt
 step 'a name of nobody'; "$k" configure nobody >none.txt 2>&1 && fail 'nobody' || tail -3 none.txt
-for way in 2 3; do step "way to remember $way"; b=kind$way; new $b '' $way; installer next first-$b.log 'Continue?' '' 'What do you want to do?' 2 "${cues[@]}"; say $b k$way.log kind$way.txt; known kind$way.txt; grep memory-- kind$way.txt | tr '\n' ' '; echo
+for way in 2 3; do step "way to remember $way"; b=kind$way; new $b '' $way; installer next first-$b.log 'Continue?' '' 'What do you want to do?' $way "${cues[@]}"; say $b k$way.log kind$way.txt; known kind$way.txt; grep memory-- kind$way.txt | tr '\n' ' '; echo
  f=$(home $b); [ -z "$(complaints $b)" ] || fail "$(complaints $b)"; fine $b; done
 step DONE

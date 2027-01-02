@@ -3,7 +3,7 @@
 . "${T:-/r/t}/lib.sh" route; gate_up
 fresh next test; chat test a.log 'I say that I will remember it, said the heron.' MOCK-REPLY-OK
 step 'an update that goes over to another provider'
-installer next2 up.log 'Continue?' '' 'want to do?' '' 'Update it now' '' 'through its settings too' y "$mem" '' 'get to its model' 2 'Model' '' '(hidden): ' sk-ant-placeholder-not-real 'your agent called?' '' 'Enter goes on' '' 'Enter goes on' '' 'in tokens [' '' 'in tokens [' '' 'then Enter' '' 'Keep these settings?' '' "$yes" '' 'now? [Y/n]' n
+installer next2 up.log 'Continue?' '' 'want to do?' '' 'Update it now' '' 'change its settings too?' 3 'get to its model' 2 'Model' '' '(hidden): ' sk-ant-placeholder-not-real 'your agent called?' '' 'What may the agent use?' '' 'in tokens [' '' 'in tokens [' '' 'then Enter' '' 'Keep these settings?' '' "$yes" '' 'now? [Y/n]' n
 tell test moved; cut -d= -f1 "$(home test)/.env" | tr '\n' ' '; echo; grep -o '"provider": *"[a-z-]*"' "$(home test)/recipe.json"
 step 'stopped, and then back'
 quietly "$k" stop test; [ "$(hosts test)" = 0 ]; "$k" update test back keep >back.txt 2>&1 || { cat back.txt; fail back; }; tail -2 back.txt; tell test back; [ "$(version test)" = 0.33.0-memory.16 ] && [ "$(hosts test)" = 1 ] || fail 'it does not run'

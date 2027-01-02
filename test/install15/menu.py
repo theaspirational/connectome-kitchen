@@ -1,6 +1,6 @@
 # menu.py <setup.json> <kind: 1 Bundle Memory | 2 with summaries | 3 summaries alone> <what to change, with commas: shell,think,...> [left]: the cues and keys, a line each
 import json, sys
-setup, kind, change = json.load(open(sys.argv[1])), sys.argv[2], [each for each in sys.argv[3].split(',') if each]
+setup, kind, change = json.load(open(sys.argv[1])), sys.argv[2], [{"telegram": "telegram_owner"}.get(each, each) for each in sys.argv[3].split(',') if each]
 gone = {'1': set(), '2': {'settings.facts', 'settings.rules'}, '3': {'settings.facts', 'settings.rules'}}[kind]
 UP, DOWN = '\x1b[A', '\x1b[B'
 parts = []
@@ -22,10 +22,10 @@ for i, (title, rows, tools) in enumerate(parts):
     out += [cue, move(i - at)]; at = i; cue = 'Enter opens a part'
     keys, row = ticks(rows)
     if behind:
-        out += ['goes back', keys + move(len(rows) - row)]
+        out += ['Enter or ← goes back', keys + move(len(rows) - row)]
         out += [title + ', every single tool', ticks([each if each not in rows else '' for each in tools])[0]]
         out += ['Enter opens the list', UP]
-    else: out += ['goes back', keys]
+    else: out += ['Enter or ← goes back', keys]
 out += [cue, move(len(parts) - at)]
 assert done == set(change), set(change) - done
 sys.stdout.write('\n'.join(out) + '\n')
