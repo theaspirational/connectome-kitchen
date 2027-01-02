@@ -109,7 +109,7 @@ the empty lock directory with `rmdir`. Keep the digest-named installations.
 `kitchen` is the command of connectome-kitchen. A person names an agent by its folder's name in `~/connectome`:
 `connectome chat my-agent`. With only one agent there the name can be left out. `stop` is another word for `remove`. The
 name stands for `--decl ~/connectome/<name>/agent.yaml`, the form below, which scripts and receipts use; it works for
-`chat`, `web`, `code`, `start`, `stop`, `remove`, `readback`, `verify`, `update`, `remote`, `login` and `delete` (which always wants the name), and a link in that folder is
+`configure`, `chat`, `web`, `code`, `start`, `stop`, `remove`, `readback`, `verify`, `update`, `remote`, `login` and `delete` (which always wants the name), and a link in that folder is
 followed. `connectome help` lists the commands in words.
 
 ```
@@ -119,6 +119,7 @@ connectome web [--decl <absolute agent.yaml>]
 connectome code [back] [--decl <absolute agent.yaml>]
 connectome remote [--decl <absolute agent.yaml>]
 connectome install --from <source> [--commit <commit>] [--bundle <absolute file>] [--dir <directory>] [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
+connectome configure [<name>|--decl <absolute agent.yaml>]
 connectome install --decl <absolute agent.yaml> [--bundle <absolute file>] [--tui] [--answers <file>] [--secrets-fd <n>] [--yes]
 connectome fetch --decl <absolute agent.yaml> [--bundle <absolute file>] [--receipt <absolute path>] [--human]
 connectome plan|prepare|verify|readback|remove --decl <absolute agent.yaml> [--receipt <absolute path>] [--human]
@@ -137,6 +138,9 @@ connectome doctor|send|quarantine [<name>] [<words of the Host>]
 connectome version
 ```
 
+- `configure` changes the settings of an agent whose Host looks after itself, with the release that it has: what it may use, in the template's
+  categories ([install.tools](#everything-that-an-agent-may-use-in-categories)), or all its settings. It needs a terminal. `setup` is another word for it
+  where the account has an agent. An agent that went back to an earlier version is updated first. Without a terminal, `connectome install --decl … --answers` does the same.
 - `doctor`, `send` and `quarantine` are the words of a Host that looks after itself; see [npm-host.md](npm-host.md), also for what the
   other operations do with such an agent.
 - In a terminal, chat uses stdout for Host output. Success in chat, remote setup and TUI installation uses the terminal UI. Redirected installer output keeps its JSON receipt.
@@ -439,6 +443,8 @@ question is answered (`src/kitchen/way-back.ts`):
 - **The way to the model first** (`src/kitchen/way-in.ts`). Its key, its token or the sign-in to ChatGPT comes right after the model. An agent that
   has a key keeps it with Enter alone. What is given stays in memory: a sign-in made once serves through every step back, and it is written down only
   when the agent is wanted.
+- **The menu of what the agent may use** counts as one question. What was changed in it stays when somebody goes back from it, and a box that an
+  earlier question is about follows a new answer there.
 - **The list.** At the end all answers are in one list, keys as `set`; picking a line opens that question.
 
 Without a terminal (`--answers`, `--secrets-fd`) nothing of this changes.
@@ -656,7 +662,7 @@ keys are accepted. The resolved form after merging an instance and template must
 | `launch?` | Instance only: `stable` opts this agent in to [the stable launcher](#the-stable-launcher-launch-stable). Absent (the default): the build-bound unit and its local check, unchanged (its rollback stop is proven first: [A first start that failed](#operations)). `install` writes `stable` into its own starter for a prebuilt release whose template sets `install.launch: stable` ([prebuilt-host.md](prebuilt-host.md)) |
 | `build?` | `{network?}`: for prebuilt Host only `none` (default); for Cook, `public` (default) or `none` (isolation policy, not a guarantee of an offline install) |
 | `profile?` | `{id, version}`: one profile, ID is a word and version a positive safe integer |
-| `parameters?` | `{<name>: {kind, default?, connector?, module?, needs?, from?}}`; name matches `^[a-z][a-z0-9_]{0,31}$`, kind is `word`, `text`, `title` (a name in any script), `sha256`, `integer`, `port` (1024 to 65535), `optional_id` or `toggle`; default, when supplied, follows that kind. `connector`, `module`, `needs` and `from`: [Template settings](#template-settings) |
+| `parameters?` | `{<name>: {kind, default?, connector?, module?, needs?, from?}}`; name matches `^[a-z][a-z0-9_]{0,31}$`, kind is `word`, `text`, `title` (a name in any script), `sha256`, `integer`, `port` (1024 to 65535), `optional_id`, `toggle` or `tools` (single tools that are off); default, when supplied, follows that kind. `connector`, `module`, `needs` and `from`: [Template settings](#template-settings) |
 | `module_secrets?` | Template and standalone: `{webui: {username, password}}`, where `password` is the **name** of the secret that Kitchen makes; see [The agent's Web UI](#the-agents-web-ui) |
 | `pins.node` | `{version, sha256}`: `24.14.0` and digest of the Node **executable**; or the system form `{min_version}`: the Node running connectome-kitchen must be that version or newer (a Cook build also needs a Node its archive reader is verified on, 24.14.0) |
 | `pins.bun` | `{version, input, sha256, url?}`; or the system form `{min_version}`: the machine's Bun, `tools.bun` (by default the first `bun` on PATH, else `/usr/local/bin/bun`, one beside Node, or `~/.bun/bin/bun`), at that version or newer. A prebuilt build copies it and records its digest; Cook runs it in place |
@@ -1173,6 +1179,45 @@ keeps the answer in `settings`. Without a terminal it asks nothing, leaves it
 off and says so (`left_off` in the receipt). An update back to a template that
 does not have a setting takes it out of `agent.yaml`.
 
+#### Everything that an agent may use, in categories
+
+With `install.tools` the installer shows one menu in place of the lists of boxes: categories, each with its boxes and with every single tool behind
+a row "Advanced".
+
+```yaml
+parameters:
+  files: {kind: toggle, default: "off"}
+  tools_off: {kind: tools, default: none}
+agent:
+  bindings: [{at: /agent/withheldTools, value: parameters.tools_off}]
+install:
+  prompts:
+    settings.files: {label: "Files: a folder of its own", default: "on"}
+    settings.tools_off: {label: Single tools that stay off, default: none}
+  tools:
+    - title: Thinking
+      group: Built in          # a heading over the categories that share it
+      about: How it thinks.    # optional, on the category's page
+      rows: [think]            # what its first page shows: boxes by their prompts, and single tools of this category
+      tools:                   # every tool, by the name that the Host has for it
+        think: {label: a note to itself}
+        memory--search: {label: searches its notes, always: "its memory is of no use without this."}
+    - title: Files
+      group: Built in
+      rows: [settings.files]
+      tools:
+        workspace--read: {label: reads a file, needs: [files]}
+```
+
+- **One setting of kind `tools`** holds the single tools that are off: full names with commas between them, or `none`, which is its default. The recipe
+  gets them as a list. Resolving leaves out a name that the template does not have, one whose box is off and one of another system, so the Host is told only of what the
+  agent would have. In `agent.yaml` those of a box that is off and of the other system stay. In an answers file a wrong name is an error.
+- **A tool** has a `label` (what it does, after its name), and may have `help`, `needs` (the boxes that it is there with), `always` (it stays on, and
+  why), `whole: true` (it is all of its one box, and goes on and off with that) and `on: windows` or `on: others`.
+- Each box of the prompts has to be in one category, and each tool is there once. A variant leaves out the tools of the servers and the questions that it is `without`,
+  and those that `without.tools` names.
+- `menu: memory` still asks for its boxes with the kind of memory, for a new agent. The menu shows them too, with that answer.
+
 A `word` may have `needs: <box>`, which names a toggle: it is asked only when that box is ticked, and its prompt
 comes after the box's.
 
@@ -1225,7 +1270,7 @@ variants:
   profile of every route, with the same version. Each kind needs another one: that
   is what keeps an update from turning one kind into another.
 - `without` names what the kind does not have: slots by the beginning of their
-  pointer, state resources, servers and questions. Each name has to be there.
+  pointer, state resources, servers, questions and single tools. Each name has to be there.
 - `bindings` are slots that it has beside those of the template, `seeds` other
   seeds of its state resources, `prompts` what a question says otherwise, and
   `plugin` another `config` and `readback` of the plugin.

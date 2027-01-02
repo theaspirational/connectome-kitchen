@@ -1203,6 +1203,7 @@ function toolCategories(value: Json, at: string, template: PromptParameters, pro
   const once = (name: string, k: string) => { if (seen.has(name)) throw new DeclError(k, name + ' is there twice'); seen.add(name); return name; };
   const off = Object.entries(parameters).filter(([, each]) => each.kind === 'tools');
   if (off.length !== 1 || off[0]![1].default !== 'none') throw new DeclError(at, 'needs one setting of kind tools whose default is none');
+  if (!prompts.some(each => each.key === 'settings.' + off[0]![0])) throw new DeclError(at, 'needs a question about ' + off[0]![0]);
   const box = (key: string) => { const kind = key.startsWith('settings.') ? parameters[key.slice(9)]?.kind : undefined; return kind === 'toggle' || kind === 'optional_id'; };
   const made = list(value, at, (entry, i): ToolCategory => {
     const c = closed(entry, i, ['title', 'group', 'rows', 'tools'], ['about']);

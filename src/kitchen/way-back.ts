@@ -9,6 +9,9 @@ import { briefly, type CheckItem, type Interview, type KitchenUI, WentBack } fro
 type Kind = 'text' | 'select' | 'checklist' | 'tools' | 'password' | 'confirm';
 interface Asked { id: string; label: string; answer: unknown; shown: string }
 
+/** What a menu began with and how it was left: what it begins with can be changed by an earlier question, which then counts. */
+interface MenuAnswer { start: ReadonlyMap<string, boolean>; end: ReadonlyMap<string, boolean> }
+
 export class WayBack {
   /** What the questions are asked with and said around them. */
   readonly ui: KitchenUI;
@@ -24,6 +27,8 @@ export class WayBack {
   private holding = false;
   private held: (() => void)[] = [];
   private before: (() => void)[] = [];
+  /** What was changed in a menu that somebody left by the way back: it is asked again, with that. */
+  private readonly left = new Map<string, MenuAnswer>();
 
   constructor(private readonly shown: KitchenUI) {
     const say = <T extends unknown[]>(act: (...args: T) => void) => (...args: T): void => { if (this.holding) this.held.push(() => act(...args)); else act(...args); };
@@ -56,8 +61,21 @@ export class WayBack {
         return items.map(item => ticked.get(item.label)!);
       },
       tools: async (label, menu) => {
-        const of = (old: unknown) => old as ReadonlyMap<string, boolean> | undefined;
-        menu.restore(await this.ask('tools', label, old => menu.covers(of(old)!), async old => { menu.restore(of(old) ?? new Map()); await interview.tools(label, menu); return menu.snapshot(); }, () => menu.summary()));
+        const start = menu.snapshot(), take = (old: MenuAnswer | undefined): MenuAnswer => {
+          menu.restore(start);
+          if (old) menu.restore(new Map([...old.end].filter(([id]) => old.start.get(id) === start.get(id))));
+          return { start, end: menu.snapshot() };
+        };
+        const answer = await this.ask<MenuAnswer>('tools', label, old => !this.left.has(label) && menu.covers((old as MenuAnswer).end) && (take(old as MenuAnswer), true), async old => {
+          take(this.left.get(label) ?? old as MenuAnswer | undefined);
+          try { await interview.tools(label, menu); }
+          catch (error) { if (error instanceof WentBack) this.left.set(label, { start, end: menu.snapshot() }); throw error; }
+          this.left.delete(label);
+          return { start, end: menu.snapshot() };
+        }, () => menu.summary());
+        // An answer of before may have been filled up with what changed since.
+        const row = this.round.find(each => each.answer === answer);
+        if (row) Object.assign(row, { answer: { start, end: menu.snapshot() }, shown: menu.summary() });
       },
       password: (label, kept) => this.ask('password', label, () => true, async old => await interview.password(label, old ? 'the one you gave' : kept) || (old as string | undefined ?? ''), () => 'set'),
       confirm: (label, fallback) => this.ask('confirm', label, () => true, old => interview.confirm(label, (old as boolean | undefined) ?? fallback), value => value ? 'yes' : 'no'),

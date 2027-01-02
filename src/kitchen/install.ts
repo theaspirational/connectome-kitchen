@@ -303,9 +303,16 @@ export async function interview(doc: Document, authored: TemplateDeclaration, st
     return parameter(prompt)?.needs === undefined || !boxes.some(each => each.key === needed) || wasOn(needed);
   };
   const interviewer = ask;
+  // A name in agent.yaml that turns nothing off, mistyped or of a tool that is gone, is not taken for one that does.
+  const listed = offKey === undefined ? undefined : field(doc, offKey);
+  for (const name of toolNames(typeof listed === 'string' ? listed : undefined)) {
+    const fault = name === '' ? undefined : toolFault(name, template);
+    if (fault !== undefined) ui.note('In ' + offKey + ': ' + fault + (fault.endsWith('.') ? '' : '.') + ' It turns nothing off.');
+  }
   for (const each of prompts) {
     const ask = stays(each) ? undefined : interviewer;
     const prompt = boundedFor(each, result, template);
+    if (!ask && interviewer && (field(doc, each.key) === undefined ? !prompt.required : accepts(prompt, field(doc, each.key), template))) continue;
     const key = prompt.key, had = field(doc, key), current = ask ? fitted(each, prompt, had, template) : had;
     if (typeof current === 'string' && current !== had) setField(doc, key, current);
     const accepted = accepts(prompt, current, template) ? current : undefined;
@@ -329,7 +336,7 @@ export async function interview(doc: Document, authored: TemplateDeclaration, st
         value = !title && accepts(prompt, words, template) ? words : freeName(plain, name => installed.taken(home, name, folder));
         if (value !== words && !(quick && value === plain)) ui.note((value === plain ? '' : '"' + plain + '" is in use on this account already. ') + 'Its folder and service are called ' + value + '.');
       }
-    } else if (ask && isToolsOff(prompt, template) && categories) {
+    } else if (ask && !quick && isToolsOff(prompt, template) && categories) {
       if (!toolsAsked) await askTools();
       value = singles;
     } else if (ask && prompt === title) {
@@ -592,6 +599,7 @@ function showFolder(ui: KitchenUI, called: string, { paths, pins, inputs: { dir:
   ui.plain('');
 }
 function resumeCommand(file: string, args: InstallArgs): string {
+  if (args.configure) return agentCommand('configure', file);
   if (args.to !== undefined) return agentCommand('update', file);
   return 'connectome install --decl ' + quote(file) + (args.bundle ? ' --bundle ' + quote(args.bundle) : '') + (args.answers === null ? '' : ' --answers ' + quote(path.resolve(args.answers))) +
     (args.secretsFd === null ? '' : ' --secrets-fd ' + args.secretsFd) + (args.yes ? ' --yes' : args.acceptPin ? ' --accept-pin' : '') + (args.tui ? ' --tui' : '');
@@ -685,15 +693,15 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
     const resume = failure && snapshot && resumable ? resumeCommand(snapshot.file, args) : undefined;
     if (failure) {
       stopSpinner?.(false);
-      ui.failure(failure.core['error_code'] === 'E_ABORTED' ? 'Stopped, as you asked.' : args.to !== undefined && step === 'start' ? 'The change stopped.' : 'The installation stopped: ' + STEP_WORDS[step] + '.');
+      ui.failure(failure.core['error_code'] === 'E_ABORTED' ? 'Stopped, as you asked.' : args.configure && !changes.length ? 'Nothing was changed.' : args.to !== undefined && step === 'start' ? 'The change stopped.' : 'The installation stopped: ' + STEP_WORDS[step] + '.');
       if (typeof failure.core['msg'] === 'string' && failure.core['error_code'] !== 'E_ABORTED') ui.note('Why: ' + failure.core['msg'] + ' (' + String(failure.core['error_code']) + ')');
       if (typeof failure.core['admin_command'] === 'string') ui.plain(failure.core['admin_command']);
       showInstallCommands(ui, failure.core['install_commands']);
     }
     if (resume) {
-      ui.note('What is done so far is kept. To go on from here' + (descriptor ? ' (supply the secrets descriptor again)' : '') + ':');
+      ui.note(args.configure && !changes.length ? 'To begin again:' : 'What is done so far is kept. To go on from here' + (descriptor ? ' (supply the secrets descriptor again)' : '') + ':');
       ui.plain('  ' + typed(resume));
-    } else if (failure) ui.note(changes.length ? 'Nothing was started.' : 'Nothing was set up yet. Start again whenever you like.');
+    } else if (failure && !args.configure) ui.note(changes.length ? 'Nothing was started.' : 'Nothing was set up yet. Start again whenever you like.');
     return { status: failure?.status ?? 0, core: { ...failure?.core, template, steps,
       ...(warning && { warning }), ...(bindingId && { binding: bindingId }), ...(cliPins && { cli_pins: cliPins }), ...(retained.length && { retained_invalid_optional_prompts: retained }),
       failed_step: failure ? step : null, changed: changes.length > 0, changes, resume },
@@ -731,6 +739,9 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
           const layer = doc.settings as Document | undefined;
           for (const key of Object.keys(layer ?? {})) if (former?.parameters?.[key] && !resolved.template.parameters?.[key]) delete layer![key];
           const now = loadCaller(args.decl, options.callerOptions, true), back = wentBackTo(now, folder);
+          resumable = !args.configure || back === undefined;
+          if (!resumable) throw new KitchenError('E_CONTRACT', path.basename(folder) + ' went back to Connectome ' + back + ', and its settings belong to the version that it went back from. ' +
+            agentCommand('update', args.decl) + ' brings it to that one again, and offers its settings with it');
           if (former && (resolved.ref.commit !== pin.commit || back !== undefined)) {
             const news = whatIsNew(former, resolved.template, back);
             ui.section('Update ' + path.basename(folder));
@@ -738,8 +749,8 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
             ui.note('Its settings, memory and conversation stay. It stops for a moment, and if the new one does not come up, it goes back by itself.');
             if (questions && !args.yes && !await questions.confirm('Update it now?', true)) throw new KitchenError('E_ABORTED', 'the update was not wanted');
             if (questions && !args.yes) args = { ...args, ...await whatToChange(questions, resolved.template, true) };
-          } else if (args.named && unfinished(now)) { ui.note('The last change of this agent was cut off, so it is brought in order.'); args = { ...args, keepAnswers: true }; }
-          else if (questions && !args.yes && args.answers === null && resolved.template.install?.tools && occupied(path.join(now.keep, 'host-agent.json'))) args = { ...args, ...await whatToChange(questions, resolved.template, false) };
+          } else if (args.named && !args.configure && unfinished(now)) { ui.note('The last change of this agent was cut off, so it is brought in order.'); args = { ...args, keepAnswers: true }; }
+          else if (questions && !args.yes && args.answers === null && resolved.template.install?.tools && (args.configure || occupied(path.join(now.keep, 'host-agent.json')))) args = { ...args, ...await whatToChange(questions, resolved.template, false) };
         } else if (resolved.ref.sha256 !== pin.sha256 || resolved.ref.commit !== pin.commit)
           throw new KitchenError('E_INPUT_DIGEST', 'the pinned template no longer matches the declaration');
         // An agent that was never started, set up with an earlier release: install.sh puts this release's template under its answers.
@@ -770,7 +781,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
         step = 'prerequisites';
         keepAfterLogout(changes);
         // Going on with an installation that stopped: what was answered stays.
-        if (args.decl !== null && !occupied(path.join(String(field(doc, 'paths.root')), 'current')) && snapshot && !untouchedStarter(snapshot, resolved.ref, resolved.template.state, username, homedir)) args = { ...args, keepAnswers: true };
+        if (args.decl !== null && !occupied(path.join(String(field(doc, 'paths.root')), 'current')) && snapshot && !untouchedStarter(snapshot, resolved.ref, resolved.template.state, username, homedir) && !args.configure) args = { ...args, keepAnswers: true };
       }
       step = 'confirm';
       const reference = 'Template commit: ' + resolved.ref.commit + '\ntemplate.yaml SHA-256: ' + resolved.ref.sha256;

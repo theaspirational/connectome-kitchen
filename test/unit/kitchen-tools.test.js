@@ -80,6 +80,7 @@ test('the menu has what this system has, and what another one has stays as it wa
 test('a template names each tool and each box once, and what it says of them has to hold', () => {
   for (const [change, why] of [
     [it => { it.parameters.off.default = 'think'; }, /kind tools whose default is none/u], [it => { it.parameters.more = { kind: 'tools', default: 'none' }; }, /one setting of kind tools/u],
+    [it => { delete it.install.prompts['settings.off']; }, /needs a question about off/u],
     [(_, tools) => { tools[0].tools['files--read'] = { label: 'again' }; }, /files--read is there twice/u], [(_, tools) => { tools[0].rows.push('settings.files'); }, /settings\.files is there twice/u],
     [(_, tools) => { tools[0].rows.push('other'); }, /is no question with a box, and no tool of this category/u], [(_, tools) => { tools[0].rows.push('files--read'); }, /no tool of this category/u],
     [(_, tools) => { tools[0].rows.push('settings.size'); }, /is no question with a box/u], [(_, tools) => { tools[2].rows = []; }, /has no place for settings\.shell/u],
@@ -195,6 +196,44 @@ test('the way back keeps what was chosen in the menu', async () => {
   const off = await way.through(async () => { const menu = menuFor({ on: { files: 'on' } }); await way.ui.interview.tools(MENU, menu); await way.ui.interview.text('Name', 'x'); return menu.off(); });
   way.end();
   assert.deepEqual([seen, off], [['Files', 'Files; without the single tools think'], ['think']]);
+});
+
+test('the way back: what was changed in a menu that was left stays in it, and an earlier question about the same box counts', async () => {
+  const { WentBack } = await import('../../dist/kitchen/prompt.js');
+  const go = async steps => {
+    const seen = [], shown = [], ui = { section() {}, note() {}, plain() {}, success() {}, failure() {}, spinner: () => () => {}, interview: { close() {},
+      async checklist(_label, items) { seen.push('boxes'); const step = steps.shift(); return items.map(item => step?.on ?? item.checked); },
+      async tools(_label, menu) { seen.push(menu.summary()); const step = steps.shift(); for (const id of step.flip ?? []) assert.ok(menu.toggle(id), id); if (step.back) throw new WentBack(); },
+      async select(label, choices, fallback) { shown.push(choices.slice(1)); const step = steps.shift(); return step?.row === undefined ? fallback : choices[step.row]; } } };
+    const way = new WayBack(ui);
+    const result = await way.through(async () => {
+      const [lessons] = await way.ui.interview.checklist('What does it keep?', [{ label: 'Lessons', checked: false }]);
+      const menu = menuFor({ on: { files: 'on', lessons: lessons ? 'on' : 'off' } });
+      await way.ui.interview.tools(MENU, menu);
+      await way.review(0, 'Yes');
+      return [[...menu.boxes()].filter(each => each[1]).map(each => each[0]), menu.off()];
+    });
+    way.end();
+    assert.deepEqual(steps, []);
+    return { seen, shown, result };
+  };
+  const left = await go([{}, { flip: ['think', 'settings.shell'], back: true }, {}, {}, {}]);
+  assert.deepEqual(left.seen, ['boxes', 'Files', 'boxes', 'Files, Shell; without the single tools think']);
+  assert.deepEqual(left.result, [['settings.files', 'settings.shell'], ['think']]);
+  // Picked in the list of all answers: the earlier question, whose new answer the menu's old one does not undo.
+  const earlier = await go([{}, { flip: ['think'] }, { row: 1 }, { on: true }, {}]);
+  assert.deepEqual(earlier.seen, ['boxes', 'Files', 'boxes'], 'the menu is not asked again for it');
+  assert.deepEqual(earlier.result, [['settings.files', 'settings.lessons'], ['think']]);
+  assert.match(earlier.shown[1][1], /Files, Lessons; without the single tools think/u);
+  // And what the menu itself changed about that box stays, where the earlier question is answered as before.
+  const own = await go([{}, { flip: ['settings.lessons'] }, { row: 1 }, {}, {}]);
+  assert.deepEqual(own.result[0], ['settings.files', 'settings.lessons']);
+});
+
+test('a name in agent.yaml that turns nothing off is said, and what is not asked about stays unwritten', async () => {
+  const { notes, settings } = await through({ starter: false, settings: { files: 'on', off: 'thnik,report, think' }, only: 'tools' });
+  assert.deepEqual(notes.filter(each => each.startsWith('In settings.off')), ['In settings.off: there is no tool thnik. It turns nothing off.', 'In settings.off: report stays on: its copies report with it. It turns nothing off.']);
+  assert.deepEqual(settings, { files: 'on', shell: 'off', lessons: 'off', recall: 'off', off: 'think' });
 });
 
 const pages = (look, keys) => {
