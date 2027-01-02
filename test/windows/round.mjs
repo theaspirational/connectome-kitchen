@@ -151,7 +151,7 @@ await step('the install command again: other settings', async () => {
   shown = connectome('install', agent); if (kind) await shown.see(/Bundle Memory|Autobiographical/u, 30_000);
   if (kind === 1) { await shown.see(/What should its memory keep besides its notes\?[\s\S]*Space ticks a box/u, 30_000); must(new RegExp('\\[' + (mode === 'rules' ? 'x' : ' ') + '\\] Facts by date', 'u').test(shown.all()), 'not as the agent has it'); await sleep(300); await shown.type(''); }
   await choose(/Up and down or a number/u, '', 30_000);
-  for (let i = 0, ticked = false; i < 30 && !/Talk to|does not come up/u.test(shown.all()); i++) { const screen = shown.all(); if (shown.exit) break; if (!ticked && /Space ticks a box/u.test(screen.split('\n').slice(-3).join('\n'))) { ticked = true; await shown.keys(' '); } await shown.type(''); await sleep(1500); }
+  for (let i = 0, ticked = false; i < 30 && !/Talk to|does not come up/u.test(shown.all()); i++) { const screen = shown.all(); if (shown.exit) break; if (!ticked && /Space ticks a box/u.test(screen.split('\n').slice(-3).join('\n'))) { ticked = true; await shown.keys(' '); } await shown.type(''); if (/Is all of this right\?/u.test(screen)) break; await sleep(1500); } // no Enter beyond the last question: it would answer whether to talk to it
   await shown.see(/Talk to (?!it)\S+ now\?/u, 240_000); await shown.type('n'); await shown.end(20_000); console.log(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')); await chat('hello after the change', 'MOCK-REPLY-OK'); });
 if (mode === 'alone') await step('from the list of its answers over to Claude at the same Gate, and back to GPT', async () => {
   const over = async (model, answer) => {
