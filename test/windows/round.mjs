@@ -50,6 +50,15 @@ async function chat(...pairs) {
 }
 const choose = async (what, answer, ms = 20_000) => { await shown.see(what, ms, true); await sleep(200); await shown.type(answer); };
 
+const UP = '\x1b[A', DOWN = '\x1b[B', LEFT = '\x1b[D';
+/** What the agent may use: `act` opens categories by their place, each with what is done on its page, and then the menu is left with Enter. */
+async function menu(act) {
+  await shown.see(/What may the agent use\?[\s\S]*Enter goes on/u, 20_000, true); await sleep(200);
+  let at = 8; const move = async to => { for (; at !== to; at += to < at ? -1 : 1) await shown.keys(to < at ? UP : DOWN); };
+  await act(async (place, run) => { await move(place); await shown.type(''); await shown.see(/goes back/u, 20_000, true); await sleep(200); await run(); await shown.press(LEFT); await shown.see(/Enter opens a part/u, 20_000, true); await sleep(200); });
+  await move(8); await shown.type('');
+}
+
 /** The questions, from the first one; `kind`: 1, 2 or 3 for how it remembers, or nothing where that is not asked. */
 async function questions(kind) {
   if (kind) { await shown.see(/How should the agent remember/u, 400_000); must(/WARNING: Turning on both memories[\s\S]*NOT RECOMMENDED/u.test(shown.all()), 'no warning about both memories'); await sleep(300); await shown.type(String(kind)); }
@@ -67,9 +76,12 @@ async function questions(kind) {
   await back(/token for the Gate at localhost:8765 \(hidden\):/u, '\x1b[Z'); await choose(/address of the Gate for GPT models \[http:\/\/localhost:8765\/codex\]/u, '');
   await choose(/\(hidden\):/u, KEY); await back(/your agent called\?/u, '\t'); await choose(/Enter keeps the one you gave \(hidden\):/u, '');
   await choose(/your agent called\?/u, 'Test');
-  await shown.see(/Space ticks a box/u, 20_000, true); await sleep(200); const list = shown.all();
-  must(!/\[.\] (Facts by date|Rules over facts)/u.test(list), 'facts and rules are among the tools'); must(!/\[.\] Its own program/u.test(list), 'offered, and not for Windows');
-  await shown.type(''); await shown.see(/Space ticks a box/u, 20_000, true); must(!/\[.\] (Computer Use|Browser)/u.test(shown.all()), 'Computer Use or Browser is offered'); await sleep(200); if (telegram) await shown.keys(' '); await shown.type('');
+  await menu(async part => {
+    const list = shown.all().split('\n').slice(-40).join('\n'); for (const each of ['Thinking and replies', 'Memory and history', 'Files, web and code', 'Helpers', 'Chats and wake-ups', 'Changing itself', 'This computer', 'Other chats']) must(list.includes(each), 'no category ' + each);
+    await part(5, async () => { must(!/\[.\] Its own program/u.test(shown.all()), 'offered, and not for Windows'); });
+    await part(6, async () => { must(/\[x\] Shell/u.test(shown.all()) && !/\[.\] (Computer Use|Browser)/u.test(shown.all()), 'Computer Use or Browser is offered'); await shown.press(DOWN); await shown.type(''); await shown.see(/\[x\] powershell--run[^\n]*goes with Shell/u, 20_000, true); must(!/shell--runCommand/u.test(shown.raw()), 'a tool of another system'); await sleep(200); await shown.press(LEFT); await shown.see(/Enter opens the list/u, 20_000, true); });
+    if (telegram) await part(7, async () => { await shown.keys(' '); });
+  });
   if (telegram) await choose(/Telegram user ID/u, '123456789');
   if (kind === 3 || !kind) { await choose(/at once, in tokens/u, '60000'); await choose(/Up and down or a number/u, ''); }
   else { await choose(/at once, in tokens/u, '100000'); await choose(/its memory, in tokens/u, '50000'); await choose(/Up and down or a number/u, ''); await choose(/Keep these settings\?/u, ''); }
@@ -147,11 +159,17 @@ if (kind === 1) {
 if (kind !== 1) await step('the conversation fills up: older parts become summaries', async () => { const before = (log().match(/ SUMMARY /gu) ?? []).length; await chat('My favourite colour is teal.', 'MOCK-REPLY-OK', 'BIG 900', 'END-OF-BIG', 'BIG 900', 'END-OF-BIG', 'BIG 900', 'END-OF-BIG', 'BIG 900', 'END-OF-BIG', 'Thanks.', 'MOCK-REPLY-OK');
   await until(180_000, 'a summary', () => (log().match(/ SUMMARY /gu) ?? []).length > before); await sleep(4000); console.log(log().split('\n').slice(-8).map(l => l.slice(0, 160)).join('\n')); if (kind === 2) { await until(180_000, 'a Review too', () => /REVIEW plan/u.test(log())); await sleep(4000); console.log(memory('log', '-n', '4', '--format=%h %s')); must(memory('status', '--porcelain') === '', 'not clean'); }
   quiet('stop', agent); quiet('start', agent); /* beside notes the first words are in a summary by now, and the stand-in's summaries do not repeat them */ await chat(kind === 2 ? 'DO-YOU-KNOW I remember stretch' : 'DO-YOU-KNOW teal', 'I-KNOW-THAT'); });
+await step('connectome configure: single tools off, and nothing else changes', async () => {
+  const file = path.join(home, 'agent.yaml'), before = JSON.parse(fs.readFileSync(file, 'utf8')).settings, recipe = () => JSON.parse(fs.readFileSync(path.join(home, 'system', 'recipe.json'), 'utf8')).agent.withheldTools;
+  must(before.tools_off === 'none' && recipe().length === 0, 'a tool is off already'); shown = connectome('configure', agent); await choose(/What do you want to change\?[\s\S]*Up and down or a number/u, '', 30_000);
+  await menu(async part => { await part(0, async () => { await shown.keys(' '); await shown.keys(DOWN); await shown.keys(DOWN); await shown.keys(' '); }); }); await choose(/Is all of this right\?/u, '');
+  await shown.see(/Talk to (?!it)\S+ now\?/u, 240_000); await shown.type('n'); await shown.end(20_000);
+  const { tools_off, ...rest } = JSON.parse(fs.readFileSync(file, 'utf8')).settings; console.log(tools_off); must(tools_off === 'think, skip_reply' && recipe().join() === 'think,skip_reply', 'not those two'); must(JSON.stringify(rest) === JSON.stringify((({ tools_off: _, ...each }) => each)(before)), 'another setting changed: ' + JSON.stringify(rest));
+  await chat('CALL skip_reply {}', 'GOT-AN-ANSWER'); must(/no tool 'skip_reply'/u.test(fs.readFileSync(path.join(gate, 'got'), 'utf8')), 'it was called'); });
 await step('the install command again: other settings', async () => {
-  shown = connectome('install', agent); if (kind) await shown.see(/Bundle Memory|Autobiographical/u, 30_000);
-  if (kind === 1) { await shown.see(/What should its memory keep besides its notes\?[\s\S]*Space ticks a box/u, 30_000); must(new RegExp('\\[' + (mode === 'rules' ? 'x' : ' ') + '\\] Facts by date', 'u').test(shown.all()), 'not as the agent has it'); await sleep(300); await shown.type(''); }
-  await choose(/Up and down or a number/u, '', 30_000);
-  for (let i = 0, ticked = false; i < 30 && !/Talk to|does not come up/u.test(shown.all()); i++) { const screen = shown.all(); if (shown.exit) break; if (!ticked && /Space ticks a box/u.test(screen.split('\n').slice(-3).join('\n'))) { ticked = true; await shown.keys(' '); } await shown.type(''); await sleep(1500); }
+  shown = connectome('install', agent); await choose(/What do you want to change\?[\s\S]*Up and down or a number/u, '2', 30_000); if (kind) await shown.see(/Bundle Memory|Autobiographical/u, 30_000);
+  await choose(/How does the agent get to its model[\s\S]*Up and down or a number/u, '', 30_000);
+  for (let i = 0; i < 30 && !/Talk to|does not come up/u.test(shown.all()); i++) { const screen = shown.all(); if (shown.exit) break; await shown.type(''); if (/Is all of this right\?/u.test(screen)) break; await sleep(1500); } // no Enter beyond the last question: it would answer whether to talk to it
   await shown.see(/Talk to (?!it)\S+ now\?/u, 240_000); await shown.type('n'); await shown.end(20_000); console.log(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')); await chat('hello after the change', 'MOCK-REPLY-OK'); });
 if (mode === 'alone') await step('from the list of its answers over to Claude at the same Gate, and back to GPT', async () => {
   const over = async (model, answer) => {
