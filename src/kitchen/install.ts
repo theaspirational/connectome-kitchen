@@ -206,7 +206,7 @@ export async function interview(doc: Document, authored: TemplateDeclaration, st
   const askTools = async () => {
     toolsAsked = true;
     const before = offKey === undefined ? undefined : field(doc, offKey), off = toolNames(typeof before === 'string' ? before : undefined);
-    const menu = toolMenu(prompts, template, each => on.has(each.key) ? on.get(each.key) ? 'on' : 'off' : boxNow(each, doc, template, starter), off);
+    const menu = toolMenu(prompts, template, each => on.has(each.key) ? on.get(each.key) ? 'on' : 'off' : boxNow(each, doc, template, starter), off, undefined, each => remembered.includes(each));
     await ask!.tools('What may the agent use?', menu);
     for (const [box, ticked] of menu.boxes()) on.set(box, ticked);
     singles = toolList([...menu.off(), ...offElsewhere(menu, template, off)]);

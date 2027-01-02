@@ -75,7 +75,7 @@ tell() { local a=$1; shift; echo "-- $* | $(version "$a") | $(ls "$(home "$a")/c
 by_hand() { mkdir -p "$(home "$1")/memory/notes"; echo "$2" >"$(home "$1")/memory/notes/$2.md"; memory "$1" add -A; memory "$1" -c user.name=o -c user.email=o@example.invalid commit -qm "$2"; }
 fine() { "$k" verify "$1" >"verify-$1.txt" 2>&1 || { grep '^✗\|problem' "verify-$1.txt" || tail -30 "verify-$1.txt"; fail "verify $1"; }; }
 quietly() { "$@" >quiet.txt 2>&1 || { tail -c 2500 quiet.txt; fail "$*"; }; }
-names() { "$bun" -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log(r.tools.map(t=>t.name).join("\n"))' "$(ls "$gate"/*.json | sort -V | tail -1)"; }
+names() { until_true 20 'ls "$gate"/*.json >/dev/null 2>&1'; "$bun" -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log(r.tools.map(t=>t.name).join("\n"))' "$(ls "$gate"/*.json | sort -V | tail -1)"; }
 call() { rm -f "$gate/got"; chat "$1" "$2" "CALL $3 $4" GOT-AN-ANSWER; until_true 60 '[ -s "$gate/got" ]'; sleep 1; } # <agent> <log> <tool> <arguments>
 gone() { drive "$2" 120 "type $1" "$1" -- "$k" delete "$1" || fail "delete $1"; [ ! -e "$(home "$1")" ] || fail "$1 is left"; }
 b64() { printf '%s' "$1" | base64 | tr -d '\n'; }

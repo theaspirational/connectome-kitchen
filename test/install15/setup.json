@@ -457,7 +457,7 @@
       },
       "settings.pass_hard_limit": {
         "label": "May it pass the hard limit in an emergency?",
-        "help": "Only where it would otherwise have to stop in the middle of a task, or could not finish sorting a stretch of the conversation into its memory. Then that one task may go up to what the model takes, which costs more. With no, a task that does not fit under the hard limit ends there, and what a review could not take in stays in the history alone.",
+        "help": "Only where it would otherwise have to stop in the middle of a task, or could not finish sorting a stretch of the conversation into its memory. Then that one task may go up to the context limit of its model, which costs more. With no, a task that does not fit under the hard limit ends there, and what a review could not take in stays in the history alone.",
         "default": "no",
         "choices": [
           "no",

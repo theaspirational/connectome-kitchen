@@ -1216,7 +1216,7 @@ install:
   why), `whole: true` (it is all of its one box, and goes on and off with that) and `on: windows` or `on: others`.
 - Each box of the prompts has to be in one category, and each tool is there once. A variant leaves out the tools of the servers and the questions that it is `without`,
   and those that `without.tools` names.
-- `menu: memory` still asks for its boxes with the kind of memory, for a new agent. The menu shows them too, with that answer.
+- `menu: memory` still asks for its boxes with the kind of memory, for a new agent. The menu then shows them with that answer, which is changed where it was asked; for an agent that is there they are changed in the menu.
 
 A `word` may have `needs: <box>`, which names a toggle: it is asked only when that box is ticked, and its prompt
 comes after the box's.
