@@ -8,9 +8,9 @@ installer next first.log 'Continue?' '' 'agent remember' 3 'get to its model' "$
   "$yes" 3 "$mem" "$down " "$yes" '' ${browser[@]+"${browser[@]}"} 'now? [Y/n]' n
 strip first.log 400 | grep -B2 -A7 'besides its notes' | head -60; strip first.log 400 | grep -A12 'Is all of this right' | tail -14; has test; echo; [ "$(has test)" = 'facts=on rules=off ' ] || fail 'not what was answered'
 chat test a.log hello MOCK-REPLY; fine test; memory test log --format=%s | head -4; [ "$(memory test log --format=%s | grep -ci 'turn facts')" = 1 ] || fail 'the memory has no facts'
-if strip first.log 900 | sed -n '/besides its memory/,/besides this chat/p' | grep -q '\] Facts by date'; then fail 'facts are among the tools too'; fi
+strip first.log 900 | tr -d '\n│' | tr -s ' ' | grep -q 'May it use\|may the agent use: [^;]*Facts by date' || fail 'the menu has not what was answered before it'
 step 'an agent that is there: what it has is ticked, and rules are added'
-installer next set.log 'Continue?' '' 'want to do?' '' "$mem" "$down " 'get to its model' '' 'Model' '' "$gate_at" '' 'Enter keeps the one it has (hidden): ' '' 'your agent called?' '' 'its memory?' '' 'this chat?' '' 'in tokens [' '' 'in tokens [' '' 'then Enter' '' 'Keep these settings?' '' "$yes" '' 'now? [Y/n]' n
+menu rules; installer next set.log 'Continue?' '' 'want to do?' '' 'What do you want to change?' '' "${menu[@]}" "$yes" '' 'now? [Y/n]' n
 has test; echo; [ "$(has test)" = 'facts=on rules=on ' ] || fail 'rules are not on'; chat test b.log hello MOCK-REPLY; fine test; memory test ls-tree --name-only HEAD core/memory/facts-and-rules.md
 for way in 2 3; do step "way $way: not asked"; new way$way '' $way; installer next way$way.log 'Continue?' '' 'want to do?' $way "${cues[@]}"; if strip way$way.log 900 | grep -q 'besides its notes\|Facts by date'; then fail 'asked'; fi; [ -z "$(has way$way)" ] || fail "$(has way$way)"; fine way$way; done
 step DONE
