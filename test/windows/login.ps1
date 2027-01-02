@@ -16,7 +16,7 @@ $null = New-Item -ItemType Directory -Force "$dir\bin"; Copy-Item $Bun "$dir\bin
 Copy-Item (Join-Path $PSScriptRoot '*.mjs') $dir
 $env:GATE = 'C:\t\gate'; $null = New-Item -ItemType Directory -Force $env:GATE; icacls $dir /grant '*S-1-5-32-545:(OI)(CI)M' /T /Q | Out-Null
 $serve = Start-Process "$dir\bin\bun.exe" "$dir\gate.mjs $env:GATE 8765" -PassThru -NoNewWindow
-$round13 = "`"$node`" C:\t\round.mjs C:\t\trial-17 C:\t\trial-18 C:\t\tools powershell.exe C:\Users\plain\connectome"
+$round13 = "`"$node`" C:\t\round.mjs C:\t\trial-18 C:\t\trial-19 C:\t\tools powershell.exe C:\Users\plain\connectome"
 foreach ($k in 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce') { "$k : $((Get-Item $k).GetValueNames() | ForEach-Object { "$_ = $((Get-Item $k).GetValue($_))" })" }
 Get-ChildItem 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup' -Force | ForEach-Object Name
 # What the image itself starts at sign-in is not under test, and one of them waits for a person.
