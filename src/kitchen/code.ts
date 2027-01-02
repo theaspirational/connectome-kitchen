@@ -76,7 +76,7 @@ export async function ownCode(ctx: Context, file: string, back: boolean, ui: Kit
     throw new KitchenError('E_CONTRACT', 'this runs inside the agent, and only the person decides about its program. Nothing was changed. The person runs it in a terminal of their own');
   const cli = seams.cli ?? hostCli(ctx);
   if (!cli) throw new KitchenError('E_CONTRACT', decl.launch === 'tui' ? 'an agent that runs only while its chat is open cannot change its own program. It runs the program as released'
-    : 'this agent may not change its own program, or was not started since that was turned on. It runs the program as released. To turn it on, run the install command again and go through the questions');
+    : 'this agent may not change its own program, or was not started since that was turned on. It runs the program as released. To turn it on: connectome configure');
   const run = (...argv: string[]): string => {
     const done = cli(argv);
     if (done.status !== 0) throw new KitchenError('E_FAILED', (done.stderr ?? '').trim().split('\n').at(-1)!.slice(0, 500) || 'the Host gave no answer about the agent\'s own code');

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { canonical } from '../pylike/pydump.js';
 import { loads } from '../pylike/pyjson.js';
-import { resourcePath } from './decl.js';
+import { resourcePath, toolNames } from './decl.js';
 import type { Declaration } from './decl.js';
 import { boundProgram } from './programs.js';
 import { KitchenError } from './errors.js';
@@ -29,7 +29,7 @@ export function pruneConnectors(recipe: Obj, decl: Declaration): void {
 }
 
 export function renderRecipe(recipe: Obj, decl: Declaration): void {
-  const sources = new Map<string, string | number | null>([
+  const sources = new Map<string, Json>([
     // A model whose limit nobody has written down has none in the recipe.
     ['agent.model_limit', decl.agent.model_limit ?? null],
     ['name', decl.name], ['agent.provider', decl.agent.provider], ['agent.model', decl.agent.model],
@@ -44,7 +44,7 @@ export function renderRecipe(recipe: Obj, decl: Declaration): void {
   for (const [key, parameter] of Object.entries(decl.parameters ?? {})) {
     const value = decl.settings?.[key] ?? parameter.default;
     if (value === undefined) throw new KitchenError('E_RECIPE', 'a declared parameter needs a setting or a default');
-    sources.set('parameters.' + key, parameter.kind === 'integer' || parameter.kind === 'port' ? Number(value) : value);
+    sources.set('parameters.' + key, parameter.kind === 'tools' ? toolNames(value) : parameter.kind === 'integer' || parameter.kind === 'port' ? Number(value) : value);
   }
   pruneConnectors(recipe, decl);
   if (!isObj(recipe.agent)) throw new KitchenError('E_RECIPE', 'the recipe has no agent');

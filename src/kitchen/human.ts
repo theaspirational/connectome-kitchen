@@ -23,6 +23,7 @@ export const HELP = [
   '  connectome update AGENT     look for a newer release; shows what would change, and asks',
   '  connectome update --all     the same for every agent, one after another',
   '  connectome doctor AGENT     find out what is wrong with it',
+  '  connectome configure AGENT  change what it may use, down to every single tool, and its other settings',
   '  connectome login AGENT      sign in again with a ChatGPT subscription',
   '',
   '  connectome update AGENT back keep      go back to the version before its last update, with what was said since',
@@ -42,7 +43,7 @@ export const HELP = [
   'https://github.com/theaspirational/connectome-kitchen/blob/main/docs/kitchen-cli.md',
 ];
 
-const DOING: Record<string, string> = { new: 'write the declaration', install: 'install the agent', login: 'sign in', remote: 'set up the backup', chat: 'open the chat', web: 'show the Web UI', code: 'answer about its program',
+const DOING: Record<string, string> = { new: 'write the declaration', install: 'install the agent', configure: 'change its settings', login: 'sign in', remote: 'set up the backup', chat: 'open the chat', web: 'show the Web UI', code: 'answer about its program',
   prerequisites: 'install what is missing', fetch: 'fetch the parts', plan: 'make the plan', prepare: 'build the agent', verify: 'finish the checks', start: 'start the agent',
   readback: 'read everything back', remove: 'stop the agent', update: 'update the agent', adopt: 'take over the old agent', delete: 'delete the agent', uninstall: 'uninstall' };
 

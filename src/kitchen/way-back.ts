@@ -6,7 +6,7 @@
  */
 import { briefly, type CheckItem, type Interview, type KitchenUI, WentBack } from './prompt.js';
 
-type Kind = 'text' | 'select' | 'checklist' | 'password' | 'confirm';
+type Kind = 'text' | 'select' | 'checklist' | 'tools' | 'password' | 'confirm';
 interface Asked { id: string; label: string; answer: unknown; shown: string }
 
 export class WayBack {
@@ -54,6 +54,10 @@ export class WayBack {
         const ticked = await this.ask('checklist', label, all, async old => new Map((await interview.checklist(label, items.map((item): CheckItem => ({ ...item, checked: of(old)?.get(item.label) ?? item.checked }))))
           .map((on, i) => [items[i]!.label, on])), value => [...value].filter(([, on]) => on).map(([name]) => briefly(name)).join(', ') || 'none');
         return items.map(item => ticked.get(item.label)!);
+      },
+      tools: async (label, menu) => {
+        const of = (old: unknown) => old as ReadonlyMap<string, boolean> | undefined;
+        menu.restore(await this.ask('tools', label, old => menu.covers(of(old)!), async old => { menu.restore(of(old) ?? new Map()); await interview.tools(label, menu); return menu.snapshot(); }, () => menu.summary()));
       },
       password: (label, kept) => this.ask('password', label, () => true, async old => await interview.password(label, old ? 'the one you gave' : kept) || (old as string | undefined ?? ''), () => 'set'),
       confirm: (label, fallback) => this.ask('confirm', label, () => true, old => interview.confirm(label, (old as boolean | undefined) ?? fallback), value => value ? 'yes' : 'no'),

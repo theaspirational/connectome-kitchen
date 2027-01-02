@@ -151,7 +151,7 @@ export async function showWeb(ctx: Context, file: string, ui: KitchenUI, seams: 
 /** The same for an agent whose Host looks after itself (src/kitchen/host-agent.ts). */
 export async function showHostWeb(ctx: Context, file: string, ui: KitchenUI, seams: WebSeams = {}): Promise<Outcome> {
   const page = webUi(ctx.decl), work = workOf(ctx.decl);
-  if (!page) throw new KitchenError('E_CONTRACT', 'its Web UI is off. To turn it on, run the install command again, go through the questions and tick Web UI');
+  if (!page) throw new KitchenError('E_CONTRACT', 'its Web UI is off. To turn it on: connectome configure');
   const password = keptSecrets(ctx.decl).get(page.secret);
   if (password === undefined) throw new KitchenError('E_NOT_PREPARED', 'the agent is not installed yet');
   ctx.scrubber.register(password);

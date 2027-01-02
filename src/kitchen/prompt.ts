@@ -8,6 +8,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { KitchenError } from './errors.js';
 import { named } from './typed.js';
 import type { SecretScrubber } from './secrets.js';
+import type { MenuPart, ToolMenu } from './tool-menu.js';
 
 export interface CheckItem {
   label: string;
@@ -31,6 +32,8 @@ export interface Interview {
   select(label: string, choices: readonly string[], fallback?: string, details?: Readonly<Record<string, string>>): Promise<string | null | undefined>;
   /** Boxes to tick (Space) and one Enter for all of them: which are ticked, in the order of `items`. */
   checklist(label: string, items: readonly CheckItem[]): Promise<boolean[]>;
+  /** Everything that an agent can have, in categories, each with a page of its own; `menu` holds the answer. */
+  tools(label: string, menu: ToolMenu): Promise<void>;
   /** `kept`: what Enter alone keeps, as "the one it has"; the answer is then empty. */
   password(label: string, kept?: string): Promise<string>;
   /** Enter alone means `fallback` (no). */
@@ -181,6 +184,19 @@ export function terminalInputUnavailable(alternative?: string): KitchenError {
 }
 
 type Key = { name?: string; shift?: boolean };
+/** A row of a list as it is drawn. */
+interface Row {
+  /** What stands before it: a box, a number. */
+  mark: string;
+  label: string;
+  /** Why it stays as it is, in brackets after it: that is never cut. */
+  why?: string;
+  dim?: boolean;
+  detail?: string;
+  /** A line above it that is no row. */
+  heading?: string;
+}
+const box = (on: boolean): string => on ? '[x] ' : '[ ] ';
 
 /**
  * Bun's terminal stream keeps a read pending once a question is answered, even while paused: it takes the keys meant for a
@@ -256,7 +272,7 @@ class TerminalInterview implements Interview {
   }
 
   /** An empty `label`: the caller draws the question itself (menu). */
-  private async ask(label: string, echo: boolean, secret = false, handle?: (input: string, key?: Key) => void): Promise<string> {
+  private async ask(label: string, echo: boolean, secret = false, handle?: (input: string, key?: Key) => void, up = false): Promise<string> {
     if (this.closed) throw aborted();
     const prompt = label === '' ? '' : this.display.label(label);
     if (this.display.scrubber.unsafe(label) || this.display.scrubber.unsafe(prompt))
@@ -267,7 +283,7 @@ class TerminalInterview implements Interview {
     // Shift+Tab, which comes in one piece where Esc alone has to wait for more, and in a list the left arrow too. What a Windows
     // console gives for Shift+Tab can be a plain Tab, which has no other use here.
     const back = (_input: string, key?: Key) => {
-      if (went || !this.mayGoBack || !(key?.name === 'tab' && (key.shift || WINDOWS)) && !(handle && key?.name === 'left')) return;
+      if (went || !(up || this.mayGoBack) || !(key?.name === 'tab' && (key.shift || WINDOWS)) && !(handle && key?.name === 'left')) return;
       went = true;
       this.echo = false;
       for (const each of [{ ctrl: true, name: 'e' }, { ctrl: true, name: 'u' }, { name: 'return' }]) reader.write(null as unknown as string, each);
@@ -313,18 +329,20 @@ class TerminalInterview implements Interview {
   }
 
   /**
-   * A list that is redrawn in place: arrows move, or a number where there is nothing to tick, Space ticks where `ticked` is given, Enter ends it. The
-   * list is then taken off the screen. A box that waits for another one is dim, says for which, and Space leaves it empty.
+   * A list that is redrawn in place: arrows move, or a number where there is nothing to tick, Space changes the row where `space` is given,
+   * Enter ends it. The list is then taken off the screen. What a box waits for, or why it stays, is said after it, and it is dim then.
+   * `up`: the key that goes back leads out of this page, whether or not there is a question before it.
    * Returns the row it stood on (-1: none yet) and the number typed.
    */
-  private async menu(label: string, items: readonly CheckItem[], focus: number, keys: string, ticked?: boolean[]): Promise<{ focus: number; typed: string }> {
-    const { scrubber } = this.display, width = columns() - 4;
-    if (scrubber.unsafe([label, ...items.flatMap(item => [item.label, item.detail ?? ''])].join('\n')))
-      throw new KitchenError('E_DECL', 'the question cannot be displayed safely');
+  private async menu(label: string, rowsNow: () => readonly Row[], focus: number, keys: (focus: number) => string, { space, up = false }: { space?: (row: number) => void; up?: boolean } = {}): Promise<{ focus: number; typed: string }> {
+    const { scrubber } = this.display, width = columns() - 4, count = rowsNow().length;
     let typed = '', height = 0;
     const cut = (text: string, end = '') => (text + end).length > width ? (text.slice(0, Math.max(0, width - 1 - end.length)) + '…' + end).slice(0, width) : text + end;
     const clear = () => { if (height) process.stderr.write('\x1b[' + height + 'A\r\x1b[J'); };
     const draw = () => {
+      const items = rowsNow();
+      if (scrubber.unsafe([label, ...items.flatMap(item => [item.label, item.detail ?? '', item.heading ?? ''])].join('\n')))
+        throw new KitchenError('E_DECL', 'the question cannot be displayed safely');
       const rows = (whole: boolean, from = 0, to = items.length, most = Infinity) => {
         const lines = wrap(label, width);
         for (const [i, item] of items.entries()) {
@@ -332,18 +350,18 @@ class TerminalInterview implements Interview {
             if (i === from - 1 || i === to) lines.push(tint(2, i < from ? '  ↑ ' + from + ' more' : '  ↓ ' + (items.length - to) + ' more'));
             continue;
           }
-          const needed = ticked && locked(items, ticked, i) ? briefly(items[item.needs!]!.label) : undefined, third = Math.floor(width / 3);
+          if (item.heading) lines.push(tint(1, cut(item.heading)));
+          const third = Math.floor(width / 3);
           // Where the row is too long, what it waits for stays readable, and so does what it is itself.
-          const waits = needed && (needed.length > third ? needed.slice(0, third - 1) + '…' : needed);
-          const row = cut((i === focus ? '› ' : '  ') + (ticked ? (ticked[i] ? '[x] ' : '[ ] ') : i + 1 + ') ') + item.label, waits ? ' (needs ' + waits + ')' : '');
-          lines.push(i === focus ? tint(36, row) : waits ? tint(2, row) : row);
-          const about = [...(waits && i === focus ? ['Tick ' + needed + ' first.'] : []), ...(item.detail ? [item.detail] : [])].join(' ');
-          if (!about || !(whole || i === focus)) continue;
-          const detail = wrap(about, width - 6), kept = detail.slice(0, most);
+          const why = item.why && (item.why.length > third + 6 ? item.why.slice(0, third + 5) + '…' : item.why);
+          const row = cut((i === focus ? '› ' : '  ') + item.mark + item.label, why ? ' (' + why + ')' : '');
+          lines.push(i === focus ? tint(36, row) : item.dim ? tint(2, row) : row);
+          if (!item.detail || !(whole || i === focus)) continue;
+          const detail = wrap(item.detail, width - 6), kept = detail.slice(0, most);
           if (kept.length && kept.length < detail.length) kept.push(kept.pop()!.slice(0, width - 7) + '…');
           lines.push(...kept.map(line => tint(2, '      ' + line)));
         }
-        return [...lines, ...wrap(keys, width).map(line => tint(2, line))];
+        return [...lines, ...wrap(keys(focus), width).map(line => tint(2, line))];
       };
       // What is taller than the terminal cannot be redrawn in place: there only the row it stands on is explained, and where
       // that is too tall as well, only the rows around it are shown.
@@ -365,16 +383,16 @@ class TerminalInterview implements Interview {
       const name = key?.name;
       if (name === 'up' || name === 'down') {
         typed = '';
-        focus = focus < 0 ? (name === 'up' ? items.length - 1 : 0) : (focus + items.length + (name === 'up' ? -1 : 1)) % items.length;
-      } else if (input === ' ' && ticked) toggle(items, ticked, focus);
+        focus = focus < 0 ? (name === 'up' ? count - 1 : 0) : (focus + count + (name === 'up' ? -1 : 1)) % count;
+      } else if (input === ' ' && space) space(focus);
       else if (name === 'backspace') typed = typed.slice(0, -1);
-      else if (/^[0-9]$/u.test(input) && !ticked) { // boxes have no numbers
+      else if (/^[0-9]$/u.test(input) && !space) { // boxes have no numbers
         typed += input;
         const row = Number(typed) - 1;
-        if (row in items) focus = row;
+        if (row >= 0 && row < count) focus = row;
       } else return;
       draw();
-    }); } finally { clear(); }
+    }, up); } finally { clear(); }
     return { focus, typed };
   }
   /** The one line that stays of an answered list. */
@@ -385,7 +403,8 @@ class TerminalInterview implements Interview {
   async select(label: string, choices: readonly string[], fallback?: string, details: Readonly<Record<string, string>> = {}): Promise<string | null | undefined> {
     const at = fallback === undefined ? -1 : choices.indexOf(fallback);
     if (this.display.rich) {
-      const { focus, typed } = await this.menu(label, choices.map(choice => ({ label: choice, checked: false, ...(details[choice] && { detail: details[choice] }) })), at, this.keys('Up and down or a number, then Enter'));
+      const rows = choices.map((choice, i): Row => ({ mark: i + 1 + ') ', label: choice, ...(details[choice] && { detail: details[choice] }) }));
+      const { focus, typed } = await this.menu(label, () => rows, at, () => this.keys('Up and down or a number, then Enter'));
       const picked = typed && !(Number(typed) - 1 in choices) ? null : focus < 0 ? fallback : choices[focus]!;
       if (picked) this.answered(label, picked);
       return picked;
@@ -405,7 +424,11 @@ class TerminalInterview implements Interview {
     const ticked = items.map(item => item.checked && (item.needs === undefined || items[item.needs]!.checked));
     const names = () => items.filter((_, i) => ticked[i]).map(item => briefly(item.label)).join(', ') || 'none';
     if (this.display.rich) {
-      await this.menu(label, items, 0, this.keys('Space ticks a box, up and down move, Enter goes on'), ticked);
+      const rows = () => items.map((item, i): Row => {
+        const needed = locked(items, ticked, i) ? briefly(items[item.needs!]!.label) : undefined, detail = [...(needed ? ['Tick ' + needed + ' first.'] : []), ...(item.detail ? [item.detail] : [])].join(' ');
+        return { mark: box(ticked[i]!), label: item.label, ...(needed && { why: 'needs ' + needed, dim: true }), ...(detail && { detail }) };
+      });
+      await this.menu(label, rows, 0, () => this.keys('Space ticks a box, up and down move, Enter goes on'), { space: i => toggle(items, ticked, i) });
       this.answered(label, names());
       return ticked;
     }
@@ -423,6 +446,79 @@ class TerminalInterview implements Interview {
         if (!(i in ticked)) this.display.note('There is no ' + word + '.');
         else if (locked(items, ticked, i)) this.display.note(briefly(items[i]!.label) + ' works only with ' + briefly(items[items[i]!.needs!]!.label) + ': turn that on first, with ' + (items[i]!.needs! + 1) + '.');
         else toggle(items, ticked, i);
+      }
+    }
+  }
+
+  async tools(label: string, menu: ToolMenu): Promise<void> {
+    if (!this.display.rich) this.tell();
+    const { parts } = menu, done = 'Go on with these';
+    for (let focus = parts.length;;) {
+      const rows = (): Row[] => [...parts.map((part, i): Row => ({ mark: '', label: part.title, detail: menu.about(part), ...(part.group !== parts[i - 1]?.group && { heading: part.group }) })), { mark: '', label: done }];
+      const at = await this.pick(label, rows, focus, 'Up and down move, Enter opens a part', 'Number of a part to open, or Enter to go on with these');
+      if (at === undefined || at === parts.length) break;
+      await this.part(menu, parts[at]!);
+      focus = at;
+    }
+    this.answered(label, menu.summary());
+  }
+  /** One of a list that leads to pages: by the arrows, or by its number where nothing can be drawn. Undefined: the last one, by Enter alone. */
+  private async pick(label: string, rows: () => readonly Row[], focus: number, keys: string, plainly: string): Promise<number | undefined> {
+    if (this.display.rich) return (await this.menu(label, rows, focus, at => this.keys(at === rows().length - 1 ? 'Up and down move, Enter goes on' : keys))).focus;
+    const all = rows().slice(0, -1);
+    this.display.note(label);
+    for (const [i, row] of all.entries()) {
+      if (row.heading) this.display.note(row.heading);
+      this.display.note('  ' + (i + 1) + ') ' + row.label);
+      if (row.detail) this.display.note(row.detail);
+    }
+    for (;;) {
+      const value = (await this.ask(plainly + ': ', true)).trim();
+      if (value === '') return undefined;
+      if (/^[1-9][0-9]*$/u.test(value) && Number(value) <= all.length) return Number(value) - 1;
+      this.display.note('There is no ' + value + '.');
+    }
+  }
+  /** The page of a part: what is asked first, and behind its last row every single tool. */
+  private async part(menu: ToolMenu, part: MenuPart): Promise<void> {
+    const more = menu.more(part), title = part.title + (part.about ? '. ' + part.about : '');
+    for (let focus = 0;;) {
+      const last = () => { const { all, on } = menu.count(part); return { label: 'Advanced: every single tool of this part', detail: all ? on + ' of ' + all + ' on.' : 'None of them is there while all of this is off.' }; };
+      const at = await this.ticks(menu, title, part.rows, focus, more ? last : undefined);
+      if (at !== part.rows.length || !more) return;
+      // Under what they belong to, which is a box of their own or the agent itself.
+      const head = (id: string) => menu.item(id).needs.map(each => menu.name(each)).join(' and ') || 'Every agent has these';
+      await this.ticks(menu, part.title + ', every single tool', part.tools, 0, undefined, (id, i) => head(id) === (i ? head(part.tools[i - 1]!) : '') ? undefined : head(id));
+      focus = at;
+    }
+  }
+  /** Boxes of the menu until Enter, which is the way back to the page before, or into the row under them (`last`). Returns the row it ended on. */
+  private async ticks(menu: ToolMenu, title: string, ids: readonly string[], focus: number, last?: () => { label: string; detail: string }, heading?: (id: string, i: number) => string | undefined): Promise<number> {
+    const rows = (): Row[] => [...ids.map((id, i): Row => {
+      const item = menu.item(id), fixed = menu.stays(id), above = heading?.(id, i), detail = [fixed?.why, item.detail].filter(Boolean).join(' ');
+      return { mark: box(menu.ticked(id)), label: item.label, ...(fixed && { why: fixed.row, dim: true }), ...(detail && { detail }), ...(above && { heading: above }) };
+    }), ...(last ? [{ mark: '', ...last() }] : [])];
+    const under = last && ids.length;
+    if (this.display.rich) {
+      try {
+        return (await this.menu(title, rows, focus, at => at === under ? 'Enter opens the list. ← goes back' : 'Space ticks a box, up and down move, Enter or ← goes back', { space: i => { if (i < ids.length) menu.toggle(ids[i]!); }, up: true })).focus === under ? ids.length : -1;
+      } catch (error) { if (error instanceof WentBack) return -1; throw error; }
+    }
+    this.display.note(title);
+    for (const [i, row] of rows().entries()) {
+      if (row.heading) this.display.note(row.heading);
+      this.display.note('  ' + (i + 1) + ') ' + row.mark + row.label + (row.why ? ' (' + row.why + ')' : ''));
+      if (row.detail) this.display.note(row.detail);
+    }
+    for (;;) {
+      const off = ids.filter(id => !menu.ticked(id)).map(id => menu.name(id)).join(', ');
+      const value = (await this.ask('Numbers to change' + (last ? ', ' + (ids.length + 1) + ' for every single tool' : '') + ', or Enter to go back [off: ' + (off || 'none') + ']: ', true)).trim();
+      if (value === '') return -1;
+      for (const word of value.split(/[\s,]+/u)) {
+        const i = Number(word) - 1, id = ids[i];
+        if (i === under) return i;
+        if (id === undefined) this.display.note('There is no ' + word + '.');
+        else if (!menu.toggle(id)) this.display.note(menu.name(id) + ' stays as it is. ' + menu.stays(id)!.why);
       }
     }
   }

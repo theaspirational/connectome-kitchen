@@ -607,5 +607,6 @@ export function whatIsNew(from: TemplateDeclaration, to: TemplateDeclaration, ba
   if (names.length) lines.push('newer connectors: ' + names.join(', '));
   if (!lines.length && from.pins.connectors?.tree_sha256 !== to.pins.connectors?.tree_sha256) lines.push('smaller packages that its connectors run on');
   if (from.agent.recipe.sha256 !== to.agent.recipe.sha256) lines.push('how the agent is set up');
+  if (to.install?.tools && !from.install?.tools) lines.push('what the agent may use is in categories, and every single tool can be turned off: connectome configure');
   return lines;
 }

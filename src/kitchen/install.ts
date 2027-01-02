@@ -9,7 +9,7 @@ import { chosenBinding, directSecretNames, fileSecretNames, secretFiles, implici
 import { resolveLatest, trackingNames } from './cli-pins.js';
 import { authFile, checkCodexHome, systemCli, systemCliRefusal, type CliFacts, type CliSystemSkips } from './agent-cli.js';
 import { defaultBun, OWN_BUNS, ownBun } from './atomic.js';
-import { isNpmHost, isPackedHost, isSystemEngine, readTemplateDeclaration, templateFor, unitName } from './decl.js';
+import { isNpmHost, isPackedHost, isSystemEngine, readTemplateDeclaration, templateFor, toolList, toolNames, unitName } from './decl.js';
 import { MAC } from '../io/platform.js';
 import { onBun, requireSystemBun, requireSystemPython, runtimeCheck } from './system-tools.js';
 import { checkPrerequisites, connectorNodeNeed, connectorProgramNeed, ensurePrerequisites, showInstallCommands, templateNeed, withInstallCommands, type OfferSeams } from './prerequisites.js';
@@ -18,7 +18,7 @@ import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclara
   type DeclarationSnapshot } from './decl-edit.js';
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
-import { accepts, askAnswer, askBoxes, boxName, askModel, boundedFor, carriedSettings, chooseBinding, droppedSettings, field, fitted, limitWords, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, isBox, whyNot, type Document, boxNow, boxUnasked, menuOf } from './install-answers.js';
+import { accepts, askAnswer, askBoxes, boxName, askModel, boundedFor, carriedSettings, chooseBinding, droppedSettings, field, fitted, limitWords, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, isBox, isToolsOff, offElsewhere, toolFault, toolMenu, whyNot, type Document, boxNow, boxUnasked, menuOf } from './install-answers.js';
 import { installedIn, newer, OWN_RELEASES, SHARED_RELEASES } from './newest.js';
 import { applyPackedHost } from './packed-host.js';
 import { applied, applyHostAgent, isHostAgent, keepAfterLogout, keptLines, keptSecrets, rememberSecrets, serviceOf, unfinished, wentBackTo, whatIsNew, workOf } from './host-agent.js';
@@ -53,6 +53,10 @@ export interface InstallArgs {
   /** With `decl`: the template's commit that this agent goes over to, or 'newest', and whether its settings stay without being asked about. */
   to?: string;
   keepAnswers?: boolean;
+  /** Only what the agent may use is asked about: the rest of its settings stays. */
+  only?: 'tools';
+  /** `connectome configure`: the person is asked what to change, and nothing is updated. */
+  configure?: true;
   /** The agent was named, as `connectome update` does, and not chosen from a list. */
   named?: boolean;
   tui?: boolean;
@@ -182,13 +186,13 @@ export function interviewPrompts(all: readonly InstallPrompt[], template: Templa
   return { prompts, left: all.filter(prompt => elsewhere(prompt.key)), absent };
 }
 
-export async function interview(doc: Document, authored: TemplateDeclaration, starter: boolean, args: Pick<InstallArgs, 'answers' | 'keepAnswers'>,
+export async function interview(doc: Document, authored: TemplateDeclaration, starter: boolean, args: Pick<InstallArgs, 'answers' | 'keepAnswers' | 'only'>,
   options: Pick<InstallOptions, 'ui'> & { connect?: (route: AgentRoute, binding: string) => Promise<void> }, retained: string[], folder: string | undefined, installed: Installed = {
     stands: standsAt, setting: (at, setting) => deployedSetting(field(at, 'paths.root') as string, setting), taken: nameTaken }): Promise<Document> {
   const answers = answersFile(args.answers), result = structuredClone(doc);
   const { ui } = options;
   const ask = args.answers === null && !args.keepAnswers ? ui.interview : undefined;
-  const template = await askKind(doc, result, authored, answers, ask, ui, starter, setting => installed.setting(doc, setting), installed.stands);
+  const template = await askKind(doc, result, authored, answers, args.only ? undefined : ask, ui, starter, setting => installed.setting(doc, setting), installed.stands);
   const settingFor = (prompt: InstallPrompt) => prompt.key.startsWith('settings.') ? template.parameters?.[prompt.key.slice(9)] : undefined;
   const { prompts, left, absent } = interviewPrompts(promptsFor(doc, template).filter(prompt => prompt.key !== 'settings.' + authored.variants?.setting), template);
   for (const prompt of ask ? left.filter(each => isBox(each, template)) : []) ui.note(briefly(prompt.label) + ': this does not run on this computer, so it is not among the questions.');
@@ -196,13 +200,25 @@ export async function interview(doc: Document, authored: TemplateDeclaration, st
   const quick = ask !== undefined && starter && template.install?.quick === true;
   const on = new Map<string, boolean>();
   const askList = async (list: readonly InstallPrompt[]) => { for (const [box, ticked] of await askBoxes(ask!, list, template, each => boxNow(each, doc, template, starter))) on.set(box, ticked); };
-  // What belongs to the memory is asked with it, before the model, and a kind of memory that lacks it has no such questions.
-  const remembered = prompts.filter(prompt => isBox(prompt, template) && menuOf(prompt) === 'memory');
-  if (ask && !quick && remembered.length) await askList(remembered);
+  // Every tool in categories, where the template has them so: one question, whose answer is what is on and which single tools are off.
+  const offKey = prompts.find(prompt => isToolsOff(prompt, template))?.key, categories = template.install?.tools;
+  let singles: string | undefined, toolsAsked = false;
+  const askTools = async () => {
+    toolsAsked = true;
+    const before = offKey === undefined ? undefined : field(doc, offKey), off = toolNames(typeof before === 'string' ? before : undefined);
+    const menu = toolMenu(prompts, template, each => on.has(each.key) ? on.get(each.key) ? 'on' : 'off' : boxNow(each, doc, template, starter), off);
+    await ask!.tools('What may the agent use?', menu);
+    for (const [box, ticked] of menu.boxes()) on.set(box, ticked);
+    singles = toolList([...menu.off(), ...offElsewhere(menu, template, off)]);
+  };
+  // What belongs to the memory is asked with it, before the model, and a kind of memory that lacks it has no such questions. An agent
+  // that is there has it among the categories.
+  const remembered = categories && !starter ? [] : prompts.filter(prompt => isBox(prompt, template) && menuOf(prompt) === 'memory');
+  if (ask && !quick && !args.only && remembered.length) await askList(remembered);
   if (modelBindings(template)) {
     const previous = field(doc, 'agent.model');
     const was = field(doc, 'agent.binding');
-    const asked = ask && !Object.hasOwn(answers, 'agent.model')
+    const asked = ask && !args.only && !Object.hasOwn(answers, 'agent.model')
       ? await askModel(template, ui, typeof previous === 'string' ? previous : undefined, typeof was === 'string' ? was : undefined, !isNpmHost(template.pins.host) && typeof field(doc, 'paths.root') === 'string' && installed.stands(doc)) : undefined;
     const model = asked?.model ?? answers['agent.model'];
     if (model !== undefined) {
@@ -259,7 +275,7 @@ export async function interview(doc: Document, authored: TemplateDeclaration, st
   const boxes = prompts.filter(prompt => isBox(prompt, template));
   const deployed = installed.stands(doc);
   const usual = (prompt: InstallPrompt) => offeredFor(prompt, doc, result, template, starter, deployed);
-  const settings = prompts.filter(prompt => /^(?:settings|git)\./u.test(prompt.key) && !boxes.includes(prompt) &&
+  const settings = prompts.filter(prompt => /^(?:settings|git)\./u.test(prompt.key) && !boxes.includes(prompt) && !isToolsOff(prompt, template) &&
     parameter(prompt)?.kind !== 'title' && prompt.validation?.min === undefined && !prompt.alone && parameter(prompt)?.needs === undefined && accepts(prompt, usual(prompt), template));
   let keep: boolean | undefined;
   // The agent is called what the person types (`title`, where the template has such a setting); the name of its folder
@@ -278,7 +294,17 @@ export async function interview(doc: Document, authored: TemplateDeclaration, st
   // The second agent of an account needs a name to tell it by.
   const first = !nameTaken(typeof doc.home === 'string' ? doc.home : '', technicalName(title && usual(title) || ''), folder);
   if (quick && first && title && accepts(title, usual(title), template)) setField(result, title.key, titled = usual(title)!);
+  // With `only`, all that hangs on no box stays, and so does what is asked about a box that was on before.
+  const wasOn = (key: string) => !starter && (boxNow(boxes.find(each => each.key === key)!, doc, template, false) ?? 'off') !== 'off';
+  const stays = (prompt: InstallPrompt): boolean => {
+    if (args.only === undefined || isToolsOff(prompt, template)) return false;
+    if (boxes.includes(prompt)) return false;
+    const needed = 'settings.' + parameter(prompt)?.needs;
+    return parameter(prompt)?.needs === undefined || !boxes.some(each => each.key === needed) || wasOn(needed);
+  };
+  const interviewer = ask;
   for (const each of prompts) {
+    const ask = stays(each) ? undefined : interviewer;
     const prompt = boundedFor(each, result, template);
     const key = prompt.key, had = field(doc, key), current = ask ? fitted(each, prompt, had, template) : had;
     if (typeof current === 'string' && current !== had) setField(doc, key, current);
@@ -291,6 +317,8 @@ export async function interview(doc: Document, authored: TemplateDeclaration, st
     if (Object.hasOwn(answers, key)) {
       const answer = answers[key];
       if (!accepts(prompt, answer, template)) throw new KitchenError('E_DECL', 'invalid install answer for ' + key);
+      const fault = isToolsOff(prompt, template) ? toolFault(answer, template) : undefined;
+      if (fault !== undefined) throw new KitchenError('E_DECL', key + ': ' + fault);
       value = answer;
     } else if (ask && key === 'name') {
       if (!starter && accepted !== undefined && title) value = accepted;
@@ -301,23 +329,27 @@ export async function interview(doc: Document, authored: TemplateDeclaration, st
         value = !title && accepts(prompt, words, template) ? words : freeName(plain, name => installed.taken(home, name, folder));
         if (value !== words && !(quick && value === plain)) ui.note((value === plain ? '' : '"' + plain + '" is in use on this account already. ') + 'Its folder and service are called ' + value + '.');
       }
-    } else if (prompt === title) {
+    } else if (ask && isToolsOff(prompt, template) && categories) {
+      if (!toolsAsked) await askTools();
+      value = singles;
+    } else if (ask && prompt === title) {
       value = titled ??= await called(prompt, fallback);
     } else if (quick && accepts(prompt, usual(prompt), template)) {
       value = usual(prompt);
     } else if (ask && boxes.includes(prompt)) {
       // An agent without an answer has what the template gives it then, which need not be what a new one is offered: only what
       // the person ticks is turned on for it, also where it is stopped or its installation was cut off.
-      if (!on.has(key)) await askList(boxes.filter(each => menuOf(each) === menuOf(prompt)));
+      if (categories ? !toolsAsked : !on.has(key)) await (categories ? askTools() : askList(boxes.filter(each => menuOf(each) === menuOf(prompt))));
       if (!on.get(key)) value = 'off';
       else if (parameter(prompt)!.kind === 'toggle') value = 'on';
+      else if (args.only && accepted !== undefined && accepted !== 'off') value = accepted;
       else value = await askAnswer(ask, { ...prompt, required: true }, template, ui, fallback === 'off' ? undefined : fallback, true);
     } else if (ask && parameter(prompt)?.needs !== undefined && !on.get('settings.' + parameter(prompt)!.needs)) {
       // What it is about is off.
       value = accepted ?? parameter(prompt)!.default;
     } else if (ask && absent.has(key) && prompt.choices!.length === 1) {
       value = prompt.choices![0]!;
-      ui.note(absent.get(key) + ', so this is: ' + (prompt.labels?.[0] ?? value) + '. Once it is, run the install command again for the other answers.');
+      ui.note(absent.get(key) + ', so this is: ' + (prompt.labels?.[0] ?? value) + '. Once it is, connectome configure has the other answers.');
     } else if (ask && settings.length > 1 && settings.includes(prompt)) {
       if (keep === undefined) {
         ui.note('Good to start with, and you can change it later:');
@@ -355,7 +387,7 @@ export async function interview(doc: Document, authored: TemplateDeclaration, st
     const has = (on: boolean) => boxes.filter(box => ((field(result, box.key) ?? 'off') !== 'off') === on).map(box => boxName(box, template)).join(', ');
     if (has(true)) ui.note('It starts with: ' + has(true) + '.');
     if (has(false)) ui.note('You can turn on later: ' + has(false) + '.');
-    ui.note('To change any of this, run the install command again.');
+    ui.note('To change any of this: connectome configure.');
   }
   const ref = validateTemplateReference(doc.extends);
   if (typeof doc.home === 'string' && typeof doc.name === 'string' && typeof result.home === 'string' && typeof result.name === 'string') {
@@ -565,6 +597,26 @@ function resumeCommand(file: string, args: InstallArgs): string {
     (args.secretsFd === null ? '' : ' --secrets-fd ' + args.secretsFd) + (args.yes ? ' --yes' : args.acceptPin ? ' --accept-pin' : '') + (args.tui ? ' --tui' : '');
 }
 
+const USES = 'What it may use: its tools, connectors and every single tool', WHOLE = 'All its settings, one question after another', KEEP = 'Nothing: its settings stay as they are';
+/** What of an agent that is there is to be changed, where its template has all that it may use in categories; `kept`: nothing is an answer too. */
+export async function whatToChange(ask: NonNullable<KitchenUI['interview']>, template: TemplateDeclaration, kept: boolean): Promise<Pick<InstallArgs, 'only' | 'keepAnswers'>> {
+  if (!template.install?.tools) return kept && !await ask.confirm('Go through its settings too?', false) ? { keepAnswers: true } : {};
+  const answer = await ask.select(kept ? 'Do you want to change its settings too?' : 'What do you want to change?', kept ? [KEEP, USES, WHOLE] : [USES, WHOLE], kept ? KEEP : USES);
+  if (answer === WHOLE) return {};
+  if (answer === USES) return { only: 'tools' };
+  if (kept) return { keepAnswers: true };
+  throw new KitchenError('E_ABORTED', 'nothing was chosen');
+}
+
+/** What `connectome configure` asks of the installer: this agent, with the release that it has. */
+export function configureArgs(file: string, options: CallerOptions): InstallArgs {
+  const { layer } = loadCaller(file, options, true), pin = 'extends' in layer ? layer.extends : undefined;
+  if (!pin) throw new KitchenError('E_CONTRACT', 'this agent was made without a template, so its settings are in ' + homely(file));
+  const at = [path.join(accountInfo().homedir, OWN_RELEASES), SHARED_RELEASES].flatMap(dir => { const has = installedIn(dir, pin.commit); return has ? [path.join(dir, has.tag, 'connectome-agent/agent.bundle')] : []; }).find(occupied);
+  if (pin.source.startsWith('bundle:') && !at) throw new KitchenError('E_CONTRACT', 'the release that this agent has is not on this computer any more. Run the install command: it also goes through its settings');
+  return { source: null, commit: null, dir: null, decl: file, answers: null, secretsFd: null, yes: false, acceptPin: true, named: true, configure: true, to: pin.commit, ...(at && { bundle: at }) };
+}
+
 /** A setting of the release that runs at `root`. */
 function deployedSetting(root: string, setting: string): string | undefined {
   const ofHost = applied(path.join(root, 'kitchen'));
@@ -685,8 +737,9 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
             for (const line of news.length ? news : ['only the texts of its template']) ui.note(line);
             ui.note('Its settings, memory and conversation stay. It stops for a moment, and if the new one does not come up, it goes back by itself.');
             if (questions && !args.yes && !await questions.confirm('Update it now?', true)) throw new KitchenError('E_ABORTED', 'the update was not wanted');
-            if (questions && !args.yes && !await questions.confirm('Go through its settings too?', false)) args = { ...args, keepAnswers: true };
+            if (questions && !args.yes) args = { ...args, ...await whatToChange(questions, resolved.template, true) };
           } else if (args.named && unfinished(now)) { ui.note('The last change of this agent was cut off, so it is brought in order.'); args = { ...args, keepAnswers: true }; }
+          else if (questions && !args.yes && args.answers === null && resolved.template.install?.tools && occupied(path.join(now.keep, 'host-agent.json'))) args = { ...args, ...await whatToChange(questions, resolved.template, false) };
         } else if (resolved.ref.sha256 !== pin.sha256 || resolved.ref.commit !== pin.commit)
           throw new KitchenError('E_INPUT_DIGEST', 'the pinned template no longer matches the declaration');
         // An agent that was never started, set up with an earlier release: install.sh puts this release's template under its answers.
@@ -754,7 +807,7 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
         const doc = structuredClone(unanswered), asked = way.asked;
         resolved.template = authored; retained.length = 0; resumable = true;
         step = 'answers';
-        ui.section('Set up your agent');
+        ui.section(args.only ? 'What ' + path.basename(folder!) + ' may use' : 'Set up your agent');
         // A byte-identical starter left by an interrupted install still needs the
         // author's defaults. An edited declaration offers its accepted values first.
         const starter = !snapshot || untouchedStarter(snapshot, resolved.ref, resolved.template.state, username, homedir);

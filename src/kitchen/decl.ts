@@ -591,7 +591,7 @@ const word = (value: Json | undefined, at: string) => string(value, at, WORD, 'a
 const parameterName = (value: string, at: string) => string(value, at, PARAMETER_NAME, 'a parameter name matching ' + PARAMETER_NAME.source);
 /** The Host modules that have settings of their own in the recipe, and that a toggle turns on and off whole. */
 const MODULES = ['webui', 'workspace', 'fetch', 'heartbeat', 'retrieval', 'instructions'] as const;
-const PARAMETER_KINDS = ['word', 'text', 'title', 'sha256', 'integer', 'port', 'optional_id', 'toggle'] as const;
+const PARAMETER_KINDS = ['word', 'text', 'title', 'sha256', 'integer', 'port', 'optional_id', 'toggle', 'tools'] as const;
 function parameterValue(value: Json, at: string, kind: (typeof PARAMETER_KINDS)[number]): string {
   switch (kind) {
     case 'toggle': return choices(value, at, ['on', 'off'] as const);
@@ -613,8 +613,17 @@ function parameterValue(value: Json, at: string, kind: (typeof PARAMETER_KINDS)[
     // A name in any script: letters, marks, digits, single spaces and . _ ' ’ -, starting with a letter or a digit.
     case 'title': return string(value, at, /^(?=.{1,64}$)[\p{L}\p{N}][\p{L}\p{M}\p{N}._'’-]*(?: [\p{L}\p{M}\p{N}._'’-]+)*$/u, 'a name of at most 64 letters, digits, spaces and . _ \' -');
     case 'sha256': return sha256(value, at);
+    // The single tools that the agent goes without, by their full names as the Host has them.
+    case 'tools': {
+      const names = value === 'none' ? [] : string(value, at).split(',').map(each => string(each.trim(), at, TOOL_NAME, 'none, or the full names of tools with commas between them'));
+      return toolList(unique(names, at));
+    }
   }
 }
+const TOOL_NAME = /^[A-Za-z0-9_-]{1,128}$/u;
+/** The names in a setting of kind `tools`, and the setting for a list of names. */
+export const toolNames = (value: string | undefined): string[] => value === undefined || value === 'none' ? [] : value.split(',').map(each => each.trim());
+export const toolList = (names: readonly string[]): string => names.join(', ') || 'none';
 /**
  * The setting of an earlier template that this one takes the place of: an update gives the agent a share of its number, in percent, or
  * the answer that says what the agent did then. A share of 100 is the number itself, which an older template gets back on the way back.
@@ -1107,6 +1116,26 @@ export interface InstallPrompt {
     model?: true; below?: { setting: string; by: number; start: number } };
 }
 
+/** One tool of an agent, as its person is shown it. */
+export interface SingleTool {
+  name: string;
+  /** What it does, after its name. */
+  label: string;
+  help?: string;
+  /** The settings that have to be on for the agent to have it at all. */
+  needs?: readonly string[];
+  /** It stays on, and why. */
+  always?: string;
+  /** What it needs is this tool and nothing else, or nothing without it: it goes on and off with that. */
+  whole?: true;
+  /** Only Windows has it, or only the others. */
+  on?: 'windows' | 'others';
+}
+/** Nobody turns it off by itself. */
+export const staysOn = (tool: SingleTool): boolean => tool.always !== undefined || tool.whole === true;
+/** A part of what the agent can do. `rows`: what is asked first, prompts with a box and single tools, in this order. */
+export interface ToolCategory { title: string; group: string; about?: string; rows: readonly string[]; tools: readonly SingleTool[] }
+
 // Only these instance slots may be prompted. Account, derived root and frozen agreements
 // are not questions. Tools may be explicitly entered by the operator, never suggested.
 const PROMPT_PATHS = ['home', 'paths.base', 'paths.unit_dir', 'paths.secrets_file', 'paths.data_dir', 'paths.state', 'inputs.dir'];
@@ -1165,10 +1194,49 @@ export function validateInstallAnswer(prompt: InstallPrompt, value: Json | undef
   return promptDecoder(key, template)!(answer, key);
 }
 
+/**
+ * Everything the agent can have, in categories (`install.tools`): each box of the questions is in one of them, and each single tool.
+ * The setting of kind `tools` holds the single tools that are off.
+ */
+function toolCategories(value: Json, at: string, template: PromptParameters, prompts: readonly InstallPrompt[]): ToolCategory[] {
+  const parameters = template.parameters ?? {}, seen = new Set<string>();
+  const once = (name: string, k: string) => { if (seen.has(name)) throw new DeclError(k, name + ' is there twice'); seen.add(name); return name; };
+  const off = Object.entries(parameters).filter(([, each]) => each.kind === 'tools');
+  if (off.length !== 1 || off[0]![1].default !== 'none') throw new DeclError(at, 'needs one setting of kind tools whose default is none');
+  const box = (key: string) => { const kind = key.startsWith('settings.') ? parameters[key.slice(9)]?.kind : undefined; return kind === 'toggle' || kind === 'optional_id'; };
+  const made = list(value, at, (entry, i): ToolCategory => {
+    const c = closed(entry, i, ['title', 'group', 'rows', 'tools'], ['about']);
+    const tools = Object.entries(mapping(c.tools, join(i, 'tools'))).map(([name, each]): SingleTool => {
+      const k = member(join(i, 'tools'), name), t = closed(each, k, ['label'], ['help', 'needs', 'always', 'whole', 'on']);
+      once(string(name, k, TOOL_NAME, 'the full name of a tool'), k);
+      const needs = optional(t.needs, join(k, 'needs'), (v, n) => unique(list(v, n, (item, p) => {
+        const setting = parameterName(string(item, p), p);
+        if (!box('settings.' + setting)) throw new DeclError(p, 'names no setting that is on or off');
+        return setting;
+      }), n));
+      const always = optional(t.always, join(k, 'always'), (v, n) => plainPromptText(v, n, 160)), help = optional(t.help, join(k, 'help'), (v, n) => plainPromptText(v, n, 400));
+      if (t.whole !== undefined && (t.whole !== true || always || needs?.length !== 1)) throw new DeclError(join(k, 'whole'), 'must be true, for a tool that needs one setting');
+      const on = optional(t.on, join(k, 'on'), (v, n) => choices(v, n, ['windows', 'others'] as const));
+      return { name, label: plainPromptText(t.label, join(k, 'label'), 120), ...(help && { help }), ...(needs && { needs }), ...(always && { always }), ...(t.whole === true && { whole: true as const }), ...(on && { on }) };
+    });
+    const rows = list(c.rows, join(i, 'rows'), (item, k) => {
+      const row = string(item, k);
+      if (prompts.some(each => each.key === row) && box(row)) return once(row, k);
+      if (!tools.some(each => each.name === row)) throw new DeclError(k, 'is no question with a box, and no tool of this category');
+      return row;
+    });
+    const about = optional(c.about, join(i, 'about'), (v, k) => plainPromptText(v, k, 400));
+    return { title: plainPromptText(c.title, join(i, 'title'), 60), group: plainPromptText(c.group, join(i, 'group'), 60), ...(about && { about }), rows: unique(rows, join(i, 'rows')), tools };
+  });
+  unique(made.map(each => each.title), at);
+  for (const { key } of prompts) if (box(key) && !seen.has(key)) throw new DeclError(at, 'has no place for ' + key);
+  return made;
+}
+
 const promptMenu = (value: Json, at: string) => choices(value, at, ['connectors', 'tools', 'memory'] as const);
 
 function installRecord(value: Json, at: string, template: ReturnType<typeof templateFields>) {
-  const record = closed(value, at, ['prompts'], ['remote', 'launch', 'chat', 'quick', 'releases']);
+  const record = closed(value, at, ['prompts'], ['remote', 'launch', 'chat', 'quick', 'releases', 'tools']);
   const launch = optional(record.launch, 'install.launch', (v, k) => choices(v, k, ['tui', 'stable']));
   const remote = optional(record.remote, 'install.remote', stateKey);
   if (remote && template.state?.[remote]?.kind !== 'git') throw new DeclError('install.remote', 'must name a Git state resource');
@@ -1179,7 +1247,7 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
   if (record.quick !== undefined && typeof record.quick !== 'boolean') throw new DeclError('install.quick', 'expected a boolean');
   // Where `connectome update` looks for a newer release: the GitHub repository whose releases have this template's install.sh.
   const releases = optional(record.releases, 'install.releases', (v, k) => string(v, k, /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/u, 'OWNER/REPOSITORY on github.com'));
-  return { ...(record.chat === true && { chat: true }), ...(record.quick === true && { quick: true }), ...(releases && { releases }), ...(launch && { launch }), ...(remote && { remote }), prompts: prompts.map(([key, entry]): InstallPrompt => {
+  const asked = prompts.map(([key, entry]): InstallPrompt => {
     const pointer = member('install.prompts', key);
     if (!promptDecoder(key, template)) throw new DeclError('install.prompts', 'target is not a promptable instance key');
     const p = closed(entry, pointer, ['label'], ['help', 'warning', 'default', 'choices', 'labels', 'validation', 'required', 'alone', 'menu', 'askOnUpdate']);
@@ -1195,7 +1263,7 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
     // A box waits for the one it needs, so where both are asked about they are on one list.
     if (parameter?.needs && parameter.kind === 'toggle') {
       const other = mapping(record.prompts, 'install.prompts')['settings.' + parameter.needs];
-      if (other !== undefined && (mapping(other, pointer).menu ?? 'tools') !== (menu ?? 'tools')) throw new DeclError(pointer, 'what it needs, ' + parameter.needs + ', must be asked on the same list');
+      if (record.tools === undefined && other !== undefined && (mapping(other, pointer).menu ?? 'tools') !== (menu ?? 'tools')) throw new DeclError(pointer, 'what it needs, ' + parameter.needs + ', must be asked on the same list');
     }
     const label = plainPromptText(p.label, join(pointer, 'label'), 120);
     const help = optional(p.help, join(pointer, 'help'), (v, k) => plainPromptText(v, k, 400));
@@ -1258,7 +1326,9 @@ function installRecord(value: Json, at: string, template: ReturnType<typeof temp
     if (p.default !== undefined) prompt.default = check(named === undefined ? p.default : filled(named, 'My agent', 'my-agent'), join(pointer, 'default'), prompt);
     if (named !== undefined) prompt.default = named;
     return prompt;
-  }) };
+  });
+  const tools = optional(record.tools, 'install.tools', (v, k) => toolCategories(v, k, template, asked));
+  return { ...(record.chat === true && { chat: true }), ...(record.quick === true && { quick: true }), ...(releases && { releases }), ...(launch && { launch }), ...(remote && { remote }), ...(tools && { tools }), prompts: asked };
 }
 
 /** A parsed template, validated on its own. Instance-only fields, including extends, are forbidden. */
@@ -1309,7 +1379,7 @@ function parseTemplateFields(data: Json, stored: boolean) {
  */
 function variantDocument(top: Obj, value: Json, at: string): Json {
   const spec = closed(value, at, ['recipe', 'profile'], ['plugin', 'without', 'bindings', 'seeds', 'prompts']);
-  const without = closed(spec.without ?? {}, join(at, 'without'), [], ['bindings', 'state', 'externals', 'prompts']);
+  const without = closed(spec.without ?? {}, join(at, 'without'), [], ['bindings', 'state', 'externals', 'prompts', 'tools']);
   const names = (key: string) => optional(without[key], join(at, 'without.' + key), (v, k) => unique(list(v, k, (item, i) => string(item, i)), k)) ?? [];
   const next = structuredClone(top) as Obj;
   // Of the copy, to be changed in place.
@@ -1348,6 +1418,16 @@ function variantDocument(top: Obj, value: Json, at: string): Json {
     const install = own(next.install, 'install'), prompts = own(install.prompts, 'install.prompts');
     if (typeof install.remote === 'string' && names('state').includes(install.remote)) delete install.remote;
     for (const key of names('prompts')) drop(prompts, key, 'install.prompts');
+    // A server that is not there brings none of its tools.
+    const without = new Set([...names('prompts'), ...names('tools')]), servers = names('externals'), settings = new Set(names('prompts').filter(key => key.startsWith('settings.')).map(key => key.slice(9)));
+    for (const name of names('tools')) if (install.tools === undefined || !list(install.tools, 'install.tools', each => mapping(each, 'install.tools')).some(each => Object.hasOwn(mapping(each.tools, 'install.tools'), name))) throw new DeclError(join(at, 'without.tools'), 'the template has no ' + name);
+    // What a question that is not asked would turn on goes with it.
+    if (install.tools !== undefined) install.tools = list(install.tools, 'install.tools', each => {
+      const category = own(each, 'install.tools'), tools = own(category.tools, 'install.tools');
+      for (const [name, tool] of Object.entries(tools)) if (without.has(name) || servers.some(each => name.startsWith(each + '--')) || list(mapping(tool, 'install.tools').needs ?? [], 'install.tools', item => item).some(item => settings.has(String(item)))) { without.add(name); delete tools[name]; }
+      category.rows = list(category.rows, 'install.tools', row => row).filter(row => !without.has(String(row)));
+      return category;
+    });
     for (const [key, prompt] of Object.entries(mapping(spec.prompts ?? {}, join(at, 'prompts'))))
       prompts[key] = { ...(Object.hasOwn(prompts, key) ? mapping(prompts[key]!, 'install.prompts') : {}), ...mapping(prompt, join(at, 'prompts')) };
   }
@@ -1491,6 +1571,16 @@ export function resolveDeclarations(instance: InstanceDeclaration, authored: Tem
   // A disabled connector has no install, credential, or launcher requirements.
   // Never mutate the verified template while deriving an instance.
   const fields = structuredClone(templateFields);
+  // The single tools that are off, as far as the template still has them and the agent would have them: the Host is told of no other.
+  const settings = { ...instance.settings };
+  for (const [key, spec] of Object.entries(fields.parameters ?? {})) {
+    if (spec.kind !== 'tools' || settings[key] === undefined) continue;
+    settings[key] = parameterValue(settings[key]!, member('settings', key), 'tools');
+    if (!template.install?.tools) continue;
+    const off = (each: string) => (settings[each] ?? fields.parameters?.[each]?.default) === 'off', names = toolNames(settings[key]), here = process.platform === 'win32' ? 'windows' : 'others';
+    settings[key] = toolList(template.install.tools.flatMap(part => part.tools).filter(tool => names.includes(tool.name) && !staysOn(tool) && (tool.on ?? here) === here && !tool.needs?.some(off)).map(tool => tool.name));
+  }
+  if (instance.settings) instanceFields.settings = settings;
   const isOff = (key: string) => (instance.settings?.[key] ?? fields.parameters?.[key]?.default) === 'off';
   for (const [key, spec] of Object.entries(fields.parameters ?? {})) {
     const id = spec.connector, off = isOff(key);

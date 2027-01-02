@@ -49,7 +49,9 @@ export function releaseRecipe(recipe, setup) {
   }
   for (const binding of setup.bindings) {
     const way = binding.at.split('/').slice(1), slot = way.pop(), holder = way.reduce((at, key) => at?.[key], recipe);
-    if (!/^(?:\/[a-z]+)+$/u.test(binding.at) || typeof holder?.[slot] !== 'string') throw new Error('setup binds a slot the recipe does not have: ' + binding.at);
+    // The list of the single tools that are off has no slot in the recipe yet.
+    const own = setup.parameters?.[binding.value.replace('parameters.', '')]?.kind === 'tools' && holder !== undefined && holder[slot] === undefined;
+    if (!/^(?:\/[A-Za-z]+)+$/u.test(binding.at) || (!own && typeof holder?.[slot] !== 'string')) throw new Error('setup binds a slot the recipe does not have: ' + binding.at);
     holder[slot] = null;
   }
   return recipe;
@@ -72,11 +74,15 @@ export function releaseVariants(kept, setup, read, write) {
       (variant.bindings ??= []).push({ at: '/agent/systemPrompt', value: 'parameters.' + named.parameter, text: named.text + '\n\n' + recipe.agent.systemPrompt });
       recipe.agent.systemPrompt = null;
     }
+    // The single tools that an agent of this kind has not.
+    const lacks = setup.without_tools?.[kind];
+    if (lacks) variant.without = { ...variant.without, tools: lacks };
     const bytes = JSON.stringify(recipe, null, 2) + '\n';
     variant.recipe.sha256 = sha256(bytes);
     write(variant.recipe.input, bytes);
     for (const seed of Object.values(variant.seeds ?? {})) write(seed.input, pinned(seed));
   }
+  for (const kind of Object.keys(setup.without_tools ?? {})) if (!variants.of[kind]) throw new Error('setup.without_tools names no kind of agent: ' + kind);
   if (named && !variants.of[named.variant]) throw new Error('setup.name_in_prompt names no kind of agent: ' + named.variant);
   return variants;
 }

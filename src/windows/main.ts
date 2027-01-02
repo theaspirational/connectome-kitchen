@@ -17,7 +17,7 @@ import { directSecretNames, fileSecretNames, madeSecretNames, offersCodexLogin, 
   templateFor, validateInstanceDeclaration, webUi, type ResolvedDeclaration, type TemplateDeclaration } from '../kitchen/decl.js';
 import { signInDocument, type ChatGptTokens } from '../kitchen/chatgpt-login.js';
 import { KitchenError } from '../kitchen/errors.js';
-import { collectSecrets, interview, type Installed } from '../kitchen/install.js';
+import { collectSecrets, interview, type Installed, whatToChange } from '../kitchen/install.js';
 import { WayBack } from '../kitchen/way-back.js';
 import { signInToChatGpt, WayIn } from '../kitchen/way-in.js';
 import { field, setField, type Document } from '../kitchen/install-answers.js';
@@ -313,11 +313,12 @@ async function install(given: string | undefined, shown: KitchenUI, scrubber: Se
       (ui.warning ?? ui.note)('This computer has no Git, and Bundle Memory, the memory of notes, is a Git repository. So this agent remembers by summaries alone. To choose, press Ctrl+C, install Git from https://git-scm.com and run connectome install again. An agent keeps the memory that it was made with.');
       setField(base, 'settings.' + kinds.setting, plain);
     }
-    ui.section(old ? 'Change ' + old : 'A new agent');
+    const scope = old ? await whatToChange(ask, template, false) : {};
+    ui.section(old ? scope.only ? 'What ' + old + ' may use' : 'Change ' + old : 'A new agent');
     const chosen = narrowed ? templateFor({ [kinds.setting]: plain }, template) : template;
     const asked = narrowed && chosen.install ? { ...chosen, install: { ...chosen.install, prompts: chosen.install.prompts.filter(each => each.key !== 'settings.' + kinds.setting) } } : chosen;
     return await way.through(async () => {
-      const first = way.asked, answers = await interview(structuredClone(base), asked, !old, { answers: null }, { ui, connect: route => wayIn.ask(route, new Map(Object.entries(old ? keys(old) : {})), old !== undefined && fs.existsSync(path.join(signIn(old), 'auth.json'))) }, [], old && at(old), installed);
+      const first = way.asked, answers = await interview(structuredClone(base), asked, !old, { answers: null, ...scope }, { ui, connect: route => wayIn.ask(route, new Map(Object.entries(old ? keys(old) : {})), old !== undefined && fs.existsSync(path.join(signIn(old), 'auth.json'))) }, [], old && at(old), installed);
       if (narrowed) setField(answers, 'settings.' + kinds.setting, plain);
       const called = given ?? answers['name'] as string, doc: Document = { ...answers, name: called, version: build.version };
       await choosePort(doc, templateFor(doc['settings'] as Record<string, string>, template), old && path.join(at(old), 'agent.yaml'));
@@ -363,7 +364,7 @@ async function install(given: string | undefined, shown: KitchenUI, scrubber: Se
   const title = decl.settings?.['display_name'] ?? called;
   ui.success(title + ' is running');
   if (webUi(decl as never)) try { await showWeb(called, ui); } catch (error) { ui.note('Its Web UI is not there: ' + reason(error) + ' Everything else is done.'); }
-  for (const [what, how] of [['Talk to it:', 'chat'], ['Stop it (what it remembers stays):', 'stop'], ...(webUi(decl as never) ? [['Open its Web UI, and see the login and password again:', 'web']] : []), ['Change its settings:', 'install']]) { ui.plain(''); ui.plain(what!); ui.plain('  connectome ' + how + ' ' + called); }
+  for (const [what, how] of [['Talk to it:', 'chat'], ['Stop it (what it remembers stays):', 'stop'], ...(webUi(decl as never) ? [['Open its Web UI, and see the login and password again:', 'web']] : []), ['Change what it may use, and its settings:', 'configure']]) { ui.plain(''); ui.plain(what!); ui.plain('  connectome ' + how + ' ' + called); }
   ui.plain(''); ui.plain(title + ' lives in one folder, ' + dir + ':');
   for (const [part, what] of [['conversation', 'what you and it have said'], ...(decl.state ? [['memory', 'what it remembers: notes with a Git history, for you to read too']] : []), ['agent.yaml', 'its settings'], ['secrets', 'the keys and sign-ins for its model']]) ui.plain('  ' + part!.padEnd(14) + what);
   ui.plain('');
@@ -387,7 +388,7 @@ async function chat(name: string): Promise<void> {
 
 async function showWeb(name: string, ui: KitchenUI): Promise<void> {
   const page = webUi(resolve(settings(name), readTemplate()) as never);
-  if (!page) throw new Say('The Web UI of ' + name + ' is off. To turn it on: connectome install ' + name);
+  if (!page) throw new Say('The Web UI of ' + name + ' is off. To turn it on: connectome configure ' + name);
   const address = 'http://' + (page.host === '0.0.0.0' ? '127.0.0.1' : page.host) + ':' + page.port + '/', password = keys(name)[page.secret] ?? '';
   const headers = { authorization: 'Basic ' + Buffer.from(page.username + ':' + password).toString('base64') };
   let status: number | undefined;
@@ -518,6 +519,7 @@ async function list(): Promise<void> {
 const HELP = `connectome: agents on this computer. ${build.version}
 
   connectome install [name]    make an agent, or change the settings of one
+  connectome configure [name]  change what it may use, down to every single tool, and its settings
   connectome chat [name]       talk to it; /detach or closing the window leaves it running
   connectome start [name]      run it, now and whenever you sign in to Windows
   connectome stop [name]       stop it; what it remembers stays
@@ -539,6 +541,7 @@ async function main([verb = 'help', ...rest]: string[]): Promise<void> {
   const [name] = rest, scrubber = new SecretScrubber(), withUi = async (act: (ui: KitchenUI) => Promise<void>) => { const ui = openKitchenUI(scrubber, false); try { await act(ui); } finally { ui.interview?.close(); } };
   switch (verb) {
     case 'install': case 'new': return withUi(ui => install(name, ui, scrubber));
+    case 'configure': case 'setup': { const one = pick(name); return withUi(ui => install(one, ui, scrubber)); }
     case 'chat': return chat(pick(name));
     case '--chat': { const next = fs.readFileSync(NEXT, 'utf8'); fs.rmSync(NEXT); return chat(pick(next)); }
     case 'start': { const one = pick(name); await byItsOwn(one, 'start'); await start(one); return out(one + ' runs.'); }

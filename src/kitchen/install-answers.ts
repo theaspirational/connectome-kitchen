@@ -1,8 +1,9 @@
 /** Shared collection/validation for install and update. Only closed prompt keys reach the editor. */
-import { AmbiguousBinding, filled, gatewayFault, isGateway, limitOf, matchesModel, modelBindings, selectAgent, validateInstallAnswer, type AgentRoute, type InstanceDeclaration, type InstallPrompt, type TemplateDeclaration } from './decl.js';
+import { AmbiguousBinding, filled, gatewayFault, isGateway, limitOf, matchesModel, modelBindings, selectAgent, staysOn, toolNames, validateInstallAnswer, type AgentRoute, type InstanceDeclaration, type InstallPrompt, type TemplateDeclaration } from './decl.js';
 import { accountInfo } from '../io/account.js';
 import { KitchenError } from './errors.js';
 import { briefly, type Interview, type KitchenUI } from './prompt.js';
+import { ToolMenu, type MenuItem } from './tool-menu.js';
 import { isJsonDeclaration, parseDeclaration, type Json } from './yaml.js';
 
 export type Document = { [key: string]: Json };
@@ -391,6 +392,44 @@ export async function askBoxes(interview: Interview, prompts: readonly InstallPr
   });
   const ticked = await interview.checklist(MENUS[menuOf(prompts[0]!)], items);
   return new Map(prompts.map((prompt, i) => [prompt.key, ticked[i]!]));
+}
+
+/** The question whose answer is the single tools that are off, where the template has every tool in categories. */
+export const isToolsOff = (prompt: InstallPrompt, template: TemplateDeclaration): boolean => settingOf(prompt, template)?.kind === 'tools';
+/**
+ * The categories of the template with what is asked here (`prompts`) and what this system has. `current`: what the agent has of a box, as
+ * for askBoxes; `off`: the single tools that are off.
+ */
+export function toolMenu(prompts: readonly InstallPrompt[], template: TemplateDeclaration, current: (prompt: InstallPrompt) => Json | undefined, off: readonly string[], windows = process.platform === 'win32'): ToolMenu {
+  const asked = new Map(prompts.filter(prompt => isBox(prompt, template)).map(prompt => [prompt.key, prompt])), items: (MenuItem & { on: boolean })[] = [];
+  const parts = template.install!.tools!.map(part => {
+    const tools = part.tools.filter(tool => (tool.on === undefined || (tool.on === 'windows') === windows) && (tool.needs ?? []).every(each => asked.has('settings.' + each)));
+    for (const { name, label, help, needs = [], always, whole } of tools)
+      items.push({ id: name, label: name + ': ' + label, single: true, on: !off.includes(name), needs: needs.map(each => 'settings.' + each), ...(help && { detail: help }), ...(always && { always }), ...(whole && { whole }) });
+    const rows = part.rows.filter(row => asked.has(row) || tools.some(each => each.name === row));
+    for (const prompt of rows.flatMap(row => asked.get(row) ?? [])) {
+      const value = current(prompt) ?? prompt.default, { needs } = settingOf(prompt, template)!;
+      items.push({ id: prompt.key, label: boxLabel(prompt, template), single: false, on: value !== undefined && value !== 'off', needs: needs !== undefined && asked.has('settings.' + needs) ? ['settings.' + needs] : [], ...(prompt.help && { detail: prompt.help }) });
+    }
+    return { title: part.title, group: part.group, ...(part.about && { about: part.about }), rows, tools: tools.map(each => each.name) };
+  });
+  return new ToolMenu(parts.filter(part => part.rows.length || part.tools.length), items);
+}
+/** The names that another system has, or a box that is not asked about here: they stay as they were. */
+export const offElsewhere = (menu: ToolMenu, template: TemplateDeclaration, off: readonly string[]): string[] => {
+  const here = new Set(menu.parts.flatMap(part => part.tools));
+  return template.install!.tools!.flatMap(part => part.tools).filter(tool => !staysOn(tool) && off.includes(tool.name) && !here.has(tool.name)).map(tool => tool.name);
+};
+/** Why a list of single tools to turn off is no good: it was typed, so a name that means nothing is a mistake. */
+export function toolFault(value: string, template: TemplateDeclaration): string | undefined {
+  const all = new Map(template.install?.tools?.flatMap(part => part.tools).map(tool => [tool.name, tool]));
+  for (const name of toolNames(value)) {
+    if (!all.has(name)) return 'there is no tool ' + name;
+    const tool = all.get(name)!;
+    if (tool.always !== undefined) return name + ' stays on: ' + tool.always;
+    if (tool.whole) return name + ' goes on and off with settings.' + tool.needs![0]!;
+  }
+  return undefined;
 }
 
 export async function chooseBindingId(error: AmbiguousBinding, template: TemplateDeclaration, ui?: KitchenUI): Promise<string> {
