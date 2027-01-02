@@ -1,6 +1,6 @@
 #!/bin/bash
 # Facts and rules are asked with Bundle Memory alone: a list of its own before the model, gone back from and changed in the list of answers, and there again for an agent that is installed.
-. "${T:-/r/t}/lib.sh" recall; gate_up; has() { sed -n 's/.*"\(facts\|rules\)": *"\(on\|off\)".*/\1=\2/p' "$(home "$1")/agent.yaml" | sort | tr '\n' ' '; }
+. "${T:-/r/t}/lib.sh" recall; gate_up; has() { sed -nE 's/.*"(facts|rules)": *"(on|off)".*/\1=\2/p' "$(home "$1")/agent.yaml" | sort | tr '\n' ' '; }
 on=" $down " # the first box, then the second
 new test; rest=("${cues[@]:4}")
 step 'summaries have no such question; back, and Bundle Memory has; back from it and on again'
