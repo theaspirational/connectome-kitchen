@@ -14,7 +14,7 @@ for way in 1 2; do a=new$way; step "way to remember $way: a new agent"; hard=100
 unset hard soft; step 'way to remember 3: a new agent'; new new3 '' 3; installer next first-new3.log 'Continue?' '' 'want to do?' 3 "${cues[@]}"; chat new3 a.log 'I say that I will remember it, said the heron.' MOCK-REPLY-OK; sent "$(last)" >said.txt; grep -o 'our person may be away for hours[^.]*' said.txt | head -2; fine new3
 quietly "$k" stop new3; quietly "$k" start new3; chat new3 b.log 'DO-YOU-KNOW said the heron' I-KNOW-THAT; fine new3
 step 'a first file in dna/ stops the agent, and says so; without it the agent answers again'; a=new1; quietly "$k" start $a; mkdir "$(home $a)/memory/dna"; echo 'I am Ada.' >"$(home $a)/memory/dna/00-me.md"; memory $a add -A; memory $a -c user.name=o -c user.email=o@example.invalid commit -qm dna
-drive stop.log 25 idle 'hello there' NO-SUCH-WORD x -- sh -c 'stty rows 40 cols 130; exec "$0" chat "$1"' "$k" $a || true; strip stop.log 60 | grep -i 'dna' | sed -n 1,4p; if strip stop.log 90 | grep -A30 'hello there' | grep -q MOCK-REPLY; then fail 'it answered'; fi
-"$k" verify $a >v.txt 2>&1 && fail 'the check says nothing' || grep -i dna v.txt | cut -c1-300 | head -3
+drive stop.log 25 idle 'hello there' NO-SUCH-WORD x -- sh -c 'stty rows 40 cols 130; exec "$0" chat "$1"' "$k" $a || true; grep -a -o 'DNA could not be loaded' stop.log | sed -n 1p; if strip stop.log 90 | grep -A30 'hello there' | grep -q MOCK-REPLY; then fail 'it answered'; fi
+"$k" verify $a >v.txt 2>&1 && fail 'the check says nothing' || grep '✗' v.txt | cut -c1-300
 memory $a rm -rq dna; memory $a -c user.name=o -c user.email=o@example.invalid commit -qm 'no dna'; quietly "$k" stop $a; quietly "$k" start $a; chat $a z.log hello MOCK-REPLY-OK; fine $a
 step DONE
