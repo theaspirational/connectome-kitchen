@@ -1,0 +1,1451 @@
+{
+  "about": "What the one-command release adds to the template: the questions connectome-kitchen asks, the name the person gives the agent, and two connectors whose packages are built with the release (the browser and Computer Use). scripts/build-release.mjs of connectome-kitchen puts it into the archive's template.yaml. Labels and help that template.yaml has too are kept the same (check.py).",
+  "parameters": {
+    "display_name": {
+      "kind": "title",
+      "default": "Connectome agent"
+    },
+    "agent_name": {
+      "kind": "title",
+      "default": "Agent"
+    },
+    "tools_off": {
+      "kind": "tools",
+      "default": "none"
+    }
+  },
+  "bindings": [
+    {
+      "at": "/name",
+      "value": "parameters.display_name"
+    },
+    {
+      "at": "/agent/name",
+      "value": "parameters.agent_name"
+    },
+    {
+      "at": "/agent/withheldTools",
+      "value": "parameters.tools_off"
+    }
+  ],
+  "connectors": {
+    "browser": {
+      "parameters": {
+        "browser": {
+          "kind": "toggle",
+          "connector": "browser",
+          "default": "off"
+        },
+        "browser_profile": {
+          "kind": "word",
+          "needs": "browser",
+          "default": "chromium"
+        }
+      },
+      "server": {
+        "source": {
+          "external": true
+        },
+        "command": null,
+        "args": [
+          null,
+          "--chromium",
+          null
+        ],
+        "toolPrefix": "browser",
+        "requestTimeoutMs": 300000,
+        "env": {
+          "BROWSER_PROFILE": null,
+          "BROWSER_FILES": null,
+          "BROWSER_STATE": null,
+          "BROWSER_AGENT": null
+        }
+      },
+      "bindings": [
+        {
+          "at": "/mcpServers/browser/command",
+          "value": "externals.browser.command"
+        },
+        {
+          "at": "/mcpServers/browser/args/0",
+          "value": "externals.browser.script"
+        },
+        {
+          "at": "/mcpServers/browser/args/2",
+          "value": "externals.browser.programs.chromium"
+        },
+        {
+          "at": "/mcpServers/browser/env/BROWSER_PROFILE",
+          "value": "parameters.browser_profile"
+        },
+        {
+          "at": "/mcpServers/browser/env/BROWSER_FILES",
+          "value": "paths.data_dir",
+          "folder": "files"
+        },
+        {
+          "at": "/mcpServers/browser/env/BROWSER_STATE",
+          "value": "paths.data_dir",
+          "folder": "browser"
+        },
+        {
+          "at": "/mcpServers/browser/env/BROWSER_AGENT",
+          "value": "parameters.display_name"
+        }
+      ]
+    },
+    "computer": {
+      "parameters": {
+        "computer": {
+          "kind": "toggle",
+          "connector": "computer",
+          "default": "off"
+        }
+      },
+      "server": {
+        "source": {
+          "external": true
+        },
+        "command": null,
+        "args": [
+          null,
+          "--driver",
+          null
+        ],
+        "toolPrefix": "computer",
+        "requestTimeoutMs": 300000,
+        "env": {
+          "COMPUTER_STATE": null,
+          "COMPUTER_AGENT": null
+        }
+      },
+      "bindings": [
+        {
+          "at": "/mcpServers/computer/command",
+          "value": "externals.computer.command"
+        },
+        {
+          "at": "/mcpServers/computer/args/0",
+          "value": "externals.computer.script"
+        },
+        {
+          "at": "/mcpServers/computer/args/2",
+          "value": "externals.computer.programs.driver"
+        },
+        {
+          "at": "/mcpServers/computer/env/COMPUTER_STATE",
+          "value": "paths.data_dir",
+          "folder": "computer"
+        },
+        {
+          "at": "/mcpServers/computer/env/COMPUTER_AGENT",
+          "value": "parameters.display_name"
+        }
+      ]
+    }
+  },
+  "first_note": {
+    "state": "pack",
+    "path": "core/identity/name.md",
+    "parameter": "display_name",
+    "lines": [
+      "---",
+      "type: Memory",
+      "title: Name",
+      "description: What this agent is called.",
+      "---",
+      "Your name is {}. The person who set you up chose it. They can give you another one at any time."
+    ]
+  },
+  "name_in_prompt": {
+    "variant": "summaries",
+    "parameter": "display_name",
+    "text": "Your name is {}. The person who set you up chose it. They can give you another one at any time."
+  },
+  "install": {
+    "remote": "pack",
+    "chat": true,
+    "releases": "theaspirational/connectome-bundle-memory-agent-template",
+    "prompts": {
+      "settings.display_name": {
+        "label": "What is your agent called?",
+        "help": "Any name you like, in any language.",
+        "default": "My agent"
+      },
+      "name": {
+        "label": "Name of its folder and service",
+        "help": "Lowercase Latin letters, digits and hyphens.",
+        "required": true,
+        "validation": {
+          "pattern": "^[a-z][a-z0-9-]{0,30}$"
+        }
+      },
+      "settings.memory": {
+        "label": "How should the agent remember?",
+        "help": "Notes are files with a Git history that the agent sorts by subject and looks up later. Summaries stay in the conversation, and older ones are folded into shorter ones. You choose this once: an agent stays as it was installed, and for another way you install another agent.",
+        "warning": "Turning on both memories together (answer 2) is NOT RECOMMENDED. It uses a very large number of tokens, because each memory writes its own record of the same conversation. In a test with a stand-in model it used about 2.6 times as many as Bundle Memory alone. With a real model it can be more or less.",
+        "default": "bundle-memory",
+        "choices": [
+          "bundle-memory",
+          "bundle-memory-with-summaries",
+          "summaries"
+        ],
+        "labels": [
+          "Bundle Memory: notes by subject, and a timeline of what happened",
+          "Bundle Memory with Autobiographical: NOT RECOMMENDED, very many tokens",
+          "Autobiographical alone: summaries, no notes"
+        ]
+      },
+      "settings.shell": {
+        "label": "Shell: commands on this computer",
+        "help": "Lets the agent run commands on this computer with everything your account can do: read and change your files, start programs, use what you are signed in to. On a Mac, windows may then ask whether it may read your music, photos or other folders: Don't Allow is fine, the agent works without them. Without Shell the agent works too. To turn it on or off later, run connectome configure.",
+        "default": "on",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.files": {
+        "label": "Files: a folder of its own",
+        "help": "Lets the agent keep files in one folder, conversation/files in its own folder, and read, write and search them there. With these tools it reaches nothing else, but for its own settings where you let it change those. You can put files there for it, and take what it made.",
+        "default": "on",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.web_pages": {
+        "label": "Web pages: reads a page by its address",
+        "help": "Lets the agent open an address and read the page as text, or ask the model a question about a page. It has no search engine. What a page says could try to talk the agent into something.",
+        "default": "on",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.code": {
+        "label": "Code: small scripts that call its other tools",
+        "help": "Lets the agent write a short script that calls its tools many times in one step, which is faster and cheaper for long chores. The script runs in a closed box: no files, no network and no programs, only the tools that the agent has anyway. This is not Shell.",
+        "default": "on",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.subagents": {
+        "label": "Subagents: helpers for one task each",
+        "help": "Lets the agent send off helpers, each with a task and a conversation of its own, and go on meanwhile. A helper has the agent's tools. It can search and read the memory and never changes it. Each one uses your model's limits beside the agent.",
+        "default": "on",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.quiet_chats": {
+        "label": "Quiet chats: a copy of it reads a noisy chat for a while",
+        "help": "Lets the agent stop listening to a chat for some time, as when it has work to finish. Whoever writes to it there meanwhile is read by a short-lived copy of the agent, which posts nothing, cannot change the memory and reports to the agent. Useful with several chats. Each look costs about as much as one message.",
+        "default": "off",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.chat_rules": {
+        "label": "Chat rules: which messages wake it",
+        "help": "Lets the agent set for each chat whether every message wakes it, only the ones that name it, or several together, go to sleep for a while, and show in a chat that it is writing. Without this, every message that a connector brings wakes it.",
+        "default": "off",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.outage_notes": {
+        "label": "Outage notes: says in the chat that it cannot answer",
+        "help": "When the model or the sign-in fails, or its limits are used up, whoever writes to the agent in a chat such as Telegram gets one short line that it cannot answer now. Without this, the message waits in silence.",
+        "default": "off",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.lessons": {
+        "label": "Lessons: a list of short rules beside its memory",
+        "help": "A second, simpler store: short lessons with tags and a score that the agent adds, finds and grades itself. Its memory does this work already, with a review and a history. The lessons have neither, and the two do not know of each other. For people who want both.",
+        "default": "off",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.lesson_recall": {
+        "label": "Lesson recall: brings fitting lessons before each answer",
+        "help": "Before each answer the model is asked up to two times more, which lessons fit the conversation, and those are put in front of the agent. It makes every message slower and cost more. Works with Lessons only.",
+        "default": "off",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.instructions": {
+        "label": "Instructions file: read at every message",
+        "help": "The agent is given the text of the file AGENTS.md in its folder of files with every message, so a change in it counts at once. There is none at first: write it, or tell the agent to write files/AGENTS.md. It is not part of the memory and nobody reviews it. Keep it short: it is paid for each time. Works with Files only.",
+        "default": "off",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.fleet": {
+        "label": "Child agents: whole agents that it starts",
+        "help": "Lets the agent start, watch, message and stop other agents, each a program of its own from a recipe. It can write a recipe itself or take one from a web address, and a recipe can start any program. So this gives what Shell gives, everything your account can do, also when Shell is off, and text that it reads could talk it into that.",
+        "default": "off",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.reminders": {
+        "label": "Reminders: wakes by itself",
+        "help": "Lets the agent set reminders for itself and for you, and look every four hours whether something is due. The agent can change how often. Without this it only answers when somebody writes.",
+        "default": "on",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.history_search": {
+        "label": "History search: finds old messages word for word",
+        "help": "Lets the agent search and read everything that was ever said in its conversation, also what no longer fits into its working room. Without this it has only its memory of it.",
+        "default": "on",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.facts": {
+        "label": "Facts by date: what holds now, and what held before",
+        "menu": "memory",
+        "help": "Values that change, such as who the contact is, what is paid or when something is due, are kept as dated rows in tables of its memory, and its search says which one holds now. The first start adds what its memory needs for that. Off again, the tables stay as notes. New: no live model has worked with it yet.",
+        "default": "off",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.rules": {
+        "label": "Rules over facts: what follows from them, and reminders",
+        "menu": "memory",
+        "help": "It also keeps what happened by date, and rules you can read and edit, and works out what follows: what is late, how much there was in all, what to remind you of and when. At that time it writes to you by itself. Works with the line above only.",
+        "default": "off",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.self_manage": {
+        "label": "Its own settings and connectors",
+        "help": "Lets the agent change its own settings and connectors, add new ones and restart itself. A connector is a program, so the agent can then start programs on this computer with everything your account can do, also when Shell is off, and text that it reads could try to talk it into that. To turn it off later, run connectome configure.",
+        "default": "on",
+        "choices": [
+          "off",
+          "on"
+        ],
+        "askOnUpdate": true
+      },
+      "settings.own_code": {
+        "label": "Its own program: changes it, and you approve each change",
+        "help": "Lets the agent change a copy of the program that it runs on, Connectome itself. Nothing of it runs until you have looked at the change and said yes, with connectome code in your terminal. A changed program has the agent's keys. If it does not work, the one from the release comes back by itself. Works with Files or Shell.",
+        "default": "off",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.own_code_alone": {
+        "label": "Its own program without asking: nobody approves a change",
+        "help": "The agent then restarts into its own changes at once, up to five times a day, and you see them only afterwards. What it reads, in a chat or on a page, could talk it into a change that gives its keys away. The way back is the same. Works with the line above only.",
+        "default": "off",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.telegram_owner": {
+        "label": "Your Telegram user ID, a number",
+        "help": "Lets you write to the agent in Telegram, in a private chat that only you can use. You need a bot of your own (its token comes from @BotFather) and your numeric Telegram user ID.",
+        "default": "off"
+      },
+      "settings.web": {
+        "label": "Web UI: a page in your browser",
+        "help": "A page in your browser with everything of the agent: its conversation, its memory's work, its connectors and settings. It opens on this computer only, with a password that the installer makes. Its buttons can also hide or take back messages and change settings, so it is for people who know what they do. To turn it on or off later, run connectome configure.",
+        "default": "on",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.browser": {
+        "label": "Browser: opens and uses web pages",
+        "help": "Lets the agent open web pages, read them, click, type, and download files into its folder, in a window that you can watch. A page can try to talk it into something, and it can use whatever that browser is signed in to. It opens no page of this computer or of the network it is in. With Shell on, it can get around that. You choose the browser next.",
+        "default": "off",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.browser_profile": {
+        "label": "Which browser does it use?",
+        "help": "A profile is what a browser remembers: sign-ins, cookies, history. With answers 1 and 2 the agent starts signed in nowhere, and has only the sign-ins that you make in its window.",
+        "warning": "In your own profile (answer 3) the agent sees every site that you are signed in to, such as your mail and your bank, and can act there as you. So can a page that talks it into something. It asks you on the screen before each new site, and Chrome needs Microsoft's Playwright Extension for it.",
+        "default": "chromium",
+        "choices": [
+          "chromium",
+          "chrome",
+          "mine"
+        ],
+        "labels": [
+          "A separate Chromium, downloaded now (about 210 MB)",
+          "Your Google Chrome, with a profile of the agent's own",
+          "Your Google Chrome in your own profile: it sees all your sign-ins"
+        ]
+      },
+      "settings.computer": {
+        "label": "Computer Use: works in programs on your screen",
+        "help": "Lets the agent see the windows of programs that you allow, and click and type there. It asks you on the screen about each program first. Terminals, system settings and password managers stay closed to it. It needs a screen, and a program called CuaDriver, downloaded now, to which macOS asks you to give two permissions. What a window shows can try to talk the agent into something.",
+        "default": "off",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.identity": {
+        "label": "Identity: signs in at servers that know Connectome agents",
+        "help": "Gives the agent a key of its own, kept in its folder. With an invitation from whoever runs the identity server (id.animalabs.ai) it can prove who it is to services there. Without an invitation it does nothing.",
+        "default": "off",
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      "settings.tools_off": {
+        "label": "Single tools that stay off",
+        "default": "none"
+      },
+      "settings.context_hard_limit": {
+        "label": "Hard limit: the most it carries at once, in tokens",
+        "help": "No request to the model goes past this, its reply included. OpenAI counts a request over 272000 tokens at a higher price, so 272000 is a good limit there. Lower makes a long conversation cheaper.",
+        "default": "272000",
+        "validation": {
+          "min": 100000,
+          "max": 1000000,
+          "model": true
+        }
+      },
+      "settings.context_soft_limit": {
+        "label": "Soft limit: where it starts sorting the conversation into its memory, in tokens",
+        "help": "From this size on it sorts the conversation into its memory in the background while you go on talking, and a little earlier when you pause. Lower keeps each message cheaper. Higher keeps more of the conversation word for word.",
+        "default": "160000",
+        "validation": {
+          "min": 40000,
+          "max": 500000,
+          "below": {
+            "setting": "context_hard_limit",
+            "by": 45000,
+            "start": 60
+          }
+        }
+      },
+      "settings.pass_hard_limit": {
+        "label": "May it pass the hard limit in an emergency?",
+        "help": "Only where it would otherwise have to stop in the middle of a task, or could not finish sorting a stretch of the conversation into its memory. Then that one task may go up to what the model takes, which costs more. With no, a task that does not fit under the hard limit ends there, and what a review could not take in stays in the history alone.",
+        "default": "no",
+        "choices": [
+          "no",
+          "yes"
+        ],
+        "alone": true,
+        "validation": {
+          "model": true
+        }
+      },
+      "settings.effort": {
+        "label": "Reasoning effort",
+        "help": "How long the model thinks before it answers. More is slower and costs more.",
+        "default": "medium",
+        "choices": [
+          "default",
+          "none",
+          "minimal",
+          "low",
+          "medium",
+          "high",
+          "xhigh",
+          "max"
+        ]
+      },
+      "git.name": {
+        "label": "Author name in the memory's history",
+        "help": "The agent keeps its memory as files with a Git history. This name stands on every change.",
+        "default": "{title} agent",
+        "required": true
+      },
+      "git.email": {
+        "label": "Author email in the memory's history",
+        "help": "It stands on every change too. It does not have to be a real address.",
+        "default": "{name}@agent.noreply",
+        "required": true
+      }
+    },
+    "tools": [
+      {
+        "title": "Thinking and replies",
+        "group": "Built into Connectome",
+        "about": "How it thinks aside, and how it stays silent.",
+        "rows": [
+          "think",
+          "journal",
+          "skip_reply",
+          "time--now"
+        ],
+        "tools": {
+          "think": {
+            "label": "a note to itself before it goes on, which nobody is sent"
+          },
+          "journal": {
+            "label": "a longer private note, which stays in its conversation"
+          },
+          "skip_reply": {
+            "label": "ends its turn without an answer"
+          },
+          "drafts": {
+            "label": "looks through what it wrote and could not send, and sends it"
+          },
+          "time--now": {
+            "label": "the time, to the second"
+          }
+        }
+      },
+      {
+        "title": "Memory and history",
+        "group": "Built into Connectome",
+        "about": "What it keeps beside its notes, and how it finds what was said.",
+        "rows": [
+          "settings.history_search",
+          "settings.facts",
+          "settings.rules",
+          "settings.lessons",
+          "settings.lesson_recall",
+          "settings.instructions"
+        ],
+        "tools": {
+          "memory--search": {
+            "label": "searches its notes",
+            "always": "its memory is of no use to it without this."
+          },
+          "memory--read": {
+            "label": "reads a note",
+            "always": "its memory is of no use to it without this."
+          },
+          "memory--timeline": {
+            "label": "what happened in a period",
+            "always": "its memory tells it to look there."
+          },
+          "memory--overview": {
+            "label": "the list of its notes"
+          },
+          "history--search": {
+            "label": "finds old messages by words",
+            "needs": [
+              "history_search"
+            ]
+          },
+          "history--extract": {
+            "label": "reads the messages of a day or a chat",
+            "needs": [
+              "history_search"
+            ]
+          },
+          "history--overview": {
+            "label": "what a stretch of time was about",
+            "needs": [
+              "history_search"
+            ]
+          },
+          "history--stats": {
+            "label": "how many messages each chat has",
+            "needs": [
+              "history_search"
+            ]
+          },
+          "memory--facts": {
+            "label": "the values of a fact with their dates",
+            "needs": [
+              "facts"
+            ],
+            "whole": true
+          },
+          "memory--rules": {
+            "label": "what follows from the facts",
+            "needs": [
+              "rules"
+            ],
+            "whole": true
+          },
+          "lessons--create": {
+            "label": "adds a lesson",
+            "needs": [
+              "lessons"
+            ]
+          },
+          "lessons--query": {
+            "label": "finds lessons by words or tags",
+            "needs": [
+              "lessons"
+            ]
+          },
+          "lessons--list": {
+            "label": "all its lessons",
+            "needs": [
+              "lessons"
+            ]
+          },
+          "lessons--update": {
+            "label": "changes a lesson",
+            "needs": [
+              "lessons"
+            ]
+          },
+          "lessons--deprecate": {
+            "label": "marks a lesson as no longer true",
+            "needs": [
+              "lessons"
+            ]
+          },
+          "lessons--boost": {
+            "label": "trusts a lesson more",
+            "needs": [
+              "lessons"
+            ]
+          },
+          "lessons--demote": {
+            "label": "trusts a lesson less",
+            "needs": [
+              "lessons"
+            ]
+          }
+        }
+      },
+      {
+        "title": "Files, web and code",
+        "group": "Built into Connectome",
+        "rows": [
+          "settings.files",
+          "settings.web_pages",
+          "settings.code"
+        ],
+        "tools": {
+          "workspace--read": {
+            "label": "reads a file",
+            "needs": [
+              "files"
+            ]
+          },
+          "workspace--write": {
+            "label": "makes a file, or writes it anew",
+            "needs": [
+              "files"
+            ]
+          },
+          "workspace--edit": {
+            "label": "changes a part of a file",
+            "needs": [
+              "files"
+            ]
+          },
+          "workspace--edit_many": {
+            "label": "several changes at once, all or none",
+            "needs": [
+              "files"
+            ]
+          },
+          "workspace--delete": {
+            "label": "deletes a file",
+            "needs": [
+              "files"
+            ]
+          },
+          "workspace--ls": {
+            "label": "what is in a folder",
+            "needs": [
+              "files"
+            ]
+          },
+          "workspace--glob": {
+            "label": "finds files by their names",
+            "needs": [
+              "files"
+            ]
+          },
+          "workspace--grep": {
+            "label": "finds words in its files",
+            "needs": [
+              "files"
+            ]
+          },
+          "read_image": {
+            "label": "looks at a picture in its folder",
+            "needs": [
+              "files"
+            ]
+          },
+          "workspace--read_image": {
+            "label": "the same, for models that want it so",
+            "needs": [
+              "files"
+            ]
+          },
+          "save_recent_image": {
+            "label": "keeps a picture from the chat as a file",
+            "needs": [
+              "files"
+            ]
+          },
+          "fetch_reference": {
+            "label": "gets a file that a connector only named",
+            "needs": [
+              "files"
+            ]
+          },
+          "workspace--status": {
+            "label": "what is changed and not on the disk yet",
+            "needs": [
+              "files"
+            ]
+          },
+          "workspace--materialize": {
+            "label": "writes its changes to the disk",
+            "needs": [
+              "files"
+            ]
+          },
+          "workspace--sync": {
+            "label": "takes in what you changed on the disk",
+            "needs": [
+              "files"
+            ]
+          },
+          "fetch--fetch": {
+            "label": "reads a web page",
+            "needs": [
+              "web_pages"
+            ],
+            "whole": true
+          },
+          "code_execution": {
+            "label": "runs a small script that calls its tools",
+            "needs": [
+              "code"
+            ],
+            "whole": true
+          }
+        }
+      },
+      {
+        "title": "Helpers",
+        "group": "Built into Connectome",
+        "rows": [
+          "settings.subagents",
+          "settings.fleet"
+        ],
+        "tools": {
+          "subagent--spawn": {
+            "label": "starts a helper with a task",
+            "needs": [
+              "subagents"
+            ]
+          },
+          "subagent--fork": {
+            "label": "starts a copy of itself with the same conversation",
+            "needs": [
+              "subagents"
+            ]
+          },
+          "subagent--return": {
+            "label": "a helper hands back what it found",
+            "needs": [
+              "subagents"
+            ],
+            "always": "without this a helper cannot hand back what it found."
+          },
+          "subagent--list": {
+            "label": "its helpers",
+            "needs": [
+              "subagents"
+            ]
+          },
+          "subagent--peek": {
+            "label": "looks at what a helper is doing",
+            "needs": [
+              "subagents"
+            ]
+          },
+          "subagent--message": {
+            "label": "tells a helper something",
+            "needs": [
+              "subagents"
+            ]
+          },
+          "subagent--stop": {
+            "label": "stops a helper",
+            "needs": [
+              "subagents"
+            ]
+          },
+          "subagent--resume": {
+            "label": "goes on with a helper that was cut off",
+            "needs": [
+              "subagents"
+            ]
+          },
+          "subagent--adopt": {
+            "label": "takes over a helper whose own caller ended",
+            "needs": [
+              "subagents"
+            ]
+          },
+          "subagent--concurrency": {
+            "label": "how many helpers work at once",
+            "needs": [
+              "subagents"
+            ]
+          },
+          "subagent--hud": {
+            "label": "shows it a line about its helpers all the time",
+            "needs": [
+              "subagents"
+            ]
+          },
+          "fleet--launch": {
+            "label": "starts an agent from a recipe",
+            "needs": [
+              "fleet"
+            ]
+          },
+          "fleet--list": {
+            "label": "the agents that it started",
+            "needs": [
+              "fleet"
+            ]
+          },
+          "fleet--status": {
+            "label": "how one of them is",
+            "needs": [
+              "fleet"
+            ]
+          },
+          "fleet--send": {
+            "label": "writes to one of them",
+            "needs": [
+              "fleet"
+            ]
+          },
+          "fleet--command": {
+            "label": "gives one of them a command such as /status",
+            "needs": [
+              "fleet"
+            ]
+          },
+          "fleet--peek": {
+            "label": "looks at what one of them is doing",
+            "needs": [
+              "fleet"
+            ]
+          },
+          "fleet--await": {
+            "label": "waits until they are done",
+            "needs": [
+              "fleet"
+            ]
+          },
+          "fleet--relay": {
+            "label": "passes on what one of them said to another",
+            "needs": [
+              "fleet"
+            ]
+          },
+          "fleet--restart": {
+            "label": "starts one of them again",
+            "needs": [
+              "fleet"
+            ]
+          },
+          "fleet--kill": {
+            "label": "stops one of them",
+            "needs": [
+              "fleet"
+            ]
+          }
+        }
+      },
+      {
+        "title": "Chats and wake-ups",
+        "group": "Built into Connectome",
+        "rows": [
+          "settings.web",
+          "settings.reminders",
+          "settings.chat_rules",
+          "settings.quiet_chats",
+          "settings.outage_notes"
+        ],
+        "tools": {
+          "channel_list": {
+            "label": "the chats that it has"
+          },
+          "channel_publish": {
+            "label": "writes into another chat than the one it is in"
+          },
+          "channel_open": {
+            "label": "starts to follow a chat"
+          },
+          "channel_close": {
+            "label": "stops following a chat"
+          },
+          "channel_decline": {
+            "label": "stays out of a chat that it was called into"
+          },
+          "heartbeat--reminder_add": {
+            "label": "sets a reminder",
+            "needs": [
+              "reminders"
+            ]
+          },
+          "heartbeat--reminder_list": {
+            "label": "its reminders",
+            "needs": [
+              "reminders"
+            ]
+          },
+          "heartbeat--reminder_cancel": {
+            "label": "takes a reminder back",
+            "needs": [
+              "reminders"
+            ]
+          },
+          "heartbeat--heartbeat_configure": {
+            "label": "how often it looks around by itself",
+            "needs": [
+              "reminders"
+            ]
+          },
+          "heartbeat--heartbeat_status": {
+            "label": "when it does that next",
+            "needs": [
+              "reminders"
+            ]
+          },
+          "heartbeat--heartbeat_trigger": {
+            "label": "does that now",
+            "needs": [
+              "reminders"
+            ]
+          },
+          "channel-mode--set_channel_mode": {
+            "label": "whether a chat wakes it with every message or only when it is named",
+            "needs": [
+              "chat_rules"
+            ]
+          },
+          "sleep": {
+            "label": "nothing wakes it for a while",
+            "needs": [
+              "chat_rules"
+            ]
+          },
+          "wake": {
+            "label": "ends that early",
+            "needs": [
+              "chat_rules"
+            ]
+          },
+          "activity--show_in": {
+            "label": "shows in a chat that it is writing",
+            "needs": [
+              "chat_rules"
+            ]
+          },
+          "activity--hide_in": {
+            "label": "no longer shows that",
+            "needs": [
+              "chat_rules"
+            ]
+          },
+          "wake_add_rule": {
+            "label": "adds a rule for what wakes it",
+            "needs": [
+              "chat_rules"
+            ]
+          },
+          "wake_remove_rule": {
+            "label": "takes a rule away",
+            "needs": [
+              "chat_rules"
+            ]
+          },
+          "wake_accept_suggestions": {
+            "label": "takes the rules that a connector suggests",
+            "needs": [
+              "chat_rules"
+            ]
+          },
+          "wake_decline": {
+            "label": "leaves those out",
+            "needs": [
+              "chat_rules"
+            ]
+          },
+          "gate_status": {
+            "label": "its rules, and how often each counted",
+            "needs": [
+              "chat_rules"
+            ]
+          },
+          "event_tags": {
+            "label": "what a rule can go by",
+            "needs": [
+              "chat_rules"
+            ]
+          },
+          "suppression_stats": {
+            "label": "how much its rules kept from it",
+            "needs": [
+              "chat_rules"
+            ]
+          },
+          "dump_suppressed": {
+            "label": "writes what its rules kept from it into a file",
+            "needs": [
+              "chat_rules",
+              "files"
+            ]
+          },
+          "tune_out": {
+            "label": "stops listening to a chat for a while",
+            "needs": [
+              "quiet_chats"
+            ]
+          },
+          "focus": {
+            "label": "listens to one chat alone for a while",
+            "needs": [
+              "quiet_chats"
+            ]
+          },
+          "deliver_summary": {
+            "label": "the copy that reads a quiet chat reports with it",
+            "needs": [
+              "quiet_chats"
+            ],
+            "always": "without this the copy that reads a quiet chat cannot report."
+          },
+          "cancel_tuneout": {
+            "label": "that copy has it listen again",
+            "needs": [
+              "quiet_chats"
+            ],
+            "always": "without this the copy cannot call it when something cannot wait."
+          },
+          "note_disposition": {
+            "label": "that copy notes how to treat a sender",
+            "needs": [
+              "quiet_chats"
+            ]
+          },
+          "speak_in_channel": {
+            "label": "that copy writes into the chat, where it is allowed to",
+            "needs": [
+              "quiet_chats"
+            ]
+          },
+          "observers--get": {
+            "label": "who else may look at its page",
+            "needs": [
+              "web"
+            ]
+          },
+          "observers--grant": {
+            "label": "lets somebody look at its page",
+            "needs": [
+              "web"
+            ]
+          },
+          "observers--revoke": {
+            "label": "takes that back",
+            "needs": [
+              "web"
+            ]
+          }
+        }
+      },
+      {
+        "title": "Changing itself",
+        "group": "Built into Connectome",
+        "rows": [
+          "settings.self_manage",
+          "settings.own_code",
+          "settings.own_code_alone",
+          "settings.identity"
+        ],
+        "tools": {
+          "agent_settings": {
+            "label": "how much it carries and how hard it thinks, at once"
+          },
+          "settings--own": {
+            "label": "its settings that count from the next start"
+          },
+          "about--versions": {
+            "label": "which Connectome it runs on"
+          },
+          "toolsets--open": {
+            "label": "opens its drawer of rarely used tools",
+            "always": "its rarely used tools are reached through this."
+          },
+          "toolsets--act": {
+            "label": "uses a tool from there",
+            "always": "its rarely used tools are reached through this."
+          },
+          "toolsets--look": {
+            "label": "what is in there",
+            "always": "its rarely used tools are reached through this."
+          },
+          "toolsets--close": {
+            "label": "closes it",
+            "always": "its rarely used tools are reached through this."
+          },
+          "mcpl-admin--mcpl_list": {
+            "label": "its connectors",
+            "needs": [
+              "self_manage"
+            ]
+          },
+          "mcpl-admin--mcpl_deploy": {
+            "label": "adds or changes a connector",
+            "needs": [
+              "self_manage"
+            ]
+          },
+          "mcpl-admin--mcpl_restart": {
+            "label": "starts a connector again",
+            "needs": [
+              "self_manage"
+            ]
+          },
+          "mcpl-admin--mcpl_unload": {
+            "label": "takes a connector away",
+            "needs": [
+              "self_manage"
+            ]
+          },
+          "lifecycle--restart": {
+            "label": "starts itself again, for what counts only then",
+            "needs": [
+              "self_manage"
+            ]
+          },
+          "own-code--change": {
+            "label": "changes a copy of its own program",
+            "needs": [
+              "own_code"
+            ],
+            "whole": true
+          },
+          "identity--status": {
+            "label": "who it is at such a server",
+            "needs": [
+              "identity"
+            ]
+          },
+          "identity--request": {
+            "label": "uses a service as itself",
+            "needs": [
+              "identity"
+            ]
+          },
+          "identity--accept_invite": {
+            "label": "takes an invitation",
+            "needs": [
+              "identity"
+            ]
+          }
+        }
+      },
+      {
+        "title": "This computer",
+        "group": "Separate programs",
+        "about": "Programs of their own, which the agent is connected to.",
+        "rows": [
+          "settings.shell",
+          "settings.browser",
+          "settings.computer"
+        ],
+        "tools": {
+          "shell--runCommand": {
+            "label": "runs a command and gives back what it said",
+            "needs": [
+              "shell"
+            ],
+            "on": "others"
+          },
+          "shell--launch": {
+            "label": "starts a program that goes on running",
+            "needs": [
+              "shell"
+            ],
+            "on": "others"
+          },
+          "shell--tailLogs": {
+            "label": "the last lines of such a program",
+            "needs": [
+              "shell"
+            ],
+            "on": "others"
+          },
+          "shell--searchLogs": {
+            "label": "finds words in them",
+            "needs": [
+              "shell"
+            ],
+            "on": "others"
+          },
+          "shell--sendInput": {
+            "label": "types into it",
+            "needs": [
+              "shell"
+            ],
+            "on": "others"
+          },
+          "shell--sendSignal": {
+            "label": "interrupts it",
+            "needs": [
+              "shell"
+            ],
+            "on": "others"
+          },
+          "shell--listSessions": {
+            "label": "which of them run",
+            "needs": [
+              "shell"
+            ],
+            "on": "others"
+          },
+          "shell--killSession": {
+            "label": "ends one of them",
+            "needs": [
+              "shell"
+            ],
+            "on": "others"
+          },
+          "powershell--run": {
+            "label": "runs a command and gives back what it said",
+            "needs": [
+              "shell"
+            ],
+            "whole": true,
+            "on": "windows"
+          },
+          "browser--navigate": {
+            "label": "opens an address",
+            "needs": [
+              "browser"
+            ]
+          },
+          "browser--back": {
+            "label": "goes back a page",
+            "needs": [
+              "browser"
+            ]
+          },
+          "browser--snapshot": {
+            "label": "reads the page",
+            "needs": [
+              "browser"
+            ]
+          },
+          "browser--find": {
+            "label": "finds words in the page",
+            "needs": [
+              "browser"
+            ]
+          },
+          "browser--screenshot": {
+            "label": "looks at the page as a picture",
+            "needs": [
+              "browser"
+            ]
+          },
+          "browser--click": {
+            "label": "clicks",
+            "needs": [
+              "browser"
+            ]
+          },
+          "browser--type": {
+            "label": "types into a field",
+            "needs": [
+              "browser"
+            ]
+          },
+          "browser--fill_form": {
+            "label": "fills in several fields",
+            "needs": [
+              "browser"
+            ]
+          },
+          "browser--press_key": {
+            "label": "presses a key",
+            "needs": [
+              "browser"
+            ]
+          },
+          "browser--select_option": {
+            "label": "picks from a list",
+            "needs": [
+              "browser"
+            ]
+          },
+          "browser--hover": {
+            "label": "holds the mouse over something",
+            "needs": [
+              "browser"
+            ]
+          },
+          "browser--drag": {
+            "label": "drags something",
+            "needs": [
+              "browser"
+            ]
+          },
+          "browser--wait_for": {
+            "label": "waits for the page",
+            "needs": [
+              "browser"
+            ]
+          },
+          "browser--upload": {
+            "label": "gives a page a file from its folder",
+            "needs": [
+              "browser"
+            ]
+          },
+          "browser--dialog": {
+            "label": "answers a question of the page",
+            "needs": [
+              "browser"
+            ]
+          },
+          "browser--tabs": {
+            "label": "its tabs",
+            "needs": [
+              "browser"
+            ]
+          },
+          "browser--close": {
+            "label": "closes the browser",
+            "needs": [
+              "browser"
+            ]
+          },
+          "computer--apps": {
+            "label": "the programs on this computer",
+            "needs": [
+              "computer"
+            ],
+            "whole": true
+          },
+          "computer--open": {
+            "label": "starts to work in one of them",
+            "needs": [
+              "computer"
+            ],
+            "whole": true
+          },
+          "computer--use": {
+            "label": "sees its window, clicks and types",
+            "needs": [
+              "computer"
+            ],
+            "whole": true
+          }
+        }
+      },
+      {
+        "title": "Other chats",
+        "group": "Separate programs",
+        "about": "Programs of their own, which bring it the messages of another service.",
+        "rows": [
+          "settings.telegram_owner"
+        ],
+        "tools": {
+          "telegram--send_message": {
+            "label": "sends a message with buttons or its own format",
+            "needs": [
+              "telegram_owner"
+            ]
+          },
+          "telegram--reply_message": {
+            "label": "answers one certain message",
+            "needs": [
+              "telegram_owner"
+            ]
+          },
+          "telegram--edit_message": {
+            "label": "changes a message that it sent",
+            "needs": [
+              "telegram_owner"
+            ]
+          },
+          "telegram--set_buttons": {
+            "label": "puts buttons under a message",
+            "needs": [
+              "telegram_owner"
+            ]
+          },
+          "telegram--add_reaction": {
+            "label": "reacts with an emoji",
+            "needs": [
+              "telegram_owner"
+            ]
+          },
+          "telegram--remove_reaction": {
+            "label": "takes that back",
+            "needs": [
+              "telegram_owner"
+            ]
+          },
+          "telegram--fetch_media": {
+            "label": "gets a picture or a file that you sent",
+            "needs": [
+              "telegram_owner"
+            ]
+          },
+          "telegram--send_document": {
+            "label": "sends a file",
+            "needs": [
+              "telegram_owner"
+            ]
+          },
+          "telegram--list_topics": {
+            "label": "the topics of the chat",
+            "needs": [
+              "telegram_owner"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "without_tools": {
+    "bundle-memory-with-summaries": [
+      "memory--timeline"
+    ]
+  }
+}
