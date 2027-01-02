@@ -192,6 +192,13 @@ export async function interview(doc: Document, authored: TemplateDeclaration, st
   const settingFor = (prompt: InstallPrompt) => prompt.key.startsWith('settings.') ? template.parameters?.[prompt.key.slice(9)] : undefined;
   const { prompts, left, absent } = interviewPrompts(promptsFor(doc, template).filter(prompt => prompt.key !== 'settings.' + authored.variants?.setting), template);
   for (const prompt of ask ? left.filter(each => isBox(each, template)) : []) ui.note(briefly(prompt.label) + ': this does not run on this computer, so it is not among the questions.');
+  // A template of quick answers asks a new agent's person only what has no good answer yet.
+  const quick = ask !== undefined && starter && template.install?.quick === true;
+  const on = new Map<string, boolean>();
+  const askList = async (list: readonly InstallPrompt[]) => { for (const [box, ticked] of await askBoxes(ask!, list, template, each => boxNow(each, doc, template, starter))) on.set(box, ticked); };
+  // What belongs to the memory is asked with it, before the model, and a kind of memory that lacks it has no such questions.
+  const remembered = prompts.filter(prompt => isBox(prompt, template) && menuOf(prompt) === 'memory');
+  if (ask && !quick && remembered.length) await askList(remembered);
   if (modelBindings(template)) {
     const previous = field(doc, 'agent.model');
     const was = field(doc, 'agent.binding');
@@ -246,7 +253,7 @@ export async function interview(doc: Document, authored: TemplateDeclaration, st
     }
   }
   const explicit = new Set<string>();
-  // Asked together: what it may use on two lists of boxes, its tools and its connectors, and the settings that have a good answer already as one question.
+  // Asked together: what it may use on two lists of boxes, its tools and its connectors (what its memory keeps was asked with the memory), and the settings that have a good answer already as one question.
   // A number with bounds is worth a thought of its own.
   const parameter = settingFor;
   const boxes = prompts.filter(prompt => isBox(prompt, template));
@@ -254,7 +261,6 @@ export async function interview(doc: Document, authored: TemplateDeclaration, st
   const usual = (prompt: InstallPrompt) => offeredFor(prompt, doc, result, template, starter, deployed);
   const settings = prompts.filter(prompt => /^(?:settings|git)\./u.test(prompt.key) && !boxes.includes(prompt) &&
     parameter(prompt)?.kind !== 'title' && prompt.validation?.min === undefined && !prompt.alone && parameter(prompt)?.needs === undefined && accepts(prompt, usual(prompt), template));
-  const on = new Map<string, boolean>();
   let keep: boolean | undefined;
   // The agent is called what the person types (`title`, where the template has such a setting); the name of its folder
   // and service is made from that, and an agent that has one already keeps it.
@@ -269,8 +275,6 @@ export async function interview(doc: Document, authored: TemplateDeclaration, st
       ui.note(whyNot(prompt, text, template));
     }
   };
-  // A template of quick answers asks a new agent's person only what has no good answer yet.
-  const quick = ask !== undefined && starter && template.install?.quick === true;
   // The second agent of an account needs a name to tell it by.
   const first = !nameTaken(typeof doc.home === 'string' ? doc.home : '', technicalName(title && usual(title) || ''), folder);
   if (quick && first && title && accepts(title, usual(title), template)) setField(result, title.key, titled = usual(title)!);
@@ -304,10 +308,7 @@ export async function interview(doc: Document, authored: TemplateDeclaration, st
     } else if (ask && boxes.includes(prompt)) {
       // An agent without an answer has what the template gives it then, which need not be what a new one is offered: only what
       // the person ticks is turned on for it, also where it is stopped or its installation was cut off.
-      if (!on.has(key)) {
-        const list = boxes.filter(each => menuOf(each) === menuOf(prompt));
-        for (const [box, ticked] of await askBoxes(ask, list, template, each => boxNow(each, doc, template, starter))) on.set(box, ticked);
-      }
+      if (!on.has(key)) await askList(boxes.filter(each => menuOf(each) === menuOf(prompt)));
       if (!on.get(key)) value = 'off';
       else if (parameter(prompt)!.kind === 'toggle') value = 'on';
       else value = await askAnswer(ask, { ...prompt, required: true }, template, ui, fallback === 'off' ? undefined : fallback, true);

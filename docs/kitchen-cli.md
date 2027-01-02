@@ -1155,7 +1155,9 @@ A `toggle` without a `connector` is a setting that is on or off. The installer
 shows it as a box, as it does the connectors, under its own label. There are two
 lists of boxes, in the order of their first prompts: a prompt with
 `menu: connectors` is on the one of the connectors, every other on that of the
-tools. The value of `default` on the prompt is what a new agent is offered: `on`
+tools. One with `menu: memory` is about what the memory keeps: those have a list
+of their own, asked right after the kind of memory and before the model. A kind
+that lacks them (`without.prompts` of the variant) brings no such list. The value of `default` on the prompt is what a new agent is offered: `on`
 shows the box ticked. The `default` of the parameter is what an agent has that
 nobody asked: one from before the setting, also where it is stopped, and a new one
 installed with `--answers`, for which the file ticks what it names. An

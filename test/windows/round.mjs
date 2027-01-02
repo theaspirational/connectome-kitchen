@@ -53,6 +53,11 @@ const choose = async (what, answer, ms = 20_000) => { await shown.see(what, ms, 
 /** The questions, from the first one; `kind`: 1, 2 or 3 for how it remembers, or nothing where that is not asked. */
 async function questions(kind) {
   if (kind) { await shown.see(/How should the agent remember/u, 400_000); must(/WARNING: Turning on both memories[\s\S]*NOT RECOMMENDED/u.test(shown.all()), 'no warning about both memories'); await sleep(300); await shown.type(String(kind)); }
+  // What Bundle Memory alone keeps besides is asked with it, and its boxes are on no other list.
+  if (kind === 1) {
+    await shown.see(/What should its memory keep besides its notes\?[\s\S]*Space ticks a box/u, 20_000, true); await sleep(200); must(/Facts by date/u.test(shown.all()) && /Rules over facts/u.test(shown.all()), 'facts and rules are not offered');
+    if (mode === 'rules') { await shown.keys(' '); await shown.keys('\x1b[B'); await shown.keys(' '); } await shown.type('');
+  } else must(!/What should its memory keep/u.test(shown.all()), 'asked what this memory has not');
   // The key comes right after the model. A wrong address is refused, and with Shift+Tab, Tab or the left arrow each question is gone back from.
   const back = async (what, key) => { await shown.see(what, 20_000, true); await sleep(300); await shown.press(key); }, GATE = /address of the Gate for GPT models/u;
   await choose(/How does the agent get to its model/u, '4', 400_000);
@@ -63,8 +68,7 @@ async function questions(kind) {
   await choose(/\(hidden\):/u, KEY); await back(/your agent called\?/u, '\t'); await choose(/Enter keeps the one you gave \(hidden\):/u, '');
   await choose(/your agent called\?/u, 'Test');
   await shown.see(/Space ticks a box/u, 20_000, true); await sleep(200); const list = shown.all();
-  must(kind !== 1 ? !/Facts by date|Rules over facts/u.test(list) : /Facts by date/u.test(list) && /Rules over facts/u.test(list), 'facts and rules are offered where they are not, or not where they are'); must(!/\[.\] Its own program/u.test(list), 'offered, and not for Windows');
-  if (mode === 'rules') { for (let i = 0; i < 14; i++) await shown.keys('\x1b[B'); await shown.keys(' '); await shown.keys('\x1b[B'); await shown.keys(' '); }
+  must(!/\[.\] (Facts by date|Rules over facts)/u.test(list), 'facts and rules are among the tools'); must(!/\[.\] Its own program/u.test(list), 'offered, and not for Windows');
   await shown.type(''); await shown.see(/Space ticks a box/u, 20_000, true); must(!/\[.\] (Computer Use|Browser)/u.test(shown.all()), 'Computer Use or Browser is offered'); await sleep(200); if (telegram) await shown.keys(' '); await shown.type('');
   if (telegram) await choose(/Telegram user ID/u, '123456789');
   if (kind === 3 || !kind) { await choose(/at once, in tokens/u, '60000'); await choose(/Up and down or a number/u, ''); }

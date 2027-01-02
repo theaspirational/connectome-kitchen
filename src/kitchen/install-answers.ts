@@ -374,12 +374,12 @@ export const boxUnasked = (prompt: InstallPrompt, doc: Document, template: Templ
   return accepts(prompt, own, template) ? own : unanswered(prompt, template);
 };
 
-const MENUS = { connectors: 'Which connectors should the agent have besides this chat?', tools: 'Which tools may the agent use besides its memory?' };
+const MENUS = { memory: 'What should its memory keep besides its notes?', connectors: 'Which connectors should the agent have besides this chat?', tools: 'Which tools may the agent use besides its memory?' };
 export const menuOf = (prompt: InstallPrompt): keyof typeof MENUS => prompt.menu ?? 'tools';
 
 /**
- * One list of what the agent may use, asked once with a box for each: its connectors, or its tools (`prompts` are all of one
- * list). One that works only with another one cannot be ticked without it. `current` is what the agent has; without that, a
+ * One list of what the agent has or may use, asked once with a box for each: what its memory keeps, its connectors, or its tools
+ * (`prompts` are all of one list). One that works only with another one cannot be ticked without it. `current` is what the agent has; without that, a
  * box is ticked as the template offers it to a new agent.
  */
 export async function askBoxes(interview: Interview, prompts: readonly InstallPrompt[], template: TemplateDeclaration,

@@ -1095,7 +1095,7 @@ export interface InstallPrompt {
   /** Asked by itself, not in one question with the settings that have a good answer already. */
   alone?: true;
   /** The list that a box is on; without it, that of the tools. */
-  menu?: 'connectors' | 'tools';
+  menu?: 'connectors' | 'tools' | 'memory';
   /** A box that a new agent has ticked: an agent from before it is asked about it once, at its update. Any other new box is only named there. */
   askOnUpdate?: true;
   /**
@@ -1165,7 +1165,7 @@ export function validateInstallAnswer(prompt: InstallPrompt, value: Json | undef
   return promptDecoder(key, template)!(answer, key);
 }
 
-const promptMenu = (value: Json, at: string) => choices(value, at, ['connectors', 'tools'] as const);
+const promptMenu = (value: Json, at: string) => choices(value, at, ['connectors', 'tools', 'memory'] as const);
 
 function installRecord(value: Json, at: string, template: ReturnType<typeof templateFields>) {
   const record = closed(value, at, ['prompts'], ['remote', 'launch', 'chat', 'quick', 'releases']);

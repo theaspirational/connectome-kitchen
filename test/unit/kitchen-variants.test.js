@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { DECL_SCHEMA, readTemplateDeclaration, resolveDeclarations, selectAgent, templateFor, validateInstanceDeclaration, validateTemplateDeclaration } from '../../dist/kitchen/decl.js';
-import { askKind, settlePlaces } from '../../dist/kitchen/install.js';
+import { askKind, interview, settlePlaces } from '../../dist/kitchen/install.js';
 import { renderRecipe } from '../../dist/kitchen/recipe.js';
 import { check, state } from '../../dist/plugins/bundle-memory.mjs';
 import { releaseVariants } from '../../scripts/release-template.mjs';
@@ -137,6 +137,38 @@ test('the installer asks for the kind by the words of the template, and an agent
     assert.deepEqual(await to({ ...now, settings: { memory: 'both' } }, {}, ask('By summaries')), ['both.json', 'both']);
     for (const other of ['summaries', 'notes']) await assert.rejects(to({ ...now, settings: { memory: other } }, {}, ask()), new RegExp('in agent\\.yaml is ' + other + ', and the agent was installed with both', 'u'));
   } finally { fs.rmSync(root, { recursive: true }); }
+});
+
+test('what the memory keeps is asked with the kind of memory, before the model, and only where that kind has it', async () => {
+  const box = (label, menu) => ({ label, choices: ['off', 'on'], default: 'off', ...(menu && { menu }) });
+  const template = validateTemplateDeclaration(manifest((it, of) => {
+    Object.assign(it.parameters, { facts: { kind: 'toggle', default: 'off' }, rules: { kind: 'toggle', needs: 'facts', default: 'off' }, files: { kind: 'toggle', default: 'off' } });
+    it.agent.bindings.push(slot('/memory/facts', 'parameters.facts'), slot('/memory/rules', 'parameters.rules'), slot('/files', 'parameters.files'));
+    Object.assign(it.install.prompts, { 'settings.files': box('Files'), 'settings.facts': box('Facts', 'memory'), 'settings.rules': box('Rules', 'memory') });
+    of.both.without = { bindings: ['/memory/facts', '/memory/rules'], prompts: ['settings.facts', 'settings.rules'] };
+    of.summaries.without.prompts.push('settings.facts', 'settings.rules');
+  }));
+  const through = async (kind, { starter = true, settings, tick = ['Facts', 'Rules'] } = {}) => {
+    const asked = [], ui = { note() {}, warning() {}, interview: {
+      select: async (label, shown, fallback) => { asked.push(label); return label.startsWith('How should') ? kind : fallback; }, text: async (label, fallback) => fallback ?? (/mail/u.test(label) ? 'example@example.invalid' : 'Example'), confirm: async () => true,
+      checklist: async (label, items) => { asked.push([label, items.map(item => [item.label, item.checked, item.needs])]); return items.map(item => item.checked || tick.includes(item.label)); } } };
+    const doc = { name: 'example', home, paths: {}, extends: { source: 'example.invalid/example', commit, sha256: hash }, ...(settings && { settings }) };
+    const result = await interview(doc, template, starter, { answers: null, keepAnswers: false }, { ui }, [], undefined, { stands: () => !starter, setting: () => undefined, taken: () => false });
+    return { asked, settings: result.settings };
+  };
+  const first = await through('By notes'), memory = 'What should its memory keep besides its notes?', tools = 'Which tools may the agent use besides its memory?';
+  assert.deepEqual(first.asked.slice(0, 3), ['How should it remember?', [memory, [['Facts', false, undefined], ['Rules', false, 0]]], 'How does the agent get to its model?']);
+  assert.deepEqual(first.asked.filter(Array.isArray).map(each => each[0]), [memory, tools]);
+  assert.deepEqual(first.asked.find(each => each[0] === tools)[1].map(each => each[0]), ['Files']);
+  assert.deepEqual([first.settings.facts, first.settings.rules, first.settings.files], ['on', 'on', 'off']);
+  for (const kind of ['By both', 'By summaries']) {
+    const { asked, settings } = await through(kind);
+    assert.deepEqual([asked.filter(Array.isArray).map(each => each[0]), settings.facts, settings.rules], [[tools], undefined, undefined], kind);
+  }
+  // An agent that is there: what it has is ticked, and the kind is not asked.
+  const again = await through(undefined, { starter: false, settings: { facts: 'on' }, tick: [] });
+  assert.deepEqual(again.asked[0], [memory, [['Facts', true, undefined], ['Rules', false, 0]]]);
+  assert.deepEqual([again.settings.facts, again.settings.rules], ['on', 'off']);
 });
 
 test('the place of the memory in agent.yaml follows the kind of a new agent, and one that its person chose stays', () => {
