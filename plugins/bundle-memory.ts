@@ -3,7 +3,8 @@
  *
  * The checks follow the Host's own code at connectome-host 760d382d and this CLI's documented pack rules:
  *   - DNA: `readDnaManifest` (extensions/bundle-memory/dna-manifest.ts), the algorithm `bun scripts/pilot/dna-digest.ts`
- *     prints. Ported byte for byte below; test/unit/kitchen-memory.test.js holds vectors computed by the Host's code.
+ *     prints. Ported byte for byte below; test/unit/kitchen-memory.test.js holds vectors computed by the Host's code. A recipe
+ *     with `gitPublication` has no pin: the Host takes the DNA from the commits.
  *   - Policy: `checkBundlePolicyFiles` (scripts/pilot/preflight-bundle-memory.ts): `meta/purpose.md` frontmatter with
  *     `write_policy: proposals` and `direct.prefixes` holding core/ and notes/ (no `direct.types`), and
  *     `protocols/memory.md`. Kitchen requires Memory and, when v1TimelineFiles is on, timeline in `meta/extraction-plan.md`.
@@ -312,15 +313,19 @@ function checkIdentity(pack: string, env: Record<string, string>, declared: { na
   return { name, ok: true, detail: 'the effective OKFy Git committer and author match the declared identity' };
 }
 
-function checkDna(pack: string, dnaPin: string): Check {
+/** With `dnaPin` undefined the recipe pins nothing: the Host takes a committed change up by itself, and a file it cannot use leaves
+ *  the agent with the DNA it has. So then this only says what is there. */
+function checkDna(pack: string, dnaPin: string | undefined): Check {
   const name = 'memory.dna';
   try {
     const { sha256, files } = readDnaManifest(pack);
+    if (dnaPin === undefined) return { name, ok: true, detail: files.length + ' DNA file(s); a committed change is used from the next window on' };
     return { name, ok: sha256 === dnaPin, detail: sha256 === dnaPin
       ? files.length + ' file(s) match the pinned recipe DNA ' + sha256
       : 'DNA digest mismatch: disk ' + sha256 + ', pinned recipe ' + dnaPin };
   } catch (error) {
     const code = error instanceof DnaLayoutError ? error.code : (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? 'ENOENT' : 'unreadable';
+    if (dnaPin === undefined && code !== 'ENOENT') return { name, ok: true, code: code.toLowerCase(), detail: 'the agent keeps the DNA it has, since dna/ cannot be used: ' + DNA_WORDS[code]! };
     return { name, ok: false, code: code.toLowerCase(), detail: 'DNA refused (' + code + '): ' + DNA_WORDS[code]! };
   }
 }
@@ -629,14 +634,15 @@ function packChecks(request: CheckRequest): Check[] {
   if (typeof config?.bundlePath !== 'string' || server.args.length !== serve + 2 || server.args[serve] !== 'serve'
     || server.args[serve + 1] !== config.bundlePath || (pack !== config.bundlePath && !ofSession(pack, config.bundlePath) && !request.fresh?.includes(key)))
     return fail('the extension bundlePath must match the positional external pack path in the effective recipe');
-  const dna = config.dnaSha256;
-  if (typeof dna !== 'string' || !SHA.test(dna)) return fail('the effective recipe must pin the pack DNA digest');
+  // A Host that publishes the memory in Git takes the DNA from its commits, and has no use for a pin, also where an older recipe has one.
+  const dna = config.gitPublication === true ? undefined : config.dnaSha256;
+  if (config.gitPublication !== true && (typeof dna !== 'string' || !SHA.test(dna))) return fail('the effective recipe must pin the pack DNA digest');
   if (request.phase === 'plan' && absent(pack))
     return [{ name: 'memory.pack', ok: true, detail: 'pack does not exist yet; prepare checks its seed before publication' }];
   if (!directory(pack) || !directory(path.join(pack, '.git')))
     return [{ name: 'memory.pack', ok: false, detail: 'the selected state path is not a real Git pack directory', code: 'pack' }];
   const env = { env: (object(server.env) ?? {}) as Record<string, string>, inheritEnv: server.inheritEnv === true };
-  return [checkDna(pack, dna.toLowerCase()), checkPolicy(pack),
+  return [checkDna(pack, typeof dna === 'string' ? dna.toLowerCase() : undefined), checkPolicy(pack),
     checkMemoryType(pack, object(config.nativeReview)?.v1TimelineFiles === true),
     checkIdentity(pack, effectiveOkfyEnv(request.unit_env, env), git)];
 }
@@ -881,13 +887,14 @@ export function state(request: StateRequest) {
   const store = checkStore(request.copies.data_dir!, request.build_app);
   const checks = [store.check];
   if (withoutPack(request.config)) return { protocol: PROTOCOL, hook: 'state', checks: wireChecks(checks), values: store.check.code === 'inspection_budget' ? {} : store.values };
-  let packDnaSha256: string | null = null;
+  let packDnaSha256: string | null = null, read = false;
   if (pack && directory(pack)) {
-    try { packDnaSha256 = readDnaManifest(pack).sha256; } catch { /* red below */ }
+    // A DNA that cannot be used is the matter of the check `memory.dna`, which knows what it means for the agent.
+    try { packDnaSha256 = readDnaManifest(pack).sha256; read = true; } catch (error) { read = error instanceof DnaLayoutError; }
     checks.push(checkPolicy(pack), checkMemoryType(pack));
   }
-  checks.push({ name: 'memory.pack_snapshot', ok: packDnaSha256 !== null, detail: packDnaSha256
-    ? 'pack DNA was read from the copy' : 'the copy of the pack or its DNA could not be read' });
+  checks.push({ name: 'memory.pack_snapshot', ok: read, detail: packDnaSha256 ? 'pack DNA was read from the copy'
+    : read ? 'the copy of the pack was read; its DNA cannot be used as it is' : 'the copy of the pack or its DNA could not be read' });
   return { protocol: PROTOCOL, hook: 'state', checks: wireChecks(checks),
     values: store.check.code === 'inspection_budget' ? {} : { ...store.values, packDnaSha256 } };
 }

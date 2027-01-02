@@ -769,7 +769,8 @@ plugin:
 Use `dist/plugins/bundle-memory.mjs` from `npm run build`. Place its bytes at
 `${inputs.dir}/objects/<sha256>/bundle-memory.mjs` and pin that digest. The plugin selects the Git pack
 from `externals.memory.data` (`config.pack` names the matching copied resource if its key is not `pack`).
-It checks the recipe's `extensions["bundle-memory"].config.dnaSha256` and requires
+It checks the recipe's `extensions["bundle-memory"].config.dnaSha256`, unless the recipe has `gitPublication: true`
+(the Host then takes the DNA from the commits and needs no pin), and requires
 `bundlePath` to match the positional pack argument in `["serve", <pack path>]`.
 Keep `mcpServers.memory.source: {external: true}` and use a root-maintained executable that implements
 legacy stdio. Host's bundle-memory tool isolation requires this exact invocation, not an interpreter with a script arg.
@@ -2125,7 +2126,9 @@ is not one), there is no `direct.types`, and `types` in `meta/extraction-plan.md
 
 **DNA.** A pack may have no `dna/`, or an empty one. That has a digest of its own, which the recipe pins like any other; the other refusals
 carry the Host's codes (`link`, `layout`, `empty`). The receipt words are kitchen's closed ones: the Host's messages
-quote file names from the pack.
+quote file names from the pack. A recipe with `gitPublication: true` needs no pin, and one that is there counts for nothing:
+the Host uses a committed change of `dna/` from the agent's next window on, and keeps the DNA it has where a file can't be
+used. There the check `memory.dna` only says which of the two it is, and is never red for it.
 
 **Git identity.** `git.name` and `git.email` are required fields of the declaration, with no
 default for Git state; a missing one is `E_DECL` (exit 2) before anything is read beyond the declaration. `prepare` writes them into

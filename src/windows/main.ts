@@ -20,7 +20,7 @@ import { KitchenError } from '../kitchen/errors.js';
 import { collectSecrets, interview, type Installed, whatToChange } from '../kitchen/install.js';
 import { WayBack } from '../kitchen/way-back.js';
 import { signInToChatGpt, WayIn } from '../kitchen/way-in.js';
-import { field, keptDigests, setField, type Document } from '../kitchen/install-answers.js';
+import { field, keptDigests, droppedSettings, setField, type Document } from '../kitchen/install-answers.js';
 import { starterInstance } from '../kitchen/new.js';
 import { openKitchenUI, type KitchenUI } from '../kitchen/prompt.js';
 import { renderRecipe, type Obj } from '../kitchen/recipe.js';
@@ -440,7 +440,8 @@ async function move(name: string): Promise<void> {
   // Its memory was made by the template of before, so the digests are those of then.
   const then = path.join(old, 'media', 'template.yaml'), was = fs.existsSync(then) ? readTemplateDeclaration(fs.readFileSync(then, 'utf8')).parameters : undefined;
   const mine = before['settings'] as Record<string, string> | undefined;
-  const digests = keptDigests(mine ?? {}, was, readTemplate().parameters), next = { ...before, version: build.version, ...(digests.length > 0 && { settings: { ...mine, ...Object.fromEntries(digests) } }) };
+  const digests = keptDigests(mine ?? {}, was, readTemplate().parameters), gone = droppedSettings({ layer: mine ?? {}, parameters: was }, readTemplate().parameters);
+  const next = { ...before, version: build.version, ...((digests.length > 0 || gone.length > 0) && { settings: { ...Object.fromEntries(Object.entries(mine ?? {}).filter(([key]) => !gone.includes(key))), ...Object.fromEntries(digests) } }) };
   resolve(next, readTemplate()); // what the new version does not take is told before anything stops
   out('Moving ' + name + ' from ' + version + ' to ' + build.version + '. What it has is copied first...');
   const ran = (await running(name)) !== null;

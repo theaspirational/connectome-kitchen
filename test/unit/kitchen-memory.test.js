@@ -185,6 +185,22 @@ test('a pack may have no DNA: no dna/ and an empty one have one digest, the Host
   assert.equal(dnaOf({}), NONE);
 });
 
+test('a recipe with gitPublication pins no DNA: a change is fine, a DNA that cannot be used is told and is not red, and an old pin counts for nothing', () => {
+  const look = (root, dna) => {
+    const request = checkRequest(root), config = request.recipe.extensions['bundle-memory'].config;
+    config.gitPublication = true; if (dna === undefined) delete config.dnaSha256; else config.dnaSha256 = dna;
+    if (!fs.existsSync(path.join(root, '.git'))) git(['init', '--quiet', '--initial-branch=main', root]);
+    return call(request).checks.find(row => row.name === 'memory.dna');
+  };
+  for (const pin of [undefined, HOST_VECTORS[3][1], 'nonsense']) assert.match(look(tree(DNA_FILES), pin).detail, /^2 DNA file/u);
+  const broken = look(tree({ 'dna/10-a.md': '   \n' }));
+  assert.deepEqual([broken.ok, broken.code], [true, 'empty']);
+  assert.match(broken.detail, /keeps the DNA it has/u);
+  // Without it the pin is still asked for.
+  const request = checkRequest(tree(DNA_FILES)); delete request.recipe.extensions['bundle-memory'].config.dnaSha256;
+  assert.deepEqual(call(request).checks.map(({ name, ok }) => [name, ok]), [['memory.recipe', false]]);
+});
+
 test('a pack whose Git configuration holds a credential is refused', () => {
   assert.equal(checkGitConfigClean('/usr/bin/git', repo()).ok, true);
   const token = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2';
