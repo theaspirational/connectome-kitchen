@@ -442,16 +442,19 @@ function genericChecks(decl: Declaration, t: Target, root: string, uid: number):
   return checks;
 }
 
+/** A template that names nothing as frozen says so of what it makes. A resource that an earlier one made keeps the list of then. */
+const frozenOf = (t: Target, marker: Marker): string[] => t.frozen.length ? t.frozen : marker.frozen.paths;
+
 function frozenCheck(decl: Declaration, t: Target, root: string, uid: number, marker: Marker, seedDigest?: string): Check {
-  const name = 'state.' + t.key + '.frozen';
+  const name = 'state.' + t.key + '.frozen', frozen = frozenOf(t, marker);
   let found: string;
-  try { found = seedDigest ?? frozenManifest(scan(root, uid, t.frozen), t.frozen); } catch {
+  try { found = seedDigest ?? frozenManifest(scan(root, uid, frozen), frozen); } catch {
     return { name, ok: false, detail: 'a frozen entry is missing, linked, has the wrong type or could not be read safely' };
   }
   const agreement = decl.agreed?.[t.key];
-  if (agreement === undefined && hash(t.frozen) !== marker.frozen.list_sha256)
+  if (agreement === undefined && hash(frozen) !== marker.frozen.list_sha256)
     return { name, ok: false, detail: 'frozen list changed from ' + JSON.stringify(marker.frozen.paths) + ' to ' +
-      JSON.stringify(t.frozen) + '; current digest ' + found + '; agree by setting `agreed.' + t.key + '`' };
+      JSON.stringify(frozen) + '; current digest ' + found + '; agree by setting `agreed.' + t.key + '`' };
   const expected = agreement ?? marker.frozen.sha256;
   return { name, ok: found === expected, detail: found === expected ? 'agreed frozen digest ' + found :
     'frozen digest mismatch: disk ' + found + ', agreed ' + expected + '; agree by setting `agreed.' + t.key + '` before first start, or explicitly while stopped after launch' };

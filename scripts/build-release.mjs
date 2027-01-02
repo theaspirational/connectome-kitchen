@@ -371,8 +371,10 @@ addConnectors(next, setup, ownConnectors);
 next.install = setup.install;
 next.state[noted].first_note = firstNote;
 // What a new agent knows on its first day, from the template's repository too. An agent that is there keeps its memory: an update never writes into it.
-for (const [key, { seed }] of Object.entries(kept.state)) {
+for (const [key, { seed, frozen }] of Object.entries(kept.state)) {
   if (!seed) continue;
+  // What of it may not change is the seed's too.
+  if (frozen) next.state[key].frozen = frozen; else delete next.state[key].frozen;
   const bytes = fs.readFileSync(path.join(options.template, seed.input));
   must(sha256(bytes) === seed.sha256, seed.input + ' of the template repository is not the one that its template.yaml names');
   fs.writeFileSync(path.join(media, seed.input), bytes);

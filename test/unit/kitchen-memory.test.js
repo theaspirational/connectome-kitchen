@@ -53,7 +53,6 @@ test('the DNA digest is the Host\'s manifest digest (scripts/pilot/dna-digest.ts
 
 test('the DNA layout refusals are the Host\'s, code for code', () => {
   const code = root => check(root, 'memory.dna').code ?? 'accepted';
-  assert.equal(code(tree({})), 'empty');
   assert.equal(code(tree({ 'dna/1-a.md': 'x\n' })), 'layout');
   assert.equal(code(tree({ 'dna/10-a.md': 'x\n', 'dna/10-b.md': 'y\n' })), 'layout');
   assert.equal(code(tree({ 'dna/10-a.md': '﻿x\n' })), 'layout');
@@ -167,14 +166,23 @@ test('review round 1: policy and Memory type are exact members of structured fie
   assert.equal(checkMemoryType(plan('---\ncreated: 2026-01-01\ntypes:\n- Protocol\n- Memory\n---\n')).ok, true);
 });
 
-test('review round 1: no DNA refusal quotes a name from the pack, and a pack with no dna/ fails on lstat as the Host does', () => {
+test('review round 1: no DNA refusal quotes a name from the pack', () => {
   const marker = 'sk-ant-' + 'dnaentrymarker0123456789abcdef';
   const root = tree({ ...PACK_FILES, ['dna/' + marker + '.md']: 'x\n' });
   git(['init', '--quiet', '--initial-branch=main', root]);
   assert.doesNotMatch(JSON.stringify(call(checkRequest(root)).checks), /dnaentrymarker/u);
-  const none = path.join(SCRATCH, 'no-dna-' + n);
-  fs.mkdirSync(none, { recursive: true });
-  assert.equal(check(none, 'memory.dna').code, 'enoent');
+});
+
+test('a pack may have no DNA: no dna/ and an empty one have one digest, the Host\'s, and a pin of other DNA is red', () => {
+  const NONE = 'd5ecaa15fdd1a1d40765bf1dcc8e5df395c22895d0ce3ab13d662bf60aa4472b'; // dna-digest.ts of the Host, on an empty folder
+  const without = tree({ 'core/x.md': 'x\n' }), empty = tree({ 'core/x.md': 'x\n' });
+  fs.rmdirSync(path.join(without, 'dna'));
+  for (const root of [without, empty]) {
+    assert.equal(check(root, 'memory.dna', { dna: NONE }).ok, true);
+    assert.equal(check(root, 'memory.dna', { dna: HOST_VECTORS[0][1] }).ok, false);
+  }
+  assert.equal(check(tree(DNA_FILES), 'memory.dna', { dna: NONE }).ok, false);
+  assert.equal(dnaOf({}), NONE);
 });
 
 test('a pack whose Git configuration holds a credential is refused', () => {

@@ -133,13 +133,25 @@ export interface FormerSettings {
 }
 
 /**
+ * A digest is of something that the agent has already, and a template's default of what it gives a new agent. So where the default
+ * of the target (`target`) is another than that of the template before it (`former`), an agent that was made with the former one
+ * and has no digest of its own in agent.yaml (`layer`) goes on with that one, now written there.
+ */
+export const keptDigests = (layer: object, former: TemplateDeclaration['parameters'] = {}, target: TemplateDeclaration['parameters'] = {}): [string, string][] =>
+  Object.entries(target).flatMap(([key, { kind, default: usual }]) => {
+    const had = Object.hasOwn(former, key) ? former[key]!.default : undefined;
+    return kind === 'sha256' && had !== undefined && had !== usual && !Object.hasOwn(layer, key) ? [[key, had] as [string, string]] : [];
+  });
+
+/**
  * The settings that settings of the target template take the place of (a parameter's `from`), as the agent had them, and on the way
  * back the number that such a setting was made of. One that agent.yaml has already is never written over. Where an update was cut
- * off and the target is what runs, the agent has again what it runs with.
+ * off and the target is what runs, the agent has again what it runs with. The digests that it was made with are kept (`keptDigests`).
  */
 export function carriedSettings({ layer, parameters: former = {}, deployed = {}, ahead, same, earlier = () => [] }: FormerSettings, target: TemplateDeclaration['parameters'] = {}): Map<string, string> {
   const carried = new Map<string, string>(), has = (of: object, key: string) => Object.hasOwn(of, key);
   if (same) return new Map(ahead === 'other' ? Object.entries(deployed).filter(([key]) => !has(layer, key)) : []);
+  for (const [key, value] of keptDigests(layer, former, target)) carried.set(key, value);
   // What agent.yaml says, and the default of the release that runs, unless agent.yaml is the target's already and so says all.
   const had = (key: string) => layer[key] ?? (ahead === 'target' ? undefined : former[key]?.default);
   for (const [key, { from }] of Object.entries(target)) {
