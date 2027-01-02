@@ -148,7 +148,9 @@ if (kind !== 1) await step('the conversation fills up: older parts become summar
   await until(180_000, 'a summary', () => (log().match(/ SUMMARY /gu) ?? []).length > before); await sleep(4000); console.log(log().split('\n').slice(-8).map(l => l.slice(0, 160)).join('\n')); if (kind === 2) { await until(180_000, 'a Review too', () => /REVIEW plan/u.test(log())); await sleep(4000); console.log(memory('log', '-n', '4', '--format=%h %s')); must(memory('status', '--porcelain') === '', 'not clean'); }
   quiet('stop', agent); quiet('start', agent); /* beside notes the first words are in a summary by now, and the stand-in's summaries do not repeat them */ await chat(kind === 2 ? 'DO-YOU-KNOW I remember stretch' : 'DO-YOU-KNOW teal', 'I-KNOW-THAT'); });
 await step('the install command again: other settings', async () => {
-  shown = connectome('install', agent); if (kind) await shown.see(/Bundle Memory|Autobiographical/u, 30_000); await choose(/Up and down or a number/u, '', 30_000);
+  shown = connectome('install', agent); if (kind) await shown.see(/Bundle Memory|Autobiographical/u, 30_000);
+  if (kind === 1) { await shown.see(/What should its memory keep besides its notes\?[\s\S]*Space ticks a box/u, 30_000); must(new RegExp('\\[' + (mode === 'rules' ? 'x' : ' ') + '\\] Facts by date', 'u').test(shown.all()), 'not as the agent has it'); await sleep(300); await shown.type(''); }
+  await choose(/Up and down or a number/u, '', 30_000);
   for (let i = 0, ticked = false; i < 30 && !/Talk to|does not come up/u.test(shown.all()); i++) { const screen = shown.all(); if (shown.exit) break; if (!ticked && /Space ticks a box/u.test(screen.split('\n').slice(-3).join('\n'))) { ticked = true; await shown.keys(' '); } await shown.type(''); await sleep(1500); }
   await shown.see(/Talk to (?!it)\S+ now\?/u, 240_000); await shown.type('n'); await shown.end(20_000); console.log(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')); await chat('hello after the change', 'MOCK-REPLY-OK'); });
 if (mode === 'alone') await step('from the list of its answers over to Claude at the same Gate, and back to GPT', async () => {
