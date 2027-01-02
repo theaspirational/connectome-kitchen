@@ -69,11 +69,22 @@ export function modelLimit(doc: Document, template: TemplateDeclaration): number
   return known.length ? Math.min(...known) : undefined;
 }
 
+/** A number of tokens, where it is a round one of millions also in short. */
+const tokens = (count: number): string => count + ' tokens' + (count >= 1_000_000 && count % 100_000 === 0 ? ' (' + count / 1_000_000 + 'M)' : '');
+
 /** What to say of the model where its limit bounds an answer. */
 export function limitWords(prompt: InstallPrompt, doc: Document, template: TemplateDeclaration): string | undefined {
   if (!prompt.validation?.model) return undefined;
   const model = String(field(doc, 'agent.model') ?? template.agent.model), takes = modelLimit(doc, template);
-  if (settingOf(prompt, template)?.kind !== 'integer') return takes === undefined ? 'How much ' + model + ' takes in one request is not known here, so even with a yes it does not go past the hard limit.' : undefined;
+  if (settingOf(prompt, template)?.kind !== 'integer') {
+    // May it go past its own limit? How far that is: to the context limit of this model.
+    if (takes === undefined) return 'How much ' + model + ' takes in one request is not known here, so even with a yes it does not go past the hard limit.';
+    const key = template.install?.prompts.find(each => each.validation?.model && settingOf(each, template)?.kind === 'integer')?.key.slice(9);
+    const hard = key === undefined ? undefined : Number(field(doc, 'settings.' + key) ?? template.parameters?.[key]?.default);
+    const most = 'the context limit of ' + model + ' at its provider: ' + tokens(takes);
+    return hard !== undefined && hard >= takes ? 'Here a yes changes nothing: the hard limit is already ' + most + '.'
+      : 'With a yes it may go up to ' + most + '.' + (hard === undefined ? '' : ' With no it stays under your hard limit: ' + tokens(hard) + '.');
+  }
   return takes === undefined ? 'How much ' + model + ' takes in one request is not known here, so stay under what its provider says.'
     : model + ' takes ' + takes + ' tokens in one request at most.';
 }

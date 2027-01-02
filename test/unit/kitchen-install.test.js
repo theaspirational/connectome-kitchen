@@ -255,7 +255,14 @@ test('the two limits of a conversation: bounded by the model and by each other, 
   assert.match(limitWords(hard, { agent: { model: 'big-9' } }, template), /not known here, so stay under what its provider says/u);
   assert.equal(limitWords(soft, now, template), undefined);
   assert.match(limitWords({ ...pass, validation: { model: true } }, { agent: { model: 'big-9' } }, template), /even with a yes it does not/u);
-  assert.equal(limitWords({ ...pass, validation: { model: true } }, now, template), undefined);
+  // May it pass the hard limit? How far a yes goes is said with the number of the model that is picked now.
+  const far = (model, of) => limitWords({ ...pass, validation: { model: true } }, { agent: { model }, settings: of === undefined ? {} : { hard: of } }, template);
+  assert.equal(far('big-1'), 'With a yes it may go up to the context limit of big-1 at its provider: 872000 tokens. With no it stays under your hard limit: 272000 tokens.');
+  assert.equal(far('big-2-pro', '100000'), 'With a yes it may go up to the context limit of big-2-pro at its provider: 400000 tokens. With no it stays under your hard limit: 100000 tokens.');
+  for (const [model, of] of [['small-1'], ['big-2-mini', '200000']]) assert.equal(far(model, of), 'Here a yes changes nothing: the hard limit is already the context limit of ' + model + ' at its provider: ' + (of ?? 272000) + ' tokens.');
+  template.agent.model_bindings[Object.keys(template.agent.model_bindings)[0]].limits['big-1'] = 1000000;
+  assert.match(far('big-1'), /at its provider: 1000000 tokens \(1M\)\. With no/u);
+  template.agent.model_bindings[Object.keys(template.agent.model_bindings)[0]].limits['big-1'] = 872000;
   // The soft one stays under what the model leaves of the hard one, and no bound falls below the smallest answer.
   assert.deepEqual([bounds(soft, 'big-2-mini', { hard: '272000' })[0], bounds(soft, 'big-1', { hard: '50000' })[0]], [155000, 10000]);
   // An own answer that only those bounds refuse is offered as the nearest that fits.
