@@ -11,7 +11,7 @@ menu files; installer next first.log 'Continue?' '' 'agent remember' 1 "$mem" ''
   "$yes" 5 '3) gpt-6.1-terra' 1 "$gate_at" "$g/codex" "$yes" '' ${browser[@]+"${browser[@]}"} 'now? [Y/n]' n
 strip first.log 400 | grep -A14 'Is all of this right\|Look through' | tail -16; grep -E '"(model|binding|files|context_hard_limit)"|^  (model|binding)' "$(home test)/agent.yaml"; names_of test; echo
 grep -q gpt-6.3-astra "$(home test)/agent.yaml" && grep -q 190000 "$(home test)/agent.yaml" && [ "$(names_of test)" = 'CODEX_BASE_URL CODEX_GATE_TOKEN ' ] || fail 'not what was answered'
-strip first.log 900 | grep -m2 'at its provider\|With no it'; strip first.log 900 | tr -d '\n│' | tr -s ' ' | grep -q 'provider: 1000000 tokens (1M)' || fail 'how far a yes goes is not said'
+strip first.log 900 | grep 'at its provider\|With no it' | sed -n 1,2p; strip first.log 900 | tr -d '\n│' | tr -s ' ' | grep -q 'provider: 1000000 tokens (1M)' || fail 'how far a yes goes is not said'
 if grep -q "$token" ./*.log; then fail 'the token was shown'; fi; [ ! -e "$gate/beyond.log" ] || fail 'a request was sent on'
 chat test a.log 'I say that I will remember it, said the heron.' MOCK-REPLY-OK; fine test
 step 'its settings: to Claude at the same Gate; the address is offered, and the token stays; a step back at the list of answers'
