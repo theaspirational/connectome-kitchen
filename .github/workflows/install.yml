@@ -32,7 +32,7 @@ jobs:
         with: { name: releases, path: releases, compression-level: 0, retention-days: 5 }
   mac:
     needs: pack
-    strategy: { fail-fast: false, matrix: { include: [{ os: macos-15, test: tools, n: 1 }, { os: macos-26, test: tools, n: 1 }, { os: macos-26, test: full, n: 1 }, { os: macos-15, test: back, n: 1 }, { os: macos-15, test: update, n: 1 }, { os: macos-26, test: recall, n: 1 }] } }
+    strategy: { fail-fast: false, matrix: { include: [{ os: macos-15, test: tools, n: 1 }, { os: macos-26, test: tools, n: 1 }, { os: macos-26, test: full, n: 1 }, { os: macos-15, test: many, n: 1 }, { os: macos-26, test: route, n: 1 }, { os: macos-15, test: cut-first, n: 1 }] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
