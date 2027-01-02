@@ -26,5 +26,5 @@ tool submit3.log '{"action":"submit","why":"A heron that breaks."}'; answer yes3
 step 'a build that hangs, and the person returns'; printf '%s\n' 'if (process.env.CONNECTOME_INSTALL_ROOT) setTimeout(() => { for (;;); }, 15000);' >"$own/source/host/src/heron.ts"
 tool submit4.log '{"action":"submit","why":"A heron that hangs."}'; answer yes4.log 1; until_true 90 changed; sleep 18; "$k" code $a back | cut -c1-300; until_true 60 released; sleep 3; knows freed.log
 step 'the release before, over an own build'; printf '%s\n' 'console.error("HERON-TWO");' >"$own/source/host/src/heron.ts"; tool submit5.log '{"action":"submit","why":"Once more."}'; answer yes5.log 1; until_true 90 changed; sleep 3
-"$k" update $a back keep | tail -2; until_true 40 released; tell $a; [ "$(version $a)" = 0.33.0-memory.14 ]; knows before.log; fine $a
+"$k" update $a back keep | tail -2; until_true 40 released; tell $a; [ "$(version $a)" = 0.33.0-memory.16 ]; knows before.log; fine $a
 step 'deleted'; gone $a gone.log; step DONE
