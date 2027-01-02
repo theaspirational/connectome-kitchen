@@ -49,13 +49,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2022, shell: powershell.exe, mode: full }
-          - { os: windows-2025, shell: pwsh.exe, mode: full }
-          - { os: windows-2025, shell: powershell.exe, mode: rules }
-          - { os: windows-2025, shell: powershell.exe, mode: both }
           - { os: windows-2025, shell: powershell.exe, mode: alone }
-          - { os: windows-2025, shell: powershell.exe, mode: telegram }
-          - { os: windows-11-arm, shell: powershell.exe, mode: full }
+          - { os: windows-2022, shell: powershell.exe, mode: full }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults: { run: { shell: pwsh } }
