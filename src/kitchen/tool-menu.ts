@@ -13,6 +13,8 @@ export interface MenuItem {
   needs: readonly string[];
   /** It stays on, and why. */
   always?: string;
+  /** A question before this menu had the answer already: shown here, and changed there. */
+  answered?: boolean;
   /** It goes on and off with the one thing that it needs. */
   whole?: boolean;
   /** A single tool keeps its own answer while what it needs is off; a box goes off with it. */
@@ -37,7 +39,8 @@ export class ToolMenu {
   name(id: string): string { return brief(this.item(id).label); }
   /** Why it cannot be changed now: in a few words for its row, and in a sentence. */
   stays(id: string): { row: string; why: string } | undefined {
-    const waits = this.waitsFor(id), { always, whole, needs } = this.item(id);
+    const waits = this.waitsFor(id), { always, whole, needs, answered } = this.item(id);
+    if (answered) return { row: 'chosen with its memory', why: 'You chose this right after its memory. To change it, go back to that question, or pick its line in the list at the end.' };
     if (waits !== undefined) return { row: 'needs ' + this.name(waits), why: 'Turn ' + this.name(waits) + ' on first.' };
     if (whole) return { row: 'goes with ' + this.name(needs[0]!), why: 'To be without it, turn ' + this.name(needs[0]!) + ' off.' };
     return always === undefined ? undefined : { row: 'always on', why: 'Always on: ' + always };
@@ -47,7 +50,7 @@ export class ToolMenu {
   ticked(id: string): boolean { return this.waitsFor(id) === undefined && (this.fixed(id) || this.on.get(id)!); }
   /** Changes it, unless it waits for something or stays on. Whether it did. */
   toggle(id: string): boolean {
-    if (this.waitsFor(id) !== undefined || this.fixed(id)) return false;
+    if (this.waitsFor(id) !== undefined || this.fixed(id) || this.item(id).answered) return false;
     this.on.set(id, !this.on.get(id));
     for (const [each, { single }] of this.items) if (!single && this.waitsFor(each) !== undefined) this.on.set(each, false);
     return true;

@@ -67,6 +67,16 @@ test('the menu: what waits for another one, what stays on, and what is off', () 
   assert.deepEqual(menu.count(menu.parts[1]), { all: 3, on: 1 });
 });
 
+test('what was answered before the menu is shown there as it was answered, and is not asked again', () => {
+  for (const lessons of ['on', 'off']) {
+    const menu = toolMenu(template.install.prompts, template, prompt => ({ files: 'on', lessons })[prompt.key.slice(9)], [], false, prompt => /\.(?:lessons|recall)$/u.test(prompt.key));
+    assert.deepEqual([menu.ticked('settings.lessons'), menu.toggle('settings.lessons'), menu.ticked('settings.lessons'), menu.toggle('settings.recall')], [lessons === 'on', false, lessons === 'on', false]);
+    assert.equal(menu.stays('settings.recall').row, 'chosen with its memory', 'not that Lessons is to be turned on first');
+    assert.equal(menu.about(menu.parts[1]), lessons === 'on' ? 'On: Files, Lessons. Off: Recall.' : 'On: Files. Off: Lessons, Recall.');
+    assert.equal(menu.toggle('settings.files'), true);
+  }
+});
+
 test('the menu has what this system has, and what another one has stays as it was', () => {
   const tools = menu => menu.parts.flatMap(part => part.tools), off = ['power--run', 'think', 'gone'];
   const here = menuFor({ off }), windows = menuFor({ off, windows: true });

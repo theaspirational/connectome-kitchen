@@ -409,9 +409,9 @@ export async function askBoxes(interview: Interview, prompts: readonly InstallPr
 export const isToolsOff = (prompt: InstallPrompt, template: TemplateDeclaration): boolean => settingOf(prompt, template)?.kind === 'tools';
 /**
  * The categories of the template with what is asked here (`prompts`) and what this system has. `current`: what the agent has of a box, as
- * for askBoxes; `off`: the single tools that are off.
+ * for askBoxes; `off`: the single tools that are off; `answered`: a box that was asked about before this menu.
  */
-export function toolMenu(prompts: readonly InstallPrompt[], template: TemplateDeclaration, current: (prompt: InstallPrompt) => Json | undefined, off: readonly string[], windows = process.platform === 'win32'): ToolMenu {
+export function toolMenu(prompts: readonly InstallPrompt[], template: TemplateDeclaration, current: (prompt: InstallPrompt) => Json | undefined, off: readonly string[], windows = process.platform === 'win32', answered: (prompt: InstallPrompt) => boolean = () => false): ToolMenu {
   const asked = new Map(prompts.filter(prompt => isBox(prompt, template)).map(prompt => [prompt.key, prompt])), items: (MenuItem & { on: boolean })[] = [];
   const parts = template.install!.tools!.map(part => {
     const tools = part.tools.filter(tool => (tool.on === undefined || (tool.on === 'windows') === windows) && (tool.needs ?? []).every(each => asked.has('settings.' + each)));
@@ -420,7 +420,7 @@ export function toolMenu(prompts: readonly InstallPrompt[], template: TemplateDe
     const rows = part.rows.filter(row => asked.has(row) || tools.some(each => each.name === row));
     for (const prompt of rows.flatMap(row => asked.get(row) ?? [])) {
       const value = current(prompt) ?? prompt.default, { needs } = settingOf(prompt, template)!;
-      items.push({ id: prompt.key, label: boxLabel(prompt, template), single: false, on: value !== undefined && value !== 'off', needs: needs !== undefined && asked.has('settings.' + needs) ? ['settings.' + needs] : [], ...(prompt.help && { detail: prompt.help }) });
+      items.push({ id: prompt.key, label: boxLabel(prompt, template), single: false, ...(answered(prompt) && { answered: true }), on: value !== undefined && value !== 'off', needs: needs !== undefined && asked.has('settings.' + needs) ? ['settings.' + needs] : [], ...(prompt.help && { detail: prompt.help }) });
     }
     return { title: part.title, group: part.group, ...(part.about && { about: part.about }), rows, tools: tools.map(each => each.name) };
   });
