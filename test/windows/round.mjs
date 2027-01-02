@@ -2,6 +2,7 @@
 //   node round.mjs <folder with install.ps1> <that of a later build> <tools with node-pty and @xterm/headless> <powershell.exe|pwsh.exe> <folder for the install> [full|rules|both|alone|nogit|telegram|make|say]
 // full: Bundle Memory alone, a Memory Review that writes notes and commits them, restarts, a crash, an update and the way back.
 // telegram: a bot of a stand-in for Telegram, TELEGRAM_CA its directory with ca.pem, k.key and k.pem; api.telegram.org has to be this computer.
+// kept: the first build is an earlier trial, whose agents began with DNA: the later one leaves that, core and the digest as they are.
 // rules: full, with facts and rules ticked, which the first start puts into the memory in a commit of its own.
 // both, alone: the two other ways to remember, each with its summaries. nogit: what is left where the person declines Git.
 // make, say: for login.ps1, with its stand-in model at GATE: the install alone, left running; then one chat, SAY: words and answers between ~.
@@ -90,7 +91,7 @@ async function questions(kind) {
   await shown.see(/Is all of this right\?/u, 20_000, true); must(/Your token for the Gate at localhost:8765: set/u.test(shown.all()) && /called: Test/u.test(shown.all()), 'the answers are not all there'); await sleep(300); await shown.type('');
 }
 if (!process.env.GATE) server = spawn('bun', [path.join(import.meta.dirname, 'gate.mjs'), gate, '8765'], { stdio: 'inherit', shell: false });
-const kind = { full: 1, rules: 1, both: 2, alone: 3, telegram: 3, nogit: 0, make: 1 }[mode], telegram = mode === 'telegram' ? '123456789:AAplaceholder-not-a-real-token-xxxxx' : '';
+const kind = { full: 1, rules: 1, both: 2, alone: 3, telegram: 3, nogit: 0, make: 1, kept: 1 }[mode], telegram = mode === 'telegram' ? '123456789:AAplaceholder-not-a-real-token-xxxxx' : '';
 const bot = telegram && (fs.mkdirSync(gate, { recursive: true }), env.NODE_EXTRA_CA_CERTS = path.join(process.env.TELEGRAM_CA, 'ca.pem'), spawn('bun', [path.join(import.meta.dirname, 'telegram.mjs'), gate, telegram, process.env.TELEGRAM_CA], { stdio: 'inherit' }));
 
 if (mode === 'say') { await chat(...process.env.SAY.split('~')); process.exit(0); }
@@ -110,6 +111,7 @@ await step('the installer: Bun, Python, the program, and the questions', async (
 if (mode === 'make') process.exit(results.some(r => r[0] !== 'ok') ? 1 : 0);
 if (kind === 1 || kind === 2) await step('its memory is a clean repository with the template\'s history', async () => {
   console.log(memory('log', '--format=%h %an <%ae> %s')); must(memory('status', '--porcelain') === '', 'not clean'); must(memory('config', 'core.autocrlf') === 'false', 'line ends');
+  const files = memory('ls-tree', '-r', '--name-only', 'HEAD', 'dna', 'core'); console.log(files); must(mode === 'kept' ? /^dna\/00-identity\.md$/mu.test(files) : files.split('\n').every(file => /^core\/(?:identity\/name|memory\/facts-and-rules)\.md$/u.test(file)), 'not what an agent of this build begins with');
   must(!memory('grep', '-l', '-I', '--cached', '-e', 'zzz-none', '--or', '-e', 'name') .includes('\r'), 'carriage returns');
 });
 if (mode === 'rules') await step('facts and rules are in the memory by one commit of the Host, and a fact is written and found', async () => {
@@ -130,7 +132,7 @@ if (telegram) {
     console.log(spawnSync('powershell.exe', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'telegram' -and $_.Name -eq 'bun.exe' -and $_.CommandLine -notmatch 'telegram.mjs' } | Select-Object -First 1 | ForEach-Object { taskkill.exe /PID $_.ParentProcessId /T /F }"], { encoding: 'utf8' }).stdout.trim()); await sleep(1000); await write('after the kill', 'MOCK-REPLY-OK'); });
   await step('Telegram: a file goes there', () => write('CALL telegram--send_document {"channelId":"telegram:123456789:123456789:0","content":{"data":"YWhveQ==","name":"a.txt"}}', 'sendDocument'));
 }
-if (kind === 1) {
+if (kind === 1 && mode !== 'kept') {
   const pressure = async name => {
     const before = count(), asked = (log().match(/REVIEW lookup/gu) ?? []).length; fs.writeFileSync(path.join(gate, 'slow'), '');
     await chat('My favourite colour is teal.', 'MOCK-REPLY-OK', 'BIG 900', 'END-OF-BIG', 'BIG 850', 'END-OF-BIG', 'BIG 800', 'END-OF-BIG', 'Thanks.', 'MOCK-REPLY-OK');
@@ -183,7 +185,7 @@ if (kind === 1 || (kind === 3 && !telegram)) {
   const version = () => JSON.parse(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')).version;
   await step('a later build beside it, and the agent moves to it', async () => { const was = version(), head = kind === 1 && memory('rev-parse', 'HEAD');
     shown = open(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(later, 'install.ps1')]); await shown.see(/test is on \S+\. Move it to this version now\?/u, 300_000); await shown.type(''); await shown.see(/test is on \S+ and runs\. To go back/u, 240_000); await shown.end(20_000);
-    must(version() !== was, 'the same version'); if (head) must(memory('rev-parse', 'HEAD') === head, 'the memory changed'); await chat('DO-YOU-KNOW hello after the change', 'I-KNOW-THAT', 'said after the update', 'MOCK-REPLY-OK'); });
+    must(version() !== was, 'the same version'); if (head) must(memory('rev-parse', 'HEAD') === head, 'the memory changed'); if (mode === 'kept') must(/dna_sha256"?: *"d0d178f1/u.test(fs.readFileSync(path.join(home, 'agent.yaml'), 'utf8')), 'the digest of its DNA is not kept'); await chat('DO-YOU-KNOW hello after the change', 'I-KNOW-THAT', 'said after the update', 'MOCK-REPLY-OK'); });
   await step('and back', async () => { const was = version(); shown = connectome('back', agent); await choose(/Go back\?/u, 'y', 30_000); await shown.end(200_000); must(version() !== was, 'the same version'); await chat('DO-YOU-KNOW hello after the change', 'I-KNOW-THAT', 'DO-YOU-KNOW said after the update', 'NEVER-HEARD'); });
   await step('a build that does not start gives way to the one before', async () => { const built = fs.readdirSync(path.join(root, '.program', 'builds')).find(v => v !== version()), file = path.join(root, '.program', 'builds', built, 'host', 'src', 'index.ts'), text = fs.readFileSync(file, 'utf8');
     fs.writeFileSync(file, 'throw new Error("a broken build");'); try { const r = say('update', agent); console.log(r.status + ' ' + r.text.slice(-1500)); must(r.status === 1 && /as it was/u.test(r.text), 'not told'); } finally { fs.writeFileSync(file, text); }
