@@ -11,7 +11,7 @@ import { deployedSecrets, SecretScrubber } from '../../dist/kitchen/secrets.js';
 import { collectSecrets } from '../../dist/kitchen/install.js';
 import { humanOutcome } from '../../dist/kitchen/human.js';
 import { forgetSupersededSecrets } from '../../dist/kitchen/owned-build.js';
-import { askAnswer, askBoxes, boundedFor, boxNow, boxUnasked, carriedSettings, droppedSettings, fitted, defaultFor, isBox, limitWords, menuOf, modelLimit, newChoices, offeredFor, offeredToExisting, overModelLimit, unanswered } from '../../dist/kitchen/install-answers.js';
+import { askAnswer, askBoxes, boundedFor, boxNow, boxUnasked, carriedSettings, droppedSettings, fitted, keptDigests, defaultFor, isBox, limitWords, menuOf, modelLimit, newChoices, offeredFor, offeredToExisting, overModelLimit, unanswered } from '../../dist/kitchen/install-answers.js';
 
 const hash = 'a'.repeat(64), commit = 'b'.repeat(40);
 const pin = { input: 'example', sha256: hash };
@@ -272,6 +272,15 @@ test('the two limits of a conversation: bounded by the model and by each other, 
   assert.match(overModelLimit({ ...now, settings: { hard: '272000' } }, template), /big-2-mini takes 200000 .* in place of 272000/u);
   assert.equal(overModelLimit({ agent: { model: 'big-1' }, settings: { hard: '272000' } }, template), undefined);
   assert.equal(overModelLimit({ agent: { model: 'big-9' }, settings: { hard: '900000' } }, template), undefined);
+});
+
+test('an agent keeps the digest that it was made with where the template gives new agents another', () => {
+  const [old, now, own] = ['a', 'b', 'c'].map(each => each.repeat(64)), of = value => ({ dna: { kind: 'sha256', default: value }, effort: { kind: 'word', default: value.slice(0, 1) } });
+  assert.deepEqual(keptDigests({}, of(old), of(now)), [['dna', old]]);
+  // One of its own stands, the same one needs no word, and a new agent, which has no template of before, gets that of now.
+  assert.deepEqual([keptDigests({ dna: own }, of(old), of(now)), keptDigests({}, of(now), of(now)), keptDigests({}, undefined, of(now))], [[], [], []]);
+  const carried = more => Object.fromEntries(carriedSettings({ layer: {}, parameters: of(old), ...more }, of(now)));
+  assert.deepEqual([carried(), carried({ ahead: 'target' }), carried({ same: true }), carried({ layer: { dna: own } })], [{ dna: old }, { dna: old }, {}, {}]);
 });
 
 test('an agent from before the two limits has them as shares of its old size, and gets the size back on the way back', () => {

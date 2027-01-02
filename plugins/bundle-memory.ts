@@ -105,7 +105,10 @@ function dnaBody(raw: string, id: string): string {
 
 interface DnaManifest { sha256: string; files: string[]; }
 
-/** The DNA digest of a bundle root: SHA-256 over a domain-separated, length-prefixed manifest of `dna/NN-slug.md`. */
+/**
+ * The DNA digest of a bundle root: SHA-256 over a domain-separated, length-prefixed manifest of `dna/NN-slug.md`. As the Host's: with
+ * no dna/, or nothing in it, the manifest holds no file and has a digest of its own.
+ */
 function readDnaManifest(bundlePath: string): DnaManifest {
   const root = path.resolve(bundlePath);
   if (fs.realpathSync(root) !== root) throw new DnaLayoutError('link', 'DNA requires a canonical, non-symlink bundle root');
@@ -115,14 +118,11 @@ function readDnaManifest(bundlePath: string): DnaManifest {
       throw new DnaLayoutError('layout', 'Refusing legacy or ambiguous DNA entry ' + JSON.stringify(name));
   }
   const dir = path.join(root, 'dna');
-  let entry: fs.Stats;
-  // As the Host's: the lstat error itself (ENOENT where there is no dna/ entry), not a layout code.
-  entry = fs.lstatSync(dir);
-  if (entry.isSymbolicLink()) throw new DnaLayoutError('link', 'Refusing linked dna/ directory');
-  if (!entry.isDirectory()) throw new DnaLayoutError('layout', 'Expected a real dna/ directory');
+  const entry = fs.lstatSync(dir, { throwIfNoEntry: false });
+  if (entry?.isSymbolicLink()) throw new DnaLayoutError('link', 'Refusing linked dna/ directory');
+  if (entry && !entry.isDirectory()) throw new DnaLayoutError('layout', 'Expected a real dna/ directory');
   // JavaScript's default sort compares UTF-16 code units, as the Host's does; DNA names are ASCII.
-  const names = fs.readdirSync(dir).sort();
-  if (!names.length) throw new DnaLayoutError('empty', 'Protected dna/ directory is empty');
+  const names = entry ? fs.readdirSync(dir).sort() : [];
   const ordinals = new Set<string>();
   const sha = createHash('sha256').update(DNA_DOMAIN).update(u32(names.length));
   const files = names.map(name => {
@@ -326,7 +326,7 @@ function checkDna(pack: string, dnaPin: string): Check {
 }
 
 const DNA_WORDS: Record<string, string> = {
-  ENOENT: 'there is no dna/ entry in the pack (the Host fails on the same lstat)', link: 'a linked or hardlinked DNA entry, or a bundle root that is not canonical',
+  ENOENT: 'there is no pack, or a part of its dna/ went while it was read', link: 'a linked or hardlinked DNA entry, or a bundle root that is not canonical',
   layout: 'the dna/ layout is not unique NN-slug.md files of UTF-8 Markdown with supported frontmatter, or a legacy/ambiguous DNA entry', empty: 'the protected DNA is empty',
   unreadable: 'the DNA cannot be read', missing: 'there is no dna/ directory',
 };

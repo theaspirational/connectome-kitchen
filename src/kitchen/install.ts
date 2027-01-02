@@ -18,7 +18,7 @@ import { assertDeclaration, replaceDeclaration, snapshotDeclaration, syncDeclara
   type DeclarationSnapshot } from './decl-edit.js';
 import { KitchenError, lateFailureStatus, REVERSE_ADOPTION_HINT } from './errors.js';
 import { fetchInputs, type FetchFacts, type FetchSeams } from './fetch.js';
-import { accepts, askAnswer, askBoxes, boxName, askModel, boundedFor, carriedSettings, chooseBinding, droppedSettings, field, fitted, limitWords, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, isBox, isToolsOff, offElsewhere, toolFault, toolMenu, whyNot, type Document, boxNow, boxUnasked, menuOf } from './install-answers.js';
+import { accepts, askAnswer, askBoxes, boxName, askModel, boundedFor, carriedSettings, chooseBinding, droppedSettings, field, fitted, keptDigests, limitWords, noteJsonRewrite, offeredFor, readDocument, requiredAnswers, secretLabel, setField, technicalName, freeName, isBox, isToolsOff, offElsewhere, toolFault, toolMenu, whyNot, type Document, boxNow, boxUnasked, menuOf } from './install-answers.js';
 import { installedIn, newer, OWN_RELEASES, SHARED_RELEASES } from './newest.js';
 import { applyPackedHost } from './packed-host.js';
 import { applied, applyHostAgent, isHostAgent, keepAfterLogout, keptLines, keptSecrets, rememberSecrets, serviceOf, unfinished, wentBackTo, whatIsNew, workOf } from './host-agent.js';
@@ -760,6 +760,9 @@ export async function install(args: InstallArgs, options: InstallOptions): Promi
           for (const key of droppedSettings({ layer }, resolved.template.parameters)) delete layer[key];
           doc.settings = layer;
         }
+        // What was made with the earlier release stays as it is, and so does its digest. An agent that has nothing yet gets what this release makes.
+        const digests = former && Object.keys(seeded(doc)).length ? keptDigests(layer, former.parameters, resolved.template.parameters) : [];
+        if (digests.length) doc.settings = { ...doc.settings as Record<string, string> | undefined, ...Object.fromEntries(digests) };
       } else {
         // The agent's folder: --dir, or ~/connectome/<name> once the name is known.
         if (args.dir !== null) {

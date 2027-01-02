@@ -1241,6 +1241,11 @@ parameters:
   a terminal asks whether it may go on, starting at that answer. Without a
   terminal it goes on. The receipt names all that was taken over (`kept`).
 
+A digest (`kind: sha256`) is of something that the agent has already, such as
+files of its memory. Where the template's default of one changes, that is for
+new agents: an update writes the default of before into `agent.yaml`, unless a
+digest is there already.
+
 ### Several kinds of an agent in one template
 
 A template can hold agents that differ in more than a switch, as in how they
@@ -2118,7 +2123,7 @@ the string `proposals`, `direct.prefixes` is a list of strings with the members 
 is not one), there is no `direct.types`, and `types` in `meta/extraction-plan.md` is a list of strings with the member
 `Memory` (`NotMemory` is not one). Extra members and other keys are allowed.
 
-**DNA.** A pack with no `dna/` entry fails on the Host's own `lstat` (`ENOENT`), as the Host does; the other refusals
+**DNA.** A pack may have no `dna/`, or an empty one. That has a digest of its own, which the recipe pins like any other; the other refusals
 carry the Host's codes (`link`, `layout`, `empty`). The receipt words are kitchen's closed ones: the Host's messages
 quote file names from the pack.
 
@@ -2250,7 +2255,8 @@ its rollback runs**.
    then the person changed a setting, such as turning a connector on, and the Host admission decides. Any other digest change needs the target template's check
    to approve that exact transition; unsupported, absent, irrelevant and negative results are not approval.
    Changing `agreed` after launch is a separate explicit policy change, allowed only while positively stopped.
-   If the frozen list changes, an agreement under the new list is required. connectome-kitchen never reseeds or migrates state.
+   If the frozen list changes, an agreement under the new list is required. Where a template names nothing as frozen any more,
+   a resource that is there keeps the list and the digest that it was made with. connectome-kitchen never reseeds or migrates state.
 3. The deployed unit must be active or positively stopped, and the manager must show the deployed fragment.
    The locator stays byte-identical, as does the drop-in unless you follow *Updating the local check* above.
    connectome-kitchen reloads a stale manager view and refuses

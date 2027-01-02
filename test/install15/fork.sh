@@ -47,7 +47,7 @@ then=$(refs); update next2 update.log || { strip update.log 20; fail update; }; 
 chat test u.log 'DO-YOU-KNOW The pelican is home' I-KNOW-THAT '/checkout main' 'one of this branch again' 'DO-YOU-KNOW favourite colour is teal' I-KNOW-THAT; [ "$(on)" = "$first" ] || fail 'not its first memory'; clean
 by_hand test later; all_saved
 newer=$(memory test rev-parse main); "$k" update test back restore >back.txt 2>&1 || { cat back.txt; fail 'back restore'; }; tail -4 back.txt; grep -q 'is kept in' back.txt && grep -q 'goes on from the memory as it is now' back.txt || { cat back.txt; fail 'nothing is said of what was written since'; }
- [ "$(version test)" = 0.33.0-memory.17 ]; [ "$(refs)" = "$then" ] && [ "$(on)" = "$second" ] || { refs; echo "$then"; fail 'the memory is not as before the update'; }; clean
+ [ "$(version test)" = 0.33.0-memory.18 ]; [ "$(refs)" = "$then" ] && [ "$(on)" = "$second" ] || { refs; echo "$then"; fail 'the memory is not as before the update'; }; clean
 all_saved; [ "$(git -C "$HOME/test/backup.git" for-each-ref --format='%(objectname)' refs/heads/set-aside | head -1)" = "$newer" ] || { saved; fail 'the backup lost the newer memory'; }
 chat test r.log 'DO-YOU-KNOW The pelican is home' I-KNOW-THAT; fine test; "$k" readback test >rb.txt 2>&1 || true; grep 'backup\..*went through' rb.txt || { tail -c 1500 rb.txt; fail 'readback does not name the backup'; }
 step DONE

@@ -452,6 +452,26 @@ test('an agent that is there is not asked what kind of agent it is to be, stays 
   assert.notEqual(current(w), B);
 });
 
+test('where a template gives new agents other files, and so another digest, an update leaves an agent that is there with its own', t => {
+  const { w, a, t2, commitTemplate } = fixture(t), recipe = JSON.stringify({ ...JSON.parse(read(path.join(a.directory, 'recipe.json'))), pinned: null }) + '\n';
+  const [old, now] = ['a', 'b'].map(each => each.repeat(64));
+  fs.writeFileSync(path.join(a.directory, 'recipe.json'), recipe);
+  const template = value => {
+    const next = structuredClone(t2);
+    next.parameters = { ...t2.parameters, files: { kind: 'sha256', default: value } };
+    next.agent.bindings = [...t2.agent.bindings ?? [], { at: '/pinned', value: 'parameters.files' }];
+    next.agent.recipe.sha256 = sha256(recipe);
+    return commitTemplate(next);
+  };
+  const before = template(old), after = template(now), pinned = () => JSON.parse(read(path.join(current(w), 'cook-recipe.json'))).pinned;
+  result(invoke(w, 'update', ['--to', before.commit]), 'update');
+  assert.deepEqual([parseDeclaration(read(w.decl)).settings, pinned()], [undefined, old]);
+  result(invoke(w, 'update', ['--to', after.commit]), 'update');
+  assert.deepEqual([parseDeclaration(read(w.decl)).settings, pinned()], [{ files: old }, old]);
+  result(invoke(w, 'update', ['--to', before.commit]), 'update');
+  assert.equal(pinned(), old);
+});
+
 test('an agent sized by one number gets the two limits out of it, may still pass the hard one unless its person says no, and has its number again on the way back', t => {
   const { w, a, t2, commitTemplate } = fixture(t), recipe = JSON.parse(read(path.join(a.directory, 'recipe.json')));
   const template = (parameters, bindings, slots, install) => {

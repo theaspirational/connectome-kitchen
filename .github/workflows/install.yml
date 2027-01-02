@@ -1,8 +1,8 @@
-name: Trial 17 on a Mac
+name: Trial 18 on a Mac
 on:
-  push: { branches: [trial/rc7-17-ci] }
+  push: { branches: [trial/rc7-18-ci] }
 permissions: { contents: read }
-concurrency: { group: trial-17-mac, cancel-in-progress: true }
+concurrency: { group: trial-18-mac, cancel-in-progress: true }
 jobs:
   pack:
     runs-on: ubuntu-24.04
@@ -10,9 +10,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: 3e4be4ff915712a21ce4f83f3fddcf022a7e2912, path: host }
+        with: { repository: theaspirational/connectome-host, ref: dc30967b5f84119dc9d8267ed9e6d9dcbf76bc58, path: host }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-host, ref: probe/rc7-17-bad, path: host-bad }
+        with: { repository: theaspirational/connectome-host, ref: probe/rc7-18-bad, path: host-bad }
       - uses: actions/checkout@v4
         with: { repository: theaspirational/agent-framework, ref: 1c8cff87e4c12de5e3c6db9fa143c4ae8763cd18, path: agent-framework }
       - uses: actions/checkout@v4
@@ -20,19 +20,26 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: theaspirational/okfy, ref: fd5722d7eb992e1731d1061c0068b4cd667de839, path: okfy }
       - uses: actions/checkout@v4
-        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: 7c1e1489bfffca9bf69fb96210693f3cc2a36e99, path: template }
+        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: e64a73f1bdfc7d49ddf19295a9c6f43d26aa95d7, path: template }
       - uses: actions/checkout@v4
         with: { repository: theaspirational/telegram-bot-mcpl, ref: bb77366e1e799bdbad2ce84c66bbd490b7a5f1bd, path: telegram }
       - uses: oven-sh/setup-bun@v2
         with: { bun-version: 1.5.0 }
       - uses: astral-sh/setup-uv@v6
       - run: bun install --frozen-lockfile --ignore-scripts && bun run build
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/connectome-kitchen, ref: 106a3f9db4e53d15d2f7fa79dd3042af189436e9, path: then }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/connectome-host, ref: 3e4be4ff915712a21ce4f83f3fddcf022a7e2912, path: then-host }
+      - uses: actions/checkout@v4
+        with: { repository: theaspirational/connectome-bundle-memory-agent-template, ref: 7c1e1489bfffca9bf69fb96210693f3cc2a36e99, path: then-template }
+      - run: cd then && bun install --frozen-lockfile --ignore-scripts && bun run build
       - run: bash test/install15/releases.sh "$PWD/releases"
       - uses: actions/upload-artifact@v4
         with: { name: releases, path: releases, compression-level: 0, retention-days: 5 }
   mac:
     needs: pack
-    strategy: { fail-fast: false, matrix: { include: [{ os: macos-26, test: recall, n: 1 }, { os: macos-26, test: login, n: 1 }, { os: macos-15, test: tools, n: 1 }, { os: macos-15, test: full, n: 1 }, { os: macos-26, test: update, n: 1 }, { os: macos-26, test: cut-up-0.9, n: 1 }, { os: macos-15, test: many, n: 1 }, { os: macos-26, test: back, n: 1 }, { os: macos-15, test: session, n: 1 }, { os: macos-26, test: own, n: 1 }] } }
+    strategy: { fail-fast: false, matrix: { include: [{ os: macos-26, test: kept, n: 1 }, { os: macos-26, test: dna, n: 1 }, { os: macos-15, test: kept, n: 1 }, { os: macos-15, test: full, n: 1 }, { os: macos-26, test: models, n: 1 }, { os: macos-26, test: cut-first, n: 1 }, { os: macos-26, test: update, n: 1 }, { os: macos-26, test: login, n: 1 }, { os: macos-26, test: session, n: 1 }] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -48,7 +55,7 @@ jobs:
         run: bash test/install/screen.sh "$REL/next"
       - if: matrix.test == 'web'
         run: bash test/install/web.sh "$REL/next"
-      - if: contains(fromJSON('["update","many","route","full","own","fork","session","slow","cut-first","back","login","keys","models","recall","tools"]'), matrix.test)
+      - if: contains(fromJSON('["update","many","route","full","own","fork","session","slow","cut-first","back","login","keys","models","recall","tools","dna","kept"]'), matrix.test)
         run: bash "$T/${{ matrix.test }}.sh"
       - uses: actions/upload-artifact@v4
         if: always() && matrix.test == 'screen'

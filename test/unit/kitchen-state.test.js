@@ -305,6 +305,15 @@ test('2b a changed frozen list requires an explicit agreement with both lists an
   assert.equal(check(run(w, ['verify']), 'state.pack.frozen').ok, true);
 });
 
+test('2b a template that freezes nothing any more leaves a resource with the list that it was made with', () => {
+  const w = frozenWorld('frozen-none');
+  update(w, d => { delete d.state.pack.frozen; });
+  assert.equal(check(run(w, ['verify']), 'state.pack.frozen').ok, true);
+  core(prep(w));
+  fs.appendFileSync(path.join(w.paths.pack, 'frozen/nested/rule'), 'an edit');
+  assert.equal(check(run(w, ['verify']), 'state.pack.frozen').ok, false);
+});
+
 for (const kind of ['link', 'hard link', 'intermediate link', 'missing named file']) {
   test('2b frozen walk refuses ' + kind, () => {
     const w = frozenWorld('frozen-' + kind.replaceAll(' ', '-'));
